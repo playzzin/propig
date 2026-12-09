@@ -83,23 +83,40 @@ internal static class GeuttunDeckCatalogDrag
         var hwnd = dialog.Handle;
         var deck = new WindowInteropHelper(owner);
         var deckHandle = deck.Handle;
-        if (hwnd == 0 || deckHandle == 0 || !SetWindowPos(hwnd, 0, 0, 0, 0, 0, KeepPlacement | HideWindow))
-            return DragDropEffects.None;
+        if (hwnd == 0 || deckHandle == 0) return DragDropEffects.None;
 
-        // ShowDialog disables the owner's HWND. Reveal it just for OLE while keeping the WPF dialog and its draft alive.
+        // Give Windows an enabled owner to activate before hiding the active dialog.
         var wasEnabled = IsWindowEnabled(deckHandle);
+        var hidden = false;
         try
         {
             if (!wasEnabled) EnableWindow(deckHandle, true);
-            return drag();
+            if (!IsWindowEnabled(deckHandle)) return DragDropEffects.None;
+            hidden = SetWindowPos(hwnd, 0, 0, 0, 0, 0, KeepPlacement | HideWindow);
+            return hidden ? drag() : DragDropEffects.None;
         }
         finally
         {
-            if (!wasEnabled && deck.Handle == deckHandle) EnableWindow(deckHandle, false);
-            if (dialog.Handle == hwnd)
+            try
             {
-                SetWindowPos(hwnd, 0, 0, 0, 0, 0, KeepPlacement | ShowWindow);
-                editor.Window.Activate();
+                if (hidden && dialog.Handle == hwnd && SetWindowPos(hwnd, 0, 0, 0, 0, 0, KeepPlacement | ShowWindow) &&
+                    !editor.Window.Activate() && !SetForegroundWindow(hwnd))
+                {
+                    var flash = new FlashInfo
+                    {
+                        Size = (uint)Marshal.SizeOf<FlashInfo>(),
+                        Window = editor.Window.ShowInTaskbar || deck.Handle != deckHandle ? hwnd : deckHandle,
+                        Flags = FlashCaptionAndTaskbar,
+                        Count = 3
+                    };
+                    FlashWindowEx(ref flash);
+                }
+            }
+            finally
+            {
+                // Closing during OLE lets ShowDialog restore the owner itself.
+                if (!wasEnabled && dialog.Handle == hwnd && deck.Handle == deckHandle)
+                    EnableWindow(deckHandle, false);
             }
         }
     }
@@ -107,6 +124,20 @@ internal static class GeuttunDeckCatalogDrag
     private const uint KeepPlacement = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0200;
     private const uint ShowWindow = 0x0040;
     private const uint HideWindow = 0x0080;
+    private const uint FlashCaptionAndTaskbar = 0x0003;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashInfo
+    {
+        internal uint Size;
+        internal nint Window;
+        internal uint Flags;
+        internal uint Count;
+        internal uint Timeout;
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashInfo info);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
     [DllImport("user32.dll")] private static extern bool EnableWindow(nint window, bool enable);

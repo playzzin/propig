@@ -267,15 +267,29 @@ internal sealed partial class GeuttunDeckView
     private void QueueCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal) =>
         _ = Dispatcher.InvokeAsync(() => OfferCatalogPlacement(at, id, modal), DispatcherPriority.Background);
 
-    private GeuttunDeckEditor.CatalogPlacement? ReadCatalogPlacement(RegisterAt at, CatalogActionId id)
+    private GeuttunDeckEditor.CatalogPlacement? ReadCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal = null)
     {
         try
         {
             var latest = store.Read();
-            if (store.ActiveProfile(latest) != at.Profile || latest.ActivePageId != at.Page ||
-                latest.Pages.Single(page => page.Id == at.Page).Keys.GetValueOrDefault(at.Slot) != at.Keys.GetValueOrDefault(at.Slot))
+            if (store.ActiveProfile(latest) != at.Profile || latest.ActivePageId != at.Page)
                 throw new InvalidOperationException("현재 배치가 바뀌었습니다. 놓을 키를 다시 선택해 주세요.");
-            return GeuttunDeckEditor.FindCatalogPlacement(id, latest.Pages);
+
+            var placement = GeuttunDeckEditor.FindCatalogPlacement(id, latest.Pages);
+            if (placement == null)
+            {
+                var selected = inspector;
+                state = latest;
+                Display();
+                if (selected != null && ReferenceEquals(inspector, selected) && OnInspectorPage(selected, latest))
+                    selected.Form.RefreshCatalog(latest.Pages);
+                modal?.Form.RefreshCatalog(latest.Pages);
+                Say("이 동작의 대상이 없습니다. 목록을 새로 고쳤습니다.", warning: true);
+                return null;
+            }
+            if (latest.Pages.Single(page => page.Id == at.Page).Keys.GetValueOrDefault(at.Slot) != at.Keys.GetValueOrDefault(at.Slot))
+                throw new InvalidOperationException("현재 배치가 바뀌었습니다. 놓을 키를 다시 선택해 주세요.");
+            return placement;
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -286,7 +300,7 @@ internal sealed partial class GeuttunDeckView
 
     private void OfferCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal, bool confirmed = false)
     {
-        if (!CanPlaceCatalogAction(modal) || !SameRegistration(at) || ReadCatalogPlacement(at, id) is not { } placement) return;
+        if (!CanPlaceCatalogAction(modal) || !SameRegistration(at) || ReadCatalogPlacement(at, id, modal) is not { } placement) return;
         if (modal != null)
         {
             if (!modal.Window.IsVisible) return;
@@ -295,7 +309,7 @@ internal sealed partial class GeuttunDeckView
                 if (GeuttunDeckEditor.ConfirmDraft(modal.Window, SlotName(modal.Slot),
                     (Style)FindResource("XlChip"), canSave: false) != GeuttunDeckEditor.DraftChoice.Discard) return;
                 if (!modal.Window.IsVisible || !CanPlaceCatalogAction(modal) || !SameRegistration(at) ||
-                    ReadCatalogPlacement(at, id) == null) return;
+                    ReadCatalogPlacement(at, id, modal) == null) return;
             }
             modal.Window.Close();
             if (modal.Window.IsVisible) return;
@@ -305,6 +319,13 @@ internal sealed partial class GeuttunDeckView
                 if (revision == at.Revision || revision == at.Revision + 1)
                     OfferCatalogPlacement(at with { Revision = revision }, id, modal: null);
             }, DispatcherPriority.Background);
+            return;
+        }
+
+        if (placement.Key == null && inspector is { } selected && IsInspectorSlot(at.Slot) &&
+            selected.Form.HasDraftForAction(id.Action))
+        {
+            FocusInspectorName();
             return;
         }
 

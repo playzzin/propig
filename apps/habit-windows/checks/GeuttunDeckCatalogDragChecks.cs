@@ -18,6 +18,8 @@ using Ole = System.Runtime.InteropServices.ComTypes;
 internal static class GeuttunDeckCatalogDragChecks
 {
     private static readonly ActionId Clock = new("widget", "clock");
+    private const int WindowPosChanging = 0x0046;
+    private const uint HideWindow = 0x0080;
     private static readonly ConstructorInfo DragArgs = typeof(DragEventArgs).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
         [typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point)], null)!;
 
@@ -68,6 +70,7 @@ internal static class GeuttunDeckCatalogDragChecks
         store.SelectProfile(profile);
         var page = store.AddPage("동작 배치").ActivePageId;
         var other = store.AddPage("다른 페이지").ActivePageId;
+        var removed = store.AddPage("삭제할 대상").ActivePageId;
         store.SelectPage(page);
         var original = new GeuttunDeckKey("내 링크", "web", "https://example.test/fixture", "#40586A", "globe");
         store.SetKey(page, 7, original);
@@ -88,6 +91,7 @@ internal static class GeuttunDeckCatalogDragChecks
         var grid = (UniformGrid)view.FindName("Keys");
         var panel = (GroupBox)view.FindName("InspectorHost");
         var replacement = (TextBlock)view.FindName("ReplacementText");
+        var feedback = (TextBlock)view.FindName("Feedback");
         var clockTitle = GeuttunDeckStore.WidgetTargets["clock"];
         var clockHistory = $"‘{clockTitle}’ 등록";
         var confirmation = (Border)view.FindName("RegistrationPrompt");
@@ -173,6 +177,27 @@ internal static class GeuttunDeckCatalogDragChecks
                     KeyAt(8) == null && History() == previousLabel, $"A targetless {action} opens the correct inspector draft without writing.");
                 Press(Named<Button>(panel, "되돌리기"));
             }
+            Press(Slot(9));
+            void ApplyWeb()
+            {
+                var web = ById<Button>(panel, "XLActionResult-web-action");
+                Check(web.Focus() && GeuttunDeckInspectorChecks.SendKey(web, Key.Enter, ModifierKeys.Control),
+                    "A targetless result handles Ctrl+Enter.");
+                Pump();
+            }
+            ApplyWeb();
+            var draftName = Title();
+            var address = Named<TextBox>(panel, "동작 대상");
+            address.Text = "https://example.test/draft";
+            Check(view.HasUnsavedDraft && Choice(Named<ComboBox>(panel, "키 동작")) == "web",
+                "The first shortcut preselects the action.");
+            ApplyWeb();
+            Check(prompts == 0 && !confirmation.IsVisible && ReferenceEquals(Title(), draftName) && draftName.IsKeyboardFocused &&
+                address.Text == "https://example.test/draft" && KeyAt(9) == null && History() == previousLabel,
+                "The repeated shortcut refocuses the existing draft without prompting, rebinding or writing.");
+            Press(Named<Button>(panel, "되돌리기"));
+            Console.WriteLine("PASS XL repeated Ctrl+Enter refocuses the same unsaved catalog draft.");
+
             Drop(new("web"), 7, "occupied");
             Check(confirmation.IsVisible && replacement.Text.Contains("‘내 링크’") && replacement.Text.Contains("‘웹 주소 열기’"),
                 "A targetless action still requires occupied-key confirmation.");
@@ -210,6 +235,29 @@ internal static class GeuttunDeckCatalogDragChecks
                 "Ctrl+Enter on a concrete page action writes to the selected key without navigating.");
             Drop(new("hotkey", "Ctrl+C"), 11);
             Check(KeyAt(11) is { Action: "hotkey", Target: "Ctrl+C" }, "A concrete catalog chord already has a complete target.");
+
+            Press(Slot(9));
+            search = Named<TextBox>(panel, "동작 또는 대상 검색");
+            search.Text = "삭제할 대상";
+            Title().Text = "보관할 인스펙터 초안";
+            Pump();
+            var missing = new ActionId("page", removed);
+            var missingResultId = "XLActionResult-page-" + removed;
+            Check(ById<Button>(panel, missingResultId).IsVisible, "The page was available in the catalog before the drop.");
+            byte[]? afterDeletion = null;
+            Drop(missing, 9, beforeOleReturns: () =>
+            {
+                outside.RemovePage(removed);
+                afterDeletion = File.ReadAllBytes(store.FilePath);
+            });
+            Check(feedback.Text == "이 동작의 대상이 없습니다. 목록을 새로 고쳤습니다." && !confirmation.IsVisible &&
+                afterDeletion != null && File.ReadAllBytes(store.FilePath).SequenceEqual(afterDeletion) && KeyAt(9) == null &&
+                Visuals<Button>(panel).All(button => AutomationProperties.GetAutomationId(button) != missingResultId) &&
+                ReferenceEquals(search, Named<TextBox>(panel, "동작 또는 대상 검색")) && search.Text == "삭제할 대상" &&
+                view.HasUnsavedDraft && Title().Text == "보관할 인스펙터 초안" && prompts == 3,
+                "A deleted page gets an announcement and leaves the refreshed results, draft and saved layout intact.");
+            Press(Named<Button>(panel, "되돌리기"));
+            Console.WriteLine("PASS XL missing catalog target is announced and removed while preserving the draft.");
 
             Drop(Clock, 12, beforeOleReturns: () => outside.SelectPage(other));
             Check(KeyAt(12) == null && store.Read().Pages.Single(p => p.Id == other).Keys.Count == 0, "Another window's page change invalidates the queued drop.");
@@ -252,13 +300,29 @@ internal static class GeuttunDeckCatalogDragChecks
                 var modalHandle = new WindowInteropHelper(modal).Handle;
                 Check(!IsWindowEnabled(hostHandle) && IsWindowVisible(modalHandle), "WPF initially disables the modal owner.");
                 form.NameField.Text = "보관할 모달 초안";
-                view.DragCatalogAction(Clock, editor, _ =>
+                var source = HwndSource.FromHwnd(modalHandle)!;
+                bool? enabledAtHide = null;
+                nint ObserveHide(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
                 {
-                    Check(IsWindowEnabled(hostHandle) && !IsWindowVisible(modalHandle), "The modal source reveals the real owner during OLE.");
-                    return DragDropEffects.None;
-                });
-                Check(!IsWindowEnabled(hostHandle) && IsWindowVisible(modalHandle) && form.NameField.Text == "보관할 모달 초안",
-                    "Cancel restores the modal, disabled owner and existing draft.");
+                    if (message == WindowPosChanging && (Marshal.PtrToStructure<WindowPosition>(lParam).Flags & HideWindow) != 0)
+                        enabledAtHide = IsWindowEnabled(hostHandle);
+                    return 0;
+                }
+                source.AddHook(ObserveHide);
+                try
+                {
+                    view.DragCatalogAction(Clock, editor, _ =>
+                    {
+                        Check(IsWindowEnabled(hostHandle) && !IsWindowVisible(modalHandle), "The modal source reveals the real owner during OLE.");
+                        return DragDropEffects.None;
+                    });
+                }
+                finally { source.RemoveHook(ObserveHide); }
+
+                Check(enabledAtHide == true, "The owner is already enabled when the native hide begins.");
+                Check(!IsWindowEnabled(hostHandle) && IsWindowVisible(modalHandle) && modal.IsActive &&
+                    form.NameField.Text == "보관할 모달 초안", "Cancel reactivates the visible modal and preserves its draft.");
+                Console.WriteLine("PASS XL modal drag enables the owner before hiding and restores the active dialog.");
                 form.NameField.Clear();
                 Drop(Clock, 17, modal: editor);
             });
@@ -276,6 +340,16 @@ internal static class GeuttunDeckCatalogDragChecks
                 modal.Close();
             });
             Check(KeyAt(20) == null, "Closing the catalog editor invalidates its queued placement.");
+            WithModal(host, view, store, 22, (modal, _, result) =>
+            {
+                var editor = GeuttunDeckCatalogDrag.EditorFor(result) ?? throw new InvalidOperationException("The modal hook connects the catalog.");
+                view.DragCatalogAction(Clock, editor, _ =>
+                {
+                    modal.Close();
+                    return DragDropEffects.None;
+                });
+                Check(IsWindowEnabled(new WindowInteropHelper(host).Handle), "Closing during OLE leaves the owner enabled.");
+            });
 
             Press((Button)view.FindName("Edit"));
             Check(!view.IsEditing, "Exercise the external drop outside edit mode.");
@@ -379,6 +453,18 @@ internal static class GeuttunDeckCatalogDragChecks
         public int DAdvise(ref Ole.FORMATETC format, Ole.ADVF flags, Ole.IAdviseSink sink, out int connection) => inner.DAdvise(ref format, flags, sink, out connection);
         public void DUnadvise(int connection) => inner.DUnadvise(connection);
         public int EnumDAdvise(out Ole.IEnumSTATDATA? data) => inner.EnumDAdvise(out data);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPosition
+    {
+        internal nint Window;
+        internal nint After;
+        internal int X;
+        internal int Y;
+        internal int Width;
+        internal int Height;
+        internal uint Flags;
     }
 
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);

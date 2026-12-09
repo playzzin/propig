@@ -76,17 +76,19 @@ internal static partial class GeuttunDeckEditor
     private static void Choose(ComboBox field, string id) =>
         field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
 
-    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style? inspectorChip)
+    private static Action<IReadOnlyList<GeuttunDeckPage>> AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages,
+        Action<Pick> select, Style? inspectorChip)
     {
         var docked = inspectorChip != null;
         var actions = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
             kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
-        var index = actions
+        Pick[] Index(IReadOnlyList<GeuttunDeckPage> availablePages) => actions
             .Concat(widgets)
-            .Concat(pages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
+            .Concat(availablePages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
             .ToArray();
+        var index = Index(pages);
         var field = Field("동작 또는 대상 검색", "", 80);
         var box = new Grid { Margin = new Thickness(0,0,0,4) };
         box.Children.Add(field);
@@ -205,5 +207,10 @@ internal static partial class GeuttunDeckEditor
         };
         if (!docked) parent.Loaded += (_, _) => Update();
         Update();
+        return availablePages =>
+        {
+            index = Index(availablePages);
+            Update();
+        };
     }
 }
