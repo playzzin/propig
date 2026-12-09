@@ -218,7 +218,8 @@ internal static partial class GeuttunDeckEditor
     }
 
     internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, Func<bool> HasDraft,
-        Func<bool> SaveDraft, Action RefreshPreview, Action<bool> SetSaveAvailable)
+        Func<bool> SaveDraft, Action RefreshPreview, Action<bool> SetSaveAvailable,
+        Func<string, bool> HasDraftForAction, Action<IReadOnlyList<GeuttunDeckPage>> RefreshCatalog)
     {
         internal void FocusName()
         {
@@ -353,7 +354,7 @@ internal static partial class GeuttunDeckEditor
             "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
         action.SelectionChanged += (_, _) => { ShowTarget(); paint(); };
         ShowTarget();
-        AddSearch(search, pages, pick =>
+        var refreshSearch = AddSearch(search, pages, pick =>
         {
             if (pick.Target != null)
             {
@@ -370,6 +371,26 @@ internal static partial class GeuttunDeckEditor
             else if (targets.IsVisible) address.Focus();
             else action.Focus();
         }, inspectorChip);
+        void RefreshCatalog(IReadOnlyList<GeuttunDeckPage> availablePages)
+        {
+            var selected = page.SelectedItem as ComboBoxItem;
+            page.Items.Clear();
+            foreach (var entry in availablePages)
+                page.Items.Add(new ComboBoxItem { Tag = entry.Id, Content = entry.Name });
+            if (selected?.Tag is string target)
+            {
+                Choose(page, target);
+                if (page.SelectedItem == null)
+                {
+                    // Keep a removed target in the draft until the user picks another page.
+                    selected.IsEnabled = false;
+                    page.Items.Add(selected);
+                    page.SelectedItem = selected;
+                }
+            }
+            else if (page.Items.Count > 0) page.SelectedIndex = 0;
+            refreshSearch(availablePages);
+        }
 
         var colorLabel = Label(form, "키 색상");
         var colors = new WrapPanel();
@@ -519,6 +540,6 @@ internal static partial class GeuttunDeckEditor
             accept.IsEnabled = available;
             next.IsEnabled = available && advance != null;
             if (clear != null) clear.IsEnabled = available;
-        });
+        }, kind => Selection(action) == kind && (initialAction == kind || Draft() != baseline), RefreshCatalog);
     }
 }

@@ -45,16 +45,16 @@ internal sealed partial class GeuttunDeckView
     private void ClearSelection()
     {
         if (CaptureSelectionBatch() is not { } at) return;
-        var changes = selectedSlots.Select(slot => new GeuttunDeckSlotChange(slot, at.Keys.GetValueOrDefault(slot), null)).ToArray();
-        var occupied = changes.Count(change => change.Expected != null);
-        if (occupied == 0)
+        var changes = selectedSlots.Where(at.Keys.ContainsKey)
+            .Select(slot => new GeuttunDeckSlotChange(slot, at.Keys[slot], null)).ToArray();
+        var count = changes.Length;
+        if (count == 0)
         {
             Say("선택한 키가 이미 비어 있습니다.");
             return;
         }
-        var count = changes.Length;
-        var message = occupied == count ? $"키 {count}개를 비울까요?" : $"선택한 키 {count}개 중 등록된 키 {occupied}개를 비울까요?";
-        ShowBatchPrompt(at, changes, message, count, $"✓ 키 {count}개를 비웠습니다.", clear: true, label: $"키 {count}개 비우기");
+        ShowBatchPrompt(at, changes, $"키 {count}개를 비울까요?", count, $"✓ 키 {count}개를 비웠습니다.",
+            clear: true, label: $"키 {count}개 비우기");
     }
 
     private void ApplySelectionColor()
@@ -67,14 +67,14 @@ internal sealed partial class GeuttunDeckView
             MultiColor.Focus();
             return;
         }
-        var changes = selectedSlots.Select(slot =>
-        {
-            var key = at.Keys.GetValueOrDefault(slot);
-            return new GeuttunDeckSlotChange(slot, key, key == null ? null : key with { Color = color });
-        }).ToArray();
-        if (changes.All(change => change.Expected == change.Value)) return;
-        var colored = changes.Count(change => change.Value != null);
-        CommitSelectionBatch(at, changes, $"✓ 키 {colored}개의 색상을 적용했습니다.", restoring: false, label: $"키 {colored}개 색 변경");
+        var changes = selectedSlots.Where(at.Keys.ContainsKey)
+            .Select(slot => (Slot: slot, Key: at.Keys[slot]))
+            .Where(entry => !string.Equals(entry.Key.Color, color, StringComparison.OrdinalIgnoreCase))
+            .Select(entry => new GeuttunDeckSlotChange(entry.Slot, entry.Key, entry.Key with { Color = color }))
+            .ToArray();
+        var count = changes.Length;
+        if (count == 0) return;
+        CommitSelectionBatch(at, changes, $"✓ 키 {count}개의 색상을 적용했습니다.", restoring: false, label: $"키 {count}개 색 변경");
     }
 
     private void ShowBatchPrompt(RegisterAt at, GeuttunDeckSlotChange[] changes, string message, int count, string success, bool clear = false,

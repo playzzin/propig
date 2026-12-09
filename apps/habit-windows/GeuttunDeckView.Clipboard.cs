@@ -79,27 +79,36 @@ internal sealed partial class GeuttunDeckView
             throw new InvalidOperationException("키 편집 모드에서 복사한 키 묶음을 붙여넣으세요.");
 
         var columns = Keys.Columns;
-        var count = copy.Keys.Length;
         if (at.Slot / columns + copy.Rows > Keys.Rows || at.Slot % columns + copy.Columns > columns)
         {
-            ShowBatchPrompt(at, [], $"키 {count}개를 이 위치에 붙여넣을 수 없습니다. {copy.Columns}열 × {copy.Rows}행이 들어가는 키를 선택하세요.",
-                count, "");
+            var copiedCount = copy.Keys.Length;
+            ShowBatchPrompt(at, [], $"키 {copiedCount}개를 이 위치에 붙여넣을 수 없습니다. {copy.Columns}열 × {copy.Rows}행이 들어가는 키를 선택하세요.",
+                copiedCount, "");
             return;
         }
 
-        if (HasUnsavedDraft)
+        // Empty slots define the block's bounds without replacing keys in the gaps.
+        GeuttunDeckSlotChange[] PlanChanges(RegisterAt destination) => copy.Keys.Select(entry =>
+        {
+            var slot = destination.Slot + entry.Row * columns + entry.Column;
+            return new GeuttunDeckSlotChange(slot, destination.Keys.GetValueOrDefault(slot), entry.Key);
+        }).Where(change => change.Expected != change.Value).ToArray();
+
+        var changes = PlanChanges(at);
+        if (changes.Length > 0 && HasUnsavedDraft)
         {
             if (!ResolveUnsavedDraft() || !IsLoaded || !current() ||
                 CurrentSelectionPage() != (at.Profile, at.Page) || Page is not { } page) return;
             at = at with { Revision = revision, Keys = new(page.Keys) };
+            changes = PlanChanges(at);
+        }
+        var count = changes.Length;
+        if (count == 0)
+        {
+            Say("이미 같은 키가 등록되어 있습니다.");
+            return;
         }
         at = at with { Kind = GeuttunDeckBatchKind.Paste };
-        // Empty slots define the block's bounds without replacing keys in the gaps.
-        var changes = copy.Keys.Select(entry =>
-        {
-            var slot = at.Slot + entry.Row * columns + entry.Column;
-            return new GeuttunDeckSlotChange(slot, at.Keys.GetValueOrDefault(slot), entry.Key);
-        }).ToArray();
         var occupied = changes.Count(change => change.Expected != null);
         var success = $"✓ 키 {count}개를 붙여넣었습니다.";
         var label = $"키 {count}개 붙여넣기";

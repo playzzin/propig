@@ -62,7 +62,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             ResetKeySelection();
-            ResetBatchPrompt();
+            HideConfirmation();
             UnloadXL();
         };
         base.PreviewKeyDown += (_, e) =>
