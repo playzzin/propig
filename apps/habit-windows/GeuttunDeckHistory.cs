@@ -190,7 +190,8 @@ internal sealed partial class GeuttunDeckStore
     {
         if (target.Version >= 2) PrepareProfiles(state);
         else if (expected.Version >= 2 && state.SelectedMonitorId == target.SelectedMonitorId &&
-            state.Profiles is [{ Id: OriginalProfile, Name: DefaultProfileName }])
+            state.Profiles is [{ Id: OriginalProfile, Name: DefaultProfileName, Apps: null }] &&
+            state.AutoProfilesPaused == null && state.AutoProfileReturnId == null)
         {
             // Undo a schema promotion only if the newer schema contains no unrelated settings.
             state.Version = 1;

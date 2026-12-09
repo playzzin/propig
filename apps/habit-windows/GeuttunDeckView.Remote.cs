@@ -9,7 +9,14 @@ internal sealed partial class GeuttunDeckView
     // command: "next", "previous" or a 1-based page number. Returns the status shown on the deck.
     internal string TurnPageRemotely(string command)
     {
-        if (!IsLoaded || !current() || state is not { } saved || Page is not { } page) return "";
+        if (!IsLoaded)
+        {
+            // A just-opened XL reads its layout on Loaded; turn the page after that, once.
+            if (queuedRemotePage == null) Loaded += RunQueuedRemotePage;
+            queuedRemotePage = command;
+            return "";
+        }
+        if (!current() || state is not { } saved || Page is not { } page) return "";
         if (editing || HasUnsavedDraft || RegistrationInProgress || launching || editorDialogOpen)
         {
             const string busy = "! 키 편집이나 실행 중에는 외부 장치로 페이지를 바꾸지 않습니다.";
@@ -32,5 +39,15 @@ internal sealed partial class GeuttunDeckView
         if (target == index) return "";
         SelectPageFromView(saved.Pages[target].Id);
         return "✓";
+    }
+
+    private string? queuedRemotePage;
+
+    private void RunQueuedRemotePage(object? sender, System.Windows.RoutedEventArgs args)
+    {
+        Loaded -= RunQueuedRemotePage;
+        if (queuedRemotePage is not { } command) return;
+        queuedRemotePage = null;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => TurnPageRemotely(command));
     }
 }

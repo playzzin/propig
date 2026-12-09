@@ -12,12 +12,28 @@ internal static class GeuttunDeckKeyLogicChecks
         var root = Directory.CreateTempSubdirectory("xl-key-logic-");
         try { Model(root.FullName); }
         finally { try { root.Delete(recursive: true); } catch (IOException) { } }
-        Console.WriteLine("PASS XL key logic model: hold/double/sequence round trip and equality, validation bounds, version 3 marking, page links in every action, audio targets and per-app profiles.");
+        Console.WriteLine("PASS XL key logic model: hold/double/sequence round trip and equality, validation bounds, version 4 marking, page links in every action, audio targets and per-app profiles.");
         return true;
+    }
+
+    // Undoing the key edit that promoted a version 1 file keeps app connections saved after it.
+    private static void UndoKeepsProfileSettings(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var page = store.Read().ActivePageId;
+        Check(store.Read().Version == 1, "A new XL file starts at version 1.");
+        store.SetKey(page, 0, new GeuttunDeckKey("메모", "widget", "memo", "#335577", "note", Hold: new("widget", "calendar")));
+        var profile = store.ActiveProfile(store.Read());
+        store.SetProfileApps(profile, ["code.exe"]);
+        var undone = store.ApplyHistory(redo: false)!.Value.State;
+        Check(undone.Pages.First(p => p.Id == page).Keys.GetValueOrDefault(0)?.Hold == null && store.ProfileApps(undone, profile).SequenceEqual(["code.exe"]) &&
+            undone.Version == GeuttunDeckStore.ExtendedVersion, "Undo restores the keys and keeps the profile's app connections.");
     }
 
     private static void Model(string directory)
     {
+        UndoKeepsProfileSettings(Path.Combine(directory, "undo"));
         var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
         int FileVersion() => JsonNode.Parse(File.ReadAllText(store.FilePath))!["Version"]!.GetValue<int>();
         var home = store.Read().ActivePageId;
@@ -42,7 +58,7 @@ internal static class GeuttunDeckKeyLogicChecks
 
         store.SetKey(home, 1, sequence);
         Check(FileVersion() == GeuttunDeckStore.ExtendedVersion && before < GeuttunDeckStore.ExtendedVersion,
-            "Keys with press variants or steps mark the file version 3.");
+            "Keys with press variants or steps mark the file version 4, past the background-only version 3.");
         Check(store.Read().Pages.Single(p => p.Id == home).Keys[1] == sequence, "The sequence key reads back unchanged.");
 
         Reject(() => store.SetKey(home, 2, sequence with { Steps = Steps(new GeuttunDeckStep("sequence", "")) }), "A sequence cannot contain a sequence.");

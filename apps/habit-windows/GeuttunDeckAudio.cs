@@ -12,7 +12,7 @@ internal interface IGeuttunDeckAudioEndpoint : IDisposable
 
 // timeoutMs bounds reading the state before a toggle (nothing is changed when it runs out); once the write is
 // committed the caller waits up to commitTimeoutMs and never reports a write that may have happened as failed.
-internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 1000, int commitTimeoutMs = 2000)
+internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 700, int commitTimeoutMs = 1000)
 {
     private const string Changed = "! 계정, 페이지 또는 키가 바뀌어 실행을 취소했습니다.";
     // Only one operation per target may have a native call in flight, even after a timeout.
@@ -40,6 +40,11 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
         var deadline = Environment.TickCount64 + timeoutMs;
         // Wait behind a toggle or another deck's read instead of reporting "없음": the next read sees the new state.
         if (!await gate.WaitAsync(timeoutMs).ConfigureAwait(false)) return GeuttunDeckAudioState.Unavailable;
+        if (Environment.TickCount64 >= deadline)
+        {
+            gate.Release();
+            return GeuttunDeckAudioState.Unavailable;
+        }
         // Windows thread-pool threads run in the MTA. Resolve the current default on every read.
         var reading = Task.Run(() =>
         {
@@ -100,6 +105,8 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
             var first = Task.WhenAny(read.Task, operation).WaitAsync(TimeSpan.FromMilliseconds(Remaining())).GetAwaiter().GetResult();
             if (first == operation) return operation.GetAwaiter().GetResult();
             if (!current()) return Changed;
+            // The guard can take time (it reads the deck file). A write is approved only inside the deadline.
+            if (Remaining() == 0) return timedOut;
             write.SetResult(true);
             // The write is committed now. Report what happened, or that it is unknown, never a plain failure.
             return operation.Wait(commitTimeoutMs) ? operation.GetAwaiter().GetResult() : unconfirmed;

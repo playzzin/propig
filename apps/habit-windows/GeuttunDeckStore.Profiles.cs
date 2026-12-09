@@ -41,23 +41,23 @@ internal sealed partial class GeuttunDeckStore
         return index >= 0 ? index : throw new InvalidOperationException(MissingProfile);
     }
 
-    // Version 3 is version 2 with fields older apps would drop on rewrite: page backgrounds, long/double
-    // press actions, sequence steps and per-app profiles. Older apps refuse it instead of rewriting the file
-    // without them; once none is left the file goes back to version 2.
-    internal const int ExtendedVersion = 3;
+    // Versions above 2 carry fields older apps would drop on rewrite, so those apps refuse the file instead.
+    // 3 adds page backgrounds; 4 adds long/double press actions, sequence steps and per-app profiles (an app
+    // that reads 3 would drop them). A file is marked with the lowest version that holds what it contains.
+    internal const int BackgroundVersion = 3;
+    internal const int ExtendedVersion = 4;
+
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion;
 
     private static void MarkExtensions(GeuttunDeckState state)
     {
-        static bool Extended(GeuttunDeckPage? page) => page != null &&
-            (page.Background != null || page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var any = state.Pages.Any(Extended) || state.Profiles?.Any(profile => profile != null &&
-            (profile.Apps != null || profile.Pages?.Any(Extended) == true)) == true;
-        if (any)
-        {
-            PrepareProfiles(state);
-            state.Version = ExtendedVersion;
-        }
-        else if (state.Version == ExtendedVersion) state.Version = 2;
+        IEnumerable<GeuttunDeckPage> pages = state.Pages.Concat(state.Profiles?.SelectMany(profile => profile?.Pages ?? []) ?? [])
+            .Where(page => page != null);
+        var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
+            pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
+        var version = keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
+        if (version > 2) PrepareProfiles(state);
+        if (version > 2 || state.Version > 2) state.Version = version;
     }
 
     private static void PrepareProfiles(GeuttunDeckState state)
@@ -186,7 +186,7 @@ internal sealed partial class GeuttunDeckStore
             ValidateProfiles(saved);
             return [DescribeLayout(stamp, OriginalProfile, DefaultProfileName, true, saved.Pages, saved.ActivePageId)];
         }
-        if (version is not (2 or ExtendedVersion) || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
+        if (!KnownVersion(version) || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
             rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaxProfiles)
             throw InvalidProfiles();
 
@@ -305,7 +305,7 @@ internal sealed partial class GeuttunDeckStore
             ValidatePages(state.Pages, state.ActivePageId, pageIds);
             return;
         }
-        if (state.Version is not (2 or ExtendedVersion))
+        if (!KnownVersion(state.Version))
             throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
         if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
         ValidatePages(state.Pages, state.ActivePageId, pageIds);

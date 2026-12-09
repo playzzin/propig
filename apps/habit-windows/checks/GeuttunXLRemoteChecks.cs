@@ -54,7 +54,13 @@ internal static class GeuttunXLRemoteChecks
             string Active() => store.Read().ActivePageId;
             try
             {
+                // A just-opened XL turns the page once its layout has loaded.
+                Check(view.TurnPageRemotely("3") == "", "A view that has not loaded queues the page command.");
                 host.Show();
+                Pump();
+                Check(Active() == store.Read().Pages[2].Id, "The queued page command runs after the view loads.");
+                store.SelectPage(first);
+                view.ReloadProfiles();
                 Pump();
                 var count = store.Read().Pages.Count;
                 Check(view.TurnPageRemotely("next") == "✓" && Active() == store.Read().Pages[1].Id, "next turns one page forward.");

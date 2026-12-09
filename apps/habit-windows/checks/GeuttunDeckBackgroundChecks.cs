@@ -137,7 +137,7 @@ internal static class GeuttunDeckBackgroundChecks
             Check(withBackground.Pages.Single(p => p.Id == pageId).Background == background &&
                 store.HistoryLabel(withBackground)?.EndsWith("배경 설정") == true,
                 "Setting a background is one labelled, undoable change.");
-            Check(versionBefore < 3 && FileVersion() == GeuttunDeckStore.ExtendedVersion,
+            Check(versionBefore < 3 && FileVersion() == GeuttunDeckStore.BackgroundVersion,
                 "A layout with a background is marked so older apps refuse it instead of dropping the picture.");
             try
             {
