@@ -12,6 +12,7 @@ internal sealed partial class GeuttunDeckView
     private sealed record ScreenChoice(string? Id, string Label, bool Primary = false, bool Missing = false);
     private ScreenChoice[] screens = [];
     private bool screenReadFailed;
+    private bool choosingSnapshot;
 
     internal event Action? ImportProfileRequested;
     internal event Action? ExportProfileRequested;
@@ -207,9 +208,10 @@ internal sealed partial class GeuttunDeckView
         }, profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "프로필 이름 변경…", () => Name("프로필 이름 변경", name, value => store.RenameProfile(id, value)));
-        if (ImportProfileRequested != null || ExportProfileRequested != null) menu.Items.Add(new Separator());
+        menu.Items.Add(new Separator());
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });
         if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); });
+        AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner));
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "프로필 삭제…", () =>
         {
@@ -218,5 +220,65 @@ internal sealed partial class GeuttunDeckView
                 Change(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
         }, profiles.Count > 1);
         menu.IsOpen = true;
+    }
+
+    private async Task ChooseSnapshot(Window owner)
+    {
+        bool Available() => IsLoaded && IsVisible && current() && ReferenceEquals(Window.GetWindow(this), owner);
+        if (choosingSnapshot || !Available()) return;
+        choosingSnapshot = true;
+        try
+        {
+            var snapshots = await Task.Run(store.ListSnapshots);
+            if (!Available()) return;
+            if (snapshots.Count == 0)
+            {
+                Say("복원할 이전 XL 배치가 없습니다.");
+                return;
+            }
+
+            var dialog = new ProPigWindow("이전 배치 복원", 452, 408)
+            {
+                Owner = owner, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+                MaxHeight = Math.Max(300, SystemParameters.WorkArea.Height - 14)
+            };
+            var layout = new DockPanel { Margin = new Thickness(14) };
+            var choices = new ListBox();
+            AutomationProperties.SetName(choices, "이전 배치 목록");
+            foreach (var snapshot in snapshots)
+                choices.Items.Add(new ListBoxItem { Tag = snapshot, Content = $"{snapshot.LocalTime} · {snapshot.Counts}" });
+            var footer = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var preview = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            AutomationProperties.SetLiveSetting(preview, AutomationLiveSetting.Polite);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = new Button { Content = "취소", IsCancel = true, Margin = new Thickness(0, 0, 6, 0) };
+            cancel.SetResourceReference(StyleProperty, "HabitButton");
+            var restore = new Button { Content = "새 프로필로 복원", IsDefault = true };
+            restore.SetResourceReference(StyleProperty, "HabitPrimaryButton");
+            restore.Click += (_, _) => dialog.DialogResult = true;
+            actions.Children.Add(cancel);
+            actions.Children.Add(restore);
+            footer.Children.Add(preview);
+            footer.Children.Add(actions);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            layout.Children.Add(footer);
+            layout.Children.Add(choices);
+            dialog.Content = layout;
+            choices.SelectionChanged += (_, _) =>
+            {
+                if (choices.SelectedItem is not ListBoxItem { Tag: GeuttunDeckSnapshot selected }) return;
+                preview.Text = $"‘{selected.ProfileName}’ · {selected.Counts} → ‘{selected.RestoredName}’";
+                UIElementAutomationPeer.FromElement(preview)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            };
+            choices.SelectedIndex = 0;
+            dialog.Loaded += (_, _) => (choices.SelectedItem as ListBoxItem)?.Focus();
+            if (dialog.ShowDialog() == true && Available() && choices.SelectedItem is ListBoxItem { Tag: GeuttunDeckSnapshot snapshotToRestore })
+                Change(() => store.RestoreSnapshot(snapshotToRestore), $"✓ ‘{snapshotToRestore.RestoredName}’ 프로필로 복원했습니다.");
+        }
+        catch (Exception error) when (RegistrationError(error))
+        {
+            if (Available()) Say("! " + ErrorText(error), warning: true);
+        }
+        finally { choosingSnapshot = false; }
     }
 }

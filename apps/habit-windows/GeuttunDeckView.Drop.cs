@@ -9,8 +9,8 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
-    private sealed record RegisterAt(string Profile, string Page, int Revision, int Slot, Dictionary<int, GeuttunDeckKey> Keys);
-    private sealed record KeyBatch(string Profile, string Page, GeuttunDeckSlotChange[] Changes);
+    private sealed record RegisterAt(string Profile, string Page, int Revision, int Slot,
+        Dictionary<int, GeuttunDeckKey> Keys, GeuttunDeckBatchKind Kind);
     private sealed record Confirmation(RegisterAt At, GeuttunDeckSlotChange[] Changes, bool ExistingBinding);
     public static readonly DependencyProperty DropHintProperty = DependencyProperty.RegisterAttached(
         "DropHint", typeof(string), typeof(GeuttunDeckView));
@@ -20,7 +20,17 @@ internal sealed partial class GeuttunDeckView
     private readonly Func<IDataObject?> readClipboard;
     private CancellationTokenSource? resolving;
     private Confirmation? confirmation;
-    private KeyBatch? undo;
+    // The modal editor still calls this after saving, to expose the store's entry in the footer.
+    private (string Profile, string Page, GeuttunDeckSlotChange[] Changes) undo
+    {
+        set
+        {
+            if (state is { } saved && store.ActiveProfile(saved) == value.Profile && Page is { } page && page.Id == value.Page &&
+                value.Changes.Any(change => page.Keys.GetValueOrDefault(change.Slot) != change.Expected))
+                store.ShowRegistrationUndo(saved);
+        }
+    }
+    private bool composingHistoryInput;
     private Button? dropOver;
     private bool RegistrationInProgress => resolving != null || confirmation != null;
     private const string ClipboardHint = "파일·폴더·링크나 Ctrl+C 같은 단축키를 복사한 다음 등록할 키에서 Ctrl+V를 누르세요.";
@@ -35,7 +45,37 @@ internal sealed partial class GeuttunDeckView
             if (IsLoaded && current()) buttons[pending.At.Slot].Focus();
         };
         KeepKey.Click += (_, _) => CancelConfirmation();
-        UndoRegistration.Click += (_, _) => UndoLastRegistration();
+        UndoRegistration.Click += (_, _) =>
+        {
+            ApplyLayoutHistory(redo: false);
+            if (IsLoaded && current()) Focus();
+        };
+
+        Focusable = true;
+        IsTabStop = false;
+        var beginComposition = new TextCompositionEventHandler((_, _) => composingHistoryInput = true);
+        AddHandler(TextCompositionManager.PreviewTextInputStartEvent, beginComposition, handledEventsToo: true);
+        AddHandler(TextCompositionManager.PreviewTextInputUpdateEvent, beginComposition, handledEventsToo: true);
+        AddHandler(TextCompositionManager.TextInputEvent,
+            new TextCompositionEventHandler((_, _) => composingHistoryInput = false), handledEventsToo: true);
+        LostKeyboardFocus += (_, _) => composingHistoryInput = false;
+
+        void BindHistory(RoutedCommand command, bool redo)
+        {
+            CommandBindings.Add(new CommandBinding(command, (_, e) =>
+            {
+                if (!HistoryKeyFocus()) return;
+                ApplyLayoutHistory(redo);
+                e.Handled = true;
+            }, (_, e) =>
+            {
+                if (!HistoryKeyFocus()) return;
+                e.CanExecute = CanUseLayoutHistory() && store.HistoryLabel(state!, redo) != null;
+                e.Handled = true;
+            }));
+        }
+        BindHistory(ApplicationCommands.Undo, redo: false);
+        BindHistory(ApplicationCommands.Redo, redo: true);
     }
 
     private void AddRegistrationMenu(ContextMenu menu, int slot)
@@ -60,8 +100,17 @@ internal sealed partial class GeuttunDeckView
     private bool HandleRegistrationKey(KeyEventArgs e)
     {
         if (e.Key == Key.Escape && confirmation != null) { CancelConfirmation(); return e.Handled = true; }
-        return false;
+        if (!HistoryKeyFocus() || !CanUseLayoutHistory() || e.Key != Key.Z ||
+            Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift) || store.HistoryLabel(state!, redo: true) == null)
+            return false;
+        ApplyLayoutHistory(redo: true);
+        return e.Handled = true;
     }
+
+    private bool HistoryKeyFocus() => !composingHistoryInput &&
+        (ReferenceEquals(Keyboard.FocusedElement, this) || Keyboard.FocusedElement is Button button && buttons.Contains(button));
+
+    private bool CanUseLayoutHistory() => IsLoaded && current() && state != null && !launching && !RegistrationInProgress && dragging == null;
 
     private void WireRegistration(Button button, int slot)
     {
@@ -76,8 +125,6 @@ internal sealed partial class GeuttunDeckView
             if (Focused()) _ = RegisterFrom(slot, readClipboard);
             e.Handled = true;
         }, (_, e) => { e.CanExecute = Focused() && !launching && !RegistrationInProgress; e.Handled = true; }));
-        button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Undo, (_, e) => { if (Focused()) UndoLastRegistration(); e.Handled = true; },
-            (_, e) => { e.CanExecute = Focused() && !launching && !RegistrationInProgress && CanUndo(); e.Handled = true; }));
         DragDropEffects Inspect(IDataObject data, DragDropEffects allowed, out bool swap)
         {
             swap = false;
@@ -117,7 +164,7 @@ internal sealed partial class GeuttunDeckView
             ClearDropHint();
             if (e.Effects == DragDropEffects.None) return;
             if (swap && dragging is { } source) Swap(source, slot, Page?.Keys.GetValueOrDefault(slot));
-            else _ = RegisterFrom(slot, () => e.Data); // captures strings synchronously, before OLE Drop returns
+            else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
         };
     }
 
@@ -129,7 +176,7 @@ internal sealed partial class GeuttunDeckView
     private bool SameRegistration(RegisterAt at) => IsLoaded && current() && state != null &&
         at.Revision == revision && store.ActiveProfile(state) == at.Profile && Page?.Id == at.Page;
 
-    internal async Task RegisterFrom(int slot, Func<IDataObject?> source)
+    internal async Task RegisterFrom(int slot, Func<IDataObject?> source, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Paste)
     {
         if (!IsLoaded || !current() || Page is not { } page || state == null || slot < 0 || slot >= buttons.Count) return;
         if (launching || RegistrationInProgress)
@@ -137,7 +184,7 @@ internal sealed partial class GeuttunDeckView
             Say(confirmation != null ? "! 교체 또는 취소를 먼저 선택하세요." : "! 진행 중인 작업을 마친 뒤 다시 놓아 주세요.", warning: true);
             return;
         }
-        var at = new RegisterAt(store.ActiveProfile(state), page.Id, revision, slot, new(page.Keys));
+        var at = new RegisterAt(store.ActiveProfile(state), page.Id, revision, slot, new(page.Keys), kind);
         using var pending = new CancellationTokenSource();
         resolving = pending;
         try
@@ -218,8 +265,7 @@ internal sealed partial class GeuttunDeckView
         if (!SameRegistration(at)) return;
         try
         {
-            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring: existingBinding);
-            undo = new(at.Profile, at.Page, changes);
+            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring: existingBinding, kind: at.Kind);
             Display();
             var locations = changes.Count(c => c.Value?.Action == "reveal");
             var feedback = changes.Length == 1 ? $"✓ {SlotName(changes[0].Slot)}에 ‘{changes[0].Value!.Title}’ 등록" : $"✓ 빈 키 {changes.Length}개에 등록했습니다.";
@@ -229,21 +275,20 @@ internal sealed partial class GeuttunDeckView
         catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
     }
 
-    private bool CanUndo() => current() && state != null && undo is { } batch &&
-        store.ActiveProfile(state) == batch.Profile && Page?.Id == batch.Page;
-
-    private void UndoLastRegistration()
+    private void ApplyLayoutHistory(bool redo)
     {
-        if (!CanUndo() || launching || RegistrationInProgress || undo is not { } batch) return;
+        if (!CanUseLayoutHistory()) return;
         try
         {
-            var reverse = batch.Changes.Select(c => new GeuttunDeckSlotChange(c.Slot, c.Value, c.Expected)).ToArray();
-            state = store.ApplySlotChanges(batch.Profile, batch.Page, reverse, restoring: true);
-            undo = null; Display(); Say("✓ 마지막 키 등록을 취소했습니다.");
+            if (store.ApplyHistory(redo, state) is not { } change) return;
+            state = change.State;
+            moving = null;
+            Display();
+            Say($"✓ {change.Label} · {(redo ? "다시 실행했습니다." : "되돌렸습니다.")}");
         }
         catch (Exception error) when (RegistrationError(error))
         {
-            if (error is InvalidOperationException) undo = null;
+            moving = null;
             RefreshAfterConflict(error);
         }
     }
@@ -269,8 +314,16 @@ internal sealed partial class GeuttunDeckView
     {
         if (copiedBinding != null && (state == null || copiedBinding.Profile != store.ActiveProfile(state))) copiedBinding = null;
         ClearDropHint(); resolving?.Cancel(); resolving = null; HideConfirmation();
-        UndoRegistration.Visibility = CanUndo() ? Visibility.Visible : Visibility.Collapsed;
+        var label = state == null ? null : store.HistoryLabel(state, registrationOnly: true);
+        UndoRegistration.Visibility = label != null ? Visibility.Visible : Visibility.Collapsed;
+        UndoRegistration.ToolTip = label == null ? null : $"실행 취소 (Ctrl+Z) · {label}";
+        AutomationProperties.SetName(UndoRegistration, label == null ? "실행 취소" : $"{label} 실행 취소");
+        if (IsLoaded && current() && store.TakeSnapshotWarning())
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (IsLoaded && current()) Say("! 자동 배치 백업을 만들 수 없습니다.", warning: true);
+            });
     }
 
-    private void EndRegistrationSession() { copiedBinding = null; undo = null; RefreshRegistration(); }
+    private void EndRegistrationSession() { copiedBinding = null; composingHistoryInput = false; RefreshRegistration(); }
 }

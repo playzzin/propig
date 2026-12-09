@@ -15,6 +15,7 @@ internal sealed partial class GeuttunDeckStore
     internal const int MaxProfiles = 12;
     internal const int ProfileNameLimit = PageNameLimit;
     private const string OriginalProfile = "default";
+    private const string DefaultProfileName = "기본 프로필";
     private const string MissingProfile = "프로필이 변경되었습니다. 목록에서 다시 선택해 주세요.";
     private const int MaxFileBytes = 40 * 1024 * 1024;
 
@@ -25,7 +26,7 @@ internal sealed partial class GeuttunDeckStore
 
     internal IReadOnlyList<(string Id, string Name)> Profiles(GeuttunDeckState state)
     {
-        return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, "기본 프로필")];
+        return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, DefaultProfileName)];
     }
 
     private static string ProfileName(string name) => ValidName(name) ? name.Trim()
@@ -43,7 +44,7 @@ internal sealed partial class GeuttunDeckStore
         if (state.Version == 2) return;
         state.Version = 2;
         state.ActiveProfileId = OriginalProfile;
-        state.Profiles = [new(OriginalProfile, "기본 프로필")];
+        state.Profiles = [new(OriginalProfile, DefaultProfileName)];
     }
 
     private static void Activate(GeuttunDeckState state, int index)
@@ -68,7 +69,7 @@ internal sealed partial class GeuttunDeckStore
             PrepareProfiles(state);
             Activate(state, ProfileIndex(state, id));
             changed = true;
-        }, () => changed);
+        }, () => changed, snapshotWhileEditing: false);
     }
 
     internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
@@ -90,6 +91,48 @@ internal sealed partial class GeuttunDeckStore
             PrepareProfiles(state);
             InsertProfile(state, title, selected, newPages);
         });
+    }
+
+    internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots()
+    {
+        var choices = new List<GeuttunDeckSnapshot>();
+        foreach (var stamp in snapshots.Dates())
+        {
+            try
+            {
+                var saved = ReadSnapshot(stamp);
+                choices.Add(DescribeSnapshot(stamp, saved));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                // Rotation may remove a snapshot while the menu is opening. Invalid copies cannot be restored.
+            }
+        }
+        return choices;
+    }
+
+    internal GeuttunDeckState RestoreSnapshot(GeuttunDeckSnapshot snapshot)
+    {
+        var saved = ReadSnapshot(snapshot.SavedAt);
+        if (DescribeSnapshot(snapshot.SavedAt, saved) != snapshot)
+            throw new InvalidOperationException("선택한 배치 백업이 바뀌었습니다. 목록을 다시 열어 주세요.");
+        return AddImportedProfile(snapshot.RestoredName, saved.Pages, saved.ActivePageId);
+    }
+
+    private GeuttunDeckSnapshot DescribeSnapshot(DateTimeOffset stamp, GeuttunDeckState state)
+    {
+        var name = Profiles(state).First(profile => profile.Id == ActiveProfile(state)).Name;
+        return new(stamp, name, state.Pages.Count, state.Pages.Sum(page => page.Keys.Count));
+    }
+
+    private GeuttunDeckState ReadSnapshot(DateTimeOffset stamp)
+    {
+        using var stream = snapshots.Open(stamp);
+        if (stream.Length > MaxFileBytes) throw new InvalidDataException("XL 배치 백업 파일이 너무 큽니다.");
+        var saved = JsonSerializer.Deserialize<GeuttunDeckState>(stream) ??
+            throw new InvalidDataException("XL 배치 백업을 읽을 수 없습니다.");
+        ValidateProfiles(saved);
+        return saved;
     }
 
     private (List<GeuttunDeckPage> Pages, string Selected) CopyPages(List<GeuttunDeckPage> from, string activePage)
