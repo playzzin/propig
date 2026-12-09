@@ -99,25 +99,26 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    private void SelectInspectorSlot(int index, string? initialAction = null, bool focusName = false)
+    private void SelectInspectorSlot(int index, string? initialAction, bool focusName, bool replaceExisting)
     {
-        if ((!IsInspectorSlot(index) || initialAction != null) && !BindInspector(index, initialAction)) return;
+        if ((!IsInspectorSlot(index) || initialAction != null) && !BindInspector(index, initialAction, replaceExisting)) return;
         PaintMultiInspector();
         PaintInspectorSelection();
         if (focusName) FocusInspectorName();
     }
 
-    private bool BindInspector(int index, string? initialAction = null)
+    private bool BindInspector(int index, string? initialAction = null, bool replaceExisting = false)
     {
         if (state is not { } snapshot || Page is not { } page ||
             Window.GetWindow(this) is not { } owner || index < 0 || index >= buttons.Count) return false;
         var profile = store.ActiveProfile(snapshot);
         var pageId = page.Id;
         var expected = page.Keys.GetValueOrDefault(index);
-        var slot = new GeuttunDeckEditor.EditorSlot(SlotName(index), expected, key =>
+        var original = replaceExisting ? null : expected;
+        var slot = new GeuttunDeckEditor.EditorSlot(SlotName(index), original, key =>
         {
             if (!IsLoaded || !current() || !editing) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-            state = store.ApplySlotChanges(profile, pageId, [new(index, expected, key)], label: GeuttunDeckEditor.LogicEditLabel(expected, key));
+            state = store.ApplySlotChanges(profile, pageId, [new(index, expected, key)], label: GeuttunDeckEditor.LogicEditLabel(original, key));
         }, null);
 
         void Saved(bool advance)

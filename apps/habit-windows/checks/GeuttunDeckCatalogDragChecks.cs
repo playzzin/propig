@@ -72,7 +72,10 @@ internal static class GeuttunDeckCatalogDragChecks
         var other = store.AddPage("다른 페이지").ActivePageId;
         var removed = store.AddPage("삭제할 대상").ActivePageId;
         store.SelectPage(page);
-        var original = new GeuttunDeckKey("내 링크", "web", "https://example.test/fixture", "#40586A", "globe");
+        var original = new GeuttunDeckKey("내 연속 동작", "sequence", "", "#40586A", "globe",
+            Hold: new("audio", "speaker"), Double: new("audio", "mic"),
+            Steps: new([new("widget", "clock"), new("widget", "memo", 300)]));
+        store.SetKey(page, 15, original);
         store.SetKey(page, 7, original);
         var outside = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
 
@@ -160,13 +163,14 @@ internal static class GeuttunDeckCatalogDragChecks
             Check(KeyAt(5) == null && History() == previousLabel, "One undo restores the empty key and the prior history head.");
 
             Drop(Clock, 7, "occupied");
-            Check(confirmation.IsVisible && replacement.Text.Contains("‘내 링크’") && replacement.Text.Contains($"‘{clockTitle}’") && KeyAt(7) == original,
+            Check(confirmation.IsVisible && replacement.Text.Contains($"‘{original.Title}’") && replacement.Text.Contains($"‘{clockTitle}’") && KeyAt(7) == original,
                 "The occupied confirmation displays both names and keeps the original until a choice.");
             Press(keep);
             Check(KeyAt(7) == original && !confirmation.IsVisible && History() == previousLabel, "Cancel leaves the key and history alone.");
-            Drop(Clock, 7, "occupied");
+            Drop(new("layouts"), 7, "occupied");
             Press(replace);
-            Check(KeyAt(7) == editorDefaults && History() == clockHistory, "Replace commits the catalog action once.");
+            Check(KeyAt(7) is { Action: "layouts", Hold: null, Double: null, Steps: null } &&
+                History() == "‘저장한 위젯 배치 열기’ 등록", "A catalog action that needs no target replaces the entire key.");
             Press(ById<Button>(panel, "XLInspectorUndo"));
             Check(KeyAt(7) == original && History() == previousLabel, "One undo restores the previous key.");
 
@@ -199,22 +203,31 @@ internal static class GeuttunDeckCatalogDragChecks
             Console.WriteLine("PASS XL repeated Ctrl+Enter refocuses the same unsaved catalog draft.");
 
             Drop(new("web"), 7, "occupied");
-            Check(confirmation.IsVisible && replacement.Text.Contains("‘내 링크’") && replacement.Text.Contains("‘웹 주소 열기’"),
-                "A targetless action still requires occupied-key confirmation.");
+            Check(confirmation.IsVisible && replacement.Text.Contains($"‘{original.Title}’") && replacement.Text.Contains("‘웹 주소 열기’"),
+                "An action that needs a target still requires occupied-key confirmation.");
             Press(replace);
             Check(GeuttunDeckView.GetInspectorSelected(Slot(7)) && Choice(Named<ComboBox>(panel, "키 동작")) == "web" &&
-                KeyAt(7) == original && History() == previousLabel, "Confirming a targetless replacement opens the editor and never stores an incomplete key.");
+                KeyAt(7) == original && History() == previousLabel, "Confirming a replacement opens the editor without storing an incomplete key.");
+            const string webTarget = "https://example.test/replacement";
+            Named<TextBox>(panel, "동작 대상").Text = webTarget;
+            Title().Text = "새 링크";
+            Press(Named<Button>(panel, "저장"));
+            Check(KeyAt(7) is { Title: "새 링크", Action: "web", Target: webTarget, Hold: null, Double: null, Steps: null },
+                "Saving a catalog replacement creates a fresh key without the old press actions or steps.");
+            Press(ById<Button>(panel, "XLInspectorUndo"));
+            Check(KeyAt(7) == original && History() == previousLabel, "Undo restores the original key with its press actions and steps.");
 
+            Press(Slot(7));
             Title().Text = "유지할 초안";
             choices.Enqueue(GeuttunDeckEditor.DraftChoice.Cancel);
-            Drop(Clock, 7, "occupied");
+            Drop(new("sequence"), 7, "occupied");
             Check(prompts == 1 && view.HasUnsavedDraft && Title().Text == "유지할 초안" && KeyAt(7) == original &&
-                !confirmation.IsVisible, "Cancel in the draft prompt stops placement.");
+                !confirmation.IsVisible, "A catalog drop matching the main action still resolves a regular edit before replacement.");
             choices.Enqueue(GeuttunDeckEditor.DraftChoice.Save);
             Drop(Clock, 7, "occupied");
             var savedDraft = original with { Title = "유지할 초안" };
             Check(prompts == 2 && KeyAt(7) == savedDraft && replacement.Text.Contains("‘유지할 초안’"),
-                "Saving the draft refreshes the expected key and replacement title.");
+                "Saving the regular edit preserves press actions and steps and refreshes the expected key and replacement title.");
             Title().Text = "확인 뒤 초안";
             choices.Enqueue(GeuttunDeckEditor.DraftChoice.Discard);
             Press(replace);
@@ -277,21 +290,24 @@ internal static class GeuttunDeckCatalogDragChecks
 
             host.Width = 600;
             Pump();
-            DispatcherOperation? inspectModal = null;
-            Drop(new("hotkey"), 15, beforeOleReturns: () =>
+            Drop(new("sequence"), 15, "occupied");
+            Check(confirmation.IsVisible && KeyAt(15) == original, "The narrow layout confirms a replacement before opening the editor.");
+            var inspectModal = Dispatcher.CurrentDispatcher.InvokeAsync(() =>
             {
-                inspectModal = Dispatcher.CurrentDispatcher.InvokeAsync(() =>
+                var modal = host.OwnedWindows.OfType<ProPigWindow>().Single(window => window.IsVisible);
+                try
                 {
-                    var modal = host.OwnedWindows.OfType<ProPigWindow>().Single(window => window.IsVisible);
-                    try
-                    {
-                        Check(Choice(Named<ComboBox>(modal, "키 동작")) == "hotkey" && KeyAt(15) == null,
-                            "The narrow layout opens the real modal editor with the requested action and no store write.");
-                    }
-                    finally { modal.Close(); }
-                }, DispatcherPriority.ContextIdle);
-            });
-            inspectModal!.Task.GetAwaiter().GetResult();
+                    Check(Choice(Named<ComboBox>(modal, "키 동작")) == "sequence" &&
+                        Choice(Named<ComboBox>(modal, "길게 누르면")) == "none" &&
+                        Choice(Named<ComboBox>(modal, "두 번 누르면")) == "none" &&
+                        Named<ListBox>(modal, "연속 동작 실행 순서").Items.Count == 1 &&
+                        Choice(Named<ComboBox>(modal, "단계 동작")) == "none" && KeyAt(15) == original,
+                        "The modal replacement starts with a blank step and empty press variants while the old key stays saved.");
+                }
+                finally { modal.Close(); }
+            }, DispatcherPriority.ContextIdle);
+            Press(replace);
+            inspectModal.Task.GetAwaiter().GetResult();
 
             WithModal(host, view, store, 16, (modal, form, result) =>
             {

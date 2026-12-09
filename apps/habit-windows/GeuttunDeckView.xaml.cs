@@ -405,7 +405,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void EditSlot(int slot, string? initialAction = null, bool focusName = false)
+    private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false)
     {
         if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Window.GetWindow(this) is not { } owner) return;
         var location = CurrentSelectionPage();
@@ -415,7 +415,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (UsesInspector)
         {
             moving = null;
-            SelectInspectorSlot(slot, initialAction, focusName);
+            SelectInspectorSlot(slot, initialAction, focusName, replaceExisting);
             return;
         }
         if (Page is not { } page || state == null) return;
@@ -426,11 +426,12 @@ internal sealed partial class GeuttunDeckView : UserControl
         GeuttunDeckEditor.EditorSlot Step(int index, GeuttunDeckPage snapshot, bool manualRegistration)
         {
             var expected = snapshot.Keys.GetValueOrDefault(index);
-            return new(SlotName(index), expected, key =>
+            var replacing = replaceExisting && index == slot;
+            return new(SlotName(index), replacing ? null : expected, key =>
             {
                 if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
                 GeuttunDeckSlotChange[] changes = [new(index, expected, key)];
-                state = store.ApplySlotChanges(profile, pageId, changes, label: GeuttunDeckEditor.LogicEditLabel(expected, key));
+                state = store.ApplySlotChanges(profile, pageId, changes, label: GeuttunDeckEditor.LogicEditLabel(replacing ? null : expected, key));
                 var savedKey = state.Pages.Single(p => p.Id == pageId).Keys.GetValueOrDefault(index);
                 if (manualRegistration && expected != savedKey) store.ShowRegistrationUndo(state);
                 expected = savedKey;

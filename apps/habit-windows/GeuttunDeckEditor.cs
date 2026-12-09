@@ -462,6 +462,6 @@ internal static partial class GeuttunDeckEditor
             accept.IsEnabled = available;
             next.IsEnabled = available && advance != null;
             if (clear != null) clear.IsEnabled = available;
-        }, kind => main.KindId == kind && (initialAction == kind || Draft() != baseline), RefreshCatalog);
+        }, kind => original == null && main.KindId == kind && (initialAction == kind || Draft() != baseline), RefreshCatalog);
     }
 }

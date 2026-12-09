@@ -43,9 +43,11 @@ internal static class GeuttunDeckSelectionChecks
         store.SelectProfile(originalProfile);
 
         var shortcut = new GeuttunDeckKey("검사 단축키", "hotkey", "Ctrl+Shift+K", "#42566A", "star");
-        var link = new GeuttunDeckKey("검사 링크", "web", "https://example.test/selection", "#483164", "globe");
+        var link = new GeuttunDeckKey("검사 링크", "web", "https://example.test/selection", "#483164", "globe",
+            Double: new("audio", "speaker"));
         var unchanged = new GeuttunDeckKey("검사 메모", "widget", "memo", "#79E4B5", "note");
-        var occupied = unchanged with { Title = "기존 키" };
+        var occupied = new GeuttunDeckKey("기존 키", "sequence", "", "#79E4B5", "note",
+            Hold: new("widget", "memo"), Double: new("audio", "mic"), Steps: new([new("widget", "clock")]));
         store.SetKey(first, 1, shortcut);
         store.SetKey(first, 10, link);
         store.SetKey(first, 4, unchanged);
@@ -216,7 +218,7 @@ internal static class GeuttunDeckSelectionChecks
             var colored = Saved(first);
             Check(colored[1] == shortcut && colored[10] == link with { Color = shortcut.Color } && colored[4] == unchanged &&
                 store.HistoryLabel(store.Read()) == "키 1개 색 변경" && feedback.Text == "✓ 키 1개의 색상을 적용했습니다.",
-                "Bulk colour counts the changed key and preserves the matching key, the blank slot and all other properties.");
+                "Bulk colour counts the changed key and preserves its press action, the matching key and the blank slot.");
             var colorBytes = Bytes();
             Press(applyColor);
             Check(Bytes().SequenceEqual(colorBytes) && store.HistoryLabel(store.Read()) == "키 1개 색 변경",
@@ -273,7 +275,7 @@ internal static class GeuttunDeckSelectionChecks
             Press(ok);
             pasted = Saved(second);
             Check(pasted[12] == shortcut && pasted[21] == link && KeyAt(12, Key.Z, ModifierKeys.Control) &&
-                Bytes().SequenceEqual(before), "One transaction replaces occupied keys and fills empty targets, with one undo.");
+                Bytes().SequenceEqual(before), "One paste uses the copied key's press actions, replaces the old steps, fills empty targets and undoes together.");
 
             Paste(12);
             store.SetKey(second, 21, occupied with { Title = "다른 창의 변경" });

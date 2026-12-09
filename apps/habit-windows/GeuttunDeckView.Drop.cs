@@ -351,7 +351,7 @@ internal sealed partial class GeuttunDeckView
             moving = null;
             CommitRegistration(at, [new(at.Slot, expected, key)], existingBinding: false);
         }
-        else EditSlot(at.Slot, id.Action, focusName: true);
+        else EditSlot(at.Slot, id.Action, focusName: true, replaceExisting: true);
     }
 
     internal async Task RegisterFrom(int slot, Func<IDataObject?> source, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Paste)
