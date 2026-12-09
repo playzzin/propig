@@ -48,6 +48,15 @@ internal static class GeuttunDeckAudioKeysChecks
         var broken = new GeuttunDeckAudio(_ => new Endpoint { ReadOverride = _ => throw new COMException() });
         Check(Read(broken, "mic") == GeuttunDeckAudioState.Unavailable &&
             broken.Toggle("mic", () => true) == "! 마이크 상태를 확인하지 못했습니다.", "A failed initial read reports unavailable.");
+        var slowWrite = new Endpoint { WriteDelay = 400 };
+        Check(new GeuttunDeckAudio(_ => slowWrite, timeoutMs: 200).Toggle("speaker", () => true) == "✓ 스피커를 껐습니다." && slowWrite.Muted,
+            "A committed write that outlasts the read deadline is still reported as done.");
+        var stuckWrite = new Endpoint { WriteDelay = 700 };
+        Check(new GeuttunDeckAudio(_ => stuckWrite, timeoutMs: 200, commitTimeoutMs: 100).Toggle("mic", () => true).Contains("확인하지 못했습니다. 키 표시"),
+            "A committed write that cannot be confirmed in time is reported as unknown, not as failed.");
+        var oddError = new GeuttunDeckAudio(_ => new Endpoint { ReadOverride = _ => throw new ArgumentException() });
+        Check(oddError.Toggle("mic", () => true) == "! 마이크 상태를 확인하지 못했습니다." && Read(oddError, "mic") == GeuttunDeckAudioState.Unavailable,
+            "Any native error becomes a status, never an exception on the key press.");
         var failedWrite = new GeuttunDeckAudio(_ => new Endpoint { FailWrite = true });
         Check(failedWrite.Toggle("mic", () => true) == "! 마이크 상태를 바꾸지 못했습니다.", "A native write error reports failure.");
         var ignoredWrite = new GeuttunDeckAudio(_ => new Endpoint { IgnoreWrite = true });
@@ -85,7 +94,7 @@ internal static class GeuttunDeckAudioKeysChecks
             },
             OnDispose = () => disposed.SetResult()
         };
-        var audio = new GeuttunDeckAudio(_ => endpoint);
+        var audio = new GeuttunDeckAudio(_ => endpoint, timeoutMs: 200);
         try
         {
             var elapsed = Stopwatch.StartNew();
@@ -212,6 +221,7 @@ internal static class GeuttunDeckAudioKeysChecks
         internal volatile bool Muted;
         internal bool FailWrite { get; init; }
         internal bool IgnoreWrite { get; init; }
+        internal int WriteDelay { get; init; }
         internal Func<Endpoint, bool>? ReadOverride { get; init; }
         internal Action? OnDispose { get; init; }
 
@@ -226,6 +236,7 @@ internal static class GeuttunDeckAudioKeysChecks
         {
             Check(Thread.CurrentThread.GetApartmentState() == ApartmentState.MTA, "Write mute on the MTA.");
             Interlocked.Increment(ref writes);
+            if (WriteDelay > 0) Thread.Sleep(WriteDelay);
             if (FailWrite) throw new COMException();
             if (!IgnoreWrite) Muted = muted;
         }

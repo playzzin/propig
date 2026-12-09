@@ -10,7 +10,9 @@ internal interface IGeuttunDeckAudioEndpoint : IDisposable
     void SetMute(bool muted);
 }
 
-internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 200)
+// timeoutMs bounds reading the state before a toggle (nothing is changed when it runs out); once the write is
+// committed the caller waits up to commitTimeoutMs and never reports a write that may have happened as failed.
+internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 1000, int commitTimeoutMs = 2000)
 {
     private const string Changed = "! 계정, 페이지 또는 키가 바뀌어 실행을 취소했습니다.";
     // Only one operation per target may have a native call in flight, even after a timeout.
@@ -34,7 +36,10 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
 
     internal async Task<GeuttunDeckAudioState> ReadAsync(string target)
     {
-        if (Gate(target) is not { } gate || !gate.Wait(0)) return GeuttunDeckAudioState.Unavailable;
+        if (Gate(target) is not { } gate) return GeuttunDeckAudioState.Unavailable;
+        var deadline = Environment.TickCount64 + timeoutMs;
+        // Wait behind a toggle or another deck's read instead of reporting "없음": the next read sees the new state.
+        if (!await gate.WaitAsync(timeoutMs).ConfigureAwait(false)) return GeuttunDeckAudioState.Unavailable;
         // Windows thread-pool threads run in the MTA. Resolve the current default on every read.
         var reading = Task.Run(() =>
         {
@@ -51,7 +56,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
             catch (Exception error) when (EndpointError(error)) { return GeuttunDeckAudioState.Unavailable; }
             finally { gate.Release(); }
         });
-        try { return await reading.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs)).ConfigureAwait(false); }
+        try { return await reading.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64))).ConfigureAwait(false); }
         catch (TimeoutException) { return GeuttunDeckAudioState.Unavailable; }
     }
 
@@ -61,6 +66,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
         if (!current()) return Changed;
 
         var timedOut = $"! {name} 응답 시간이 초과되었습니다.";
+        var unconfirmed = $"! {name} 변경 결과를 확인하지 못했습니다. 키 표시를 확인해 주세요.";
         var deadline = Environment.TickCount64 + timeoutMs;
         int Remaining() => (int)Math.Max(0, deadline - Environment.TickCount64);
         var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,7 +85,6 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
                 read.SetResult();
                 if (!await write.Task.ConfigureAwait(false)) return Changed;
                 failure = $"! {name} 상태를 바꾸지 못했습니다.";
-                if (Remaining() == 0) return timedOut;
                 endpoint.SetMute(muted);
                 failure = $"! {name} 상태 변경을 확인하지 못했습니다.";
                 return endpoint.GetMute() == muted ? $"✓ {name}를 {(muted ? "껐습니다" : "켰습니다")}." : failure;
@@ -96,13 +101,15 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
             if (first == operation) return operation.GetAwaiter().GetResult();
             if (!current()) return Changed;
             write.SetResult(true);
-            return operation.WaitAsync(TimeSpan.FromMilliseconds(Remaining())).GetAwaiter().GetResult();
+            // The write is committed now. Report what happened, or that it is unknown, never a plain failure.
+            return operation.Wait(commitTimeoutMs) ? operation.GetAwaiter().GetResult() : unconfirmed;
         }
         catch (TimeoutException) { return timedOut; }
         finally { write.TrySetResult(false); }
     }
 
-    private static bool EndpointError(Exception error) => error is COMException or UnauthorizedAccessException or InvalidCastException;
+    // Native audio calls can fail in many ways (device gone, driver errors, marshaling). None may escape a key press.
+    private static bool EndpointError(Exception error) => error is not (OutOfMemoryException or StackOverflowException or AccessViolationException);
 
     private sealed class CoreAudioEndpoint(IAudioEndpointVolume volume) : IGeuttunDeckAudioEndpoint
     {
@@ -115,9 +122,9 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
             var enumerator = (IMMDeviceEnumerator)(object)new MMDeviceEnumerator();
             try
             {
-                // Use the default communications input so the key controls the mic selected for calls.
-                var hr = enumerator.GetDefaultAudioEndpoint(capture ? DataFlow.Capture : DataFlow.Render,
-                    capture ? Role.Communications : Role.Multimedia, out var device);
+                // The Windows default devices (Sound settings' output and input), not the separate communications pair:
+                // muting a different microphone than the one apps record from would leave the user's mic live.
+                var hr = enumerator.GetDefaultAudioEndpoint(capture ? DataFlow.Capture : DataFlow.Render, Role.Console, out var device);
                 if (hr == EndpointNotFound) return null;
                 Marshal.ThrowExceptionForHR(hr);
                 try
@@ -143,7 +150,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
     }
 
     private enum DataFlow { Render, Capture }
-    private enum Role { Multimedia = 1, Communications = 2 }
+    private enum Role { Console = 0, Multimedia = 1, Communications = 2 }
 
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     private sealed class MMDeviceEnumerator;
