@@ -78,8 +78,8 @@ internal static partial class QuickLauncherOpenWindows
                 if (type == ControlType.Document)
                 {
                     // Chromium also exposes extension/sidebar/new-tab placeholder documents as visible.
-                    // The tab content container identifies the main document. Ignore other documents entirely.
-                    if (!Contains(props.ClassName, "ContentsWebView")) continue;
+                    // Only the native renderer root supplies the page URL. Ignore other documents entirely.
+                    if (props.AutomationId != "RootWebArea") continue;
                     if (doc != null) return null;
                     doc = node;
                     continue;
@@ -121,8 +121,8 @@ internal static partial class QuickLauncherOpenWindows
                     for (var child = walker.GetFirstChild(node, cache); child != null; child = walker.GetNextSibling(child, cache))
                     {
                         if (++visits > 220 || token.IsCancellationRequested) return null;
-                        if (!Contains(tag, "ContentsWebView") || child.Cached.ControlType != ControlType.Document ||
-                            child.Cached.IsOffscreen) continue;
+                        if (!Contains(tag, "RenderWidgetHost") || child.Cached.ControlType != ControlType.Document ||
+                            child.Cached.AutomationId != "RootWebArea" || child.Cached.IsOffscreen) continue;
                         if (doc != null) return null;
                         doc = child;
                     }
