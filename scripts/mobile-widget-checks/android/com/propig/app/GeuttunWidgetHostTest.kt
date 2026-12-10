@@ -618,12 +618,17 @@ class GeuttunWidgetHostTest {
         fail("Timed out waiting for '$text' in ${view.appWidgetInfo.provider.shortClassName}; showing: $seen")
     }
 
+    // A collection row can show its text before the host attaches its fill-in click, so wait for the handler.
     private fun click(view: AppWidgetHostView, text: String) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
         var clicked = false
-        instrumentation.runOnMainSync {
-            var target: View? = texts(view).firstOrNull { it.text.toString().contains(text) }
-            while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
-            clicked = target?.performClick() == true
+        while (!clicked && SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync {
+                var target: View? = texts(view).firstOrNull { it.text.toString().contains(text) }
+                while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
+                clicked = target?.performClick() == true
+            }
+            if (!clicked) SystemClock.sleep(150)
         }
         assertTrue("clickable '$text'", clicked)
     }
