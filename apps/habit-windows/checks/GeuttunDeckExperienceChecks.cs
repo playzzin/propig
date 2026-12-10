@@ -41,7 +41,7 @@ internal static class GeuttunDeckExperienceChecks
             store.SetKey(page, 6, hotkey);
             Need(Click(6, hotkey).StartsWith('✓') && sent.SequenceEqual(["Win+E"]), "Only one fixed local shortcut is dispatched.");
             Need(Click(6, hotkey, false).StartsWith('!') && sent.Count == 1, "Stale clicks never send input.");
-            Need(GeuttunDeckHotkey.Names.Count == 25 && GeuttunDeckHotkey.Named("PC 잠금 (Win+L)") == null, "XL does not offer a blocked Windows chord.");
+            Need(GeuttunDeckHotkey.Names.Count == 26 && GeuttunDeckHotkey.Named("PC 잠금 (Win+L)")!.NeedsConfirmation, "The lock chord requires a local confirmation.");
             Reject<ArgumentException>(() => store.SetKey(page, 6, hotkey with {Target = "Send arbitrary text"}));
             var layout = key with { Action = "layouts", Target = "" };
             store.SetKey(page, 7, layout);

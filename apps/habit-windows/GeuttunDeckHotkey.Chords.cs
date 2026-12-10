@@ -22,8 +22,8 @@ internal sealed partial record GeuttunDeckHotkey
 
     internal static GeuttunDeckHotkey? Compose(ushort key, Modifiers mods)
     {
-        if (IsBlocked(key, mods)) return null;
         if (Supported.TryGetValue((key, mods), out var preset)) return preset;
+        if (IsBlocked(key, mods)) return null;
         if (!MainKeys.TryGetValue(key, out var name) || (mods & ~(Modifiers.Win | Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift)) != 0)
             return null;
         bool media = key is >= 0xad and <= 0xb3;
@@ -36,14 +36,14 @@ internal sealed partial record GeuttunDeckHotkey
         return new(string.Join("+", parts), key, mods, media || key == 0x2c ? Destination.Windows : Destination.PreviousApp);
     }
 
+    // Win+L stays available through the "PC 잠금" preset, which locks without sending input.
     internal static bool IsBlocked(ushort key, Modifiers modifiers) =>
-        key == 0x4c && modifiers == Modifiers.Win ||
         key == 0x2e && (modifiers & (Modifiers.Ctrl | Modifiers.Alt)) == (Modifiers.Ctrl | Modifiers.Alt);
 
     internal static bool WasLockShortcut(string? value) => value == "PC 잠금 (Win+L)" ||
         ParseChordParts(value) is (0x4c, Modifiers.Win);
 
-    internal static bool IsBlocked(string? value) => WasLockShortcut(value) ||
+    internal static bool IsBlocked(string? value) =>
         ParseChordParts(value) is { } chord && IsBlocked(chord.Key, chord.With);
 
     private static GeuttunDeckHotkey? ParseChord(string? value) =>
