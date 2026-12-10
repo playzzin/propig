@@ -88,9 +88,8 @@ internal static class GeuttunDeckShortcutViewChecks
             var toggles = Visuals<CheckBox>(field).ToArray();
             foreach (var toggle in toggles) toggle.IsChecked = Equals(toggle.Content, "Win");
             lastKey.SelectedItem = lastKey.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, "L"));
-            Check(Get(0)?.Target == GeuttunXLSummonHotkey.Shortcut &&
-                Line("XLShortcutWarning").Text == "⚠ " + GeuttunDeckHotkey.BlockedShortcutWarning,
-                "고급 조합에서 고른 Win+L도 저장하지 않습니다.");
+            Check(Get(0)?.Target == "PC 잠금 (Win+L)" && Line("XLShortcutWarning").Text != "⚠ " + GeuttunDeckHotkey.BlockedShortcutWarning,
+                "고급 조합에서 고른 Win+L은 확인 후 잠그는 'PC 잠금'으로 저장합니다.");
             foreach (var toggle in toggles) toggle.IsChecked = false;
             lastKey.SelectedItem = lastKey.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, "Esc"));
             Check(Get(0)?.Target == "Esc", "목록에서 Esc 자체를 보낼 수 있습니다.");

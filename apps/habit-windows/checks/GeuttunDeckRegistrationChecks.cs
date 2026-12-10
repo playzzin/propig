@@ -53,7 +53,7 @@ internal static class GeuttunDeckRegistrationChecks
             using var legacy = JsonDocument.Parse("""{"Coalesce":true,"hotkeyRadioButtonIndex":0,"Hotkeys":[{"VKeyCode":67,"VKeyCodes":[67],"KeyCtrl":true}]}""");
             var chord = GeuttunDeckHotkey.Read(legacy.RootElement);
             Need(chord is { Name:"Ctrl+C", Target:GeuttunDeckHotkey.Destination.PreviousApp } && chord.InputKeys().SequenceEqual(new ushort[]{0xa2,0x43}), "Legacy single chords capture modifiers and one application key.");
-            Need(GeuttunDeckHotkey.Named("Alt+F4")?.NeedsConfirmation == true && GeuttunDeckHotkey.Named("Win+L") == null &&
+            Need(GeuttunDeckHotkey.Named("Alt+F4")?.NeedsConfirmation == true && GeuttunDeckHotkey.Named("Win+L") is { Name: "PC 잠금 (Win+L)", NeedsConfirmation: true } &&
                 GeuttunDeckHotkey.Named("A") is { With: GeuttunDeckHotkey.Modifiers.None } && GeuttunDeckHotkey.Named("Ctrl+Alt+Delete") == null &&
                 GeuttunDeckHotkey.Named("Ctrl+C,Ctrl+V") == null && GeuttunDeckHotkey.Named("Ctrl+Ctrl+C") == null,
                 "Record a single key and decline macros, reserved chords and duplicate modifiers.");
