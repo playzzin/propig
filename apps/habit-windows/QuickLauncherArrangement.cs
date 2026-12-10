@@ -48,8 +48,28 @@ internal sealed class QuickLauncherArrangement
     internal double ShellWidth => Math.Max(138,Size.Width+16);
     internal double ShellHeight => HeaderHeight+Size.Height+FooterHeight;
 
-    internal static Size Desired(string? layout,int buttonCount,string? mascot,bool folded = false)
+    internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
+        StripPadding = 5, StripProfile = 28, StripMenu = 21, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
+    internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
+    internal static int PagesFor(LauncherState? state)
     {
+        int per = Math.Clamp(state?.ButtonCount ?? 4,1,12);
+        int last = state?.Groups.Select(g=>g.Slot ?? -1).DefaultIfEmpty(-1).Max() ?? -1;
+        return Math.Clamp((Math.Max(0,last+1)/per)+1,1,(QuickLauncherStore.MaxGroups+per-1)/per);
+    }
+    internal static bool HasOverflow(LauncherState? state) => PagesFor(state)>1;
+
+    internal static Size Desired(string? layout,int buttonCount,string? mascot,bool folded = false,
+        bool multipleProfiles = false,bool overflow = false)
+    {
+        if(IsStrip(layout))
+        {
+            if(folded) return new(StripBreadth,StripBreadth);
+            int n=Math.Clamp(buttonCount,1,12);
+            double length=n*StripCell+(n-1)*StripGap+2*StripPadding+2*StripSectionGap+
+                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSplit:StripMenu);
+            return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
+        }
         var inset = QuickLauncherCompanion.Insets(mascot,folded);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
         var dimensions=Create(layout,buttonCount);
@@ -83,8 +103,8 @@ internal sealed class QuickLauncherArrangement
     {
         var layout = value is "horizontal" or "honeycomb" or "square" or "radial" ? value : "vertical";
         count = Math.Clamp(count,1,12);
-        double side = (layout is "vertical" or "horizontal" && count > 8) ? 40 : 46;
-        double gap = 6;
+        double side = IsStrip(layout) ? StripCell : 46;
+        double gap = IsStrip(layout) ? StripGap : 6;
         var slots = new List<Cell>(count);
         void Slot(double x,double y,double w,double h,Vector forward,bool hex=false,bool round=false) =>
             slots.Add(new(new(x,y,w,h), forward,hex,round));

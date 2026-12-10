@@ -131,8 +131,11 @@ internal sealed partial class HabitApp
             LauncherState? profile = null;
             try { pet = currentLauncher.ReadAppearance().Mascot; profile = currentLauncher.Read(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
-            window.UseLauncherDock(profile?.ProfileMascot ?? pet, profile?.Layout ?? "vertical",profile?.ButtonCount ?? 4);
-            window.RestoreLauncherZoom(placement.Width,placement.ScalePercent,profile?.Version == 1, placement.Height, profile?.Groups.Count ?? 0);
+            window.UseLauncherDock(profile?.ProfileMascot ?? pet, profile?.Layout ?? "vertical", profile?.ButtonCount ?? 4,
+                profile != null && profile.Profiles.Count > 1, profile != null && QuickLauncherArrangement.HasOverflow(profile));
+            // The original profile's placement file can predate its first v2 group edit.
+            window.RestoreLauncherZoom(placement.Width, placement.ScalePercent, profile?.ActiveProfileId == QuickLauncherStore.DefaultProfileId,
+                placement.Height, profile?.Groups.Count ?? 0);
         }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);

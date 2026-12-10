@@ -473,7 +473,7 @@ internal sealed partial class HabitApp
         var size = WidgetPresentation.FitSize(target.Entry, requested, work.Size);
         if (window != null)
         {
-            window.SetWidgetSize(window.HasLauncherDock ? window.LauncherPreset(size) : size, work);
+            window.SetWidgetSize(window.HasLauncherDock ? window.LauncherPreset(requested) : size, work);
             RememberBounds(window);
         }
         else
@@ -484,8 +484,9 @@ internal sealed partial class HabitApp
                 try
                 {
                     var p=store.Read();
-                    var natural=QuickLauncherArrangement.Desired(p.Layout,p.ButtonCount,p.ProfileMascot ?? store.ReadAppearance().Mascot);
-                    double factor=requested.Width/ProPigWindow.LauncherBaseSize().Width;
+                    var natural = QuickLauncherArrangement.Desired(p.Layout, p.ButtonCount, p.ProfileMascot ?? store.ReadAppearance().Mascot,
+                        false, p.Profiles.Count > 1, QuickLauncherArrangement.HasOverflow(p));
+                    double factor = ProPigWindow.LauncherPresetScale(requested);
                     size=ProPigWindow.FitLauncherRectangle(new(natural.Width*factor,natural.Height*factor),work.Size);
                 }
                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or System.Text.Json.JsonException)

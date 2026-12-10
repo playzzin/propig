@@ -133,7 +133,7 @@ internal static partial class QuickLauncherChecks
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0]) != null);
             var viewport = Find<Canvas>(dock, "QuickLauncherDockSlots");
             var slot = Slot(dock, names[0]);
-            var add = Find<ButtonBase>(dock, "QuickLauncherDrop");
+            var menuButton = Find<ButtonBase>(dock, "QuickLauncherDockMenu");
             double Span() => slot.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 100)).Width;
             var initialSpan = Span();
             dock.ApplyPresentation(new() { ScalePercent = 85 });
@@ -146,11 +146,11 @@ internal static partial class QuickLauncherChecks
                 "The default layout starts on the first four saved groups.");
             Click(Find<ButtonBase>(dock, "QuickLauncherPageNext"));
             Until(() => Locate<FrameworkElement>(viewport, "QuickLauncherGroup-" + names[6])?.IsVisible == true);
-            Check(add.IsVisible && bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+            Check(menuButton.IsVisible && bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)),
                 "The seventh saved group is reachable on the next page without changing the old file.");
             Click(Find<ButtonBase>(dock, "QuickLauncherPagePrevious"));
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0])?.IsVisible == true);
-            Click(Find<ButtonBase>(dock, "QuickLauncherDockFold"));
+            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuFold");
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherCharacter")?.IsVisible == true);
             Check(Locate<FrameworkElement>(dock, "QuickLauncherRun-" + names[0])?.IsVisible != true,
                 "Folding replaces the running slots with a single accessible character.");
@@ -200,7 +200,7 @@ internal static partial class QuickLauncherChecks
             active = false;
             var current = File.ReadAllBytes(store.FilePath);
             Click(Find<ButtonBase>(dock, "QuickLauncherRun-" + names[1]));
-            Drag(Find<UIElement>(dock, "QuickLauncherDrop"), external, DragDrop.DropEvent);
+            Drag(Find<UIElement>(dock, "QuickLauncherGroup-" + names[1]), external, DragDrop.DropEvent);
             Pump();
             Check(File.ReadAllBytes(store.FilePath).SequenceEqual(current) && sent.Count == 2,
                 "The old account's compact dock cannot register, open or dispatch after switching accounts.");
@@ -277,14 +277,14 @@ internal static partial class QuickLauncherChecks
     private static void CheckDockEditor(QuickLauncherView dock, QuickLauncherStore store, string target, string removed)
     {
         var initial = store.Read();
-        Click(Find<ButtonBase>(dock, "QuickLauncherDrop"));
+        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuAdd");
         var manager = Manager(dock, "QuickLauncherInput");
         const string newUrl = "https://added.invalid/manual";
         Find<TextBox>(manager, "QuickLauncherInput").Text = newUrl;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));
         Until(() => store.Read().Groups.Any(g => g.Items.Any(i => i.Target == newUrl)));
         CloseManager(dock);
-        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The permanent + opens a usable editor and saves one new slot.");
+        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The compact menu opens the add editor and saves one new slot.");
 
         Click(Find<ButtonBase>(dock, "QuickLauncherEdit-" + target));
         var member = $"QuickLauncherItemEdit-{target}-1";

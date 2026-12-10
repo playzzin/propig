@@ -180,6 +180,7 @@ internal static partial class QuickLauncherChecks
         }
         CheckSparsePage(root);
         CheckLayoutConfig(root);
+        CheckCompactStrips(root);
     }
 
     private static void CheckSparsePage(string root)

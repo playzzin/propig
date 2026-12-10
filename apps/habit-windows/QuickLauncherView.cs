@@ -309,7 +309,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             {
                 RevealDockGroup(id);
                 if (id != null && dockButtons.TryGetValue(id, out var tile)) tile.Focus();
-                else dockAdd?.Focus();
+                else DockEntryAnchor?.Focus();
             }
             else if (id != null && groupButtons.TryGetValue(id, out var button)) button.Focus();
             else drop.Focus();

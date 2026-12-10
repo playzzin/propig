@@ -170,6 +170,12 @@ internal static partial class QuickLauncherChecks
     }
 
     private static FrameworkElement PaintedDock(QuickLauncherView view) => Find<FrameworkElement>(view, "QuickLauncherDock");
+    private static bool StripPortrait(QuickLauncherView view, string id)
+    {
+        var button = Locate<ButtonBase>(view, "QuickLauncherProfileName");
+        var picture = button == null ? null : Locate<Image>(button, "QuickLauncherStripPortrait");
+        return picture?.IsVisible == true && picture.Source != null && ReferenceEquals(picture.Source, QuickLauncherCompanion.Portrait(id));
+    }
     private static void CheckSkinDock(string root)
     {
         var store = new QuickLauncherStore(root, "skin-window");
@@ -189,11 +195,11 @@ internal static partial class QuickLauncherChecks
             try
             {
                 Until(() => Locate<ButtonBase>(dock, "QuickLauncherEmpty-4")?.IsVisible == true);
-                var add = Find<ButtonBase>(dock, "QuickLauncherDrop");
+                var add = Find<ButtonBase>(dock, "QuickLauncherEmpty-1");
                 Check(add.IsVisible && Enumerable.Range(1,4).All(n => Find<ButtonBase>(dock, "QuickLauncherEmpty-" + n).IsVisible) &&
                     Locate<FrameworkElement>(dock, "QuickLauncherSlot-5")?.IsVisible != true && !File.Exists(store.FilePath),
-                    "A new dock has four empty, usable slots plus its add control and does not persist a list on opening.");
-                Check(Find<FrameworkElement>(dock, "QuickLauncherSkinFront-geuttun-basic").IsVisible &&
+                    "A new strip has four usable empty slots and does not persist a list on opening.");
+                Check(StripPortrait(dock, "geuttun-basic") &&
                     Descendants(dock).All(c => !c.GetType().Name.Contains("WebView", StringComparison.OrdinalIgnoreCase)),
                     "The default Geuttun dock and portrait are rendered with native WPF controls.");
                 SelectSkin(dock, "QuickLauncherTheme", "system", true);
@@ -208,9 +214,9 @@ internal static partial class QuickLauncherChecks
                 Check(SystemParameters.HighContrast || !light.SequenceEqual(pink) && !pink.SequenceEqual(dark),
                     "Choosing a tint and dark theme changes the pixels of the native shell.");
                 SelectSkin(dock, "QuickLauncherMascotChoice", "geuttun-wave");
-                Until(() => Locate<FrameworkElement>(dock, "QuickLauncherSkinFront-geuttun-wave")?.IsVisible == true);
+                Until(() => StripPortrait(dock, "geuttun-wave"));
                 Check(store.ReadAppearance() == new LauncherAppearance("midnight", "geuttun-wave", "pink"), "The dock menu persists the three explicit choices.");
-                Click(add);
+                Click(Find<ButtonBase>(dock, "QuickLauncherEmpty-1"));
                 var manager = Manager(dock, "QuickLauncherInput");
                 Check(Find<ButtonBase>(manager, "QuickLauncherSubmit").IsEnabled &&
                     Descendants(manager).OfType<TextBox>().Any(t => t.IsVisible), "The skinned add affordance still opens the native input sheet.");
@@ -228,12 +234,14 @@ internal static partial class QuickLauncherChecks
             SelectSkin(restored, "QuickLauncherTheme", "midnight", true);
             SelectSkin(restored, "QuickLauncherTint", "pink", true);
             SelectSkin(restored, "QuickLauncherMascotChoice", "geuttun-wave", true);
-            Check(Find<FrameworkElement>(restored, "QuickLauncherSkinFront-geuttun-wave").IsVisible, "A new native view renders the saved character.");
+            Check(StripPortrait(restored, "geuttun-wave"), "A new native strip renders the saved character in its profile button.");
             var open = Find<ButtonBase>(restored, "QuickLauncherRun-" + group.Id);
-            var mosaic = Descendants(open).OfType<Panel>().Single(panel =>
-                panel.Children.Count == 4 && panel.ActualWidth is >= 30 and <= 33 && panel.ActualHeight is >= 30 and <= 33);
+            var mosaic = Descendants(open).OfType<Panel>().Single(panel => panel.Children.Count == 4 &&
+                panel.ActualWidth >= 16 && Math.Abs(panel.ActualWidth - panel.ActualHeight) < 1);
             var squares = mosaic.Children.OfType<FrameworkElement>().ToArray();
-            Check(squares.Length == 4 && mosaic.ActualWidth is >= 30 and <= 33 && mosaic.ActualHeight is >= 30 and <= 33 &&
+            var visibleGrid = mosaic.TransformToAncestor(open).TransformBounds(new Rect(mosaic.RenderSize));
+            Check(squares.Length == 4 && visibleGrid.Left >= -.1 && visibleGrid.Top >= -.1 &&
+                visibleGrid.Right <= open.ActualWidth + .1 && visibleGrid.Bottom <= open.ActualHeight + .1 && visibleGrid.Width >= 16 &&
                 squares.Select(i => i.TranslatePoint(new Point(i.ActualWidth / 2, i.ActualHeight / 2), mosaic))
                     .Select(point => (point.X > mosaic.ActualWidth / 2, point.Y > mosaic.ActualHeight / 2)).Distinct().Count() == 4 &&
                 store.Read().Groups.Single().Items.Count == 5, "Four distinct quadrants represent a five-item group without losing its fifth member.");
@@ -243,8 +251,9 @@ internal static partial class QuickLauncherChecks
                 "The fifth member remains available in the skinned group's native editor.");
             CloseManager(restored);
             SelectSkin(restored, "QuickLauncherMascotChoice", "none");
-            Check(!Descendants(restored).OfType<Image>().Any(img => img.IsVisible && AutomationProperties.GetAutomationId(img) == "QuickLauncherSkinPortrait") &&
-                Find<ButtonBase>(restored, "QuickLauncherDrop").IsVisible, "Choosing no character leaves the working dock without a character portrait.");
+            Check(!StripPortrait(restored, "geuttun-wave") && Find<ButtonBase>(restored, "QuickLauncherProfileName").IsVisible &&
+                Find<ButtonBase>(restored, "QuickLauncherRun-" + group.Id).IsVisible,
+                "Choosing no character keeps profile access and the saved group available.");
         }
         finally { restored.ManagerWindow?.Close(); next.Close(); }
     }

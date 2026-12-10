@@ -257,7 +257,7 @@ internal sealed partial class QuickLauncherView
         var handle = new Border { Width = 44, Height = 20, CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,0,7),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1), Child = Mark("up", Colors.Dim) };
-        foldedMascot!.Content = handle;
+        panelFoldHandle = handle; foldedMascot!.Content = handle;
         TintArrangementChrome();
         PaintDockAdd();
         ArrangeDockArt();
@@ -288,7 +288,8 @@ internal sealed partial class QuickLauncherView
         var art = new Grid { Width = cell.Bounds.Width, Height = cell.Bounds.Height, IsHitTestVisible = false };
         var surface = CellSurface(cell,false);
         art.Children.Add(surface);
-        art.Children.Add(new Viewbox { Width = Math.Min(33,cell.Bounds.Width-12), Height = Math.Min(33,cell.Bounds.Height-12), Child = picture,
+        var pictureSize = QuickLauncherArrangement.IsStrip(arrangement.Layout) ? 27 : Math.Min(33,cell.Bounds.Width-12);
+        art.Children.Add(new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
             HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
         AddFaceFocus(run,art,cell);
         run.Content = art;
@@ -328,13 +329,14 @@ internal sealed partial class QuickLauncherView
         var delete = Side("QuickLauncherDelete-", "삭제", "\uE711", HorizontalAlignment.Right, () => ShowRemove(at, group, null));
         Button Side(string id, string name, string symbol, HorizontalAlignment side, Action click)
         {
-            var action = DockButton(id + group.Id, group.Name + " " + name, 18, 18);
+            double buttonSize = QuickLauncherArrangement.IsStrip(arrangement.Layout) ? 14 : 18;
+            var action = DockButton(id + group.Id, group.Name + " " + name, buttonSize, buttonSize);
             action.HorizontalAlignment = side;
             action.VerticalAlignment = VerticalAlignment.Top;
             action.Margin = new Thickness(cell.Hex || cell.Round ? 4 : 1,cell.Hex || cell.Round ? 7 : 1,cell.Hex || cell.Round ? 4 : 1,0);
-            var mark = GlyphLabel(symbol, 9);
+            var mark = GlyphLabel(symbol, buttonSize<16 ? 8 : 9);
             mark.Foreground = Colors.SheetInk;
-            action.Content = new Border { Width = 18, Height = 18, Padding = new Thickness(0),
+            action.Content = new Border { Width = buttonSize, Height = buttonSize, Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(9), Background = Colors.Sheet, BorderBrush = Colors.SheetEdge, BorderThickness = new Thickness(1), Child = mark };
             action.Click += (_, _) => { if (!busy && Valid(at)) click(); };
             grid.Children.Add(action);
@@ -451,10 +453,10 @@ internal sealed partial class QuickLauncherView
         if ((uint)i < (uint)state.Groups.Count) Reorder(at, id, state.Groups[i].Id, down);
     }
 
-    private void WireMove(Button handle)
+    private void WireMove(Button handle, Func<bool>? enabled = null)
     {
         Point? down = null;
-        handle.PreviewMouseLeftButtonDown += (_, e) => down = e.GetPosition(this);
+        handle.PreviewMouseLeftButtonDown += (_, e) => down = enabled?.Invoke()!=false ? e.GetPosition(this) : null;
         handle.PreviewMouseLeftButtonUp += (_, _) => down = null;
         handle.PreviewMouseMove += (_, e) =>
         {

@@ -13,6 +13,7 @@ internal sealed partial class ProPigWindow
     public static readonly DependencyProperty IsLayoutLockedProperty = IsLayoutLockedPropertyKey.DependencyProperty;
     public bool IsLayoutLocked => (bool)GetValue(IsLayoutLockedProperty);
     internal event Action<ProPigWindow>? SizeMoveStarted;
+    internal static readonly RoutedCommand WidgetSizePresetCommand = new();
 
     internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action<WidgetSettingsTab> configure, Action pin,
         Action toggleLock, Action<Size> resize, Func<IEnumerable<Window>> peers, Action movedOrResized)
@@ -36,9 +37,16 @@ internal sealed partial class ProPigWindow
             item.Click += (_, e) => { e.Handled = true; action(); };
             return item;
         }
+        var presets = WidgetPresentation.Sizes(entry);
+        bool AllowedPreset(object? parameter) => !IsLayoutLocked && parameter is Size size && presets.Any(p => p.Size == size);
+        CommandBindings.Add(new CommandBinding(WidgetSizePresetCommand, (_, e) =>
+        {
+            if (AllowedPreset(e.Parameter)) resize((Size)e.Parameter);
+            e.Handled = true;
+        }, (_, e) => { e.CanExecute = AllowedPreset(e.Parameter); e.Handled = true; }));
         var context = new ContextMenu();
         var sizes = new MenuItem { Header = "창 크기" };
-        foreach (var (label, size) in WidgetPresentation.Sizes(entry))
+        foreach (var (label, size) in presets)
             sizes.Items.Add(Item(label, () => resize(size)));
         if (HasMiraSkinFrame)
         {

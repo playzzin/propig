@@ -131,7 +131,7 @@ internal sealed partial class QuickLauncherView
             var surfaceBounds = ProPigWindow.WidgetScreenBounds(surface);
             if (surfaceBounds.IsEmpty) return;
             FrameworkElement? anchor = (formGroup ?? sheetGroup) is {} id && dockButtons.TryGetValue(id, out var tile)
-                ? tile : formFrame.Visibility == Visibility.Visible && standaloneForm ? dockAdd : dockMenu;
+                ? tile : formFrame.Visibility == Visibility.Visible && standaloneForm ? DockEntryAnchor : dockMenu;
             var y = bounds.Top;
             if (anchor is { IsLoaded: true }) y = Math.Clamp(anchor.PointToScreen(new Point()).Y, bounds.Top, bounds.Bottom);
             var target = SheetBounds(bounds, surfaceBounds.Size, work, gap, y);

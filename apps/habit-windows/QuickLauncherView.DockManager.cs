@@ -48,7 +48,19 @@ internal sealed partial class QuickLauncherView
             item.Click += (_, _) => { if (Live && !busy && !dockFolded) action(); };
             return item;
         }
+        var add=Entry("QuickLauncherMenuAdd", "빈칸에 바로가기 추가…", () => { if(Position() is {} at) OpenFirstEmpty(at); });
+        add.IsEnabled=FirstFreeInView()!=null;
+        options.Items.Add(add);
         options.Items.Add(Entry("QuickLauncherConfigure", "배치 · 프로필…", ShowLauncherConfiguration));
+        AddLauncherSizeMenu(options);
+        if(QuickLauncherArrangement.IsStrip(arrangement.Layout) && PageCount()>1)
+        {
+            var pages=new MenuItem { Header=$"버튼 페이지 {dockPage+1} / {PageCount()}" };
+            var back=Entry("QuickLauncherMenuPagePrevious","이전 버튼 페이지",()=>ChangePage(-1,false));
+            var next=Entry("QuickLauncherMenuPageNext","다음 버튼 페이지",()=>ChangePage(1,false));
+            back.IsEnabled=dockPage>0;next.IsEnabled=dockPage+1<PageCount();
+            pages.Items.Add(back);pages.Items.Add(next);options.Items.Add(pages);
+        }
         options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager));
         options.Items.Add(Entry("QuickLauncherImportWindows", "현재 열린 항목 가져오기…", () =>
         {
@@ -70,6 +82,7 @@ internal sealed partial class QuickLauncherView
         startup.SetResourceReference(MenuItem.HeaderTemplateProperty, "QuickStartupHeader");
         options.Items.Add(startup);
         _ = WidgetStartup.RefreshAsync(startup, packaged);
+        options.Items.Add(Entry("QuickLauncherMenuFold", "런처 접기", () => RequestFold(true)));
         options.Items.Add(Entry("QuickLauncherCenter", "화면 가운데로", () => centerHost?.Invoke()));
         options.Items.Add(Entry("QuickLauncherClose", "런처 닫기", () => closeHost?.Invoke()));
         options.Opened += (_, _) => menu = options;

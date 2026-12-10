@@ -118,6 +118,7 @@ internal sealed partial class QuickLauncherView
             var text = Label(label,11); text.HorizontalAlignment = HorizontalAlignment.Center; text.Margin = new Thickness(0,3,0,0);
             stack.Children.Add(text); choose.Content = stack; formats.Children.Add(choose);
         }
+        if (Window.GetWindow(this) is ProPigWindow host) AddLauncherSizePicker(host,Draft,text => { Heading(text); },ids);
         Heading("한 화면의 버튼 수");
         var number = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-2,0,0,3) };
         form.Children.Add(number);

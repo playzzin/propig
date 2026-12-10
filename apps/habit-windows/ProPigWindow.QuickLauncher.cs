@@ -13,6 +13,8 @@ internal sealed partial class ProPigWindow
     internal bool HasLauncherDock { get; private set; }
     private int launcherScale = 100;
     private double launcherZoom = 1;
+    private Size[] launcherKnownOpenSizes = [];
+    private bool launcherStartedVertical;
     private Size launcherOpen = LauncherBaseSize(), launcherFold = QuickLauncherArrangement.Desired("vertical",4,QuickLauncherSkins.DefaultMascot,true);
 
     internal static Size LauncherBaseSize(double scale = 1) =>
@@ -22,10 +24,11 @@ internal sealed partial class ProPigWindow
     internal static Size FitLauncherRectangle(Size size,Size work)
     {
         if (!FiniteSize(size)) size=LauncherBaseSize();
-        return Scaled(size,Math.Min(1,Math.Min(work.Width/size.Width,work.Height/size.Height)));
+        return FiniteSize(work) ? Scaled(size, Math.Min(1, Math.Min(work.Width/size.Width, work.Height/size.Height))) : size;
     }
     internal Size LauncherExpandedFor(Size work) => FitLauncherRectangle(Scaled(launcherOpen,launcherZoom),work);
-    internal Size LauncherPreset(Size requested) => Scaled(launcherOpen,Math.Clamp(requested.Width/LauncherBaseSize().Width,.5,3));
+    internal static double LauncherPresetScale(Size requested) => MatchLauncherSize(LauncherBaseSize(), requested) ?? 1;
+    internal Size LauncherPreset(Size requested) => Scaled(launcherOpen, LauncherPresetScale(requested));
     internal void SetLauncherExtent(Size open,Size folded)
     {
         if (!FiniteSize(open) || !FiniteSize(folded) || (open == launcherOpen && folded == launcherFold)) return;
@@ -33,45 +36,80 @@ internal sealed partial class ProPigWindow
         ApplyLauncherExtent();
     }
 
+    // Placement dimensions are WPF DIPs. HWND/monitor conversions can round the saved rectangle
+    // by a physical pixel. Require both dimensions to confirm one scale before trusting it.
+    private static double? MatchLauncherSize(Size natural, Size saved)
+    {
+        if (!FiniteSize(natural) || !FiniteSize(saved)) return null;
+        var zoom = (saved.Width * natural.Width + saved.Height * natural.Height) /
+            (natural.Width * natural.Width + natural.Height * natural.Height);
+        if (!double.IsFinite(zoom)) return null;
+        zoom = Math.Clamp(zoom, .5, 3);
+        return Math.Abs(saved.Width - natural.Width * zoom) <= 1.5 && Math.Abs(saved.Height - natural.Height * zoom) <= 1.5 ? zoom : null;
+    }
+
+    // Profiles did not have a separately saved window-zoom value in v1/v2. Only use an
+    // identifiable expanded frame. A manager, folded handle or different layout may share its width.
     internal void RestoreLauncherZoom(double? savedWidth, int savedScale, bool legacy = false, double? savedHeight = null, int previousGroups = 0)
     {
-        launcherScale=WidgetPresentation.ValidScale(savedScale);
-        launcherZoom=launcherScale/100d;
-        if (savedWidth is > 0 and double w && double.IsFinite(w))
+        launcherScale = Math.Clamp(WidgetPresentation.ValidScale(savedScale), 50, 300);
+        launcherZoom = launcherScale / 100d;
+        if (savedWidth is double w && savedHeight is double h && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
         {
-            double ratio=w/launcherOpen.Width;
-            // Older builds saved a strip that was 76 DIP wide at 100%, or the much larger manager rectangle.
-            // An untouched v1 group file can coexist with a rectangle already saved by the new dock.
-            bool sameShape=savedHeight is >0 and double h && Math.Abs(h/launcherOpen.Height-ratio) < Math.Max(.05,ratio*.06);
-            if (sameShape) launcherZoom=ratio;
-            else if(legacy && savedHeight is >0 and double oldHeight)
+            var saved = new Size(w, h);
+            var candidates = launcherKnownOpenSizes.Prepend(launcherOpen);
+            if (legacy && launcherStartedVertical)
             {
-                // Older transparent silhouettes had different widths. Match the prior rectangle
-                // without loading any retired art. A former manager window keeps the user's scale setting.
-                (int width,int top)[] former = [(76,34),(83,29),(79,19),(97,48),(167,68),(74,0)];
-                var rows=Math.Clamp(previousGroups,0,5);
-                var best=former.OrderBy(f=>Math.Abs(w/f.width-oldHeight/(116+f.top+50*rows))).First();
-                var oldScale=w/best.width;
-                if(oldScale is >= .49 and <= 3.05 && Math.Abs(oldScale-oldHeight/(116+best.top+50*rows)) < .07)
-                    launcherZoom=oldScale;
+                var rows = Math.Clamp(previousGroups, 0, 5);
+                (int Width, int Top)[] silhouettes = [(76,34),(83,29),(79,19),(97,48),(167,68),(74,0)];
+                candidates = candidates.Concat(silhouettes.Select(d => new Size(d.Width, 116 + d.Top + 50 * rows)))
+                    .Append(new Size(80, 151 + 49 * Math.Max(1, rows)));
             }
-            else if(!legacy && ratio is >= .50 and <= 3) launcherZoom=ratio;
+            // Two earlier characters can have nearly the same aspect. In the event of a tie the
+            // current frame, first in the sequence, wins. This keeps exact zooms on a round trip.
+            double error = double.PositiveInfinity;
+            foreach (var before in candidates)
+            {
+                if (MatchLauncherSize(before, saved) is not double scale) continue;
+                double distance = Math.Pow(w - before.Width * scale, 2) + Math.Pow(h - before.Height * scale, 2);
+                if (distance >= error) continue;
+                (error, launcherZoom) = (distance, scale);
+                if (error < 1e-10) break;
+            }
         }
-        launcherZoom=Math.Clamp(launcherZoom,.5,3);
         ApplyLauncherExtent();
     }
 
-    internal void UseLauncherDock(string mascot=QuickLauncherSkins.DefaultMascot,string layout="vertical",int buttonCount=4)
+    private static Size[] PreviousLauncherStripSizes(string layout, int buttonCount, string mascot)
+    {
+        if (layout is not ("vertical" or "horizontal")) return [];
+        int count = Math.Clamp(buttonCount, 1, 12);
+        double cell = count > 8 ? 40 : 46, span = (cell + 6) * count - 6;
+        double w = Math.Max(138, (layout == "vertical" ? cell : span) + 16) + 16;
+        double h = (layout == "vertical" ? span : cell) + 84;
+        double top = mascot == "none" ? 0 : 56;
+        return [new(w, h + top), new(w, h + 56 - top)];
+    }
+
+    internal void UseLauncherDock(string mascot = QuickLauncherSkins.DefaultMascot, string layout = "vertical", int buttonCount = 4,
+        bool multipleProfiles = false, bool overflow = false)
     {
         HasLauncherDock = true;
-        launcherOpen=QuickLauncherArrangement.Desired(layout,buttonCount,mascot);
-        launcherFold=QuickLauncherArrangement.Desired(layout,buttonCount,mascot,true);
+        launcherStartedVertical = layout == "vertical";
+        launcherOpen = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, multipleProfiles, overflow);
+        launcherFold = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, true, multipleProfiles, overflow);
+        // A profile selector or a page control can appear while the dock is closed. Preserve an
+        // intentional zoom across these known expanded shapes without guessing from width alone.
+        launcherKnownOpenSizes = (from profile in new[] { false, true } from more in new[] { false, true }
+            select QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, profile, more))
+            .Where(size => size != launcherOpen).Concat(PreviousLauncherStripSizes(layout, buttonCount, mascot)).Distinct().ToArray();
         WindowChrome.SetWindowChrome(this, null);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         ResizeMode = ResizeMode.NoResize;
-        MinWidth = 32;
-        MinHeight = 24;
+        // Half-sized linear strips can be 22 DIPs on the short axis.
+        MinWidth = 20;
+        MinHeight = 20;
         Background = Brushes.Transparent;
         Template = (ControlTemplate)FindResource("QuickLauncherDockFrame");
         ApplyLauncherExtent();
@@ -86,13 +124,19 @@ internal sealed partial class ProPigWindow
         ApplyLauncherExtent();
     }
 
-    private void CaptureLauncherZoom(double width) => launcherZoom=Math.Clamp(width/launcherOpen.Width,.5,3);
+    private void CaptureLauncherZoom(double width)
+    {
+        if (double.IsFinite(width) && width > 0) launcherZoom = Math.Clamp(width / launcherOpen.Width, .5, 3);
+    }
     private void ApplyLauncherExtent()
     {
         var folded=IsWidgetCollapsed;
         var work=IsLoaded && WindowState==WindowState.Normal ? MonitorWorkArea() : Rect.Empty;
         var size=Scaled(folded ? launcherFold : launcherOpen,launcherZoom);
         if (!work.IsEmpty) size=FitLauncherRectangle(size,work.Size);
+        // Generic folded widget chrome has a 26-DIP floor. The launcher has no caption;
+        // at 50% its 44 × 44 handle still needs to remain square.
+        if (folded) MinHeight = Math.Clamp(size.Height, 20, 26);
         Width=Math.Max(MinWidth,size.Width);
         Height=Math.Max(MinHeight,size.Height);
         if(folded) expandedHeight=work.IsEmpty ? launcherOpen.Height*launcherZoom : LauncherExpandedFor(work.Size).Height;
