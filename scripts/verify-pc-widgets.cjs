@@ -2633,8 +2633,10 @@ async function checkResponsiveWidgets() {
     await page.getByRole('button', { name: '색상 · 노랑' }).click();
     // A memo's colour is its category: the palette follows names renamed on the memo screen.
     await page.evaluate(() => window.setMemoCategoryNames({ violet: '프로젝트' }));
+    const renamed = page.getByRole('button', { name: '프로젝트', exact: true });
+    await renamed.waitFor();
     assert.equal(await page.getByRole('button', { name: '보라', exact: true }).count(), 0);
-    await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+    await renamed.click();
     await page.getByRole('button', { name: '색상 · 프로젝트' }).waitFor();
     await editor.fill('크기를 바꾸며 편집');
     await page.setViewportSize({ width: 176, height: 170 });
