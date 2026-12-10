@@ -83,6 +83,15 @@ internal sealed partial class ProPigWindow
         var clickThrough = PassesPointerInput;
         var layered = clickThrough || opacity < 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);
+        if (HasLauncherDock)
+        {
+            // WPF owns per-pixel alpha for the rounded dock. A global layered alpha would
+            // disable its next UpdateLayeredWindow frame. Keep hit-through as an independent option.
+            var desired = LayeredStyle | (clickThrough ? TransparentStyle : 0);
+            if ((style & PointerStyleMask) != desired) SetWidgetPointerStyle(hwnd, style, desired);
+            Opacity = opacity / 100d;
+            return;
+        }
         var desiredStyle = (layered ? LayeredStyle : 0) | (clickThrough ? TransparentStyle : 0);
         var effect = (opacity, options.Backdrop, clickThrough, highContrast, ChromeAppearance);
         if (appliedEffect == effect && (style & PointerStyleMask) == desiredStyle) return;

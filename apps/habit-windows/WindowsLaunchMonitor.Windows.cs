@@ -120,7 +120,9 @@ internal partial class WindowsLaunchMonitor
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(location));
     }
 
-    internal static Dictionary<nint, string?> ExplorerFolders()
+    internal static Dictionary<nint, string?> ExplorerFolders() => ExplorerFolders(null, CancellationToken.None);
+
+    internal static Dictionary<nint, string?> ExplorerFolders(IReadOnlySet<nint>? requested, CancellationToken cancel)
     {
         var folders = new Dictionary<nint, string?>();
         object? shell = null, windows = null;
@@ -132,7 +134,7 @@ internal partial class WindowsLaunchMonitor
             if (windows == null) return folders;
             dynamic listing = windows;
             int count = Math.Min(256, (int)listing.Count);
-            for (var index = 0; index < count; index++)
+            for (var index = 0; index < count && !cancel.IsCancellationRequested; index++)
             {
                 dynamic? window = null;
                 nint handle = 0;
@@ -141,6 +143,7 @@ internal partial class WindowsLaunchMonitor
                     window = listing.Item(index);
                     if (window == null) continue;
                     handle = (nint)(long)window.HWND;
+                    if (requested != null && !requested.Contains(handle)) continue;
                     var path = FolderPath((string?)window.LocationURL);
                     if (!folders.TryAdd(handle, path)) folders[handle] = null;
                 }

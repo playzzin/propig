@@ -13,6 +13,9 @@ internal sealed partial class QuickLauncherView
 {
     private sealed class GroupCard : Border
     {
+        internal bool IsDock { get; init; }
+        internal Border? BeforeGuide { get; set; }
+        internal Border? AfterGuide { get; set; }
         protected override AutomationPeer OnCreateAutomationPeer() => new GroupPeer(this);
 
         private sealed class GroupPeer(GroupCard owner) : FrameworkElementAutomationPeer(owner)
@@ -116,8 +119,10 @@ internal sealed partial class QuickLauncherView
 
     private void RenderGroups()
     {
+        if (compact) RenderDock();
         groupButtons.Clear();
         groups.Children.Clear();
+        if (compact && ManagerWindow == null) return;
         count.Text = state == null ? "" : state.Groups.Count.ToString();
         AutomationProperties.SetName(count, state == null ? "" : $"저장한 바로가기 {state.Groups.Count}개");
         if (state == null)
@@ -231,6 +236,7 @@ internal sealed partial class QuickLauncherView
         var row = new Grid { Margin = new Thickness(8, 1, 1, 1) };
         row.ColumnDefinitions.Add(new());
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var run = Command("", $"QuickLauncherMemberRun-{group.Id}-{index}", item.Title + " 열기", () => _ = Run(at, group.Id, index));
         run.MinHeight = 38;
         run.BorderThickness = new Thickness(0);
@@ -248,10 +254,15 @@ internal sealed partial class QuickLauncherView
         text.Children.Add(Label(item.Target, 10.5, "HabitMuted"));
         face.Children.Add(text);
         row.Children.Add(face);
+        var edit = Command("✎", $"QuickLauncherItemEdit-{group.Id}-{index}", item.Title + " 편집",
+            () => EditMember(at, group, index));
+        edit.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(edit, 1);
+        row.Children.Add(edit);
         var remove = Command("×", $"QuickLauncherMemberRemove-{group.Id}-{index}", item.Title + " 그룹에서 제거",
             () => ShowRemove(at, group, index));
         remove.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(remove, 1);
+        Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
         return row;
     }
@@ -278,6 +289,10 @@ internal sealed partial class QuickLauncherView
         }
         join.IsEnabled = join.Items.Count > 0;
         popup.Items.Add(join);
+        var ungroup = Identify(Item("그룹 풀기…", () => ConfirmUngroup(at, group)),
+            "QuickLauncherUngroup-" + group.Id, group.Name + " 그룹 풀기");
+        ungroup.IsEnabled = group.Items.Count >= 2;
+        popup.Items.Add(ungroup);
         popup.Items.Add(new Separator());
         popup.Items.Add(Item("그룹 삭제…", () => ShowRemove(at, group, null)));
         return popup;
@@ -293,6 +308,7 @@ internal sealed partial class QuickLauncherView
 
     private void BeginForm(string heading, string? groupId)
     {
+        if (compact && ManagerWindow == null) ShowManager();
         CloseForm();
         formGroup = groupId;
         formFrame.Visibility = Visibility.Visible;
@@ -306,6 +322,7 @@ internal sealed partial class QuickLauncherView
     private void CloseForm()
     {
         form.Children.Clear();
+        StopImport();
         formFrame.Visibility = Visibility.Collapsed;
         input = null;
         formGroup = null;
@@ -377,7 +394,7 @@ internal sealed partial class QuickLauncherView
 
     private void Pick(At at, string? groupId, bool folder)
     {
-        if (busy || !Valid(at) || Window.GetWindow(this) is not { } owner) return;
+        if (busy || !Valid(at) || (ManagerWindow ?? Window.GetWindow(this)) is not { } owner) return;
         try
         {
             string[] paths;

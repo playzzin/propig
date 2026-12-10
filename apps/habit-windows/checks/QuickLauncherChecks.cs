@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using ProPig.Habits;
 
-internal static class QuickLauncherChecks
+internal static partial class QuickLauncherChecks
 {
     private const string Owner = "quick-launcher-fixture";
     private const string FirstUrl = "https://first.invalid/project", SecondUrl = "https://second.invalid/guide?q=1#top";
@@ -25,14 +25,22 @@ internal static class QuickLauncherChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--quick-launcher"]) Run();
-        else if (args is ["--quick-launcher-child"]) DesktopLayerChecks.RunSta(RunChild);
+        else if (args is ["--quick-launcher-dock"]) RunDock();
+        else if (args is ["--quick-launcher-child"]) DesktopLayerChecks.RunSta(() => RunChild(false));
+        else if (args is ["--quick-launcher-dock-child"]) DesktopLayerChecks.RunSta(() => RunChild(true));
         else return false;
         return true;
     }
 
-    internal static void Run() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
+    internal static void Run()
+    {
+        DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
+        RunDock();
+    }
 
-    private static void RunChild()
+    private static void RunDock() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-dock-child");
+
+    private static void RunChild(bool dockOnly)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "The launcher window requires a private desktop.");
         var fixture = Directory.CreateTempSubdirectory("propig-quick-launcher-");
@@ -46,6 +54,13 @@ internal static class QuickLauncherChecks
             });
             _ = new WidgetThemeResources(app);
             var files = MakeFiles(fixture.FullName);
+            if (dockOnly)
+            {
+                CheckDockStore(fixture.FullName);
+                CheckDockWindow(fixture.FullName, files);
+                Console.WriteLine("PASS Quick Launcher dock: legacy lists, slot hit targets, group editing, open-window selection and fold.");
+                return;
+            }
             CheckCapture(files);
             CheckStorage(fixture.FullName);
             CheckLimits(fixture.FullName);
@@ -238,16 +253,19 @@ internal static class QuickLauncherChecks
         var store = new QuickLauncherStore(root, "window");
         bool active = true;
         var sent = new ConcurrentQueue<ProcessStartInfo>();
-        using var view = new QuickLauncherView(store, () => active, sent.Enqueue, _ => throw new InvalidOperationException("Unexpected package activation."));
+        using var view = new QuickLauncherView(store, () => active, sent.Enqueue, _ => throw new InvalidOperationException("Unexpected package activation."), compact: false);
         var window = new Window { Content = view, Width = 460, Height = 495, ShowInTaskbar = false };
         try
         {
             window.Show();
             Pump();
-            view.ApplyPresentation(new() { HiddenParts = ["drop-hint"], ScalePercent = 85 });
             var drop = Find<UIElement>(view, "QuickLauncherDrop");
+            double DropScale() => drop.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 100)).Width;
+            var originalScale = DropScale();
+            view.ApplyPresentation(new() { HiddenParts = ["drop-hint"], ScalePercent = 85 });
+            window.UpdateLayout();
             Check(drop.IsVisible && Find<UIElement>(view, "QuickLauncherDropHint").Visibility == Visibility.Collapsed &&
-                view.LayoutTransform is ScaleTransform { ScaleX: 0.85, ScaleY: 0.85 },
+                Math.Abs(DropScale() - originalScale * .85) < .01,
                 "Hiding the drop hint or scaling the launcher keeps its real drop button available.");
             view.ApplyPresentation(new());
             Check(Find<UIElement>(view, "QuickLauncherDropHint").IsVisible, "The hint can be restored from display settings.");

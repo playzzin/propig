@@ -4,6 +4,7 @@ using System.Text.Json;
 using ProPig.Habits;
 
 if (QuickLauncherChecks.TryRun(args)) return;
+if (QuickLauncherFrameChecks.TryRun(args)) return;
 if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckInspectorChecks.TryRun(args)) return;
 if (GeuttunDeckGroupChecks.TryRun(args)) return;
@@ -785,6 +786,7 @@ try
         GeuttunDeckEditorFlowChecks.Run(false);
         XLStartScreenChecks.Run();
         QuickLauncherChecks.Run();
+        QuickLauncherFrameChecks.Run();
     }
     await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);

@@ -123,6 +123,7 @@ internal sealed partial class HabitApp
         if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
+        if (surface == DesktopSurface.QuickLauncher) window.UseLauncherDock();
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
@@ -248,13 +249,48 @@ internal sealed partial class HabitApp
             }
             else if (surface == DesktopSurface.QuickLauncher)
             {
-                bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
-                    firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed &&
+                bool SameWindow() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
+                    firebase.Uid == uid && window.IsVisible &&
                     desktopWidgets.GetValueOrDefault(surface) == window;
-                var native = new QuickLauncherView(new QuickLauncherStore(firebase.DataDirectory, uid), Current);
+                bool Current() => SameWindow() && !window.IsWidgetCollapsed;
+                var launcherStore = new QuickLauncherStore(firebase.DataDirectory, uid);
+                var native = new QuickLauncherView(launcherStore, Current);
                 renderer = native;
                 body.Content = native;
-                window.ApplyNativePresentation = native.ApplyPresentation;
+                native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },
+                    () => { if (SameWindow()) window.DragLauncher(); },
+                    () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
+                    () => { if (SameWindow()) window.RequestClose(); },
+                    () => { if (SameWindow()) window.CenterLauncher(); }, window.SetLauncherRows);
+                void FoldStateChanged()
+                {
+                    native.SetDockFolded(window.IsWidgetCollapsed);
+                    if (!SameWindow()) return;
+                    try { launcherStore.SaveFolded(window.IsWidgetCollapsed); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                    { AutomationProperties.SetItemStatus(window, "접힘 상태를 이 PC에 저장하지 못했습니다."); }
+                }
+                window.WidgetCollapseChanged += FoldStateChanged;
+                if (restore)
+                {
+                    window.Loaded += (_, _) =>
+                    {
+                        if (!SameWindow()) return;
+                        try
+                        {
+                            var saved = launcherStore.ReadAppearance();
+                            native.SetDockAppearance(saved);
+                            if (saved.Folded) window.SetWidgetCollapsed(true);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                        { AutomationProperties.SetItemStatus(window, "저장한 접힘 상태를 읽지 못해 펼쳐서 열었습니다."); }
+                    };
+                }
+                window.ApplyNativePresentation = current =>
+                {
+                    native.ApplyPresentation(current);
+                    window.SetLauncherScale(current.ScalePercent);
+                };
             }
             else if (LocalPcWidgetView.Supports(surface))
             {

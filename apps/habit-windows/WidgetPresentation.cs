@@ -39,7 +39,7 @@ internal static class WidgetPresentation
         "clock" => new(414, 623),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
-        "quick-launcher" => new(440, 510),
+        "quick-launcher" => ProPigWindow.LauncherDockSize(80, 1),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
@@ -51,7 +51,7 @@ internal static class WidgetPresentation
         {
             "clock" => new(340, 490),
             "geuttun-xl" => new(578, 374),
-            "quick-launcher" => new(340, 355),
+            "quick-launcher" => ProPigWindow.LauncherDockSize(68, 1),
             _ => new(288, 324)
         };
         return [("작게", small), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
@@ -59,6 +59,8 @@ internal static class WidgetPresentation
 
     internal static Size FitSize(WidgetEntry entry, Size requested, Size work)
     {
+        if (entry.Surface == DesktopSurface.QuickLauncher)
+            requested = ProPigWindow.LauncherDockSize(requested.Width, 1);
         if (!GeuttunDeckRoutes.IsDeck(entry.Surface))
             return new(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
         var scale = Math.Min(1, Math.Min(work.Width / requested.Width, work.Height / requested.Height));
@@ -70,7 +72,7 @@ internal static class WidgetPresentation
         "clock" => new(560, 632),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
-        "quick-launcher" => new(620, 570),
+        "quick-launcher" => ProPigWindow.LauncherDockSize(100, 1),
         "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),

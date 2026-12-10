@@ -119,6 +119,7 @@ internal sealed partial class ProPigWindow : Window
     internal void UseWidgetFrame()
     {
         SetValue(IsDesktopWidgetPropertyKey, true);
+        if (HasLauncherDock) return;
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.CaptionHeight = WidgetTitleBarHeight - ResizeBorder;
         chrome.CornerRadius = WidgetCorners;
@@ -172,6 +173,7 @@ internal sealed partial class ProPigWindow : Window
     internal void SetWidgetSize(Size size, Rect work)
     {
         WindowState = WindowState.Normal;
+        if (HasLauncherDock) size = LauncherDockSize(size.Width, launcherRows);
         Width = size.Width;
         if (IsWidgetCollapsed)
         {
@@ -181,6 +183,7 @@ internal sealed partial class ProPigWindow : Window
         else Height = size.Height;
         Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
         Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+        if (HasLauncherDock && IsWidgetCollapsed) ApplyLauncherExtent();
     }
 
     private void FitToMonitorWorkArea()
@@ -219,8 +222,8 @@ internal sealed partial class ProPigWindow : Window
             expandedMinHeight = MinHeight;
             if (expandedMaximized) WindowState = WindowState.Normal;
             SetValue(IsWidgetCollapsedPropertyKey, true);
-            MinHeight = WidgetTitleBarHeight + 2;
-            Height = MinHeight;
+            MinHeight = HasLauncherDock ? 26 : WidgetTitleBarHeight + 2;
+            Height = HasLauncherDock ? LauncherDockSize(Width, launcherRows, folded: true).Height : MinHeight;
         }
         UpdateCaptionHeight();
         WidgetCollapseChanged?.Invoke();
@@ -330,6 +333,7 @@ internal sealed partial class ProPigWindow : Window
 
     private void UpdateCaptionHeight()
     {
+        if (HasLauncherDock) return;
         var chrome = WindowChrome.GetWindowChrome(this);
         var edge = IsLayoutLocked || IsWidgetCollapsed ? 0 : ResizeBorder;
         chrome.ResizeBorderThickness = new Thickness(edge);

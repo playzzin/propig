@@ -13,10 +13,12 @@ internal sealed partial class QuickLauncherView
     private sealed record GroupDrag(string Source, At Position, string Token)
     {
         internal string? Destination { get; set; }
+        internal bool? InsertAfter { get; set; }
     }
 
     private GroupDrag? drag;
     private FrameworkElement? highlighted;
+    private Border? insertionGuide;
 
     private string? CardUnder(DependencyObject source)
     {
@@ -31,7 +33,7 @@ internal sealed partial class QuickLauncherView
 
     private void Paste(At at, string? groupId) => Capture(at, groupId, readClipboard);
 
-    private void Capture(At at, string? groupId, Func<IDataObject?> getData)
+    private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null)
     {
         if (busy || !Valid(at)) return;
         try
@@ -45,24 +47,33 @@ internal sealed partial class QuickLauncherView
             GeuttunDeckDropData.Entry[] items;
             try { items = GeuttunDeckDropData.Capture(data); }
             catch (ArgumentException) { Say("등록할 항목을 확인해 주세요. 파일 경로나 웹 주소를 한 줄에 하나씩 입력할 수 있습니다.", true); return; }
-            _ = Register(at, groupId, items);
+            _ = Register(at, groupId, items, insertAfter);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
 
-    private void WireDrop(FrameworkElement target, string? groupId)
+    private void WireDrop(FrameworkElement target, string? groupId, GroupCard? dockSlot = null, bool? fixedEdge = null)
     {
         target.AllowDrop = true;
+        bool? Edge(DragEventArgs e)
+        {
+            if (dockSlot == null || fixedEdge.HasValue) return fixedEdge;
+            var y = e.GetPosition(dockSlot).Y;
+            return y < DockEdge ? false : y >= dockSlot.ActualHeight - DockEdge ? true : null;
+        }
         void Over(object sender, DragEventArgs e)
         {
             if (target != drop && target is not GroupCard && OverInput(e.OriginalSource)) return;
             e.Handled = true;
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects);
+            var edge = Edge(e);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge);
             if (e.Effects == DragDropEffects.None) { ClearHighlight(); return; }
-            var surface = target is GroupCard ? target : drop;
-            var hint = e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
+            bool managerArea = ReferenceEquals(target, managerRoot) || ReferenceEquals(target, drop);
+            var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard ? target : compact && !managerArea ? dockAdd! : drop);
+            var hint = edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
+                e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
-            Highlight(surface, hint);
+            Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null);
         }
         target.DragEnter += Over;
         target.DragOver += Over;
@@ -75,18 +86,19 @@ internal sealed partial class QuickLauncherView
         {
             if (target != drop && target is not GroupCard && OverInput(e.OriginalSource)) return;
             e.Handled = true;
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects);
+            var edge = Edge(e);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge);
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
-            if (e.Effects == DragDropEffects.Move && drag != null) drag.Destination = groupId;
-            else Capture(at, groupId, () => e.Data);
+            if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; }
+            else Capture(at, groupId, () => e.Data, edge);
         };
     }
 
     private bool OverInput(object source) => input != null && source is Visual visual &&
         (ReferenceEquals(visual, input) || visual.IsDescendantOf(input));
 
-    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed)
+    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge)
     {
         if (busy || !Live || state == null) return DragDropEffects.None;
         var at = new At(lifetime, state.Revision);
@@ -100,21 +112,23 @@ internal sealed partial class QuickLauncherView
                     ? allowed & DragDropEffects.Move : DragDropEffects.None;
             }
             if (drag != null || !GeuttunDeckDropData.Advertised(data)) return DragDropEffects.None;
-            if (groupId == null && state!.Groups.Count >= QuickLauncherStore.MaxGroups) return DragDropEffects.None;
+            if ((groupId == null || edge.HasValue) && state.Groups.Count >= QuickLauncherStore.MaxGroups) return DragDropEffects.None;
             return (allowed & DragDropEffects.Link) != 0 ? DragDropEffects.Link : allowed & DragDropEffects.Copy;
         }
         catch (Exception error) when (Expected(error)) { return DragDropEffects.None; }
     }
 
-    private void Highlight(FrameworkElement target, string hint)
+    private void Highlight(FrameworkElement target, string hint, Border? guide)
     {
-        if (ReferenceEquals(highlighted, target)) return;
+        if (ReferenceEquals(highlighted, target) && ReferenceEquals(insertionGuide, guide)) return;
         ClearHighlight();
         highlighted = target;
+        insertionGuide = guide;
+        if (guide != null) guide.Visibility = Visibility.Visible;
         var border = target is GroupCard ? Border.BorderBrushProperty : Control.BorderBrushProperty;
         var fill = target is GroupCard ? Border.BackgroundProperty : Control.BackgroundProperty;
         target.SetResourceReference(border, "HabitMint");
-        target.SetResourceReference(fill, "GeuttunBrushChromeRowSelected");
+        if (guide == null) target.SetResourceReference(fill, "GeuttunBrushChromeRowSelected");
         AutomationProperties.SetItemStatus(target, hint);
     }
 
@@ -122,7 +136,17 @@ internal sealed partial class QuickLauncherView
     {
         if (highlighted is not { } target) return;
         highlighted = null;
-        if (target is GroupCard)
+        if (insertionGuide != null) insertionGuide.Visibility = Visibility.Hidden;
+        insertionGuide = null;
+        if (target is GroupCard { IsDock: true } tile)
+        {
+            tile.Background = tile.BorderBrush = Brushes.Transparent;
+        }
+        else if (compact && ReferenceEquals(target, dockAdd))
+        {
+            PaintDockAdd();
+        }
+        else if (target is GroupCard)
         {
             target.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
             target.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceRaised");
@@ -165,7 +189,11 @@ internal sealed partial class QuickLauncherView
         {
             var effect = performDrag(data);
             if (effect == DragDropEffects.Move && ReferenceEquals(drag, session) &&
-                session.Destination is { } target && Valid(at)) Merge(at, groupId, target);
+                session.Destination is { } target && Valid(at))
+            {
+                if (session.InsertAfter is { } after) Reorder(at, groupId, target, after);
+                else Merge(at, groupId, target);
+            }
         }
         catch (Exception error) when (Expected(error)) { if (Valid(at)) Say(error.Message, true); }
         finally

@@ -72,7 +72,8 @@ internal sealed partial class HabitApp
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
-        if (!startup && !pendingStartScreen) ShowMain();
+        // A direct launcher activation should present the small dock without opening the dashboard.
+        if (!startup && !pendingStartScreen && pendingPanel != WidgetEntry.QuickLauncher.Id) ShowMain();
         if (pendingStartScreen && choices.StartInManager) { pendingStartScreen = false; ShowManager(); }
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
@@ -154,7 +155,12 @@ internal sealed partial class HabitApp
             RunXLRemote(id);
             return;
         }
-        if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
+        if (!SessionRestored)
+        {
+            QueueStartupPanel(id);
+            if (id != WidgetEntry.QuickLauncher.Id) ShowMain();
+            return;
+        }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
         {

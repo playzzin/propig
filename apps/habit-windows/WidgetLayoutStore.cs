@@ -199,7 +199,8 @@ internal sealed class DesktopLayout : WidgetSelection
     {
         var placement = FindPlacement(id);
         if (placement == null)
-            Placements[id] = placement = new();
+            Placements[id] = placement = id == "quick-launcher"
+                ? new() { Window = new(AlwaysOnTop: true, HideFromTaskbar: true) } : new();
         return placement;
     }
 

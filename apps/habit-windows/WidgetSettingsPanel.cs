@@ -153,6 +153,7 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             var backdropOptions = new WrapPanel();
             foreach (var (backdrop, label) in new[] { (WidgetBackdrop.Solid, "기본"), (WidgetBackdrop.Mica, "Mica"), (WidgetBackdrop.Acrylic, "Acrylic") })
             {
+                if (entry.Surface == DesktopSurface.QuickLauncher && backdrop != WidgetBackdrop.Solid) continue;
                 var option = Choice(label, "WidgetBackdrop", () => setWindow(options => options with
                 {
                     Backdrop = backdrop,
@@ -164,7 +165,9 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
                 backdropOptions.Children.Add(option);
             }
             effects.Children.Add(backdropOptions);
-            effects.Children.Add(Hint("Mica·Acrylic은 불투명도 100%에서 적용됩니다. 클릭 통과 또는 마우스 올림으로 흐려지는 동안은 기본 배경을 사용합니다."));
+            effects.Children.Add(Hint(entry.Surface == DesktopSurface.QuickLauncher
+                ? "캐릭터 주변은 투명하게 유지됩니다. 런처의 ⋯ 메뉴에서 테마와 강조색을 바꿀 수 있습니다."
+                : "Mica·Acrylic은 불투명도 100%에서 적용됩니다. 클릭 통과 또는 마우스 올림으로 흐려지는 동안은 기본 배경을 사용합니다."));
             appearance.Children.Add(new Border { BorderBrush = (Brush)Application.Current.FindResource("HabitLine"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = effects });
         }

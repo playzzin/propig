@@ -5,6 +5,7 @@
     <!-- 색은 design/tokens/geuttun.tokens.json에서 생성한 테마 사전에서 가져온다. 기본 테마는 neon-glass다. -->
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Themes/Geuttun.NeonGlass.xaml" />
+        <ResourceDictionary Source="Themes/QuickLauncher.Mascot.xaml" />
     </ResourceDictionary.MergedDictionaries>
     <SolidColorBrush x:Key="HabitMint" Color="{StaticResource GeuttunColorAccent}" />
     <SolidColorBrush x:Key="HabitInk" Color="{StaticResource GeuttunColorOnAccent}" />
@@ -481,6 +482,14 @@
     <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
     <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
     <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
+    <!-- The launcher owns its small grip, buttons and fold handle. No second title bar or resize gutters. -->
+    <ControlTemplate x:Key="QuickLauncherDockFrame" TargetType="{x:Type local:ProPigWindow}">
+        <AdornerDecorator>
+            <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top">
+                <ContentPresenter Width="80" />
+            </Viewbox>
+        </AdornerDecorator>
+    </ControlTemplate>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
         <Setter Property="ResizeMode" Value="CanResize" />
