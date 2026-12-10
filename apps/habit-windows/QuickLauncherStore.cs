@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherAppearance(string Theme = "midnight", string Mascot = "pig", string Tint = "mint", bool Folded = false);
+internal sealed record LauncherAppearance(string Theme = "system", string Mascot = "tabby", string Tint = "neutral", bool Folded = false);
 internal sealed record LauncherItem(string Title, string Action, string Target);
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items);
 internal sealed record LauncherState(int Version, long Revision, List<LauncherGroup> Groups)
@@ -159,6 +159,24 @@ internal sealed class QuickLauncherStore
     internal LauncherState Add(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items) =>
         AddAt(revision, groupId, newName, items, null, false);
 
+    internal LauncherState AddSeparately(long revision, IReadOnlyList<LauncherItem> items)
+    {
+        if (items == null || items.Count is < 1 or > MaxGroups) throw new ArgumentException("추가할 항목 수를 확인해 주세요.");
+        var candidates = new List<LauncherItem>();
+        foreach (var raw in items)
+        {
+            var item = Normalize(raw);
+            if (!candidates.Any(existing => SameTarget(existing, item))) candidates.Add(item);
+        }
+        return Access(revision, groups =>
+        {
+            if (groups.Count + candidates.Count > MaxGroups)
+                throw new ArgumentException($"바로가기는 {MaxGroups}개까지 만들 수 있습니다.");
+            foreach (var item in candidates) groups.Add(new(Guid.NewGuid().ToString("N"), item.Title, [item]));
+            return candidates.Count != 0;
+        });
+    }
+
     internal LauncherState Insert(long revision, string neighbor, bool after, IReadOnlyList<LauncherItem> items)
     {
         if (string.IsNullOrEmpty(neighbor)) throw new InvalidOperationException(Stale);
@@ -294,9 +312,7 @@ internal sealed class QuickLauncherStore
     internal bool ReadFolded() => ReadAppearance().Folded;
     internal void SaveFolded(bool folded) => Appearance(null, folded);
 
-    private static bool ValidAppearance(LauncherAppearance? value) => value != null &&
-        value.Theme is "midnight" or "light" or "system" && value.Mascot is "pig" or "star" or "none" &&
-        value.Tint is "mint" or "sky" or "rose" or "amber" or "violet";
+    private static bool ValidAppearance(LauncherAppearance? value) => value != null && QuickLauncherSkins.Valid(value);
 
     private LauncherAppearance Appearance(LauncherAppearance? change, bool? folded = null)
     {

@@ -141,6 +141,13 @@ internal sealed partial class QuickLauncherView
             return;
         }
         var at = new At(lifetime, state.Revision);
+        if (compact && sheetGroup != null)
+        {
+            var group = state.Groups.FirstOrDefault(g => g.Id == sheetGroup);
+            if (group != null) { groups.Children.Add(FocusedGroup(at, group)); return; }
+            sheetGroup = null;
+            LayoutSheet();
+        }
         foreach (var group in state.Groups) groups.Children.Add(MakeCard(at, group));
     }
 
@@ -295,6 +302,7 @@ internal sealed partial class QuickLauncherView
         popup.Items.Add(ungroup);
         popup.Items.Add(new Separator());
         popup.Items.Add(Item("그룹 삭제…", () => ShowRemove(at, group, null)));
+        if (compact) DecorateLauncherMenu(popup);
         return popup;
     }
 
@@ -308,24 +316,32 @@ internal sealed partial class QuickLauncherView
 
     private void BeginForm(string heading, string? groupId)
     {
-        if (compact && ManagerWindow == null) ShowManager();
-        CloseForm();
+        if (compact && ManagerWindow == null)
+        {
+            sheetGroup = null; standaloneForm = true; EnsureSheet();
+        }
+        CloseForm(false);
         formGroup = groupId;
         formFrame.Visibility = Visibility.Visible;
         var label = Label(heading, 13);
         label.TextWrapping = TextWrapping.Wrap;
         label.FontWeight = FontWeights.SemiBold;
         form.Children.Add(label);
+        if (compact) LayoutSheet();
         scroll.ScrollToHome();
     }
 
-    private void CloseForm()
+    private void CloseForm(bool returnToParent = true)
     {
+        var wasForm = formFrame.Visibility == Visibility.Visible;
         form.Children.Clear();
         StopImport();
         formFrame.Visibility = Visibility.Collapsed;
         input = null;
         formGroup = null;
+        if (!compact) return;
+        if (returnToParent && wasForm && standaloneForm && ManagerWindow != null) { ManagerWindow.Close(); return; }
+        LayoutSheet();
     }
 
     private TextBox Field(string name, string text = "", bool multiline = false)
@@ -338,7 +354,9 @@ internal sealed partial class QuickLauncherView
         field.SetResourceReference(ForegroundProperty, "HabitText");
         field.SetResourceReference(BorderBrushProperty, "HabitControlLine");
         field.SetResourceReference(TextBox.CaretBrushProperty, "HabitText");
-        form.Children.Add(WidgetPresentation.WithInputFocusOutline(field));
+        if (compact) field.SetResourceReference(StyleProperty, "QuickSheetField");
+        field.GotKeyboardFocus += (_, _) => input = field;
+        form.Children.Add(compact ? field : WidgetPresentation.WithInputFocusOutline(field));
         input = field;
         field.Focus();
         return field;
@@ -346,7 +364,7 @@ internal sealed partial class QuickLauncherView
 
     private WrapPanel FormActions()
     {
-        var panel = new WrapPanel { Margin = new Thickness(-2, 3, -2, 0) };
+        var panel = new WrapPanel { Margin = new Thickness(-2, 6, -2, 0), HorizontalAlignment = compact ? HorizontalAlignment.Right : HorizontalAlignment.Stretch };
         form.Children.Add(panel);
         return panel;
     }
@@ -372,18 +390,39 @@ internal sealed partial class QuickLauncherView
         if (busy || !Valid(at)) return;
         var target = state!.Groups.FirstOrDefault(g => g.Id == groupId);
         BeginForm(target == null ? "새 바로가기" : $"‘{target.Name}’에 추가", groupId);
-        var hint = Label("파일 경로나 웹 주소를 한 줄에 하나씩 입력하세요.", 11, "HabitMuted");
-        hint.TextWrapping = TextWrapping.Wrap;
-        form.Children.Add(hint);
+        form.Children.Add(Label("주소 또는 경로", 11, "HabitMuted"));
         var field = Field("파일 경로 또는 웹 주소", multiline: true);
-        void Submit() => Capture(at, groupId, () => new DataObject(DataFormats.UnicodeText, field.Text));
+        field.ToolTip = "웹 주소나 이 PC의 파일·폴더 경로를 한 줄에 하나씩 입력하세요.";
+        var sources = FormActions();
+        sources.HorizontalAlignment = HorizontalAlignment.Left;
+        AddTo(sources, Command("파일 선택", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false, field)));
+        AddTo(sources, Command("폴더 선택", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true, field)));
+        form.Children.Add(Label("이름 (선택)", 11, "HabitMuted"));
+        var title = Field("이름을 비워 두면 자동으로 정합니다.");
+        Identify(title, "QuickLauncherOptionalName", "바로가기 이름 (선택)");
+        title.ToolTip = groupId == null ? "비워 두면 파일 이름 또는 웹 주소에서 가져옵니다." : "한 항목을 추가할 때 이름을 정할 수 있습니다.";
         var actions = FormActions();
-        AddTo(actions, Command("파일…", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false)));
-        AddTo(actions, Command("폴더…", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true)));
-        AddTo(actions, Command("등록", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
-        AddCancel(actions);
         if (groupId == null)
-            AddTo(actions, Command("빈 그룹…", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null)));
+            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null)));
+        AddCancel(actions);
+        AddTo(actions, Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
+        void Submit()
+        {
+            if (busy || !Valid(at) || !form.IsAncestorOf(field)) return;
+            var name = title.Text.Trim();
+            if (name.Length > 0 && !GeuttunDeckTargets.ValidLabel(name))
+            { Say("이름은 1~48자로 입력해 주세요.", true); title.Focus(); return; }
+            try
+            {
+                var entries = GeuttunDeckDropData.Capture(new DataObject(DataFormats.UnicodeText, field.Text));
+                if (groupId != null && entries.Length > 1 && name.Length > 0)
+                { Say("그룹에 여러 항목을 추가할 때는 개별 이름을 비워 주세요.", true); return; }
+                _ = Register(at, groupId, entries, chosenName: name.Length == 0 ? null : name);
+            }
+            catch (Exception error) when (Expected(error)) { Report(at, error); }
+        }
+        title.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Submit(); } };
+        field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
@@ -392,7 +431,7 @@ internal sealed partial class QuickLauncherView
         };
     }
 
-    private void Pick(At at, string? groupId, bool folder)
+    private void Pick(At at, string? groupId, bool folder, TextBox? field = null)
     {
         if (busy || !Valid(at) || (ManagerWindow ?? Window.GetWindow(this)) is not { } owner) return;
         try
@@ -410,7 +449,9 @@ internal sealed partial class QuickLauncherView
                 if (dialog.ShowDialog(owner) != true) return;
                 paths = dialog.FileNames;
             }
-            if (Valid(at)) _ = Register(at, groupId, paths.Select(p => new GeuttunDeckDropData.Entry(true, p)).ToArray());
+            if (!Valid(at)) return;
+            if (field != null && form.IsAncestorOf(field)) { field.Text = string.Join(Environment.NewLine, paths); field.Focus(); }
+            else if (field == null) _ = Register(at, groupId, paths.Select(p => new GeuttunDeckDropData.Entry(true, p)).ToArray());
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
     }

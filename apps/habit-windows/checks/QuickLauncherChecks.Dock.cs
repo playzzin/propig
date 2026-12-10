@@ -91,6 +91,7 @@ internal static partial class QuickLauncherChecks
         var beforeSplit = File.ReadAllBytes(full.FilePath);
         Reject(() => full.Ungroup(full.Read().Revision, atLimit[0].Id));
         Reject(() => full.Insert(full.Read().Revision, atLimit[0].Id, false, [Web(FirstUrl)]));
+        Reject(() => full.AddSeparately(full.Read().Revision, [Web(FirstUrl), Web(SecondUrl)]));
         Check(File.ReadAllBytes(full.FilePath).SequenceEqual(beforeSplit), "A split or insertion exceeding 24 groups preserves every original byte.");
 
         Check(QuickLauncherOpenWindows.BrowserAddress(FirstUrl, FirstUrl, true, false, false) == FirstUrl &&
@@ -120,7 +121,7 @@ internal static partial class QuickLauncherChecks
         var sent = new ConcurrentQueue<ProcessStartInfo>();
         var active = true;
         using var dock = new QuickLauncherView(store, () => active, sent.Enqueue,
-            _ => throw new InvalidOperationException("Unexpected package activation."));
+            _ => throw new InvalidOperationException("Unexpected package activation."), readSkinImage: (_, _) => null);
         dock.ReadOpenWindows = () => throw new InvalidOperationException("Opening or editing the dock should not inspect any windows.");
         var folds = new List<bool>();
         var heights = new List<int>();
@@ -327,6 +328,8 @@ internal static partial class QuickLauncherChecks
             var saved = File.ReadAllBytes(store.FilePath);
             ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
             var manager = Manager(dock, "QuickLauncherWindowCandidate-0");
+            Check(Find<RadioButton>(manager, "QuickLauncherImportGroup").IsChecked == true,
+                "The redesigned chooser initially offers one group for the selected windows.");
             Find<ToggleButton>(manager, "QuickLauncherWindowCandidate-0").IsChecked = true;
             Find<ToggleButton>(manager, "QuickLauncherWindowCandidate-1").IsChecked = false;
             var submit = Find<ButtonBase>(manager, "QuickLauncherImportSubmit");
@@ -342,5 +345,19 @@ internal static partial class QuickLauncherChecks
             else Check(saved.SequenceEqual(File.ReadAllBytes(store.FilePath)), "An item closed while choosing is not written to the dock.");
             CloseManager(dock);
         }
+        var pair = new[] { Web("https://separate-one.invalid/"), Web("https://separate-two.invalid/") };
+        dock.ReadOpenWindows = () => Task.FromResult<IReadOnlyList<LauncherItem>>(pair);
+        var previous = store.Read();
+        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
+        var picker = Manager(dock, "QuickLauncherWindowCandidate-0");
+        Find<RadioButton>(picker, "QuickLauncherImportSeparate").IsChecked = true;
+        for (int n = 0; n < pair.Length; n++) Find<ToggleButton>(picker, "QuickLauncherWindowCandidate-" + n).IsChecked = true;
+        Click(Find<ButtonBase>(picker, "QuickLauncherImportSubmit"));
+        Until(() => store.Read().Revision > previous.Revision);
+        var current = store.Read();
+        Check(current.Revision == previous.Revision + 1 && current.Groups.Count == previous.Groups.Count + 2 &&
+            current.Groups.TakeLast(2).Select(item => item.Items.Single().Target).SequenceEqual(pair.Select(item => item.Target)),
+            "Choosing separate slots saves the two selected windows in order in one edit.");
+        CloseManager(dock);
     }
 }

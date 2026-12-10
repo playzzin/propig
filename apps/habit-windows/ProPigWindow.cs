@@ -142,7 +142,11 @@ internal sealed partial class ProPigWindow : Window
         get
         {
             var bounds = RestoreBounds;
-            if (IsWidgetCollapsed && !bounds.IsEmpty) bounds.Height = expandedHeight;
+            if (IsWidgetCollapsed && !bounds.IsEmpty)
+            {
+                bounds.Height = expandedHeight;
+                if (HasLauncherDock) bounds.Width = NaturalWidth(launcherPet,false) * launcherZoom;
+            }
             return bounds;
         }
     }
@@ -173,7 +177,11 @@ internal sealed partial class ProPigWindow : Window
     internal void SetWidgetSize(Size size, Rect work)
     {
         WindowState = WindowState.Normal;
-        if (HasLauncherDock) size = LauncherDockSize(size.Width, launcherRows);
+        if (HasLauncherDock)
+        {
+            CaptureLauncherZoom(size.Width);
+            size = LauncherDockSize(NaturalWidth(launcherPet,false)*launcherZoom, launcherRows, false, launcherPet);
+        }
         Width = size.Width;
         if (IsWidgetCollapsed)
         {
@@ -188,6 +196,7 @@ internal sealed partial class ProPigWindow : Window
 
     private void FitToMonitorWorkArea()
     {
+        if (HasLauncherDock) { ApplyLauncherExtent(); return; }
         var work = MonitorWorkArea();
         var size = new Size(Math.Clamp(Width, MinWidth, Math.Max(MinWidth, work.Width)),
             Math.Clamp(Height, MinHeight, Math.Max(MinHeight, work.Height)));
@@ -223,8 +232,9 @@ internal sealed partial class ProPigWindow : Window
             if (expandedMaximized) WindowState = WindowState.Normal;
             SetValue(IsWidgetCollapsedPropertyKey, true);
             MinHeight = HasLauncherDock ? 26 : WidgetTitleBarHeight + 2;
-            Height = HasLauncherDock ? LauncherDockSize(Width, launcherRows, folded: true).Height : MinHeight;
+            if (!HasLauncherDock) Height = MinHeight;
         }
+        if (HasLauncherDock) ApplyLauncherExtent();
         UpdateCaptionHeight();
         WidgetCollapseChanged?.Invoke();
     }

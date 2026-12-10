@@ -486,7 +486,7 @@
     <ControlTemplate x:Key="QuickLauncherDockFrame" TargetType="{x:Type local:ProPigWindow}">
         <AdornerDecorator>
             <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top">
-                <ContentPresenter Width="80" />
+                <ContentPresenter />
             </Viewbox>
         </AdornerDecorator>
     </ControlTemplate>

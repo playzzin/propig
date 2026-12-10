@@ -473,7 +473,7 @@ internal sealed partial class HabitApp
         var size = WidgetPresentation.FitSize(target.Entry, requested, work.Size);
         if (window != null)
         {
-            window.SetWidgetSize(size, work);
+            window.SetWidgetSize(window.HasLauncherDock ? window.LauncherPreset(size) : size, work);
             RememberBounds(window);
         }
         else changedSizes[target.PlacementId] = size;

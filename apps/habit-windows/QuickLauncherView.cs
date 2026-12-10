@@ -45,9 +45,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private record struct At(int Lifetime, long Revision);
 
     internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
-        Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true)
+        Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
+        Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null)
     {
         this.store = store;
+        this.readSkinImage = readSkinImage;
         this.compact = compact;
         this.current = current;
         this.start = start;
@@ -70,7 +72,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         formFrame.Margin = new Thickness(0, 6, 0, 2);
         formFrame.Visibility = Visibility.Collapsed;
         body.Children.Add(formFrame);
-        body.Children.Add(MakeHeading());
+        body.Children.Add(catalogHeading = MakeHeading());
         body.Children.Add(groups);
         status.Margin = new Thickness(13, 3, 13, 6);
         status.FontSize = 11;
@@ -229,7 +231,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Say(error.Message, true);
     }
 
-    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null)
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -244,9 +246,10 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             // Copy the OLE data on the UI thread before resolving the user's chosen paths.
             var items = await Task.Run(() => entries.Select(QuickLauncherStore.FromEntry).ToArray());
             if (!Valid(at)) return;
+            if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
             var before = state!;
             state = insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
-                store.Add(at.Revision, groupId, null, items);
+                store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
                 state.Groups.First(g => g.Id == groupId);
@@ -294,7 +297,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         var ticket = lifetime;
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
-            if (ticket != lifetime || !Live) return;
+            if (ticket != lifetime || !Live || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true) return;
             if (compact && ManagerWindow == null)
             {
                 if (id != null && dockButtons.TryGetValue(id, out var tile)) tile.Focus();
@@ -322,6 +325,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (e.Key == Key.Escape && compact && ManagerWindow != null && !formFrame.IsVisible)
+        { ManagerWindow.Close(); e.Handled = true; return; }
         if (e.Key == Key.Escape && formFrame.IsVisible)
         {
             var destination = formGroup;
@@ -334,7 +339,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             ShowInput(at, null);
             e.Handled = true;
         }
-        if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || input?.IsKeyboardFocusWithin == true ||
+        if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
             Position() is not { } position) return;
         string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
         Paste(position, groupId);

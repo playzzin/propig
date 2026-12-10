@@ -123,9 +123,18 @@ internal sealed partial class HabitApp
         if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
-        if (surface == DesktopSurface.QuickLauncher) window.UseLauncherDock();
+        QuickLauncherStore? currentLauncher = null;
+        if (surface == DesktopSurface.QuickLauncher)
+        {
+            currentLauncher = new QuickLauncherStore(firebase.DataDirectory, uid);
+            var pet = new LauncherAppearance().Mascot;
+            try { pet = currentLauncher.ReadAppearance().Mascot; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
+            window.UseLauncherDock(pet);
+        }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
+        if (currentLauncher != null) window.RestoreLauncherZoom(placement.Width, placement.ScalePercent);
 
         if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
         var body = new ContentControl
@@ -253,7 +262,7 @@ internal sealed partial class HabitApp
                     firebase.Uid == uid && window.IsVisible &&
                     desktopWidgets.GetValueOrDefault(surface) == window;
                 bool Current() => SameWindow() && !window.IsWidgetCollapsed;
-                var launcherStore = new QuickLauncherStore(firebase.DataDirectory, uid);
+                var launcherStore = currentLauncher!;
                 var native = new QuickLauncherView(launcherStore, Current);
                 renderer = native;
                 body.Content = native;
@@ -261,7 +270,7 @@ internal sealed partial class HabitApp
                     () => { if (SameWindow()) window.DragLauncher(); },
                     () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
                     () => { if (SameWindow()) window.RequestClose(); },
-                    () => { if (SameWindow()) window.CenterLauncher(); }, window.SetLauncherRows);
+                    () => { if (SameWindow()) window.CenterLauncher(); }, window.SetLauncherRows, window.SetLauncherCompanion);
                 void FoldStateChanged()
                 {
                     native.SetDockFolded(window.IsWidgetCollapsed);

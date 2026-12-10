@@ -127,8 +127,16 @@ internal sealed partial class QuickLauncherView
         if (guide != null) guide.Visibility = Visibility.Visible;
         var border = target is GroupCard ? Border.BorderBrushProperty : Control.BorderBrushProperty;
         var fill = target is GroupCard ? Border.BackgroundProperty : Control.BackgroundProperty;
-        target.SetResourceReference(border, "HabitMint");
-        if (guide == null) target.SetResourceReference(fill, "GeuttunBrushChromeRowSelected");
+        if (compact && (target is GroupCard { IsDock: true } || ReferenceEquals(target,dockAdd)))
+        {
+            target.SetValue(border, Accent);
+            if (guide == null) target.SetValue(fill, Colors.Hover);
+        }
+        else
+        {
+            target.SetResourceReference(border, "HabitMint");
+            if (guide == null) target.SetResourceReference(fill, "GeuttunBrushChromeRowSelected");
+        }
         AutomationProperties.SetItemStatus(target, hint);
     }
 

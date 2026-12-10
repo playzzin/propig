@@ -13,11 +13,40 @@ internal static class QuickLauncherIcons
     private static readonly SemaphoreSlim slots = new(2, 2);
     private static readonly Dictionary<(string Path, long Write), ImageSource> images = new();
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StockInfo
+    {
+        internal uint Size;
+        internal IntPtr Icon;
+        internal int SystemIndex, ResourceIndex;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] internal string Path;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetStockIconInfo(uint stockId, uint flags, ref StockInfo result);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+
+    // Ask Windows only for its generic folder or document icon. No user path or shell handler is needed.
+    private static ImageSource? Stock(string kind)
+    {
+        var key = ("stock:" + kind, 0L);
+        lock (images) if (images.TryGetValue(key,out var hit)) return hit;
+        var stock = new StockInfo { Size = (uint)Marshal.SizeOf<StockInfo>(), Path = "" };
+        try
+        {
+            if (SHGetStockIconInfo(kind == "folder" ? 3u : 0u, 0x100, ref stock) != 0 || stock.Icon == IntPtr.Zero) return null;
+            var image = Imaging.CreateBitmapSourceFromHIcon(stock.Icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            lock (images) images[key] = image;
+            return image;
+        }
+        finally { if (stock.Icon != IntPtr.Zero) DestroyIcon(stock.Icon); }
+    }
+
     // Only ask for the icon embedded in a validated local application. No favicon requests,
     // remote shortcut icon paths, shell-extension previews or document thumbnails.
     internal static async Task<ImageSource?> LoadAsync(LauncherItem item)
     {
-        if (item.Action != "app" || !GeuttunDeckDropTargets.IsLocalShape(item.Target)) return null;
+        if (item.Action is not ("app" or "folder" or "file") || !GeuttunDeckDropTargets.IsLocalShape(item.Target)) return null;
         await slots.WaitAsync().ConfigureAwait(false);
         try { return await Task.Run(() => Read(item)).ConfigureAwait(false); }
         finally { slots.Release(); }
@@ -27,6 +56,7 @@ internal static class QuickLauncherIcons
     {
         try
         {
+            if (item.Action is "folder" or "file") return Stock(item.Action);
             if (QuickLauncherRunner.Resolve(item) is not { Packaged: false } app ||
                 !GeuttunDeckDropTargets.IsLocalShape(app.Executable) ||
                 !Path.GetExtension(app.Executable).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return null;
