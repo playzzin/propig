@@ -47,7 +47,7 @@ service cloud.firestore {
 
     // 그뚠 fields on users/{uid} itself (GEUTTUN_USER_ROOT_FIELDS in functions/src/shared/accountDeletionCatalog.ts).
     function geuttunUserFields() {
-      return ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'];
+      return ['stickyNotesTagColors', 'memoCategoryNames', 'geuttunGen', 'geuttunGenAt'];
     }
 
     // 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2 '서버의 세대 확인'). After a 그뚠-only deletion the

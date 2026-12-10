@@ -595,7 +595,7 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
       <ul className={styles.notes} aria-label="메모 목록">
         {notes.map(note => {
           const draft = drafts.get(note.id);
-          const { title, body } = splitMemo(draft?.content ?? note.content);
+          const { title } = splitMemo(draft?.content ?? note.content);
           const label = title.trim() || '제목 없는 메모';
           const checklist = note.memoType === 'checklist';
           const showPin = !showArchive && note.isPinned !== undefined && isDesktopMemoId(note.id);
@@ -609,13 +609,11 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
                   else choose({ id: note.id, creation: !!draft && draft.previousContent === undefined });
                 }}>
                 <span className={styles.noteDetails}>
-                  <strong className={styles.noteTitle}><span>{label}</span></strong>
-                  {checklist ? (
-                    <span className={styles.preview}>
-                      <span data-widget-part="memo-checklist">{items.filter(item => item.isChecked).length}/{items.length} 완료 · </span>
-                      메모장 전체에서 편집
-                    </span>
-                  ) : <span className={styles.preview} data-widget-part="memo-body">{body.trim() || '내용 없음'}</span>}
+                  {/* Titles only (the first line); a checklist shows its progress beside the title. */}
+                  <strong className={styles.noteTitle}><span>{label}</span>
+                    {checklist && <small className={styles.count} data-widget-part="memo-checklist" title="메모장 전체에서 편집">
+                      {items.filter(item => item.isChecked).length}/{items.length}</small>}
+                  </strong>
                   {draft ? <span className={styles.pending}>{memoSaveWarnings.local}</span> : null}
                   {local && rows?.find(row => row.note.id === note.id)?.conflict &&
                     <span className={styles.pending}>이 PC의 변경 · 확인 필요</span>}

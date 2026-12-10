@@ -24,6 +24,10 @@ import {
 } from '@/types/stickyNote';
 import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
+import {
+    getMemoCategoryNamesStorageKey, MEMO_CATEGORY_NAMES_FIELD, MEMO_CATEGORY_ORDER, memoCategoryName, parseMemoCategoryNames,
+    sameMemoCategoryNames, withMemoCategoryName, type MemoCategoryNames,
+} from '@/utils/memoCategories';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { holdLocalValue, setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
 import { recordGeuttunHeld } from '@/app/propig/_lib/deletedAccounts';
@@ -311,6 +315,7 @@ export function useStickyNotes() {
 
     const [notes, setNotesState] = useState<StickyNote[]>([]);
     const [tagColors, setTagColors] = useState<Record<string, StickyNoteColor>>({});
+    const [categoryNames, setCategoryNamesState] = useState<MemoCategoryNames>({});
     const [storageError, setStorageError] = useState<string | null>(null);
     /** Bumped to start the memo listener again (a newer reset became known). */
     const [listenerRun, setListenerRun] = useState(0);
@@ -331,6 +336,7 @@ export function useStickyNotes() {
 
     const storageKey = useMemo(() => getStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
     const tagColorsStorageKey = useMemo(() => getTagColorsStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
+    const categoryNamesStorageKey = useMemo(() => getMemoCategoryNamesStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
 
     const clearPendingWrites = useCallback(() => {
         if (typeof window !== 'undefined' && firestoreWriteTimerRef.current !== null) {
@@ -567,6 +573,22 @@ export function useStickyNotes() {
         return () => window.clearTimeout(handle);
     }, [tagColors, tagColorsStorageKey]);
 
+    // Category names (a memo's colour is its category): this browser's copy first, the account's when it answers.
+    const storeCategoryNames = useCallback((key: string, names: MemoCategoryNames) => {
+        try { window.localStorage.setItem(key, JSON.stringify({ version: 1, names })); } catch { /* The account keeps them. */ }
+    }, []);
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        queueMicrotask(() => {
+            try {
+                const raw = JSON.parse(window.localStorage.getItem(categoryNamesStorageKey) ?? 'null') as unknown;
+                setCategoryNamesState(parseMemoCategoryNames(isPlainRecord(raw) ? raw.names : undefined));
+            } catch {
+                setCategoryNamesState({});
+            }
+        });
+    }, [categoryNamesStorageKey]);
+
     const queueUserDocWrite = useCallback((patch: Record<string, unknown>) => {
         if (!currentUser) return;
         if (typeof window === 'undefined') return;
@@ -695,6 +717,11 @@ export function useStickyNotes() {
                 const userDocRef = doc(db, 'users', currentUser.uid);
                 unsubscribeUserDoc = onSnapshot(userDocRef, (snap) => {
                     const rawData = snap.data({ serverTimestamps: 'estimate' }) as unknown;
+                    if (isPlainRecord(rawData) && rawData[MEMO_CATEGORY_NAMES_FIELD] !== undefined && !pendingUserDocWritesRef.current?.[MEMO_CATEGORY_NAMES_FIELD]) {
+                        const names = parseMemoCategoryNames(rawData[MEMO_CATEGORY_NAMES_FIELD]);
+                        setCategoryNamesState(current => sameMemoCategoryNames(current, names) ? current : names);
+                        storeCategoryNames(getMemoCategoryNamesStorageKey(currentUser.uid), names);
+                    }
                     const rawColors = isPlainRecord(rawData) ? rawData.stickyNotesTagColors : undefined;
 
                     if (rawColors === undefined) {
@@ -741,7 +768,7 @@ export function useStickyNotes() {
             unsubscribeNotes?.();
             unsubscribeUserDoc?.();
         };
-    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes, listenerRun, dropOlderGeneration]);
+    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes, listenerRun, dropOlderGeneration, storeCategoryNames]);
 
     // A newer reset of this account, learnt in this tab (onKnownReset: before it is applied; onResetApplied: once the
     // applied generation is recorded) or applied by another tab (the storage event of its record), empties the list of
@@ -909,8 +936,25 @@ export function useStickyNotes() {
         if (auth.currentUser?.uid !== uid) throw new Error('계정이 변경되었습니다.');
     }, [currentUser?.uid, flushFirestoreWrites]);
 
+    const categoryNamesRef = useRef(categoryNames);
+    useEffect(() => { categoryNamesRef.current = categoryNames; }, [categoryNames]);
+    /** Renames categories ([names]: colour to new name; an empty name or the colour's own name restores the colour name). */
+    const renameCategories = useCallback((names: Partial<Record<StickyNoteColor, string>>) => {
+        const current = categoryNamesRef.current;
+        let next = current;
+        for (const [color, name] of Object.entries(names) as [StickyNoteColor, string][]) next = withMemoCategoryName(next, color, name);
+        if (sameMemoCategoryNames(current, next)) return;
+        categoryNamesRef.current = next;
+        setCategoryNamesState(next);
+        storeCategoryNames(categoryNamesStorageKey, next);
+        // Every colour is written, so a name set back to its colour name replaces the old one in the merge.
+        if (currentUser) queueUserDocWrite({ [MEMO_CATEGORY_NAMES_FIELD]: Object.fromEntries(MEMO_CATEGORY_ORDER.map(key => [key, memoCategoryName(key, next)])) });
+    }, [categoryNamesStorageKey, currentUser, queueUserDocWrite, storeCategoryNames]);
+
     return {
         notes,
+        categoryNames,
+        renameCategories,
         storageError,
         createNote,
         updateNote,

@@ -139,6 +139,7 @@ await assert.rejects(wrapped.addDoc(ref(`users/${uid}/todoListTasks`), { title: 
 await assert.rejects(wrapped.deleteDoc(ref(`users/${uid}/propigCalculator/workspace`)), (error) => error.name === 'GeuttunResetPending');
 assert.throws(() => wrapped.writeBatch('db').set(memo, {}), (error) => error.name === 'GeuttunResetPending');
 await assert.rejects(wrapped.setDoc(ref(`users/${uid}`), { stickyNotesTagColors: {} }, { merge: true }), (error) => error.name === 'GeuttunResetPending');
+await assert.rejects(wrapped.setDoc(ref(`users/${uid}`), { memoCategoryNames: {} }, { merge: true }), (error) => error.name === 'GeuttunResetPending');
 assert.deepEqual(sent, [], 'nothing reached the SDK');
 
 // Other products, the user document's other fields and other accounts still pass.
@@ -268,6 +269,8 @@ async function stampedWrites(expected) {
   }
   await wrapped.setDoc(ref(`users/${genUid}`), { stickyNotesTagColors: { work: 'sun' } }, { merge: true });
   expect('the user document\'s tag colours', lastArgs()[0]);
+  await wrapped.setDoc(ref(`users/${genUid}`), { memoCategoryNames: { sky: '업무' } }, { merge: true });
+  expect('the user document\'s memo category names', lastArgs()[0]);
   return missing;
 }
 guard.resetPageFenceForTests();
@@ -301,7 +304,7 @@ wrapped = unstampedWrapper;
 const caught = await stampedWrites(R1 + 5);
 wrapped = saved;
 assert.ok(caught.length >= 15, 'a wrapper that drops the fields fails this check: ' + caught.length);
-console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), updateDoc (object, field list), addDoc, batches, transactions, the theme, presets and the tag colours carry geuttunGen + geuttunGenAt; profile, devices, push tokens, notifications and deletes do not; an unstamped wrapper is caught (${caught.length} writes)`);
+console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), updateDoc (object, field list), addDoc, batches, transactions, the theme, presets, the tag colours and memo category names carry geuttunGen + geuttunGenAt; profile, devices, push tokens, notifications and deletes do not; an unstamped wrapper is caught (${caught.length} writes)`);
 
 // A device removal (src/lib/geuttunDevices.ts removeDevice) deletes fixed IDs, and a delete carries no reset generation.
 // It must never wait in the SDK's offline queue (offline before the reads, or the connection lost after them: a
