@@ -47,7 +47,7 @@ internal sealed partial class QuickLauncherView
         stripActive=true;
         if(stripLane==null)
         {
-            stripLane=Identify(new Canvas { HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top },
+            stripLane=Identify(new Canvas { UseLayoutRounding=false, HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top },
                 "QuickLauncherStrip","한 줄 빠른 실행");
             Grid.SetRowSpan(stripLane,3);dockBody!.Children.Add(stripLane);
             stripStartLine=new Border { IsHitTestVisible=false };stripEndLine=new Border { IsHitTestVisible=false };
@@ -127,8 +127,8 @@ internal sealed partial class QuickLauncherView
             if(!split) { Place(primary,simple,34); return; }
             double span=QuickLauncherArrangement.StripSplit, arrow=QuickLauncherArrangement.StripArrow;
             // The thin cross-axis is shared. At native size, primary = 34×25 DIP and each arrow = 17×17.
-            At(primary,cursor,span,1,25);
-            At(prev,cursor,arrow,26,arrow);At(next,cursor+arrow,arrow,26,arrow);
+            At(primary,cursor,span,.5,25);
+            At(prev,cursor,arrow,26.5,arrow);At(next,cursor+arrow,arrow,26.5,arrow);
             cursor+=span;
         }
         void Divider(Border line)

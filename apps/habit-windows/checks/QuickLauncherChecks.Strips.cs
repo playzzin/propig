@@ -84,6 +84,18 @@ internal static partial class QuickLauncherChecks
                     Check((Locate<ButtonBase>(view,id)?.IsVisible == true) == needed, "Profile and page arrows only occupy space when useful.");
                     if (needed) Usable(id);
                 }
+                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherDockMenu", "QuickLauncherProfilePrevious",
+                    "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
+                    .Concat(Enumerable.Range(0,n).Select(i => pages ? "QuickLauncherRun-"+state.Groups[i].Id : "QuickLauncherEmpty-"+(i+1)))
+                    .Select(id=>Locate<ButtonBase>(view,id)).Where(b=>b?.IsVisible==true)
+                    .Select(b=>b!.TransformToAncestor(host).TransformBounds(new Rect(b.RenderSize))).ToList();
+                for (int i = 0; i < visibleTargets.Count; i++)
+                for (int j = i + 1; j < visibleTargets.Count; j++)
+                {
+                    var common = Rect.Intersect(visibleTargets[i], visibleTargets[j]);
+                    Check(common.IsEmpty || common.Width < .05 || common.Height < .05,
+                        "Fractional-DPI rounding must not overlap the profile, page, menu or launch hit areas.");
+                }
                 if (pages)
                 {
                     ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherMenuAdd");
