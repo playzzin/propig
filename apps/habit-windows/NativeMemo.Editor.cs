@@ -39,7 +39,7 @@ internal sealed partial class NativeMemo
         }
 
         creating = note == null;
-        previous = draft = note ?? LocalMemo.New(target!.Id);
+        previous = draft = note ?? NewMemo(target!.Id);
         savedComposition = reviewComposition = recovery;
         accountReadOnly = account != null && (note?.IsArchived == true || note?.IsChecklist == true || accountRetained);
         var panel = new DockPanel();
@@ -48,8 +48,9 @@ internal sealed partial class NativeMemo
         var colors = new ComboBox { MinWidth = 75, Margin = new Thickness(0, 0, 4, 3) };
         colors.SetResourceReference(StyleProperty, "WidgetAppearancePicker");
         AutomationProperties.SetName(colors, "메모 색상");
+        // Colours are categories: show their current names, keep the colour as the value.
         foreach (var (id, (label, _)) in Colors)
-            colors.Items.Add(new ComboBoxItem { Content = label, Tag = id });
+            colors.Items.Add(new ComboBoxItem { Content = categories.NameOf(id), Tag = id, ToolTip = label });
         colors.SelectedItem = colors.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, draft.Color));
         colors.SelectionChanged += (_, _) =>
         {
@@ -59,6 +60,8 @@ internal sealed partial class NativeMemo
             QueueSave();
         };
         palette = colors;
+        categories.Changed -= OnCategoriesChanged;
+        categories.Changed += OnCategoriesChanged;
         header.Children.Add(colors);
         var confirm = new StackPanel { Visibility = Visibility.Collapsed };
         archiveButton = ActionButton("보관", () =>

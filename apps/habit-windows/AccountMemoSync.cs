@@ -25,7 +25,8 @@ internal sealed class AccountMemoSync : IDisposable
     private CancellationTokenSource? watchCancellation;
     private Task watchTask = Task.CompletedTask;
     private Task writeTask = Task.CompletedTask;
-    private bool disposed, running, queued, backingOff;
+    private Task categoryTask = Task.CompletedTask;
+    private bool disposed, running, queued, backingOff, categoryRunning, categoryQueued;
     private long timerStarted;
     private string? retryId;
 
@@ -84,6 +85,49 @@ internal sealed class AccountMemoSync : IDisposable
         queued = true;
         if (force) backingOff = false;
         if (!backingOff || !timer.IsEnabled) Schedule(WriteDelay);
+    }
+
+    /// <summary>Sends an unconfirmed rename on this PC, otherwise adopts the account's category names.
+    /// A failure keeps the names on this PC; the next refresh tries again.</summary>
+    internal void SyncCategoryNames(MemoCategoryNames names)
+    {
+        if (disposed) return;
+        if (categoryRunning)
+        {
+            categoryQueued = true;
+            return;
+        }
+        categoryTask = SyncCategoryNamesAsync(names, lifetime.Token);
+    }
+
+    private async Task SyncCategoryNamesAsync(MemoCategoryNames names, CancellationToken cancel)
+    {
+        categoryRunning = true;
+        try
+        {
+            do
+            {
+                categoryQueued = false;
+                CheckAccount();
+                if (names.Pending)
+                {
+                    var sent = names.WireNames();
+                    await remote.WriteCategoryNamesAsync(sent, cancel, Store.AppliedGeneration);
+                    CheckAccount();
+                    names.MarkUploaded(sent);
+                }
+                else
+                {
+                    var current = await remote.ReadCategoryNamesAsync(cancel);
+                    CheckAccount();
+                    names.ApplyRemote(current);
+                }
+            } while (categoryQueued && !disposed);
+        }
+        catch (GeuttunResetException) when (!disposed) { names.Discard(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (IsSyncError(error)) { /* The names on this PC stay in use. */ }
+        finally { categoryRunning = false; }
     }
 
     private void EnsureWatch()
@@ -272,7 +316,7 @@ internal sealed class AccountMemoSync : IDisposable
     internal Task StopAsync()
     {
         Dispose();
-        return Task.WhenAll(watchTask, writeTask);
+        return Task.WhenAll(watchTask, writeTask, categoryTask);
     }
 
     public void Dispose()

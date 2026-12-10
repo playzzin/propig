@@ -15,6 +15,7 @@ internal sealed class WindowsAccountCleanup(string root)
         var profile = PublicWidgetView.AccountProfileName(uid);
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid)));
         yield return Path.Combine(root, "account-memos", profile + ".json");
+        yield return MemoCategoryNames.PathFor(root, uid);
         yield return new TodoStore(root, uid).FilePath;
         yield return Path.Combine(root, "HabitRecords", profile + ".json");
         yield return Path.Combine(root, "weather-native-v1", "city-account-" + hash + ".json");
@@ -227,7 +228,7 @@ internal sealed class WindowsAccountCleanup(string root)
             foreach (var profile in Directory.EnumerateDirectories(decks))
                 if (Path.GetFileName(profile) != PublicWidgetView.AccountProfileName(uid) &&
                     (!IsOwnedPath(profile) || Directory.EnumerateFileSystemEntries(profile).Any())) return true;
-        foreach (var dir in new[] { "account-memos", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
+        foreach (var dir in new[] { "account-memos", "memo-categories", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
         {
             var path = Path.Combine(root, dir);
             if (!IsOwnedPath(path)) return true;

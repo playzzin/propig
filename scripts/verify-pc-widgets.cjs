@@ -2518,11 +2518,12 @@ async function checkResponsiveWidgets() {
 
     await render(page, 'memo-list');
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
-    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 3);
-    await hide('memo-body', 'memo-pin');
-    assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
+    // One line per memo at every width: titles only, the body stays out of the list.
+    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 1);
+    assert.equal(await page.getByText('확인할 본문', { exact: true }).count(), 0);
+    await hide('memo-pin');
+    assert.equal(await page.getByRole('button', { name: '검토 메모 고정' }).count(), 0);
     await hide();
-    assert(await page.getByText('확인할 본문', { exact: true }).isVisible());
     await page.keyboard.press('Control+f');
     const search = page.getByRole('searchbox', { name: '메모 검색' });
     assert(await search.evaluate(input => input === document.activeElement));

@@ -39,6 +39,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
     private readonly MemoListItems notes;
     private readonly TextBox search = Input("메모 검색");
     private readonly Button retryLoad;
+    private readonly MemoCategoryNames categories;
     private WidgetPresentationState presentation = new();
     private bool archived, disposed, loading;
 
@@ -66,6 +67,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         this.account = account;
         this.openFullMemo = openFullMemo;
         this.copyMemoText = copyMemoText ?? Clipboard.SetText;
+        categories = MemoCategoryNames.For(directory, account?.Store.Uid);
         notes = new MemoListItems(this);
         Margin = new Thickness(10, 8, 10, 8);
         TextElementFont(this);
@@ -114,6 +116,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
                 account.SetVisible(owner, owner.IsVisible);
                 UpdateConnectionStatus();
                 account.Refresh();
+                if (target == null) account.SyncCategoryNames(categories);
             }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
@@ -145,20 +148,36 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         });
         var header = new WrapPanel { Children = { ActionButton("새 메모", StartMemo, primary: true), archive } };
         AddAccountActions(header);
+        foreach (var button in header.Children.OfType<Button>()) Compact(button);
         archive.Click += (_, _) => archive.Content = archived ? "전체 메모" : "보관함";
-        search.Margin = new Thickness(0, 2, 0, 5);
+        search.Padding = new Thickness(7, 3, 7, 3);
         search.TextChanged += (_, _) => RefreshList();
         var layout = new DockPanel();
         AutomationProperties.SetAutomationId(unreadableLegacy, "GuestMemoUnreadableLegacy");
         unreadableLegacy.Content = Label(store.FilePath, "HabitText");
-        var top = new StackPanel { Children = { header, Label("메모 검색"), search, listStatus, unreadableLegacy } };
+        listStatus.Margin = new Thickness(0, 0, 0, 3);
+        var top = new StackPanel { Children = { header, SearchBox(), BuildCategoryChips(), listStatus, unreadableLegacy } };
         if (account != null) top.Children.Add(connectionStatus);
+        listTop = top;
         SetDock(top, Dock.Top);
         layout.Children.Add(top);
         layout.Children.Add(notes);
         content.Content = layout;
         store.Changed += RefreshList;
+        categories.Changed += OnCategoriesChanged;
         RenderList(journal);
+    }
+
+    // The search box keeps its accessible name; the visible hint replaces the separate label line.
+    private Grid SearchBox()
+    {
+        var hint = Label("메모·카테고리 검색  Ctrl+F");
+        hint.IsHitTestVisible = false;
+        hint.Margin = new Thickness(9, 0, 0, 0);
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        hint.TextWrapping = TextWrapping.NoWrap;
+        search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        return new Grid { Margin = new Thickness(0, 1, 0, 4), Children = { search, hint } };
     }
 
     private void RefreshList()
@@ -170,7 +189,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         }
         catch (Exception error) when (IsStorageError(error))
         {
-            listStatus.Text = "이 PC의 메모 저장소를 확인하지 못했어요.";
+            ShowListStatus("이 PC의 메모 저장소를 확인하지 못했어요.");
             unreadableLegacy.Visibility = Visibility.Collapsed;
         }
     }
@@ -180,20 +199,31 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         var terms = search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var culture = CultureInfo.GetCultureInfo("ko-KR").CompareInfo;
         bool Matches(string text) => terms.All(term => culture.IndexOf(text, term, CompareOptions.IgnoreCase) >= 0);
-        var rows = journal.Notes.Values
-            .Where(note => note.IsArchived == archived && (terms.Length == 0 || Matches(SearchText(note))))
+        var shelf = journal.Notes.Values.Where(note => note.IsArchived == archived).ToList();
+        UpdateCategoryChips(shelf);
+        var rows = shelf
+            .Where(note => (colorFilter == null || note.Color == colorFilter) &&
+                (terms.Length == 0 || Matches(SearchText(note) + " " + categories.NameOf(note.Color))))
             .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt)
             .Select(note => new ListRow(note.Id, note, journal.AccountRevisions?.GetValueOrDefault(note.Id)?.Pending == true))
             .ToList();
-        if (!archived && Matches(RecoveryOnlyTitle))
+        if (!archived && colorFilter == null && Matches(RecoveryOnlyTitle))
             rows.AddRange(journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal)
                 .Select(id => new ListRow(id, null, false)));
         notes.ShowRows(rows);
-        listStatus.Text = rows.Count > 0 ? (account == null ? "이 PC의 게스트 메모" : "계정 메모") :
-            terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
+        // The list itself says whose memos these are; only an empty result needs words.
+        ShowListStatus(rows.Count > 0 ? null : terms.Length > 0 ? "검색 결과가 없어요." :
+            colorFilter != null ? $"{categories.NameOf(colorFilter)} 카테고리에 {(archived ? "보관한 " : "")}메모가 없어요." :
+            archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.");
         var unreadableCount = journal.UnreadableLegacyUtf16.Count;
         unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
         unreadableLegacy.Visibility = unreadableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowListStatus(string? text)
+    {
+        listStatus.Text = text ?? "";
+        listStatus.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private sealed record ListRow(string Id, LocalMemo? Note, bool Pending);
@@ -254,7 +284,12 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
 
     private Border RecoveryOnlyRow(string id)
     {
-        var open = ActionButton(RecoveryOnlyTitle, () => openMemo(new(id, true)));
+        var heading = Label(RecoveryOnlyTitle);
+        heading.FontStyle = FontStyles.Italic;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        heading.TextWrapping = TextWrapping.NoWrap;
+        var line = new DockPanel { Children = { Suffix("복구", RecoveryOnlyTitle + " · 복구 열기"), heading } };
+        var open = RowButton(line, () => openMemo(new(id, true)));
         open.Tag = "open/" + id;
         AutomationProperties.SetName(open, RecoveryOnlyTitle + " · 복구 열기");
         var row = new DockPanel { Children = { open } };
@@ -263,41 +298,48 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         return card;
     }
 
+    // One compact line per memo: colour stripe, title, then short checklist and sync marks.
     private Border MemoRow(LocalMemo note, bool pending)
     {
-        var (title, body) = Split(note.Content);
+        var title = Split(note.Content).Title;
         if (title.Length == 0) title = "제목 없는 메모";
-        var preview = note.IsChecklist
-            ? $"체크리스트 · {note.ExtraItems("checklistItems").Count(item => item.ValueKind == JsonValueKind.Object &&
-                item.TryGetProperty("isChecked", out var value) && value.ValueKind == JsonValueKind.True)}/{note.ExtraItems("checklistItems").Count()} 완료"
-            : string.IsNullOrWhiteSpace(body) ? "내용 없음" : body.Trim();
-        var description = Label(preview);
-        description.TextTrimming = TextTrimming.CharacterEllipsis;
-        description.TextWrapping = TextWrapping.NoWrap;
-        description.Visibility = presentation.VisibilityFor(note.IsChecklist ? "memo-checklist" : "memo-body");
         var heading = Label(title, "HabitText");
         heading.FontWeight = FontWeights.SemiBold;
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
         heading.TextWrapping = TextWrapping.NoWrap;
-        var copy = new StackPanel { Children = { heading, description } };
-        if (note.NeedsReview) copy.Children.Add(Label("이 PC의 변경 · 확인 필요"));
-        else if (pending) copy.Children.Add(Label("계정 동기화 대기"));
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        var line = new DockPanel();
+        if (note.IsChecklist && presentation.VisibilityFor("memo-checklist") == Visibility.Visible)
+        {
+            var items = note.ExtraItems("checklistItems").ToList();
+            var done = items.Count(item => item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty("isChecked", out var value) && value.ValueKind == JsonValueKind.True);
+            line.Children.Add(Suffix($"{done}/{items.Count}", $"체크리스트 {done}/{items.Count} 완료"));
+        }
+        if (note.NeedsReview) line.Children.Add(Suffix("확인 필요", "이 PC의 변경 · 확인 필요"));
+        else if (pending) line.Children.Add(Suffix("동기화 대기", "계정 동기화 대기"));
+        line.Children.Add(heading);
 
-        var open = ActionButton(title, () =>
+        var open = RowButton(line, () =>
         {
             if (archived && !note.NeedsReview) UpdateFromList(note, note with { IsArchived = false });
             else if (note.IsChecklist && !note.NeedsReview && openFullMemo != null) openFullMemo();
             else openMemo(new(note.Id, false));
         });
         open.Tag = "open/" + note.Id;
-        open.Content = copy;
-        open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        open.ToolTip = $"{title}\n{categories.NameOf(note.Color)}";
         AutomationProperties.SetName(open, title + (archived && !note.NeedsReview ? " 복원" :
             note.IsChecklist && !note.NeedsReview && openFullMemo != null ? " 메모장 전체에서 열기" : " 열기"));
         var row = new DockPanel();
         if (!archived && presentation.VisibilityFor("memo-pin") == Visibility.Visible)
         {
-            var pin = ActionButton(note.IsPinned ? "고정 해제" : "고정", () => UpdateFromList(note, note with { IsPinned = !note.IsPinned }));
+            var pin = RowButton(note.IsPinned ? "\uE841" : "\uE718", () => UpdateFromList(note, note with { IsPinned = !note.IsPinned }));
+            pin.FontFamily = IconFont;
+            pin.HorizontalContentAlignment = HorizontalAlignment.Center;
+            pin.Padding = new Thickness(5, 0, 5, 0);
+            pin.MinWidth = 26;
+            pin.SetResourceReference(Control.ForegroundProperty, note.IsPinned ? "HabitMint" : "HabitMuted");
+            pin.ToolTip = note.IsPinned ? "고정 해제" : "고정";
             pin.Tag = "pin/" + note.Id;
             AutomationProperties.SetName(pin, title + (note.IsPinned ? " 고정 해제" : " 고정"));
             SetDock(pin, Dock.Right);
@@ -306,23 +348,40 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         row.Children.Add(open);
         var card = MemoCard(row);
         card.BorderBrush = Swatch(note.Color);
+        card.Background = Swatch(note.Color, 0x26);
         return card;
     }
 
     private static Border MemoCard(DockPanel row) => new() { BorderThickness = new Thickness(3, 0, 0, 0),
         CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 0, 3), Child = row };
 
+    private static TextBlock Suffix(string text, string description)
+    {
+        var label = Label(text);
+        label.FontSize = 11;
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Margin = new Thickness(6, 0, 0, 0);
+        label.ToolTip = description;
+        SetDock(label, Dock.Right);
+        return label;
+    }
+
     private void UpdateFromList(LocalMemo previous, LocalMemo next)
     {
         try { account?.CheckAccount(); store.Save(previous, next, creating: false); }
         catch (OperationCanceledException) when (account != null) { }
-        catch (Exception error) when (IsStorageError(error)) { listStatus.Text = "메모의 변경을 저장하지 못했어요. 다시 시도해 주세요."; }
+        catch (Exception error) when (IsStorageError(error)) { ShowListStatus("메모의 변경을 저장하지 못했어요. 다시 시도해 주세요."); }
     }
 
     private void AddAccountActions(WrapPanel header)
     {
         if (account == null) return;
-        header.Children.Add(ActionButton("새로고침", () => account.Refresh(force: true)));
+        header.Children.Add(ActionButton("새로고침", () =>
+        {
+            account.Refresh(force: true);
+            if (target == null) account.SyncCategoryNames(categories);
+        }));
         if (openFullMemo != null) header.Children.Add(ActionButton("메모장 전체 보기", openFullMemo));
         if (reconnectButton != null)
         {
@@ -344,7 +403,13 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         .Concat(memo.ExtraItems("checklistItems").Where(item => item.ValueKind == JsonValueKind.Object &&
             item.TryGetProperty("text", out var value) && value.ValueKind == JsonValueKind.String).Select(item => item.GetProperty("text").GetString())));
 
-    private void StartMemo() => openMemo(new(Guid.NewGuid().ToString("D"), true));
+    private void StartMemo()
+    {
+        var id = Guid.NewGuid().ToString("D");
+        // A memo started while the list shows one category starts in that category.
+        if (target == null && colorFilter != null) (newMemoColors ??= new(StringComparer.Ordinal))[id] = colorFilter;
+        openMemo(new(id, true));
+    }
 
     private void OnKeyDown(object sender, KeyEventArgs args)
     {
@@ -387,6 +452,21 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         return button;
     }
 
+    private static Button RowButton(object content, Action action)
+    {
+        var button = new Button { Content = content };
+        button.SetResourceReference(StyleProperty, "HabitMemoRowButton");
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private static void Compact(Button button)
+    {
+        button.MinHeight = 26;
+        button.Padding = new Thickness(9, 2, 9, 2);
+        button.Margin = new Thickness(0, 0, 4, 4);
+    }
+
     private static TextBox Input(string name)
     {
         var input = new TextBox { FontSize = 13, Padding = new Thickness(7, 5, 7, 5) };
@@ -401,10 +481,10 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
     private static void TextElementFont(FrameworkElement control) =>
         control.SetResourceReference(System.Windows.Documents.TextElement.FontFamilyProperty, "GeuttunFontSans");
 
-    private static Brush Swatch(string color)
+    private static Brush Swatch(string color, byte alpha = 0xff)
     {
         var (_, rgb) = Colors[color];
-        var brush = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
         brush.Freeze();
         return brush;
     }
@@ -415,6 +495,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         saveTimer.Stop();
         store.Changed -= RefreshList;
         store.Changed -= RefreshAccountEditor;
+        categories.Changed -= OnCategoriesChanged;
         if (account != null)
         {
             owner.IsVisibleChanged -= ObserveAccount;
