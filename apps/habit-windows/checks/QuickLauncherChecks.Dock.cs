@@ -254,12 +254,22 @@ internal static partial class QuickLauncherChecks
 
     private static void ChooseMenu(DependencyObject tree, string trigger, string command)
     {
-        Click(Find<ButtonBase>(tree, trigger));
-        Until(() => FromPopup<MenuItem>(command)?.IsEnabled == true);
-        var item = FromPopup<MenuItem>(command)!;
-        var popup = ItemsControl.ItemsControlFromItemContainer(item) as ContextMenu;
+        var button = Find<ButtonBase>(tree, trigger);
+        Click(button);
+        // Multiple fixtures reuse the same command IDs. Only the menu opened by this button can act on its window.
+        MenuItem? Selected()
+        {
+            if (button.ContextMenu is { IsOpen: true } opened && ReferenceEquals(opened.PlacementTarget, button))
+                return opened.Items.OfType<MenuItem>().FirstOrDefault(it => AutomationProperties.GetAutomationId(it) == command);
+            if (FromPopup<MenuItem>(command) is {} item && ItemsControl.ItemsControlFromItemContainer(item) is ContextMenu menu &&
+                menu.IsOpen && ReferenceEquals(menu.PlacementTarget,button)) return item;
+            return null;
+        }
+        Until(() => Selected()?.IsEnabled == true, "current menu item "+command);
+        var item = Selected()!;
+        var popup = (ContextMenu)ItemsControl.ItemsControlFromItemContainer(item);
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
-        if (popup != null) popup.IsOpen = false;
+        popup.IsOpen = false;
     }
 
     private static Window Manager(QuickLauncherView dock, string id)

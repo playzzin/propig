@@ -110,7 +110,8 @@ internal sealed partial class QuickLauncherView
         }
         TintStripArrows(pagePrev,horizontal,false);TintStripArrows(pageNext,horizontal,true);
 
-        double cursor=QuickLauncherArrangement.StripPadding;
+        bool portraitAboveArrows = !horizontal && multipleProfiles;
+        double cursor = portraitAboveArrows ? QuickLauncherArrangement.StripRim : QuickLauncherArrangement.StripPadding;
         double cross=shorter, slotSide=QuickLauncherArrangement.StripCell;
         void At(FrameworkElement element,double start,double span,double crossStart,double depth)
         {
@@ -131,18 +132,29 @@ internal sealed partial class QuickLauncherView
             At(prev,cursor,arrow,26.5,arrow);At(next,cursor+arrow,arrow,26.5,arrow);
             cursor+=span;
         }
-        void Divider(Border line)
+        void Divider(Border line, double gap = QuickLauncherArrangement.StripSectionGap)
         {
             line.Background=Colors.Edge;line.Opacity=SystemParameters.HighContrast?1:.85;
-            double gap=QuickLauncherArrangement.StripSectionGap;
             cursor+=(gap-1)/2;Place(line,1,16);cursor+=(gap-1)/2;
         }
         stripProfileFace!.Width=stripProfileFace.Height=multipleProfiles?24:27;
-        EndCap(profileName,profilePrev,profileNext!,multipleProfiles,QuickLauncherArrangement.StripProfile);
-        Divider(stripStartLine!);
+        if (portraitAboveArrows)
+        {
+            // A vertical dock reads top to bottom. Keep both profile arrows on the same row below the portrait.
+            const double portraitHeight = 24, arrowWidth = 19, rowGap = 1, columnGap = 2;
+            double side = (cross - 2 * arrowWidth - columnGap) / 2;
+            At(profileName,cursor,portraitHeight,side,cross-2*side);
+            cursor += portraitHeight + rowGap;
+            At(profilePrev,cursor,QuickLauncherArrangement.StripArrow,side,arrowWidth);
+            At(profileNext!,cursor,QuickLauncherArrangement.StripArrow,side+arrowWidth+columnGap,arrowWidth);
+            cursor += QuickLauncherArrangement.StripArrow;
+        }
+        else EndCap(profileName,profilePrev,profileNext!,multipleProfiles,QuickLauncherArrangement.StripProfile);
+        // Use the existing end padding and divider space for the second row. All slot and window sizes stay the same.
+        Divider(stripStartLine!,portraitAboveArrows ? 1 : QuickLauncherArrangement.StripSectionGap);
         var cellSpan=slotSide*CountPerPage+QuickLauncherArrangement.StripGap*(CountPerPage-1);
         Place(dockList!,cellSpan,slotSide);
-        Divider(stripEndLine!);
+        Divider(stripEndLine!,portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
         EndCap(dockMenu!,pagePrev,pageNext,overflow,QuickLauncherArrangement.StripMenu);
     }
 

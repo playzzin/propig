@@ -84,6 +84,23 @@ internal static partial class QuickLauncherChecks
                     Check((Locate<ButtonBase>(view,id)?.IsVisible == true) == needed, "Profile and page arrows only occupy space when useful.");
                     if (needed) Usable(id);
                 }
+                if (profiles && !axis)
+                {
+                    Rect Frame(string id)
+                    {
+                        var control = Usable(id);
+                        return control.TransformToAncestor(host).TransformBounds(new Rect(control.RenderSize));
+                    }
+                    var face = Frame("QuickLauncherProfileName");
+                    var left = Frame("QuickLauncherProfilePrevious");
+                    var right = Frame("QuickLauncherProfileNext");
+                    var first = Frame(pages ? "QuickLauncherRun-"+state.Groups[0].Id : "QuickLauncherEmpty-1");
+                    Check(Math.Abs(face.Left+face.Width/2-host.ActualWidth/2) <= 1 &&
+                        face.Bottom <= left.Top+.05 && Math.Abs(left.Top-right.Top) < .1 &&
+                        left.Right < right.Left && Math.Max(left.Bottom,right.Bottom) <= first.Top+.05 &&
+                        Math.Abs((left.Left+right.Right)/2-(face.Left+face.Width/2)) <= 1,
+                        "The vertical dock centers the portrait first, then left/right arrows in one row, then its first launch button.");
+                }
                 var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherDockMenu", "QuickLauncherProfilePrevious",
                     "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
                     .Concat(Enumerable.Range(0,n).Select(i => pages ? "QuickLauncherRun-"+state.Groups[i].Id : "QuickLauncherEmpty-"+(i+1)))
