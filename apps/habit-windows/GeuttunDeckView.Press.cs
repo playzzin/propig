@@ -121,6 +121,15 @@ internal sealed partial class GeuttunDeckView
         // An Enter press handled on the source key remains handled if it turns the page under focus.
         if (key == Key.Enter && repeat && enterPressSlot == slot) return true;
         if (key is not (Key.Enter or Key.Space) || !CanPressKeys) return false;
+        if (IsBackSlot(slot) && key == Key.Enter && modifiers == ModifierKeys.None)
+        {
+            if (!repeat && FlushOtherTaps(slot))
+            {
+                enterPressSlot = slot;
+                LeaveCurrentGroup();
+            }
+            return true;
+        }
         var shiftEnter = key == Key.Enter && modifiers == ModifierKeys.Shift;
         if (!repeat && (modifiers == ModifierKeys.None || shiftEnter) && !FlushOtherTaps(slot))
         {

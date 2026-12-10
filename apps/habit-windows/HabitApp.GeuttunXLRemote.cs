@@ -5,6 +5,8 @@ namespace ProPig.Habits;
 //   propig-widgets:geuttun-xl/page/next     next page (wraps)
 //   propig-widgets:geuttun-xl/page/previous previous page (wraps)
 //   propig-widgets:geuttun-xl/page/3        page 3 of the active profile
+//   propig-widgets:geuttun-xl/group/3       open the key group at slot 3
+//   propig-widgets:geuttun-xl/group/back    return to the parent page (also group/1 inside a group)
 // A second launch forwards the command to the running app over the same-user pipe.
 internal sealed partial class HabitApp
 {
@@ -25,12 +27,13 @@ internal sealed partial class HabitApp
             ToggleXLSummon();
             return;
         }
-        if (!command.StartsWith("page/", StringComparison.Ordinal)) return;
+        var pageCommand = command.StartsWith("page/", StringComparison.Ordinal);
+        if (!pageCommand && !command.StartsWith("group/", StringComparison.Ordinal)) return;
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
         // A page key shows the XL first when it is closed, hidden, minimized or folded, so the user sees the page it turned to.
         if (xlSummon == null && WidgetWindow(entry) is not ProPigWindow
             { IsVisible: true, IsWidgetCollapsed: false, WindowState: not System.Windows.WindowState.Minimized })
             ToggleXLSummon();
-        if (WidgetWindow(entry) is ProPigWindow window && DeckView(window) is { } deck) deck.TurnPageRemotely(command["page/".Length..]);
+        if (WidgetWindow(entry) is ProPigWindow window && DeckView(window) is { } deck) deck.TurnPageRemotely(pageCommand ? command["page/".Length..] : command);
     }
 }

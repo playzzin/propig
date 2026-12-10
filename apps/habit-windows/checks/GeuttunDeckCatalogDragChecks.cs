@@ -230,7 +230,7 @@ internal static class GeuttunDeckCatalogDragChecks
         }
     }
 
-    private static DragDropEffects RaiseDrag(Button target, IDataObject data, RoutedEvent route, DragDropEffects allowed)
+    internal static DragDropEffects RaiseDrag(Button target, IDataObject data, RoutedEvent route, DragDropEffects allowed)
     {
         var args = (DragEventArgs)DragArgs.Invoke([data, DragDropKeyStates.LeftMouseButton, allowed, target, new Point(4, 4)]);
         args.RoutedEvent = route;

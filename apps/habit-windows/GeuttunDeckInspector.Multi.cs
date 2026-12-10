@@ -10,12 +10,14 @@ internal sealed partial class GeuttunDeckView
         MultiApplyColor.Click += (_, _) => ApplySelectionColor();
         MultiClear.Click += (_, _) => ClearSelection();
         MultiCopy.Click += (_, _) => CopySelection();
+        MultiGroup.Click += (_, _) => CreateSelectionGroup();
 
     }
 
     private void PaintMultiInspector()
     {
         InspectorEmpty.Visibility = HasMultiSelection || inspector != null ? Visibility.Collapsed : Visibility.Visible;
+        MultiGroup.Visibility = CanGroupSelection ? Visibility.Visible : Visibility.Collapsed;
         if (!HasMultiSelection)
         {
             if (ReferenceEquals(InspectorContent.Content, MultiInspector)) InspectorContent.Content = null;
@@ -36,8 +38,9 @@ internal sealed partial class GeuttunDeckView
         if (changes.Length == 0) return;
         var at = RegistrationAt(changes[0].Slot, GeuttunDeckBatchKind.Edit);
         var label = changes.Length == 1 ? null : $"키 {changes.Length}개 비우기";
+        var before = state;
         if (CommitSlotChanges(at, changes, restoring: false, label: label))
-            ShowLayoutNotice(changes.Length == 1 ? "비웠어요" : $"키 {changes.Length}개를 비웠어요");
+            ShowLayoutNotice(RemovedGroupsNotice(before, state) ?? (changes.Length == 1 ? "비웠어요" : $"키 {changes.Length}개를 비웠어요"));
     }
 
     private void ApplySelectionColor()

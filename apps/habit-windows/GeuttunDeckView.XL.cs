@@ -74,10 +74,10 @@ internal sealed partial class GeuttunDeckView
         PreviewKeyDown += (_, e) =>
         {
             // Open lists keep normal WPF selection semantics.
-            if (e.Handled || IsXLDropDownOpen) return;
+            if (e.Handled || IsXLDropDownOpen || InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.None)) return;
             if (Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is ComboBox) return;
-            if (state is not { Pages.Count: > 1 }) return;
+            if (state == null || GeuttunDeckStore.VisiblePages(state).Count <= 1) return;
             Step(e.Key == Key.PageUp ? -1 : 1);
             e.Handled = true;
         };
@@ -220,10 +220,9 @@ internal sealed partial class GeuttunDeckView
         var generation = revision;
         var key = press.Key;
         var action = step?.Action ?? key.Action;
-        var index = state.Pages.FindIndex(page => page.Id == press.Page);
-        var turn = action is "next-page" or "previous-page" or "page";
-        var destination = action == "page" ? step?.Target ?? key.Target : turn
-            ? state.Pages[(index + (action == "next-page" ? 1 : -1) + state.Pages.Count) % state.Pages.Count].Id : press.Page;
+        var turn = action is "next-page" or "previous-page" or "page" or "group";
+        var destination = action is "page" or "group" ? step?.Target ?? key.Target : turn
+            ? GeuttunDeckStore.CyclePage(state, press.Page, action == "next-page" ? 1 : -1) : press.Page;
         var source = buttons[press.Slot];
         bool SameView() => generation == revision && SamePressSource(press);
         string Caption(string status, bool warning) => variant == null ? status :
@@ -246,8 +245,9 @@ internal sealed partial class GeuttunDeckView
                 Say("");
                 return;
             }
-            if (turn && !warning) { state = latest; Display(); }
-            if (!turn || warning || variant != null && Page?.Id == press.Page)
+            var closed = !warning && CloseGroupAfterRun(latest, press);
+            if (turn && !warning && !closed) { state = latest; Display(); }
+            if (!closed && (!turn || warning || variant != null && Page?.Id == press.Page))
                 Light(source, warning ? "warning" : "ok");
             Say(Caption(status, warning), warning);
         }
@@ -359,7 +359,8 @@ internal sealed partial class GeuttunDeckView
             var latest = store.Read();
             var sameKey = store.SourceKeyMatches(latest, source.Profile, source.Page, source.Slot, source.Key);
             // Keep the running key in view while steps turn pages. Show the saved destination when the run ends.
-            if (!sameKey || latest.ActivePageId != state?.ActivePageId)
+            var closed = sameKey && result.StartsWith('✓') && CloseGroupAfterRun(latest, source);
+            if (!closed && (!sameKey || latest.ActivePageId != state?.ActivePageId))
             {
                 state = latest;
                 Display();
@@ -402,6 +403,13 @@ internal sealed partial class GeuttunDeckView
     {
         liveFaces.Remove(slot);
         if (slot == 0) PreparePageBackground();
+        if (IsBackSlot(slot))
+        {
+            var back = new TextBlock { Text = BackCaption, FontSize = 13, FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            back.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+            return back;
+        }
         ApplyBackgroundTile(slot, key);
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
@@ -413,13 +421,20 @@ internal sealed partial class GeuttunDeckView
         {
             var empty = new TextBlock { Text = editing ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
                 FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            if (editing && Page?.IsGroup == true)
+            {
+                empty.Text = "+ 키를 끌어 놓거나 눌러서 추가";
+                empty.FontSize = 10;
+                empty.TextWrapping = TextWrapping.Wrap;
+                empty.TextAlignment = TextAlignment.Center;
+            }
             empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(empty);
         }
         else
         {
             var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
-            FrameworkElement symbol = brand ?? GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
+            FrameworkElement symbol = AutomaticGroupImage(key, ink) ?? brand ?? GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
             if (key.Image is { } data)
             {
                 if (!icons.TryGetValue(data, out var art) && GeuttunDeckArtwork.Preview(data) is { } decoded) icons[data] = art = decoded;
@@ -433,6 +448,15 @@ internal sealed partial class GeuttunDeckView
                 MaxHeight = (key.Image == null && brand == null ? 34 : 64) * scale, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             grid.Children.Add(box);
+            if (key.Action == "group")
+            {
+                var mark = GeuttunDeckEditor.Graphic("folder", 11, ink);
+                mark.HorizontalAlignment = HorizontalAlignment.Right;
+                mark.VerticalAlignment = VerticalAlignment.Top;
+                Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
+                AutomationProperties.SetAutomationId(mark, "XLGroupMark");
+                grid.Children.Add(mark);
+            }
             if (GeuttunDeckLiveFace.Supports(key))
                 liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)

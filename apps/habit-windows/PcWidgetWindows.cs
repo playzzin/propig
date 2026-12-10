@@ -51,6 +51,9 @@ internal static class PcWidgetWindows
         if (parts is ["geuttun-xl", "page", var page] && (page is "next" or "previous" ||
             int.TryParse(page, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= GeuttunDeckStore.MaxPages &&
             page == number.ToString(CultureInfo.InvariantCulture))) return target;
+        if (parts is ["geuttun-xl", "group", var group] && (group == "back" ||
+            int.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out var slot) && slot is >= 1 and <= 32 &&
+            group == slot.ToString(CultureInfo.InvariantCulture))) return target;
         return null;
     }
 

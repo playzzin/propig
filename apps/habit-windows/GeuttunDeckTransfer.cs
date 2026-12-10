@@ -12,6 +12,7 @@ internal static class GeuttunDeckTransfer
     private const string Format = "propig.geuttun-xl.profile";
     private const string Extension = ".geuttun-xl.json";
     private const int Limit = 40 * 1024 * 1024;
+    private const int GroupVersion = 4;
     private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages);
 
     internal static GeuttunDeckTransferData Read(string path)
@@ -22,8 +23,9 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: 1 or 2 or 3, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxPages } ||
-            transfer.Pages.Any(p => p?.Keys == null || p.Keys.Values.Any(k => k == null)))
+        if (transfer is not { Format: Format, Version: 1 or 2 or 3 or GroupVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+            transfer.Pages.Any(p => p?.Keys == null || p.Keys.Values.Any(k => k == null)) ||
+            transfer.Version < GroupVersion && (transfer.Pages.Count > GeuttunDeckStore.MaxPages || transfer.Pages.Any(p => p.IsGroup)))
             throw new InvalidDataException("그뚠XL에서 내보낸 프로필을 선택해 주세요.");
         return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")));
     }
@@ -35,8 +37,8 @@ internal static class GeuttunDeckTransfer
             throw new InvalidDataException("파일 이름의 끝을 .geuttun-xl.json으로 지정해 주세요.");
         var snapshot = store.Read();
         var profile = store.Profiles(snapshot).Single(p => p.Id == store.ActiveProfile(snapshot));
-        // 2 adds page backgrounds and 3 press variants and sequences, so an older reader refuses what it would drop.
-        var version = snapshot.Pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
+        var version = snapshot.Pages.Any(page => page.IsGroup) ? GroupVersion :
+            snapshot.Pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
             snapshot.Pages.Any(page => page.Background != null) ? 2 : 1;
         var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, snapshot.Pages);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");

@@ -8,7 +8,8 @@ internal sealed partial class GeuttunDeckView
 {
     private const string BindingFormat = "ProPig.XL.KeyReference.v1";
     private readonly record struct CopiedKey(int Row, int Column, GeuttunDeckKey Key);
-    private sealed record CopiedBinding(Guid Token, string Profile, CopiedKey[] Keys, int Rows, int Columns, bool IsBlock);
+    private sealed record CopiedBinding(Guid Token, string Profile, CopiedKey[] Keys, int Rows, int Columns, bool IsBlock,
+        GeuttunDeckPage[] Groups);
     private readonly Action<IDataObject> writeClipboard;
     private CopiedBinding? copiedBinding;
 
@@ -45,7 +46,9 @@ internal sealed partial class GeuttunDeckView
             var height = slots.Max(slot => slot / columns) - top + 1;
             var width = slots.Max(slot => slot % columns) - left + 1;
             var keys = occupied.Select(slot => new CopiedKey(slot / columns - top, slot % columns - left, page.Keys[slot])).ToArray();
-            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock);
+            var targets = keys.Where(entry => entry.Key.Action == "group").Select(entry => entry.Key.Target).ToHashSet();
+            var groups = saved.Pages.Where(group => targets.Contains(group.Id)).Select(group => group with { Keys = new(group.Keys) }).ToArray();
+            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock, groups);
             var data = new DataObject();
             data.SetData(BindingFormat, new MemoryStream(copy.Token.ToByteArray(), writable: false), autoConvert: false);
             writeClipboard(data);
@@ -65,18 +68,34 @@ internal sealed partial class GeuttunDeckView
             !data.TryGetData<MemoryStream>(BindingFormat, false, out var stream) || stream == null || stream.Length != 16 ||
             new Guid(stream.ToArray()) != copy.Token)
             throw new ArgumentException("이 창의 현재 프로필에서 키를 다시 복사하세요.");
-        if (copy.Keys.Any(entry => entry.Key.PageLinks().Any(link => state?.Pages.Any(p => p.Id == link) != true)))
+        if (copy.Groups.Length > 0 && Page?.IsGroup == true)
+            throw new InvalidOperationException("키 묶음 안에는 또 다른 키 묶음을 넣을 수 없어요.");
+        var currentPages = state!.Pages.Where(page => !page.IsGroup).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
+        var links = copy.Keys.Where(entry => entry.Key.Action != "group").Select(entry => entry.Key)
+            .Concat(copy.Groups.SelectMany(page => page.Keys.Values)).SelectMany(key => key.PageLinks());
+        if (links.Any(link => !currentPages.Contains(link)))
             throw new ArgumentException("이 키가 가리키던 페이지가 없습니다. 다른 키를 복사하세요.");
+
+        // A new owner gets its own copy, even if the original was removed after copying.
+        if (copy.Groups.Length > 0)
+        {
+            var ids = copy.Groups.ToDictionary(group => group.Id, _ => Guid.NewGuid().ToString("N"), StringComparer.Ordinal);
+            copy = copy with
+            {
+                Groups = copy.Groups.Select(group => group with { Id = ids[group.Id] }).ToArray(),
+                Keys = copy.Keys.Select(entry => entry with { Key = entry.Key.MapPageLinks(id => ids.GetValueOrDefault(id, id)) }).ToArray()
+            };
+        }
         // Previously validated local keys remain copyable when the drive containing their target is disconnected.
         // Store validation still verifies the active profile, destination page and expected contents atomically.
         if (copy.IsBlock) OfferCopiedBlock(at, copy);
-        else OfferRegistration(at, [new(at.Slot, at.Keys.GetValueOrDefault(at.Slot), copy.Keys[0].Key)], existingBinding: true);
+        else OfferRegistration(at, [new(at.Slot, at.Keys.GetValueOrDefault(at.Slot), copy.Keys[0].Key)], existingBinding: true, addedGroups: copy.Groups);
     }
 
     private void OfferCopiedBlock(RegisterAt at, CopiedBinding copy)
     {
         if (!editing || editorDialogOpen || moving != null)
-            throw new InvalidOperationException("키 편집 모드에서 복사한 키 묶음을 붙여넣으세요.");
+            throw new InvalidOperationException("키 편집 모드에서 복사한 키를 붙여넣으세요.");
 
         var columns = Keys.Columns;
         if (at.Slot / columns + copy.Rows > Keys.Rows || at.Slot % columns + copy.Columns > columns)
@@ -92,6 +111,7 @@ internal sealed partial class GeuttunDeckView
             var slot = at.Slot + entry.Row * columns + entry.Column;
             return new GeuttunDeckSlotChange(slot, at.Keys.GetValueOrDefault(slot), entry.Key);
         }).Where(change => change.Expected != change.Value).ToArray();
-        OfferRegistration(at with { Kind = GeuttunDeckBatchKind.Paste }, changes, existingBinding: true, label: $"키 {changes.Length}개 붙여넣기");
+        OfferRegistration(at with { Kind = GeuttunDeckBatchKind.Paste }, changes, existingBinding: true, label: $"키 {changes.Length}개 붙여넣기",
+            addedGroups: copy.Groups);
     }
 }

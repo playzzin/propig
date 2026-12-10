@@ -29,6 +29,7 @@ internal static partial class GeuttunDeckEditor
         private readonly Button browse;
         private readonly Dictionary<string, string> addresses = [];
         private readonly GeuttunDeckStep initial;
+        private readonly Func<string, string?> shortcutReferences;
         private GeuttunDeckShortcutField shortcut;
         private string lastAction = "";
         private string? targetContext;
@@ -39,7 +40,7 @@ internal static partial class GeuttunDeckEditor
         private string SelectedTarget => KindId switch
         {
             "widget" => Selection(widget), "page" => Selection(page), "audio" => Selection(audio),
-            "hotkey" => shortcut.Value, "app" or "folder" or "file" or "web" or "reveal" => address.Text.Trim(),
+            "hotkey" => shortcut.Value, "group" => initial.Target, "app" or "folder" or "file" or "web" or "reveal" => address.Text.Trim(),
             _ => ""
         };
         internal string Target => KindId == initial.Action &&
@@ -59,9 +60,11 @@ internal static partial class GeuttunDeckEditor
         internal event Action<TextBox?>? Changed;
 
         internal ActionPicker(Window owner, Panel panel, IReadOnlyList<GeuttunDeckPage> pages,
-            string label, GeuttunDeckStep initial, TextBlock error, Style chip, bool step = false, string? targetContext = null)
+            string label, GeuttunDeckStep initial, TextBlock error, Style chip, bool step = false, string? targetContext = null,
+            Func<string, string?>? shortcutReferences = null)
         {
             this.initial = initial;
+            this.shortcutReferences = shortcutReferences ?? (_ => null);
             this.targetContext = targetContext;
             Choice = ActionChoices(label, initial.Action, step);
             panel.Children.Add(Choice);
@@ -120,7 +123,13 @@ internal static partial class GeuttunDeckEditor
             DockPanel.SetDock(browse, Dock.Right);
             ShowTarget();
             UpdateHint();
-            Choice.SelectionChanged += (_, _) => { ShowTarget(); NotifyChanged(); };
+            Choice.SelectionChanged += (_, _) =>
+            {
+                bool record = !updating && lastAction != "hotkey" && KindId == "hotkey";
+                ShowTarget();
+                NotifyChanged();
+                if (record) shortcut.BeginRecording(deferFocus: true);
+            };
             widget.SelectionChanged += (_, _) => NotifyChanged();
             page.SelectionChanged += (_, _) => NotifyChanged();
             audio.SelectionChanged += (_, _) => NotifyChanged();
@@ -129,11 +138,11 @@ internal static partial class GeuttunDeckEditor
 
         private static string SelectedName(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Content as string ?? "";
 
-        private GeuttunDeckShortcutField Shortcut(string? value) => new(value, name =>
+        private GeuttunDeckShortcutField Shortcut(string? value) => new(value, (name, title) =>
         {
-            if (name.Length != 0) SuggestTitle?.Invoke(name);
+            if (name.Length != 0) SuggestTitle?.Invoke(title ?? name);
             NotifyChanged();
-        });
+        }, shortcutReferences);
 
         private void NotifyChanged(TextBox? field = null)
         {
@@ -144,7 +153,8 @@ internal static partial class GeuttunDeckEditor
 
         private void UpdateHint()
         {
-            var hint = GeuttunDeckKeyLogic.TargetHint(KindId, Target);
+            var hint = KindId == "hotkey" && GeuttunDeckHotkey.IsBlocked(initial.Target) && Target.Length == 0
+                ? null : GeuttunDeckKeyLogic.TargetHint(KindId, Target);
             targetHint.Visibility = hint == null ? Visibility.Collapsed : Visibility.Visible;
             if (targetHint.Text != (hint ?? "")) ShowValidation(targetHint, hint ?? "");
         }
@@ -154,7 +164,7 @@ internal static partial class GeuttunDeckEditor
             if (lastAction is "app" or "folder" or "web" or "file" or "reveal") addresses[lastAction] = address.Text;
             lastAction = KindId;
             targetPanel.Children.Clear();
-            var hidden = lastAction is "next-page" or "previous-page" or "none" or "layouts" or "sequence";
+            var hidden = lastAction is "next-page" or "previous-page" or "none" or "layouts" or "sequence" or "group";
             targetPanel.Visibility = targetLabel.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
             if (hidden) return;
 
@@ -212,7 +222,8 @@ internal static partial class GeuttunDeckEditor
             finally { updating = false; }
             NotifyChanged();
 
-            if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            if (KindId == "hotkey" && pick.Target == null) shortcut.BeginRecording(deferFocus: true);
+            else if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
             else if (targetPanel.Children.OfType<FrameworkElement>().LastOrDefault() is { } target) target.Focus();
             else Choice.Focus();
         }
@@ -235,16 +246,18 @@ internal static partial class GeuttunDeckEditor
         private readonly TextBlock error;
         private readonly Style chip;
         private readonly IReadOnlyList<GeuttunDeckPage> pages;
+        private readonly Func<string, string?>? shortcutReferences;
         private readonly TextBlock hint;
 
         internal event Action<TextBox?>? Changed;
         internal GeuttunDeckSteps Steps => new(rows.Select(row => row.Step));
 
         internal SequenceFields(Window owner, Panel parent, IReadOnlyList<GeuttunDeckPage> pages,
-            GeuttunDeckSteps? steps, TextBlock error, Style chip)
+            GeuttunDeckSteps? steps, TextBlock error, Style chip, Func<string, string?>? shortcutReferences = null)
         {
             this.owner = owner;
             this.pages = pages;
+            this.shortcutReferences = shortcutReferences;
             this.error = error;
             this.chip = chip;
             parent.Children.Add(section);
@@ -298,7 +311,7 @@ internal static partial class GeuttunDeckEditor
             var panel = new StackPanel();
             var action = Label(panel, "단계 동작");
             var picker = new ActionPicker(owner, panel, pages, "단계 동작", step, error, chip,
-                step: true, targetContext: $"{rows.Count + 1}단계");
+                step: true, targetContext: $"{rows.Count + 1}단계", shortcutReferences: shortcutReferences);
             AutomationProperties.SetLabeledBy(picker.Choice, action);
             var wait = Label(panel, "");
             var delay = new Slider

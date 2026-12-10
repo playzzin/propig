@@ -79,6 +79,12 @@ internal sealed partial class GeuttunDeckView
     private bool SelectKeys(int[] slots, int? anchor, int? lead)
     {
         if (!CanSelectKeys) return false;
+        if (Page?.IsGroup == true)
+        {
+            slots = slots.Where(slot => !IsBackSlot(slot)).ToArray();
+            if (lead is { } index && IsBackSlot(index)) lead = slots.Length == 0 ? null : slots[0];
+            if (anchor is { } start && IsBackSlot(start)) anchor = lead;
+        }
         var page = CurrentSelectionPage();
         if ((slots.Length != 1 || !IsInspectorSlot(slots[0])) && !FlushInspectorEdit()) return false;
         if (!CanSelectKeys || page != CurrentSelectionPage()) return false;

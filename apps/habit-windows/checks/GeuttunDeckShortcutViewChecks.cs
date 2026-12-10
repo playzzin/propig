@@ -47,8 +47,8 @@ internal static class GeuttunDeckShortcutViewChecks
                 Get(0) is null or { Action: "none", Target: "" }, "우클릭 단축키는 패널을 열고, 조합을 정하기 전에는 '동작 없음'으로 저장합니다.");
             var field = Visuals<GeuttunDeckShortcutField>(panel).Single();
             var capture = Name<Button>(field, "키보드로 단축키 입력");
-            Press(capture);
-            Check(capture.IsKeyboardFocused, "조합 입력 버튼이 키보드 초점을 받습니다.");
+            Check(field.IsRecording && capture.IsKeyboardFocused &&
+                Equals(capture.Content, "보낼 조합을 누르세요 · Esc 취소"), "단축키를 고르면 바로 입력을 시작합니다.");
             var recorded = WithThreadModifiers(ModifierKeys.Control | ModifierKeys.Shift, () => KeyTo(capture, Key.K));
             Check(recorded.Handled && field.Value == "Ctrl+Shift+K" && Get(0)?.Target == "Ctrl+Shift+K" && sends == 0,
                 "입력한 조합을 바로 저장하고 OS에는 보내지 않습니다.");
@@ -59,9 +59,44 @@ internal static class GeuttunDeckShortcutViewChecks
             var disarmed = WithThreadModifiers(ModifierKeys.None, () => KeyTo(capture, Key.F9));
             Check(!disarmed.Handled && field.Value == "Ctrl+Shift+K", "조합 입력을 시작하지 않으면 다른 키를 가로채지 않습니다.");
             Press(capture);
+            Visuals<Expander>(field).Single(e => Equals(e.Header, "단축키 고급 설정")).IsExpanded = true;
+            Pump();
             Name<ComboBox>(field, "조합의 마지막 키").Focus();
             Pump();
-            Check(!capture.IsKeyboardFocused && Equals(capture.Content, "키보드로 조합 입력"), "포커스를 옮기면 조합 입력을 끝냅니다.");
+            Check(!capture.IsKeyboardFocused && Equals(capture.Content, "다시 기록"), "포커스를 옮기면 조합 입력을 끝냅니다.");
+            foreach (var (keyboardKey, target) in new[] { (Key.F5, "F5"), (Key.Enter, "Enter"), (Key.Next, "Page Down"), (Key.MediaPlayPause, "Play/Pause") })
+            {
+                Press(capture);
+                Check(KeyTo(capture, keyboardKey).Handled && field.Value == target && Get(0)?.Target == target,
+                    $"보조 키 없이 {target}을 기록하고 저장합니다.");
+            }
+
+            TextBlock Line(string id) => Visuals<TextBlock>(field).Single(block => AutomationProperties.GetAutomationId(block) == id);
+            Press(capture);
+            WithThreadModifiers(ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift, () => KeyTo(capture, Key.X));
+            Check(Get(0)?.Target == GeuttunXLSummonHotkey.Shortcut &&
+                Line("XLShortcutWarning").Text == "⚠ " + GeuttunDeckHotkey.OwnShortcutWarning, "내 단축키는 경고와 함께 저장합니다.");
+            Check(GeuttunDeckHotkey.Named(WidgetVisibilityHotkey.Shortcut)?.IsOwnShortcut == true &&
+                GeuttunDeckHotkey.Named("Win+Shift+S")?.IsOwnShortcut == true, "위젯 표시 및 MiraBox 조합도 확인합니다.");
+            Press(capture);
+            Check(WithThreadModifiers(ModifierKeys.Control | ModifierKeys.Alt, () => KeyTo(capture, Key.Delete)).Handled &&
+                Get(0)?.Target == GeuttunXLSummonHotkey.Shortcut && field.IsRecording &&
+                Line("XLShortcutWarning").Text == "⚠ " + GeuttunDeckHotkey.BlockedShortcutWarning,
+                "Ctrl+Alt+Del은 기록 상태를 유지하며 저장을 건너뜁니다.");
+            KeyTo(capture, Key.Escape);
+            var lastKey = Name<ComboBox>(field, "조합의 마지막 키");
+            var toggles = Visuals<CheckBox>(field).ToArray();
+            foreach (var toggle in toggles) toggle.IsChecked = Equals(toggle.Content, "Win");
+            lastKey.SelectedItem = lastKey.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, "L"));
+            Check(Get(0)?.Target == GeuttunXLSummonHotkey.Shortcut &&
+                Line("XLShortcutWarning").Text == "⚠ " + GeuttunDeckHotkey.BlockedShortcutWarning,
+                "고급 조합에서 고른 Win+L도 저장하지 않습니다.");
+            foreach (var toggle in toggles) toggle.IsChecked = false;
+            lastKey.SelectedItem = lastKey.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, "Esc"));
+            Check(Get(0)?.Target == "Esc", "목록에서 Esc 자체를 보낼 수 있습니다.");
+            Press(capture);
+            WithThreadModifiers(ModifierKeys.Control | ModifierKeys.Shift, () => KeyTo(capture, Key.K));
+
             Press((Button)view.FindName("Edit"));
             Check(Get(0) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && sends == 0 && launches == 0,
                 "편집이 끝나도 저장된 조합이 유지됩니다.");
@@ -71,6 +106,32 @@ internal static class GeuttunDeckShortcutViewChecks
             Check(Get(1) is {Action:"hotkey",Target:"Ctrl+C"}&&sends==0,"Dropping an existing known key combination registers it without sending Ctrl+C.");
             Drop(2,Text(DataFormats.Text,"Ctrl+Shift+K"));
             Check(Get(2) is {Action:"hotkey",Target:"Ctrl+Shift+K"},"Both plain text formats use the same custom chord model.");
+            var sender = new GeuttunDeckKey("다른 방법", "none", "", "#354869", "grid",
+                Hold: new("hotkey", "Ctrl+C"), Double: new("hotkey", "Ctrl+V"));
+            store.SetKey(page, 4, sender);
+            store.SetKey(page, 5, sender with { Action = "sequence", Steps = new([new("hotkey", "Ctrl+C")]) });
+            var tools = store.AddPage("도구").ActivePageId;
+            store.SetKey(tools, 4, new("두 번", "none", "", "#354869", "grid", Double: new("hotkey", "Ctrl+C")));
+            store.SelectPage(page);
+            view.ReloadProfiles();
+            view.OpenEditor();
+            Press(Slot(6));
+            Pump();
+            var choices = Name<ComboBox>(panel, "키 동작");
+            choices.SelectedItem = choices.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "hotkey"));
+            Pump();
+            field = Visuals<GeuttunDeckShortcutField>(panel).Single();
+            Check(field.IsRecording, "동작 목록에서 바로 기록을 시작합니다.");
+            KeyTo(Name<Button>(field, "키보드로 단축키 입력"), Key.Escape);
+            Visuals<Expander>(field).Single(e => Equals(e.Header, "기본 단축키 찾기")).IsExpanded = true;
+            Pump();
+            var query = Name<TextBox>(field, "기본 단축키 검색");
+            query.Text = "복사";
+            var presets = Name<ComboBox>(field, "기본 단축키 선택");
+            presets.SelectedItem = presets.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, "복사 (Ctrl+C)"));
+            Check(Get(6) is { Title: "복사", Target: "Ctrl+C" } && Line("XLShortcutInfo").Text ==
+                "ⓘ 같은 조합을 보내는 키: 2번 · 5번 · 6번 · 도구 페이지 5번", "검색한 이름을 저장하고 길게·두 번·연속 동작의 중복을 표시합니다.");
+            Press((Button)view.FindName("Edit"));
             Drop(3,Text("text/uri-list","Ctrl+C"));
             Check(Get(3)==null&&((TextBlock)view.FindName("Feedback")).Text.StartsWith('!'),"URI lists accept URIs only.");
             Drop(3,Text(DataFormats.UnicodeText,"Ctrl+Alt+Delete"));
@@ -97,6 +158,7 @@ internal static class GeuttunDeckShortcutViewChecks
         foreach(var code in new[]{0x10,0x11,0x12,0xa0,0xa1,0xa2,0xa3,0xa4,0xa5,0x5b,0x5c})local[code]=0;
         if(wanted.HasFlag(ModifierKeys.Control))local[0x11]=local[0xa2]=128;
         if(wanted.HasFlag(ModifierKeys.Shift))local[0x10]=local[0xa0]=128;
+        if(wanted.HasFlag(ModifierKeys.Alt))local[0x12]=local[0xa4]=128;
         try
         {
             Check(SetKeyboardState(local)&&Keyboard.Modifiers==wanted,"Set modifiers only in the fixture thread.");

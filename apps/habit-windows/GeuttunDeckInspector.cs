@@ -8,7 +8,7 @@ internal sealed partial class GeuttunDeckView
 {
     private const double InspectorWidth = 326, InspectorGap = 8, ComfortableEditingWidth = 900;
     private sealed record InspectorSlot(string Profile, string PageId, int Index, GeuttunDeckKey? Expected,
-        (string Id, string Name)[] Pages, GeuttunDeckEditor.KeyForm Form);
+        (string Id, string Name)[] Pages, bool? GroupKeepOpen, GeuttunDeckEditor.KeyForm Form);
     private sealed record InspectorPlacement(Window Window, Rect Bounds, WidgetMonitorAnchor? Monitor);
 
     public static readonly DependencyProperty InspectorSelectedProperty = DependencyProperty.RegisterAttached(
@@ -136,12 +136,13 @@ internal sealed partial class GeuttunDeckView
         var pageId = page.Id;
         var expected = page.Keys.GetValueOrDefault(index);
         var original = replaceExisting ? null : expected;
-        var form = GeuttunDeckEditor.BuildForm(owner, SlotName(index), original, snapshot.Pages, (Style)FindResource("XlChip"),
+        var form = GeuttunDeckEditor.BuildForm(owner, SlotName(index), original, GeuttunDeckStore.VisiblePages(snapshot), (Style)FindResource("XlChip"),
             (key, group) =>
             {
                 if (!IsLoaded || !current() || !editing || inspector is not { } selected || !IsInspectorSlot(index))
                     throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
                 var previous = selected.Expected;
+                var before = state;
                 var kind = replaceExisting ? GeuttunDeckBatchKind.Registration : GeuttunDeckBatchKind.Edit;
                 try
                 {
@@ -156,16 +157,21 @@ internal sealed partial class GeuttunDeckView
                 var saved = Page!.Keys.GetValueOrDefault(index);
                 inspector = selected with { Expected = saved };
                 Display();
-                if (replaceExisting && previous != saved)
+                var removed = RemovedGroupsNotice(before, state);
+                if (removed != null) ShowLayoutNotice(removed);
+                else if (previous != saved && (replaceExisting || previous?.Action != saved?.Action))
                     ShowLayoutNotice(previous == null ? $"{SlotName(index)}를 등록했어요" : $"{SlotName(index)}를 바꿨어요");
                 replaceExisting = false;
             },
             () => TryInspectorKey(index),
-            index > 0 ? () => EditSlot(index - 1, focusName: true) : null,
+            index > (page.IsGroup ? 1 : 0) ? () => EditSlot(index - 1, focusName: true) : null,
             index + 1 < buttons.Count ? () => EditSlot(index + 1, focusName: true) : null,
-            advancedExpanded, expanded => advancedExpanded = expanded);
+            advancedExpanded, expanded => advancedExpanded = expanded, shortcut =>
+                GeuttunDeckHotkey.MatchingKeys(state?.Pages ?? snapshot.Pages, pageId, index, shortcut),
+            GroupOptions(profile, page, index, expected));
         CloseInspector();
-        inspector = new(profile, pageId, index, expected, snapshot.Pages.Select(p => (p.Id, p.Name)).ToArray(), form);
+        inspector = new(profile, pageId, index, expected,
+            GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);
         InspectorContent.Content = form.Content;
         FitInspectorScroll();
     }
@@ -176,6 +182,15 @@ internal sealed partial class GeuttunDeckView
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (editing && ReferenceEquals(inspector?.Form, form)) form.FocusName();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void FocusInspectorSearch(string? text)
+    {
+        if (inspector?.Form is not { } form) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (editing && ReferenceEquals(inspector?.Form, form)) form.FocusSearch(text);
         }, DispatcherPriority.Loaded);
     }
 
@@ -195,7 +210,8 @@ internal sealed partial class GeuttunDeckView
         {
             var currentForm = inspector;
             if (currentForm == null || !IsInspectorSlot(lead) || page.Keys.GetValueOrDefault(lead) != currentForm.Expected ||
-                !currentForm.Pages.SequenceEqual(state.Pages.Select(p => (p.Id, p.Name))))
+                currentForm.GroupKeepOpen != GroupSettings(currentForm.Expected)?.KeepOpen ||
+                !currentForm.Pages.SequenceEqual(GeuttunDeckStore.VisiblePages(state).Select(p => (p.Id, p.Name))))
             {
                 var panelHadFocus = currentForm?.Form.Content.IsKeyboardFocusWithin == true;
                 CloseInspector();

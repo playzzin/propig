@@ -48,7 +48,7 @@ internal sealed class GeuttunDeckHistory
             Pages.Length == state.Pages.Count && Pages.Zip(state.Pages, SamePage).All(equal => equal);
 
         private static bool SamePage(GeuttunDeckPage left, GeuttunDeckPage right) =>
-            left.Id == right.Id && left.Name == right.Name && left.Background == right.Background && left.Keys.SequenceEqual(right.Keys);
+            left.Id == right.Id && left.Name == right.Name && left.Background == right.Background && left.Group == right.Group && left.Keys.SequenceEqual(right.Keys);
 
         internal List<GeuttunDeckPage> CopyPages() =>
             Pages.Select(page => page with { Keys = new(page.Keys) }).ToList();
@@ -137,6 +137,7 @@ internal sealed partial class GeuttunDeckStore
         {
             before = GeuttunDeckHistory.Layout.Capture(state, history.Current);
             label = edit(state);
+            RefreshGroups(state);
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,

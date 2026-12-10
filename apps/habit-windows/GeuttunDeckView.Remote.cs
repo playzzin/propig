@@ -23,23 +23,40 @@ internal sealed partial class GeuttunDeckView
             Say(busy, warning: true);
             return busy;
         }
-        var index = saved.Pages.IndexOf(page);
-        var target = command switch
+        if (command.StartsWith("group/", StringComparison.Ordinal))
         {
-            "next" => (index + 1) % saved.Pages.Count,
-            "previous" => (index - 1 + saved.Pages.Count) % saved.Pages.Count,
-            _ => int.TryParse(command, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number - 1 : -1
-        };
-        if (target < 0 || target >= saved.Pages.Count)
+            var item = command["group/".Length..];
+            var slot = SlotIndex(item);
+            if (item == "back" || slot == GeuttunDeckStore.GroupBackSlot && page.IsGroup)
+                return LeaveCurrentGroup() ? "✓" : "";
+            if (slot >= 0 && slot < buttons.Count && OpenSelectedGroup(slot)) return "✓";
+            const string missingGroup = "! 이 자리에 열 키 묶음이 없어요.";
+            Say(missingGroup, warning: true);
+            return missingGroup;
+        }
+
+        if (command is "next" or "previous")
         {
-            var missing = $"! {command}번 페이지가 없습니다. 이 프로필에는 페이지가 {saved.Pages.Count}개 있습니다.";
+            var next = GeuttunDeckStore.CyclePage(saved, page.Id, command == "next" ? 1 : -1);
+            if (next == page.Id) return "";
+            SelectPageFromView(next);
+            return "✓";
+        }
+        var visible = GeuttunDeckStore.VisiblePages(saved);
+        var index = SlotIndex(command);
+        if (index < 0 || index >= visible.Count)
+        {
+            var missing = $"! {command}번 페이지가 없습니다. 이 프로필에는 페이지가 {visible.Count}개 있습니다.";
             Say(missing, warning: true);
             return missing;
         }
-        if (target == index) return "";
-        SelectPageFromView(saved.Pages[target].Id);
+        if (visible[index].Id == page.Id) return "";
+        SelectPageFromView(visible[index].Id);
         return "✓";
     }
+
+    private static int SlotIndex(string number) =>
+        int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index - 1 : -1;
 
     private string? queuedRemotePage;
 

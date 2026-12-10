@@ -20,6 +20,7 @@ internal static partial class GeuttunDeckEditor
         new("folder","폴더 열기","파일·앱·웹","디렉터리 탐색기","파일 탐색기에서 열 폴더를 선택하세요."),
         new("reveal","파일 위치 열기","파일·앱·웹","디렉터리 탐색기 경로","위치를 볼 파일을 선택하세요."),
         new("hotkey","단축키","키보드","기록 키 조합 Windows 브라우저 OBS Ctrl Alt Shift Win","키보드로 조합을 입력하거나 목록에서 고르세요."),
+        new("group","키 묶음","페이지","묶기 모음 페이지","키를 한곳에 모아요."),
         new("page","지정한 페이지로 이동","페이지","특정 페이지 전환 이동","이 프로필에서 이동할 페이지를 선택하세요."),
         new("next-page","다음 페이지","페이지","다음으로 넘기기 전환","이 프로필의 다음 페이지로 이동합니다."),
         new("previous-page","이전 페이지","페이지","뒤로 이동 전환","이 프로필의 이전 페이지로 이동합니다."),
@@ -74,8 +75,9 @@ internal static partial class GeuttunDeckEditor
         var name = kind.Id switch
         {
             "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(target),
-            "page" => pages.FirstOrDefault(page => page.Id == target)?.Name,
-            "hotkey" when GeuttunDeckHotkey.Named(target)?.Name == target => target,
+            "page" => pages.FirstOrDefault(page => !page.IsGroup && page.Id == target)?.Name,
+            "hotkey" when GeuttunDeckHotkey.Named(target)?.Name == target =>
+                GeuttunDeckShortcutField.Presets.FirstOrDefault(preset => preset.Chord == target)?.Title ?? target,
             _ => null
         };
         return name == null ? null : new(DefaultKey(name, target));
@@ -83,7 +85,8 @@ internal static partial class GeuttunDeckEditor
 
     private static ComboBox ActionChoices(string name, string selected, bool step)
     {
-        var values = Catalog.Where(kind => !step || kind.Id == "none" || GeuttunDeckKeyLogic.StepAction(kind.Id))
+        var values = Catalog.Where(kind => (kind.Id != "group" || selected == "group") &&
+            (!step || kind.Id == "none" || GeuttunDeckKeyLogic.StepAction(kind.Id)))
             .Select(kind => (kind.Id, kind.Name));
         var combo = Choices(name, values, selected);
         var options = combo.Items.OfType<ComboBoxItem>().ToList();
@@ -107,17 +110,19 @@ internal static partial class GeuttunDeckEditor
     private static void Choose(ComboBox field, string id) =>
         field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
 
-    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip)
+    private static TextBox AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip,
+        bool includeGroups)
     {
-        var actions = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
+        var actions = Catalog.Where(kind => kind.Id != "group" || includeGroups).Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
             kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
         var audio = AudioTargets.Select(target => new Pick("audio", target.Id, target.Name, "오디오",
             target.Name + " 오디오 소리 mute")).ToArray();
         var browseRows = actions.Concat(widgets).Concat(audio).ToArray();
         var index = browseRows
-            .Concat(pages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
-            .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
+            .Concat(pages.Where(page => !page.IsGroup).Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
+            .Concat(GeuttunDeckShortcutField.Presets.Select(preset =>
+                new Pick("hotkey", preset.Chord, preset.Title, preset.Group, $"{preset.Title} {preset.Chord} 키보드 단축키")))
             .ToArray();
         var field = Field("동작 또는 대상 검색", "", 80);
         var box = new Grid { Margin = new Thickness(0,0,0,4) };
@@ -227,5 +232,6 @@ internal static partial class GeuttunDeckEditor
             }
         };
         Update();
+        return field;
     }
 }

@@ -15,7 +15,11 @@ internal sealed record GeuttunDeckSlotChange(int Slot, GeuttunDeckKey? Expected,
 // Image: a JPEG stored inline (base64) and drawn once across the whole 8x4 key area. Dim: 0-0.8 dark veil for contrast.
 internal sealed record GeuttunDeckBackground(string Image, double Dim);
 internal sealed record GeuttunDeckPage(string Id, string Name, Dictionary<int, GeuttunDeckKey> Keys,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckBackground? Background = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckBackground? Background = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGroup? Group = null)
+{
+    internal bool IsGroup => Group != null;
+}
 internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<GeuttunDeckPage> Pages)
 {
     public int Version { get; set; } = Version;
@@ -135,20 +139,24 @@ internal sealed partial class GeuttunDeckStore
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
-    private bool ValidKey(GeuttunDeckKey? key)
+    private bool ValidKey(GeuttunDeckKey? key, bool stored = false)
     {
         if (key == null || !GeuttunDeckTargets.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
             key.Color is not { Length: 7 } || key.Color[0] != '#' || !key.Color.Skip(1).All(char.IsAsciiHexDigit) ||
             key.Image != null && !GeuttunDeckArtwork.IsThumbnail(key.Image) || key.Target == null) return false;
-        if (key.Hold != null && !ValidStep(key.Hold, delay: false) || key.Double != null && !ValidStep(key.Double, delay: false)) return false;
+        if (key.Hold != null && !ValidStep(key.Hold, delay: false, stored) ||
+            key.Double != null && !ValidStep(key.Double, delay: false, stored)) return false;
         if (key.Action == "sequence")
             return key.Target.Length == 0 && key.Steps is { Count: >= 1 and <= GeuttunDeckSteps.MaxSteps } &&
-                key.Steps.All(step => ValidStep(step, delay: true));
-        return key.Steps == null && ValidAction(key.Action, key.Target);
+                key.Steps.All(step => ValidStep(step, delay: true, stored));
+        return key.Steps == null && ValidActionForStorage(key.Action, key.Target, stored);
     }
 
-    private static bool ValidStep(GeuttunDeckStep? step, bool delay) => step is { Action: not null, Target: not null } &&
-        GeuttunDeckKeyLogic.StepAction(step.Action) && ValidAction(step.Action, step.Target) &&
+    private static bool ValidActionForStorage(string action, string target, bool stored) =>
+        ValidAction(action, target) || stored && action == "hotkey" && GeuttunDeckHotkey.WasLockShortcut(target);
+
+    private static bool ValidStep(GeuttunDeckStep? step, bool delay, bool stored) => step is { Action: not null, Target: not null } &&
+        GeuttunDeckKeyLogic.StepAction(step.Action) && ValidActionForStorage(step.Action, step.Target, stored) &&
         (delay ? step.Delay is >= 0 and <= GeuttunDeckSteps.MaxDelay : step.Delay == 0);
 
     // The file keeps only complete actions, as every earlier version reads them; the panel saves unfinished ones as none
@@ -164,7 +172,7 @@ internal sealed partial class GeuttunDeckStore
         "file" => GeuttunDeckDropTargets.IsFileShape(target),
         "reveal" => GeuttunDeckDropTargets.IsLocalShape(target) && Path.GetFileName(target).Length > 0,
         "folder" => LocalPathShape(target),
-        "page" => ValidId(target),
+        "page" or "group" => ValidId(target),
         "next-page" or "previous-page" => target.Length == 0,
         "audio" => target is "speaker" or "mic",
         _ => false
@@ -192,7 +200,9 @@ internal sealed partial class GeuttunDeckStore
         CheckSlot(slot);
         return EditLayout(state =>
         {
-            var keys = Page(state, pageId).Keys;
+            var page = Page(state, pageId);
+            CheckWritableSlot(page, slot);
+            var keys = page.Keys;
             var existing = keys.GetValueOrDefault(slot);
             if (compare && existing != expected) throw new InvalidOperationException(Changed);
             WriteSlot(state, keys, slot, existing, key, restoring: false);
@@ -201,7 +211,8 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
-        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null, object? editGroup = null)
+        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null, object? editGroup = null,
+        IReadOnlyList<GeuttunDeckPage>? addedGroups = null)
     {
         if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
@@ -209,8 +220,16 @@ internal sealed partial class GeuttunDeckStore
         return EditLayout(state =>
         {
             if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
-            var keys = Page(state, pageId).Keys;
+            var page = Page(state, pageId);
+            var keys = page.Keys;
             if (changes.Any(c => keys.GetValueOrDefault(c.Slot) != c.Expected)) throw new InvalidOperationException(Changed);
+            foreach (var change in changes) CheckWritableSlot(page, change.Slot);
+            if (addedGroups != null)
+            {
+                if (addedGroups.Any(group => !group.IsGroup || state.Pages.Any(page => page.Id == group.Id)))
+                    throw InvalidGroup();
+                state.Pages.AddRange(addedGroups.Select(group => group with { Keys = new(group.Keys) }));
+            }
             // WidgetSettingsFile writes only after the entire update and its schema validation succeed.
             foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
             // A selection batch names what the user asked for, even when some keys were already equal.
@@ -222,7 +241,7 @@ internal sealed partial class GeuttunDeckStore
         GeuttunDeckKey? key, bool restoring)
     {
         if (key == null) { keys.Remove(slot); return; }
-        if (!ValidKey(key)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
+        if (!ValidKey(key, stored: restoring || key == existing)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
         // New local targets, including long/double press and sequence steps, must exist on this PC.
         var known = existing?.Actions().Select(step => (step.Action, step.Target)).ToHashSet() ?? [];
         if (!restoring && key.Actions().Any(step => step.Action is "app" or "folder" or "file" or "reveal" &&
@@ -233,6 +252,7 @@ internal sealed partial class GeuttunDeckStore
         if (key.Action is "hotkey" or "page" or "none" or "layouts" or "file" or "reveal" or "sequence" or "audio" || key.HasExtensions() ||
             key.Action == "app" && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
             PrepareProfiles(state);
+        RememberGroupAppearance(state, existing, key);
         keys[slot] = key;
     }
 
@@ -246,7 +266,10 @@ internal sealed partial class GeuttunDeckStore
         CheckSlot(to);
         return EditLayout(state =>
         {
-            var keys = Page(state, pageId).Keys;
+            var page = Page(state, pageId);
+            CheckWritableSlot(page, from);
+            CheckWritableSlot(page, to);
+            var keys = page.Keys;
             var a = keys.GetValueOrDefault(from);
             var b = keys.GetValueOrDefault(to);
             if (compare && (a != expectedFrom || b != expectedTo)) throw new InvalidOperationException(Changed);
@@ -261,12 +284,16 @@ internal sealed partial class GeuttunDeckStore
         });
     }
 
-    internal GeuttunDeckState SelectPage(string pageId) => displayed = Load(
-        state => state.ActivePageId = Page(state, pageId).Id, snapshotWhileEditing: false);
+    internal GeuttunDeckState SelectPage(string pageId) => displayed = Load(state =>
+    {
+        var page = Page(state, pageId);
+        if (page.IsGroup) throw InvalidGroup();
+        state.ActivePageId = page.Id;
+    }, snapshotWhileEditing: false);
 
     internal GeuttunDeckState AddPage(string name) => EditLayout(state =>
     {
-        if (state.Pages.Count >= MaxPages) throw new InvalidOperationException($"페이지는 {MaxPages}개까지 만들 수 있습니다.");
+        if (VisiblePages(state).Count >= MaxPages) throw new InvalidOperationException($"페이지는 {MaxPages}개까지 만들 수 있습니다.");
         var page = new GeuttunDeckPage(Guid.NewGuid().ToString("N"), CheckedName(name), new());
         state.Pages.Add(page);
         state.ActivePageId = page.Id;
@@ -300,13 +327,16 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckState RemovePage(string pageId) => EditLayout(state =>
     {
-        var index = state.Pages.IndexOf(Page(state, pageId));
-        if (state.Pages.Count == 1) throw new InvalidOperationException("덱에 페이지가 하나 이상 필요합니다.");
-        state.Pages.RemoveAt(index);
+        var page = Page(state, pageId);
+        var visible = VisiblePages(state);
+        if (page.IsGroup) throw InvalidGroup();
+        if (visible.Count == 1) throw new InvalidOperationException("덱에 페이지가 하나 이상 필요합니다.");
+        var index = visible.IndexOf(page);
+        state.Pages.Remove(page);
         foreach (var remaining in state.Pages)
             foreach (var (slot, key) in remaining.Keys.Where(k => k.Value.PageLinks().Contains(pageId)).ToArray())
                 remaining.Keys[slot] = key.WithoutPage(pageId);
-        if (state.ActivePageId == pageId) state.ActivePageId = state.Pages[Math.Min(index, state.Pages.Count - 1)].Id;
+        if (state.ActivePageId == pageId) state.ActivePageId = VisiblePages(state)[Math.Min(index, visible.Count - 2)].Id;
         return "페이지 삭제";
     });
 

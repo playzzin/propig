@@ -31,9 +31,8 @@ internal static class GeuttunXLStarterChecks
                         key.Action is "hotkey" or "app" or "page" or "layouts" or "widget"), "Leave usable blank cells and use only built-in assets and local actions.");
             }
             var keys = first.Pages.SelectMany(p => p.Keys.Values).Where(k => k.Action == "hotkey").ToList();
-            Check(keys.Count == 26 && keys.Select(k => k.Target).ToHashSet().SetEquals(GeuttunDeckHotkey.Names) &&
-                keys.Single(k => k.Title == "PC 잠금") is { Target: "PC 잠금 (Win+L)" } &&
-                GeuttunDeckHotkey.Named("PC 잠금 (Win+L)")?.NeedsConfirmation == true, "Only supported chords, including the confirmed lock action, should be included.");
+            Check(keys.Count == 25 && keys.Select(k => k.Target).ToHashSet().SetEquals(GeuttunDeckHotkey.Names) &&
+                keys.All(k => !GeuttunDeckHotkey.IsBlocked(k.Target)), "The profile offers only combinations XL can send.");
             for (int n = 1; n <= 8; n++)
                 Check(first.Pages[2].Keys.Values.Any(k => k.Title == $"OBS F{n}" && k.Target == $"Ctrl+Alt+Shift+F{n}"),
                     "OBS labels must not assume that a key starts a stream or recording.");
@@ -58,7 +57,7 @@ internal static class GeuttunXLStarterChecks
             var full = File.ReadAllBytes(reopened.FilePath);
             try { GeuttunXLStarter.Add(reopened); throw new Exception("A full store cannot accept another profile."); } catch (InvalidOperationException) { }
             Check(full.AsSpan().SequenceEqual(File.ReadAllBytes(reopened.FilePath)), "A failed addition must preserve the entire file.");
-            Console.WriteLine("PASS XL quick actions starter: 3 linked pages, 26 allowed chords, local app discovery, original profile/keys and N4 isolation.");
+            Console.WriteLine("PASS XL quick actions starter: 3 linked pages, 25 allowed chords, local app discovery, original profile/keys and N4 isolation.");
         }
         finally { profile.Delete(recursive: true); }
     }

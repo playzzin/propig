@@ -22,11 +22,11 @@ internal sealed partial record GeuttunDeckHotkey
 
     internal static GeuttunDeckHotkey? Compose(ushort key, Modifiers mods)
     {
+        if (IsBlocked(key, mods)) return null;
         if (Supported.TryGetValue((key, mods), out var preset)) return preset;
-        if (!MainKeys.TryGetValue(key, out var name) || (mods & ~(Modifiers.Win | Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift)) != 0 ||
-            key == 0x2e && mods == (Modifiers.Ctrl | Modifiers.Alt)) return null;
+        if (!MainKeys.TryGetValue(key, out var name) || (mods & ~(Modifiers.Win | Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift)) != 0)
+            return null;
         bool media = key is >= 0xad and <= 0xb3;
-        if (mods == Modifiers.None && !media && key is not (>= 0x70 and <= 0x87) and not 0x2c) return null;
         var parts = new List<string>(5);
         if (mods.HasFlag(Modifiers.Win)) parts.Add("Win");
         if (mods.HasFlag(Modifiers.Ctrl)) parts.Add("Ctrl");
@@ -36,7 +36,20 @@ internal sealed partial record GeuttunDeckHotkey
         return new(string.Join("+", parts), key, mods, media || key == 0x2c ? Destination.Windows : Destination.PreviousApp);
     }
 
-    private static GeuttunDeckHotkey? ParseChord(string? value)
+    internal static bool IsBlocked(ushort key, Modifiers modifiers) =>
+        key == 0x4c && modifiers == Modifiers.Win ||
+        key == 0x2e && (modifiers & (Modifiers.Ctrl | Modifiers.Alt)) == (Modifiers.Ctrl | Modifiers.Alt);
+
+    internal static bool WasLockShortcut(string? value) => value == "PC 잠금 (Win+L)" ||
+        ParseChordParts(value) is (0x4c, Modifiers.Win);
+
+    internal static bool IsBlocked(string? value) => WasLockShortcut(value) ||
+        ParseChordParts(value) is { } chord && IsBlocked(chord.Key, chord.With);
+
+    private static GeuttunDeckHotkey? ParseChord(string? value) =>
+        ParseChordParts(value) is { } chord ? Compose(chord.Key, chord.With) : null;
+
+    private static (ushort Key, Modifiers With)? ParseChordParts(string? value)
     {
         if (value is not {Length: >= 1 and <= 64}) return null;
         var parts = value.Split('+', StringSplitOptions.TrimEntries);
@@ -48,7 +61,13 @@ internal sealed partial record GeuttunDeckHotkey
             if (flag == Modifiers.None || mods.HasFlag(flag)) return null;
             mods |= flag;
         }
-        var key = MainKeys.FirstOrDefault(pair => string.Equals(pair.Value, parts[^1], StringComparison.OrdinalIgnoreCase)).Key;
-        return key == 0 ? null : Compose(key, mods);
+        var name = parts[^1].ToUpperInvariant() switch
+        {
+            "DEL" => "Delete",
+            "ESCAPE" => "Esc",
+            _ => parts[^1]
+        };
+        var key = MainKeys.FirstOrDefault(pair => string.Equals(pair.Value, name, StringComparison.OrdinalIgnoreCase)).Key;
+        return key == 0 ? null : (key, mods);
     }
 }

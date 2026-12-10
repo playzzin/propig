@@ -154,15 +154,17 @@ internal sealed partial class GeuttunDeckView
         PageCounter.Text = $"{Math.Max(0, Pages.SelectedIndex + 1)} / {Pages.Items.Count}";
         PageCounter.ToolTip = $"현재 {Pages.SelectedIndex + 1}페이지, 총 {Pages.Items.Count}페이지 · Page Up, Page Down 또는 휠로 이동";
         AutomationProperties.SetName(PageCounter, PageCounter.ToolTip as string);
-        var count = state?.Pages.Count ?? 0;
+        var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
+        var count = pages.Count;
         var room = Math.Max(105, ActualWidth - (editing ? 260 : 186));
         var asChips = count > 0 && count <= Math.Clamp((int)(room / 71), 1, 5);
         PageChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
         Pages.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;
         if (!asChips || state == null) { if (chipHadFocus) Pages.Focus(); return; }
-        foreach (var page in state.Pages)
+        var ownerId = GeuttunDeckStore.GroupOwner(state, state.ActivePageId)?.Page.Id;
+        foreach (var page in pages)
         {
-            var selected = page.Id == state.ActivePageId;
+            var selected = page.Id == (ownerId ?? state.ActivePageId);
             var caption = showPageName ? page.Name : $"{PageChips.Children.Count + 1}";
             var chip = Chip(caption, $"{caption} 페이지{(selected ? " · 선택됨" : "")}", $"GeuttunXLPage-{page.Id}", selected,
                 () => { if (Page?.Id != page.Id) SelectPageFromView(page.Id); }, Math.Min(155, room / count));
@@ -173,10 +175,12 @@ internal sealed partial class GeuttunDeckView
 
     private void SelectPageFromView(string id)
     {
-        var target = state?.Pages.FindIndex(p => p.Id == id) ?? -1;
-        var message = state == null || target < 0 ? "" : showPageName
-            ? $"✓ {state.Pages[target].Name} · {target + 1}/{state.Pages.Count} 페이지"
-            : $"✓ {target + 1}/{state.Pages.Count} 페이지";
+        var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
+        var target = pages.FindIndex(p => p.Id == id);
+        if (target < 0) return;
+        var message = showPageName
+            ? $"✓ {pages[target].Name} · {target + 1}/{pages.Count} 페이지"
+            : $"✓ {target + 1}/{pages.Count} 페이지";
         ChangeLayout(() => store.SelectPage(id), message);
     }
 

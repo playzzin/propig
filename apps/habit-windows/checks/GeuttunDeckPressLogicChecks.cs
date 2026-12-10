@@ -633,6 +633,9 @@ internal static class GeuttunDeckPressLogicChecks
                 VisibleAutomationName(Field<TextBox>("두 번 누르면 · 웹 주소")) == "두 번 누르면 · 웹 주소",
                 "The Hold and Double web fields have distinct screen reader names.");
             Choose(hold, "hotkey");
+            var shortcut = Visuals<GeuttunDeckShortcutField>(panel).Single();
+            Visuals<Expander>(shortcut).Single(expander => Equals(expander.Header, "기본 단축키 찾기")).IsExpanded = true;
+            Pump();
             Check(VisibleAutomationName(Field<ComboBox>("길게 누르면 · 기본 단축키 선택")) == "길게 누르면 · 기본 단축키 선택",
                 "The Hold shortcut fields carry the gesture context.");
             Choose(hold, "audio");
@@ -710,7 +713,7 @@ internal static class GeuttunDeckPressLogicChecks
         public void Dispose() => host.Close();
     }
 
-    private sealed class ManualClock : TimeProvider
+    internal sealed class ManualClock : TimeProvider
     {
         private readonly List<Alarm> alarms = [];
         private long milliseconds;

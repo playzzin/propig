@@ -25,7 +25,9 @@ internal static class GeuttunDeckDropTargets
         if (Web(value) is { } uri) return Draft(uri.IdnHost, "web", uri.AbsoluteUri);
         if (value.StartsWith("http:", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
             throw Bad("로그인 정보나 공백이 없는 HTTP(S) 주소 하나를 입력해 주세요.");
-        if (GeuttunDeckHotkey.Named(value) is { } hotkey) return Draft(hotkey.Name, "hotkey", hotkey.Name);
+        if (GeuttunDeckHotkey.IsBlocked(value)) throw Bad(GeuttunDeckHotkey.BlockedShortcutWarning);
+        if (GeuttunDeckHotkey.Named(value) is { } hotkey && (value.Length != 1 || hotkey.With != GeuttunDeckHotkey.Modifiers.None))
+            return Draft(hotkey.Name, "hotkey", hotkey.Name);
         if (value is { Length: >= 2 } && value[0] == '"' && value[^1] == '"') value = value[1..^1];
         if (!IsLocalShape(value)) throw Bad("로컬 파일 경로, HTTP(S) 주소 또는 Ctrl+C 같은 단축키를 입력해 주세요.");
         return FromPath(value);

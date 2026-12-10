@@ -69,7 +69,7 @@
                                 BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}" Background="{DynamicResource GeuttunBrushAccentSoft}">
                             <Border HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="3" Padding="3,0"
                                     Background="{DynamicResource GeuttunBrushChromeChoiceSelected}">
-                                <TextBlock x:Name="DropMark" FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource HabitText}"/>
+                                <TextBlock x:Name="DropMark" TextWrapping="Wrap" TextAlignment="Center" FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource HabitText}"/>
                             </Border>
                         </Border>
                         <Border x:Name="Result" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="4"
@@ -93,6 +93,7 @@
                         </Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="add"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="+"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="occupied"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↳"/></Trigger>
+                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="group"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="묶음 만들기"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="swap"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↔"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.KeyFeedback" Value="busy">
                             <Setter TargetName="Result" Property="Visibility" Value="Visible"/><Setter TargetName="Result" Property="Background" Value="{DynamicResource GeuttunBrushStatusPendingSoft}"/>
@@ -113,7 +114,7 @@
     </UserControl.Resources>
     <Grid Margin="8,5,8,6" x:Name="Layout">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <Grid x:Name="XlHeader" Margin="3,0,3,5" MinHeight="30">
@@ -148,7 +149,13 @@
             <Button x:Name="PageMenu" Grid.Column="5" Margin="4,0,0,0" Padding="8,3" Content="페이지 ⋯" Visibility="Collapsed" Style="{StaticResource XlChip}"
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
-        <Grid Grid.Row="2">
+        <DockPanel x:Name="GroupLocation" Grid.Row="2" Margin="3,0,3,3" Visibility="Collapsed">
+            <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{StaticResource XlChip}" AutomationProperties.Name="키 묶음 나가기"/>
+            <Button x:Name="GroupParent" DockPanel.Dock="Left" MaxWidth="130" Style="{StaticResource XlChip}" AutomationProperties.HelpText="원래 페이지로 돌아갑니다."/>
+            <TextBlock x:Name="GroupLocationName" VerticalAlignment="Center" Margin="5,0,5,0" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource HabitText}"/>
+        </DockPanel>
+        <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -207,6 +214,7 @@
                                         <WrapPanel Margin="0,0,0,7">
                                             <Button x:Name="MultiClear" Content="비우기" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 비우기"/>
+                                            <Button x:Name="MultiGroup" Content="묶음으로 만들기" Visibility="Collapsed" Style="{StaticResource XlChip}"/>
                                             <Button x:Name="MultiCopy" Content="복사" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 복사"/>
                                         </WrapPanel>
@@ -220,7 +228,7 @@
                 </ScrollViewer>
             </GroupBox>
         </Grid>
-        <Grid x:Name="MonitorRow" Grid.Row="3" Margin="3,5,3,1">
+        <Grid x:Name="MonitorRow" Grid.Row="4" Margin="3,5,3,1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
@@ -234,7 +242,7 @@
             <TextBlock x:Name="ScreenNotice" Grid.Column="2" Text="! 화면 분리됨" Margin="5,0,1,0" VerticalAlignment="Center"
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
-        <StackPanel Grid.Row="4">
+        <StackPanel Grid.Row="5">
         <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
             <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{StaticResource XlChip}"
                     AutomationProperties.Name="실행 취소"/>

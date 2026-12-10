@@ -50,10 +50,11 @@ internal static class GeuttunDeckKeyLogic
         "hotkey" or "layouts" or "page" or "next-page" or "previous-page" or "audio";
 
     internal static bool RequiresTarget(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
-        "hotkey" or "page" or "audio";
+        "hotkey" or "page" or "group" or "audio";
 
     internal static string? TargetHint(string action, string target)
     {
+        if (action == "hotkey" && GeuttunDeckHotkey.IsBlocked(target)) return GeuttunDeckHotkey.BlockedShortcutWarning;
         if (!RequiresTarget(action)) return null;
         if (target.Length != 0)
             return GeuttunDeckStore.ValidAction(action, target) ? null : action == "web"
@@ -120,7 +121,7 @@ internal static class GeuttunDeckKeyLogic
     }
 
     internal static IEnumerable<string> PageLinks(this GeuttunDeckKey key) =>
-        key.Actions().Where(step => step is { Action: "page", Target.Length: > 0 }).Select(step => step.Target);
+        key.Actions().Where(step => step is { Action: "page" or "group", Target.Length: > 0 }).Select(step => step.Target);
 
     // Run one of the key's other actions through the normal single-action path.
     internal static GeuttunDeckKey As(this GeuttunDeckKey key, GeuttunDeckStep step) =>
@@ -131,7 +132,7 @@ internal static class GeuttunDeckKeyLogic
         GeuttunDeckStep? Map(GeuttunDeckStep? step) => step is { Action: "page", Target.Length: > 0 } ? step with { Target = map(step.Target) } : step;
         return key with
         {
-            Target = key is { Action: "page", Target.Length: > 0 } ? map(key.Target) : key.Target,
+            Target = key is { Action: "page" or "group", Target.Length: > 0 } ? map(key.Target) : key.Target,
             Hold = Map(key.Hold),
             Double = Map(key.Double),
             Steps = key.Steps == null ? null : new(key.Steps.Select(step => Map(step)!))
@@ -150,7 +151,7 @@ internal static class GeuttunDeckKeyLogic
             Double = Gone(key.Double) ? null : key.Double,
             Steps = steps == null ? null : new(steps)
         };
-        if (key.Action == "page" && key.Target == pageId || key.Action == "sequence" && steps is { Length: 0 })
+        if (key.Action is "page" or "group" && key.Target == pageId || key.Action == "sequence" && steps is { Length: 0 })
             result = result with { Action = "none", Target = "", Steps = null };
         return result;
     }

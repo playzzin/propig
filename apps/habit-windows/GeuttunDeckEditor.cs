@@ -163,9 +163,20 @@ internal static partial class GeuttunDeckEditor
         }
     }
 
-    internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, Func<bool> Flush,
+    internal sealed record GroupEditor(Action? Create, Action? Open, bool CloseAfterRun, Action<bool>? SetCloseAfterRun);
+
+    internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, TextBox SearchField, Func<bool> Flush,
         Action Stop, Action RefreshPreview, Action<string> SelectAction)
     {
+        internal void FocusSearch(string? text = null)
+        {
+            if (!SearchField.IsVisible) return;
+            SearchField.BringIntoView();
+            SearchField.Focus();
+            if (text != null) SearchField.Text = text;
+            SearchField.CaretIndex = SearchField.Text.Length;
+        }
+
         internal void FocusName()
         {
             if (!NameField.IsVisible) return;
@@ -176,7 +187,8 @@ internal static partial class GeuttunDeckEditor
 
     internal static KeyForm BuildForm(Window owner, string slot, GeuttunDeckKey? original, IReadOnlyList<GeuttunDeckPage> pages,
         Style chip, Action<GeuttunDeckKey, object?> save, Action runKey, Action? previous, Action? next,
-        bool advancedExpanded, Action<bool> rememberAdvanced)
+        bool advancedExpanded, Action<bool> rememberAdvanced, Func<string, string?>? shortcutReferences = null,
+        GroupEditor? groupEditor = null)
     {
         var body = new DockPanel();
         Button FormCommand(string label, Action? run = null) => Command(label, run, secondaryStyle: chip);
@@ -211,11 +223,18 @@ internal static partial class GeuttunDeckEditor
         AutomationProperties.SetLabeledBy(title, nameLabel);
         form.Children.Add(title);
         var actionLabel = Label(form, "누를 때 실행할 동작");
-        var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip);
+        var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
+            shortcutReferences: shortcutReferences);
         AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
-        var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip);
+        var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip, shortcutReferences);
         sequence.Show(main.KindId == "sequence");
-        AddSearch(search, pages, main.ApplyPick, chip);
+        var searchField = AddSearch(search, pages, pick =>
+        {
+            if (pick.Action == "group") groupEditor?.Create?.Invoke();
+            else main.ApplyPick(pick);
+        }, chip, includeGroups: groupEditor?.Create != null);
+        if (groupEditor?.Open is { } openGroup)
+            form.Children.Add(FormCommand("묶음 열어 편집", openGroup));
 
         var colorLabel = Label(form, "키 색상");
         var colors = new WrapPanel();
@@ -252,14 +271,21 @@ internal static partial class GeuttunDeckEditor
         AutomationProperties.SetName(advanced, "고급");
         AutomationProperties.SetAutomationId(advanced, "XLAdvancedOptions");
         form.Children.Add(advanced);
+        if (groupEditor?.SetCloseAfterRun is { } setClose)
+        {
+            var close = new CheckBox { Content = "실행 후 닫기", IsChecked = groupEditor.CloseAfterRun };
+            close.SetResourceReference(Control.ForegroundProperty, "HabitText");
+            close.Click += (_, _) => setClose(close.IsChecked == true);
+            advancedFields.Children.Add(close);
+        }
         Label(advancedFields, "누르는 방법");
         var holdLabel = Label(advancedFields, "길게 누르면");
         var hold = new ActionPicker(owner, advancedFields, pages, holdLabel.Text, original?.Hold ?? new("none", ""), error, chip,
-            step: true, targetContext: holdLabel.Text);
+            step: true, targetContext: holdLabel.Text, shortcutReferences: shortcutReferences);
         AutomationProperties.SetLabeledBy(hold.Choice, holdLabel);
         var doubleLabel = Label(advancedFields, "두 번 누르면");
         var twice = new ActionPicker(owner, advancedFields, pages, doubleLabel.Text, original?.Double ?? new("none", ""), error, chip,
-            step: true, targetContext: doubleLabel.Text);
+            step: true, targetContext: doubleLabel.Text, shortcutReferences: shortcutReferences);
         AutomationProperties.SetLabeledBy(twice.Choice, doubleLabel);
 
         GeuttunDeckKey Draft() => new(title.Text, main.KindId, main.Target, color.Text.Trim(), Selection(symbol), image,
@@ -442,6 +468,6 @@ internal static partial class GeuttunDeckEditor
             composing = null;
         }), true);
         ShowPreview();
-        return new(body, scroll, title, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview, action => Choose(main.Choice, action));
+        return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview, action => Choose(main.Choice, action));
     }
 }

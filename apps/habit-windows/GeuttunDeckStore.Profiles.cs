@@ -46,8 +46,9 @@ internal sealed partial class GeuttunDeckStore
     // that reads 3 would drop them). A file is marked with the lowest version that holds what it contains.
     internal const int BackgroundVersion = 3;
     internal const int ExtendedVersion = 4;
+    internal const int GroupVersion = 5;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion;
 
     private static void MarkExtensions(GeuttunDeckState state)
     {
@@ -55,7 +56,8 @@ internal sealed partial class GeuttunDeckStore
             .Where(page => page != null);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
+        var version = pages.Any(page => page.IsGroup) ? GroupVersion :
+            keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
         if (version > 2) PrepareProfiles(state);
         if (version > 2 || state.Version > 2) state.Version = version;
     }
@@ -120,7 +122,7 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckState AddImportedProfile(string name, IReadOnlyList<GeuttunDeckPage> pages, string activePageId)
     {
         var title = ProfileName(name);
-        if (pages is not {Count: >= 1 and <= MaxPages}) throw new InvalidDataException("가져올 프로필의 페이지 수를 확인해 주세요.");
+        if (pages is not {Count: >= 1 and <= MaxStoredPages}) throw new InvalidDataException("가져올 프로필의 페이지 수를 확인해 주세요.");
         var (newPages, selected) = CopyPages(pages.ToList(), activePageId);
         return displayed = Load(state =>
         {
@@ -299,6 +301,10 @@ internal sealed partial class GeuttunDeckStore
     {
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
         var pageIds = new HashSet<string>(StringComparer.Ordinal);
+        if (state.Version < GroupVersion &&
+            (state.Pages?.Any(page => page?.IsGroup == true) == true ||
+             state.Profiles?.Any(profile => profile?.Pages?.Any(page => page?.IsGroup == true) == true) == true))
+            throw InvalidGroup();
         if (state.Version == 1)
         {
             if (state.Profiles != null || state.ActiveProfileId != null) throw InvalidProfiles();
@@ -332,22 +338,21 @@ internal sealed partial class GeuttunDeckStore
 
     private void ValidatePages(List<GeuttunDeckPage>? pages, string? activePage, HashSet<string> ids)
     {
-        if (pages is not {Count: >= 1 and <= MaxPages}) throw new InvalidDataException("덱 페이지 목록을 확인해 주세요.");
+        if (pages is not {Count: >= 1 and <= MaxStoredPages} ||
+            pages.Count(page => page is { IsGroup: false }) is < 1 or > MaxPages)
+            throw new InvalidDataException("덱 페이지 목록을 확인해 주세요.");
         bool active = false;
-        var localIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var page in pages)
         {
             if (page is null || !ValidId(page.Id) || !ids.Add(page.Id) || !ValidName(page.Name) ||
                 page.Background != null && !ValidBackground(page.Background) ||
                 page.Keys == null || page.Keys.Count > Capacity ||
-                page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value)))
+                page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value, stored: true)))
                 throw new InvalidDataException("덱의 페이지 또는 키 설정을 읽을 수 없습니다.");
             active |= page.Id == activePage;
-            localIds.Add(page.Id);
         }
         if (!active) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
-        if (pages.SelectMany(p => p.Keys.Values).Any(k => k.PageLinks().Any(link => !localIds.Contains(link))))
-            throw new InvalidDataException("같은 프로필의 페이지를 키 대상으로 선택해 주세요.");
+        ValidateGroupLinks(pages);
     }
 
     // A copied set of large artwork must never produce a file that the next launch refuses.

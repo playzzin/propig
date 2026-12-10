@@ -11,6 +11,13 @@ internal sealed partial class GeuttunDeckView
     private void ConfigureInspectorInput()
     {
         base.PreviewKeyDown += (_, e) => HandleSelectionKey(e);
+        PreviewTextInput += (_, e) =>
+        {
+            if (!CanSelectKeys || InputAncestor<SlotButton>(e.OriginalSource as DependencyObject)?.Tag is not int slot ||
+                IsBackSlot(slot) || string.IsNullOrWhiteSpace(e.Text) || e.Text.Any(char.IsControl)) return;
+            e.Handled = true;
+            EditSlot(slot, focusSearch: true, searchText: e.Text);
+        };
 
         InspectorHost.AddHandler(Keyboard.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
@@ -70,7 +77,8 @@ internal sealed partial class GeuttunDeckView
         if (key == Key.Enter && modifiers == ModifierKeys.None)
         {
             e.Handled = true;
-            EditSlot(index, focusName: true);
+            if (IsBackSlot(index)) LeaveCurrentGroup();
+            else EditSlot(index, focusSearch: true);
             return;
         }
         if (key is not (Key.Left or Key.Right or Key.Up or Key.Down) ||
@@ -87,6 +95,11 @@ internal sealed partial class GeuttunDeckView
             _ => index
         };
         if (destination == index) return;
+        if (IsBackSlot(destination))
+        {
+            if (modifiers == ModifierKeys.None && SelectKeys([], null, null)) buttons[destination].Focus();
+            return;
+        }
         if (modifiers == ModifierKeys.Shift)
         {
             if (SelectKeyRectangle(selectionAnchor ?? index, destination)) buttons[destination].Focus();

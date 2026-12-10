@@ -57,14 +57,17 @@ internal sealed partial class GeuttunDeckStore
         try
         {
             if (GeuttunDeckKeyLogic.TargetHint(key.Action, key.Target) is { } hint) return "! " + hint;
-            if (key.Action is "page" or "next-page" or "previous-page")
+            if (key.Action is "group" or "page" or "next-page" or "previous-page")
             {
                 displayed = Load(state =>
                 {
                     if (!current() || !Matches(state)) throw new InvalidOperationException(Changed);
-                    var delta = key.Action == "next-page" ? 1 : -1;
-                    var next = (state.Pages.FindIndex(p => p.Id == state.ActivePageId) + delta + state.Pages.Count) % state.Pages.Count;
-                    state.ActivePageId = key.Action == "page" ? Page(state, key.Target).Id : state.Pages[next].Id;
+                    if (key.Action is "page" or "group")
+                    {
+                        state.ActivePageId = Page(state, key.Target).Id;
+                        return;
+                    }
+                    state.ActivePageId = CyclePage(state, state.ActivePageId, key.Action == "next-page" ? 1 : -1);
                 }, snapshotWhileEditing: false);
                 return "✓ " + Page(displayed, displayed.ActivePageId).Name;
             }

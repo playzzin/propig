@@ -6,7 +6,7 @@ internal static class GeuttunXLStarter
 {
     internal const string Name = "빠른 작업";
     private const string Window = "#254963", Input = "#354869", Local = "#225248", Web = "#23586A";
-    private const string Studio = "#573D67", Navigation = "#34434A", Layout = "#285243", Lock = "#71452D";
+    private const string Studio = "#573D67", Navigation = "#34434A", Layout = "#285243";
 
     internal static GeuttunDeckState Add(GeuttunDeckStore store)
     {
@@ -20,7 +20,7 @@ internal static class GeuttunXLStarter
             [8] = Hot("클립보드", "Win+V", Input, "note"), [9] = Hot("이모지", "Win+.", Input, "star"),
             [10] = Hot("음성 입력", "Win+H", Input, "music"),
             [12] = Hot("검색", "Win+S", Window, "app"), [13] = Hot("빠른 설정", "Win+A", Window, "grid"),
-            [14] = Hot("실행 창", "Win+R", Window, "app"), [15] = Hot("PC 잠금", "PC 잠금 (Win+L)", Lock, "app"),
+            [14] = Hot("실행 창", "Win+R", Window, "app"),
             [21] = new("시스템 정보", "widget", "system", Local, "chart")
         });
         // Do not assume optional Windows components exist. Never start an app while creating the profile.
