@@ -181,11 +181,39 @@ internal sealed class NativeMarket : Grid, IDisposable
         Paint();
     }
 
-    private (FrameworkElement View, IDisposable Renderer) CreateRenderer(bool snapshotOnly, Action retry, string? section = null)
+    internal void OpenInlineSettings(ContentControl host, string section, Func<bool> current)
+    {
+        if (!IsCurrent() || !current()) return;
+        IDisposable? inline = null;
+        void Detach()
+        {
+            var old = inline;
+            inline = null;
+            host.Content = null;
+            old?.Dispose();
+        }
+        void Attach()
+        {
+            if (!IsCurrent() || !current()) return;
+            Detach();
+            var (view, definition) = CreateRenderer(false, Attach, section, () => current() ? inline : null);
+            inline = definition;
+            host.Content = view;
+        }
+        host.Unloaded += (_, _) =>
+        {
+            Detach();
+            Dispose();
+        };
+        Attach();
+    }
+
+    private (FrameworkElement View, IDisposable Renderer) CreateRenderer(bool snapshotOnly, Action retry, string? section = null,
+        Func<IDisposable?>? activeRenderer = null)
     {
         IDisposable? instance = null;
         bool Active() => IsCurrent() && instance != null &&
-            ReferenceEquals(snapshotOnly ? refreshRenderer : detailsRenderer, instance);
+            ReferenceEquals(activeRenderer == null ? (snapshotOnly ? refreshRenderer : detailsRenderer) : activeRenderer(), instance);
         void Receive(NativeMarketSnapshot update)
         {
             if (!Active()) return;

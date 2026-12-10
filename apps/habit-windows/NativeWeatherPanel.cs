@@ -173,10 +173,25 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 
     private void SelectCity(object sender, SelectionChangedEventArgs args)
     {
-        if (disposed || cities.SelectedItem is not NativeWeatherForecast.City next || next == city) return;
+        if (cities.SelectedItem is NativeWeatherForecast.City next) SelectForecastCity(next);
+    }
+
+    internal NativeWeatherForecast.City CurrentCity => city;
+    internal event Action? ForecastCityChanged;
+
+    internal bool SelectForecastCity(NativeWeatherForecast.City next, bool requireSave = false)
+    {
+        if (disposed) return false;
+        if (next == city) return true;
         CancelPreference();
         SaveSelection(next);
+        if (requireSave && unsavedSelection)
+        {
+            unsavedSelection = false;
+            return false;
+        }
         ShowCity(next);
+        return true;
     }
 
     private void SaveSelection(NativeWeatherForecast.City next)
@@ -201,6 +216,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         Paint(now);
         PaintStatus();
         if (Ready) _ = LoadAsync(now, manual: false);
+        ForecastCityChanged?.Invoke();
     }
 
     private void RetryClicked(object sender, RoutedEventArgs args)

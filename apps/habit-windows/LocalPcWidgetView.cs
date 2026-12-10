@@ -198,6 +198,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         settings.Content = panel;
     }
 
+    internal NativeWeatherPanel? Weather => weatherPanel;
+
     internal void OpenSettings()
     {
         if (settings == null) return;
@@ -216,6 +218,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         foreach (var (key, control) in parts)
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
         if (skin != null) { skin.ScaleContent(WidgetPresentation.ValidScale(value.ScalePercent)); UpdateMiraHeader(); }
+        if (clock != null) PaintClock(NativeWeatherForecast.InKorea(DateTimeOffset.UtcNow));
         weatherPanel?.ApplyPresentation(value);
         calendar?.ApplyPresentation(value);
         systemMonitor?.ApplyPresentation(value);
@@ -245,8 +248,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             case DesktopSurface.Clock:
                 var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9));
-                clock!.Text = now.ToString("HH:mm", Korean);
-                seconds!.Text = now.ToString("ss", Korean);
+                PaintClock(now);
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
                 weatherPanel!.Refresh(now);
                 break;
@@ -255,6 +257,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             case DesktopSurface.MiraBoxN4: RefreshMira(); break;
         }
         UpdateCommands();
+    }
+
+    private void PaintClock(DateTimeOffset now)
+    {
+        var options = placement?.ClockOptions ?? new WidgetClockOptions();
+        clock!.Text = options.Format(now, Korean);
+        seconds!.Text = now.ToString("ss", Korean);
+        seconds.Visibility = options.HideSeconds ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string Stamp(DateTimeOffset time) => time.ToLocalTime().ToString("M월 d일 HH:mm:ss", Korean);

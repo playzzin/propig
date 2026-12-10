@@ -39,6 +39,13 @@ internal sealed partial class GeuttunDeckView
         noticeTimer.Tick += (_, _) => HideLayoutNotice();
         UndoNotice.Click += (_, _) =>
         {
+            if (widgetNotice != null)
+            {
+                if (!InWidgetSettings || !ReferenceEquals(widgetUndo.LastOrDefault(), widgetNotice)) HideLayoutNotice();
+                else ApplyWidgetHistory(redo: false);
+                if (InWidgetSettings) FocusInspectorDeck();
+                return;
+            }
             if (!FlushInspectorEdit() || state == null || noticeEntry == null ||
                 !ReferenceEquals(store.HistoryEntry(state), noticeEntry)) { HideLayoutNotice(); return; }
             ApplyLayoutHistory(redo: false);
@@ -57,7 +64,7 @@ internal sealed partial class GeuttunDeckView
             }, (_, e) =>
             {
                 if (!HistoryKeyFocus()) return;
-                e.CanExecute = CanUseLayoutHistory() && store.HistoryLabel(state!, redo) != null;
+                e.CanExecute = CanUseLayoutHistory() && EditHistoryLabel(redo) != null;
                 e.Handled = true;
             }));
         }
@@ -102,6 +109,7 @@ internal sealed partial class GeuttunDeckView
         var focus = Keyboard.FocusedElement;
         if (ReferenceEquals(focus, this) || focus is Button button && buttons.Contains(button)) return true;
         var source = focus as DependencyObject;
+        if (InWidgetSettings && (WidgetCatalog.IsKeyboardFocusWithin || WidgetMode.IsKeyboardFocused) && !WidgetChoices.IsDropDownOpen) return true;
         return InspectorOwnsInput(source) && InputAncestor<TextBox>(source) is not { IsReadOnly: false, IsUndoEnabled: true } &&
             InputAncestor<GeuttunDeckShortcutField>(source) == null;
     }
@@ -379,6 +387,11 @@ internal sealed partial class GeuttunDeckView
     private void ApplyLayoutHistory(bool redo)
     {
         if (!CanUseLayoutHistory()) return;
+        if (InWidgetSettings)
+        {
+            ApplyWidgetHistory(redo);
+            return;
+        }
         var panelHadFocus = InspectorHost.IsKeyboardFocusWithin;
         if (!FlushInspectorEdit() || !CanUseLayoutHistory() || store.HistoryLabel(state!, redo) == null) return;
         try
@@ -410,10 +423,15 @@ internal sealed partial class GeuttunDeckView
     {
         if (state == null || store.HistoryEntry(state) is not { } entry) return;
         noticeEntry = entry;
+        ShowUndoNotice(message, entry.Label);
+    }
+
+    private void ShowUndoNotice(string message, string label)
+    {
         LayoutNoticeText.Text = message + " ·";
         LayoutNoticeText.ToolTip = message;
-        UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {entry.Label}";
-        AutomationProperties.SetHelpText(UndoNotice, entry.Label);
+        UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {label}";
+        AutomationProperties.SetHelpText(UndoNotice, label);
         LayoutNotice.Visibility = Visibility.Visible;
         UIElementAutomationPeer.CreatePeerForElement(LayoutNoticeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         noticeTimer.Stop();
@@ -424,6 +442,7 @@ internal sealed partial class GeuttunDeckView
     {
         noticeTimer.Stop();
         noticeEntry = null;
+        widgetNotice = null;
         LayoutNotice.Visibility = Visibility.Collapsed;
     }
 
@@ -434,8 +453,7 @@ internal sealed partial class GeuttunDeckView
         resolving?.Cancel();
         resolving = null;
         if (noticeEntry != null && (state == null || !ReferenceEquals(noticeEntry, store.HistoryEntry(state)))) HideLayoutNotice();
-        PaintHistoryButton(InspectorUndo, redo: false, "실행 취소 (Ctrl+Z)");
-        PaintHistoryButton(InspectorRedo, redo: true, "다시 실행 (Ctrl+Y)");
+        SyncHistoryButtons();
         if (IsLoaded && current() && store.TakeSnapshotWarning())
             _ = Dispatcher.InvokeAsync(() =>
             {
@@ -443,9 +461,19 @@ internal sealed partial class GeuttunDeckView
             });
     }
 
+    private void SyncHistoryButtons()
+    {
+        PaintHistoryButton(InspectorUndo, redo: false, "실행 취소 (Ctrl+Z)");
+        PaintHistoryButton(InspectorRedo, redo: true, "다시 실행 (Ctrl+Y)");
+    }
+
+    private string? EditHistoryLabel(bool redo) => InWidgetSettings
+        ? (redo ? widgetRedo : widgetUndo).LastOrDefault()?.Message
+        : state == null ? null : store.HistoryLabel(state, redo);
+
     private void PaintHistoryButton(Button button, bool redo, string shortcut)
     {
-        var label = state == null ? null : store.HistoryLabel(state, redo);
+        var label = EditHistoryLabel(redo);
         button.IsEnabled = label != null;
         button.ToolTip = label == null ? null : $"{shortcut} · {label}";
         AutomationProperties.SetHelpText(button, label ?? "");

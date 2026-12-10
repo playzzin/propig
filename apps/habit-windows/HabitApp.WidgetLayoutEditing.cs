@@ -128,6 +128,7 @@ internal sealed partial class HabitApp
 
     private void RefreshLayoutControls()
     {
+        ScheduleWidgetTabRefresh();
         if (starterLayout != null && !CanShowStarterLayout) starterLayout.Visibility = Visibility.Collapsed;
         manager.ShowLayoutActions(editingLayout, trackedPlacements.Count != 0);
         manager.Refresh();

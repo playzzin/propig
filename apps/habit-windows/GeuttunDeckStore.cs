@@ -50,7 +50,7 @@ internal sealed partial class GeuttunDeckStore
         Array.AsReadOnly<string>(["grid", "clock", "star", "folder", "globe", "app", "music", "note", "arrow", "chart"]);
     internal static IReadOnlyDictionary<string, string> WidgetTargets { get; } = WidgetEntry.Listed
         .Where(entry => entry.Id is "system" or "clock" or "usage" or "calculator" or "memo-workspace" or
-            "todo-planner" or "market" or "habit-daily" or "bookmarks")
+            "todo-planner" or "market" or "habit-daily" or "bookmarks" or "sticky-notes")
         .ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
 
     private const string Changed = "페이지나 키가 변경되었습니다. 현재 배치에서 다시 선택해 주세요.";

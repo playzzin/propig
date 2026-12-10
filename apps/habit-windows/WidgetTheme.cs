@@ -92,6 +92,7 @@ internal sealed class WidgetThemeResources
         }
     }
 
+    internal WidgetTheme CurrentTheme => selected;
     internal IReadOnlyList<WidgetAccentVariant> AccentOptions => accents[selected];
     internal string? EffectiveAccent { get; private set; }
 

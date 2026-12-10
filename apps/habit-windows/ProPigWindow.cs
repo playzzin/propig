@@ -240,6 +240,8 @@ internal sealed partial class ProPigWindow : Window
         if (widgetWeb is { } web) ApplyWebPresentation(web);
     }
 
+    internal bool HasControlTheme => controlPalette != null;
+
     internal void ApplyControlTheme(WidgetTheme theme, string? accent, string? font)
     {
         if (controlTheme == (theme, accent, font)) return;

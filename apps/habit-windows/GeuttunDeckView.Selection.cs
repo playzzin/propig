@@ -36,7 +36,7 @@ internal sealed partial class GeuttunDeckView
     private (string Profile, string Page)? selectionPage;
     private int? selectionAnchor, selectionLead;
     private bool HasMultiSelection => editing && selectedSlots.Count > 1;
-    private bool CanSelectKeys => IsLoaded && current() && editing && Page != null &&
+    private bool CanSelectKeys => IsLoaded && current() && editing && !InWidgetSettings && Page != null &&
         !editorDialogOpen && !launching && !RegistrationInProgress &&
         dragging == null && moving == null;
 

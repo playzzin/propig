@@ -14,6 +14,7 @@ internal sealed partial class HabitApp
             if (current() && WidgetEntry.ById(id) is {} entry && entry.CanOpen(uid)) OpenMenuWidget(entry);
         }
         GeuttunDeckHotkeyTarget? shortcuts = null;
+        GeuttunDeckView? deck = null;
         var store = new GeuttunDeckStore(directory, uid, kind)
         {
             OpenWidgetOnMonitor = (id, selected, host) =>
@@ -24,11 +25,12 @@ internal sealed partial class HabitApp
                 return PlaceDeckWidget(target, selected, host);
             },
             SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠XL을 다시 열어 주세요.",
-            OpenSavedLayouts = () => { if (current()) ShowSavedLayouts(owner); },
+            OpenSavedLayouts = () => { if (current()) deck?.ShowSavedWidgetLayouts(); },
             ToggleAudio = deckAudio.Toggle,
             LiveData = DeckLiveData(directory, uid, current)
         };
-        var view = new GeuttunDeckView(store, current, Open);
+        var view = deck = new GeuttunDeckView(store, current, Open);
+        view.SetWidgetSettingsSource(MakeXLWidgetSettings(owner, uid, current, () => view.ExecutionScreenId));
         view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
         view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };
         GeuttunDeckTransfer.Attach(owner, view, store, current);
@@ -90,12 +92,12 @@ internal sealed partial class HabitApp
         return new(Habits, Todos, Usage, deckAudio.ReadAsync);
     }
 
-    internal static string PlaceDeckWidget(ProPigWindow target, string? selected, nint host)
+    internal static string PlaceDeckWidget(ProPigWindow target, string? selected, nint host, bool useHostWhenAutomatic = false)
     {
-        if (selected == null) return "✓ 위젯의 기존 배치에서 열었습니다.";
+        if (selected == null && !useHostWhenAutomatic) return "✓ 위젯의 기존 배치에서 열었습니다.";
         var all = ProPigWindow.WidgetMonitors(identifyDisplays: true);
-        var monitor = all.FirstOrDefault(m => string.Equals(m.StableId, selected, StringComparison.OrdinalIgnoreCase));
-        var missing = monitor == null;
+        var monitor = selected == null ? null : all.FirstOrDefault(m => string.Equals(m.StableId, selected, StringComparison.OrdinalIgnoreCase));
+        var missing = selected != null && monitor == null;
         monitor ??= all.FirstOrDefault(m => m.Handle == host) ?? all.FirstOrDefault(m => m.Primary);
         if (monitor == null) return "! 모니터를 찾지 못해 위젯의 기존 위치를 유지했습니다.";
         var status = missing ? "! 선택한 모니터가 분리되어 이번에만 자동 화면을 사용했습니다." : "✓ 선택한 모니터에서 위젯을 열었습니다.";

@@ -74,7 +74,7 @@ internal sealed partial class GeuttunDeckView
         PreviewKeyDown += (_, e) =>
         {
             // Open lists keep normal WPF selection semantics.
-            if (e.Handled || IsXLDropDownOpen || InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
+            if (e.Handled || InWidgetSettings || IsXLDropDownOpen || InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.None)) return;
             if (Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is ComboBox) return;
             if (state == null || GeuttunDeckStore.VisiblePages(state).Count <= 1) return;
@@ -86,6 +86,7 @@ internal sealed partial class GeuttunDeckView
         {
             RefreshBackgroundAspect();
             var side = Math.Min(Keys.ActualWidth / 8, Keys.ActualHeight / 4);
+            if (InWidgetSettings) return;
             var band = side < 40 ? 0 : side < 60 ? 1 : 2;
             if (band == keySize) return;
             keySize = band;

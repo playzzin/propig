@@ -247,6 +247,7 @@ internal sealed partial class HabitApp
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
                 renderer = native;
                 body.Content = native.View;
+                if (native.View.Weather is { } forecast) forecast.ForecastCityChanged += ScheduleWidgetTabRefresh;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
             else if (surface == DesktopSurface.Usage && uid != null)

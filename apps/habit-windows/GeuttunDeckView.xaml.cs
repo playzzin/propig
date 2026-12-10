@@ -36,6 +36,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
         ConfigureInspector();
+        ConfigureWidgetTab();
         ConfigureXLNavigation();
         ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
@@ -62,6 +63,10 @@ internal sealed partial class GeuttunDeckView : UserControl
         Unloaded += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+            InWidgetSettings = false;
+            ReleaseWidgetPanel();
+            widgetUndo.Clear();
+            widgetRedo.Clear();
             ResetKeySelection();
             CloseInspector();
             editing = false;
@@ -74,7 +79,13 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (e.Key == Key.ImeProcessed) return;
             if (e.Key == Key.Escape)
             {
-                if (IsXLDropDownOpen) return;
+                if (IsXLDropDownOpen || InWidgetSettings && WidgetChoices.IsDropDownOpen) return;
+                if (InWidgetSettings && !InspectorOwnsInput(e.OriginalSource as DependencyObject))
+                {
+                    SetWidgetMode(false);
+                    e.Handled = true;
+                    return;
+                }
                 if ((!editing || sequenceRun?.Source.Trial == true) && CancelSequence(announce: true))
                 {
                     e.Handled = true;
@@ -129,6 +140,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (value) ExpandForInspector();
         else
         {
+            InWidgetSettings = false;
+            ReleaseWidgetPanel();
             ResetKeySelection();
             CloseInspector();
             RestoreInspectorPlacement();
@@ -333,6 +346,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         finally { refreshing = false; }
         PaintXLNavigation();
         PaintGroupLocation();
+        PaintWidgetMode();
         var turn = visible.Count > 1;
         Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";
@@ -430,7 +444,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false,
         bool focusSearch = false, string? searchText = null)
     {
-        if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Page == null ||
+        if (!IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
             Window.GetWindow(this) == null || IsBackSlot(slot)) return;
         if ((initialAction != null || !IsInspectorSlot(slot)) && !FlushInspectorEdit()) return;
         var enteringEdit = !editing;

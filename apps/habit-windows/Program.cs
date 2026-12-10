@@ -69,6 +69,8 @@ internal sealed class DesktopWidgetPlacement
     public ControlTheme? ControlTheme { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ControlAbsolute? ControlAbsolute { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetClockOptions? ClockOptions { get; set; }
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
@@ -94,6 +96,12 @@ internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimOnHover = false);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
+
+internal sealed record WidgetClockOptions(bool TwelveHour = false, bool HideSeconds = false)
+{
+    internal WidgetClockOptions? ForStorage() => TwelveHour || HideSeconds ? this : null;
+    internal string Format(DateTimeOffset value, CultureInfo culture) => value.ToString(TwelveHour ? "tt h:mm" : "HH:mm", culture);
+}
 
 internal sealed partial class HabitApp
 {
@@ -199,8 +207,9 @@ internal sealed partial class HabitApp
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
         Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null,
-        FirebaseEndpoints? firebaseEndpoints = null)
+        FirebaseEndpoints? firebaseEndpoints = null, Func<Action, WidgetVisibilityHotkey>? createVisibilityHotkey = null)
     {
+        this.createVisibilityHotkey = createVisibilityHotkey ?? (toggle => new WidgetVisibilityHotkey(toggle));
         firebase = new FirebaseHabits(dataDirectory, refreshResponse, firebaseEndpoints);
         observeDeletion = firebaseEndpoints != null ||
             refreshResponse == null && openMemoFirestore == null && openTodoFirestore == null && createWidgetSession == null;

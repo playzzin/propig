@@ -149,12 +149,18 @@
             <Button x:Name="PageMenu" Grid.Column="5" Margin="4,0,0,0" Padding="8,3" Content="페이지 ⋯" Visibility="Collapsed" Style="{StaticResource XlChip}"
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
-        <DockPanel x:Name="GroupLocation" Grid.Row="2" Margin="3,0,3,3" Visibility="Collapsed">
+        <StackPanel Grid.Row="2">
+        <WrapPanel x:Name="EditorModes" Margin="3,0,3,4" Visibility="Collapsed">
+            <Button x:Name="KeyMode" Content="키" Style="{StaticResource XlChip}" AutomationProperties.Name="키 편집 탭"/>
+            <Button x:Name="WidgetMode" Content="위젯" Style="{StaticResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
+        </WrapPanel>
+        <DockPanel x:Name="GroupLocation" Margin="3,0,3,3" Visibility="Collapsed">
             <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{StaticResource XlChip}" AutomationProperties.Name="키 묶음 나가기"/>
             <Button x:Name="GroupParent" DockPanel.Dock="Left" MaxWidth="130" Style="{StaticResource XlChip}" AutomationProperties.HelpText="원래 페이지로 돌아갑니다."/>
             <TextBlock x:Name="GroupLocationName" VerticalAlignment="Center" Margin="5,0,5,0" TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource HabitText}"/>
         </DockPanel>
+        </StackPanel>
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -172,6 +178,22 @@
               <Grid x:Name="DeckBody" Margin="5" KeyboardNavigation.DirectionalNavigation="Contained">
                   <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
               </Grid>
+              <ScrollViewer x:Name="WidgetCatalog" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            Style="{DynamicResource HabitScrollViewer}" Margin="8" Focusable="False">
+                  <StackPanel>
+                      <Button x:Name="AddWidget" Content="+ 위젯 추가" Style="{StaticResource XlChip}" HorizontalAlignment="Left"/>
+                      <ComboBox x:Name="WidgetChoices" MaxDropDownHeight="230" Visibility="Collapsed" Style="{DynamicResource WidgetWeatherCities}"
+                                AutomationProperties.Name="열 위젯 선택"/>
+                      <WrapPanel x:Name="WidgetCards" Margin="0,4,0,0" AutomationProperties.Name="위젯 목록"/>
+                      <TextBlock Text="모니터" Foreground="{DynamicResource HabitText}" FontWeight="SemiBold" Margin="0,7,0,4"/>
+                      <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                          <Canvas x:Name="WidgetMap" Width="0" Height="0" AutomationProperties.Name="위젯 위치"/>
+                      </Viewbox>
+                      <TextBlock Text="저장한 배치" Foreground="{DynamicResource HabitText}" FontWeight="SemiBold" Margin="0,7,0,4"/>
+                      <WrapPanel x:Name="WidgetLayouts" AutomationProperties.Name="저장한 위젯 배치"/>
+                      <Button x:Name="SaveWidgetLayout" Content="+ 지금 배치 저장" Style="{StaticResource XlChip}" HorizontalAlignment="Left"/>
+                  </StackPanel>
+              </ScrollViewer>
             </Grid>
             <GroupBox x:Name="InspectorHost" Grid.Column="1" Width="326" Margin="8,0,0,0" Padding="10,5,10,6"
                       Visibility="Collapsed" Focusable="True" IsTabStop="False"

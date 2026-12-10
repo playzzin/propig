@@ -188,7 +188,7 @@ internal static partial class GeuttunDeckEditor
     internal static KeyForm BuildForm(Window owner, string slot, GeuttunDeckKey? original, IReadOnlyList<GeuttunDeckPage> pages,
         Style chip, Action<GeuttunDeckKey, object?> save, Action runKey, Action? previous, Action? next,
         bool advancedExpanded, Action<bool> rememberAdvanced, Func<string, string?>? shortcutReferences = null,
-        GroupEditor? groupEditor = null)
+        GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null)
     {
         var body = new DockPanel();
         Button FormCommand(string label, Action? run = null) => Command(label, run, secondaryStyle: chip);
@@ -226,6 +226,11 @@ internal static partial class GeuttunDeckEditor
         var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
             shortcutReferences: shortcutReferences);
         AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
+        var configureWidget = FormCommand("이 위젯 설정 →", () => openWidgetSettings?.Invoke(main.Target));
+        void WidgetLink() => configureWidget.Visibility =
+            openWidgetSettings != null && main.KindId == "widget" && main.Target.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+        WidgetLink();
+        form.Children.Add(configureWidget);
         var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip, shortcutReferences);
         sequence.Show(main.KindId == "sequence");
         var searchField = AddSearch(search, pages, pick =>
@@ -425,6 +430,7 @@ internal static partial class GeuttunDeckEditor
         }
         main.Changed += field =>
         {
+            WidgetLink();
             updating = true;
             sequence.Show(main.KindId == "sequence");
             if (main.KindId == "audio" && main.Target.Length != 0)

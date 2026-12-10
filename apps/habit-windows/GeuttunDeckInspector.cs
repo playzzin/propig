@@ -45,6 +45,11 @@ internal sealed partial class GeuttunDeckView
 
     private void FocusInspectorDeck()
     {
+        if (InWidgetSettings)
+        {
+            if (widgetCards.FirstOrDefault(button => Equals(button.Tag, selectedWidget))?.Focus() != true) WidgetMode.Focus();
+            return;
+        }
         var key = selectionLead is { } lead ? buttons[lead] : SelectedInspectorKey();
         if (key?.Focus() != true) Focus();
     }
@@ -101,7 +106,7 @@ internal sealed partial class GeuttunDeckView
     private void FitInspectorScroll()
     {
         // At short heights the history and form footer scroll with the fields.
-        var wholePanel = HasMultiSelection || InspectorHost.ActualHeight < 200;
+        var wholePanel = InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 200;
         InspectorViewport.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (inspector is { } selected)
             selected.Form.Scroll.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
@@ -168,7 +173,8 @@ internal sealed partial class GeuttunDeckView
             index + 1 < buttons.Count ? () => EditSlot(index + 1, focusName: true) : null,
             advancedExpanded, expanded => advancedExpanded = expanded, shortcut =>
                 GeuttunDeckHotkey.MatchingKeys(state?.Pages ?? snapshot.Pages, pageId, index, shortcut),
-            GroupOptions(profile, page, index, expected));
+            GroupOptions(profile, page, index, expected),
+            widgetSettings == null ? null : id => SetWidgetMode(true, id));
         CloseInspector();
         inspector = new(profile, pageId, index, expected,
             GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);
@@ -206,6 +212,12 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshInspector()
     {
+        if (InWidgetSettings)
+        {
+            RefreshWidgetTab();
+            return;
+        }
+        InspectorEmpty.Text = "편집할 키를 선택하세요.";
         if (editing && !HasMultiSelection && selectionLead is { } lead && state != null && Page is { } page)
         {
             var currentForm = inspector;

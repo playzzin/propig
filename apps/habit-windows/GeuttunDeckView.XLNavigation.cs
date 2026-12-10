@@ -102,7 +102,8 @@ internal sealed partial class GeuttunDeckView
     {
         FitStatusText();
         var roomy = ActualWidth >= 450;
-        ModelPitch.Visibility = ProfileLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
+        ModelPitch.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
+        ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         PageLabel.Visibility = ActualWidth >= 335 ? Visibility.Visible : Visibility.Collapsed;
         MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";
         DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 3 : 6);

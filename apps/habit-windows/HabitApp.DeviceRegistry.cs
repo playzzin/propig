@@ -124,6 +124,7 @@ internal sealed partial class HabitApp
             applyingSavedLayout = wasApplying;
             suspendingWidgets = wasSuspending;
             manager.Refresh();
+            ScheduleWidgetTabRefresh();
         }
     }
 }

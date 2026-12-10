@@ -11,6 +11,7 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private readonly DesktopWidgetLayer widgetLayer = new();
+    private readonly Func<Action, WidgetVisibilityHotkey> createVisibilityHotkey;
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
     private readonly Dictionary<string, (Rect Bounds, WidgetMonitorAnchor? Monitor)> changedBounds = new();
@@ -66,7 +67,7 @@ internal sealed partial class HabitApp
             FlushPlacement();
             if (manager.IsVisible) manager.Refresh();
         };
-        widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
+        widgetVisibilityHotkey = createVisibilityHotkey(ToggleWidgetVisibility);
         StartXLSummonHotkey();
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
@@ -361,49 +362,10 @@ internal sealed partial class HabitApp
     {
         if (!CanConfigure(target)) return;
         var entry = target.Entry;
-        var placementId = target.PlacementId;
         if (settingsTarget != target)
         {
             settings?.Window.Close();
-            void Apply()
-            {
-                FlushPlacement();
-                WidgetWindow(target)?.ApplyPresentation(savedLayout.Placement(placementId));
-                if (entry == WidgetEntry.HabitTracker && widget != null) PaintGuestHabitTracker();
-                RefreshSettings(target);
-            }
-            void SelectSystemView(string label)
-            {
-                if (!CanConfigure(target)) return;
-                changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, label);
-                Apply();
-            }
-            settings = new WidgetSettings(entry, size => ResizeWidget(target, size),
-                percent => { if (CanConfigure(target)) { changedScales[placementId] = percent; Apply(); } },
-                (part, visible) =>
-                {
-                    if (!CanConfigure(target)) return;
-                    if (entry.Id == "system" && part != WidgetPresentation.Toolbar)
-                        changeSystemView += placement => WidgetPresentation.SetCustomSystemPart(placement, part, visible);
-                    else changedParts[(placementId, part)] = visible;
-                    Apply();
-                },
-                entry.Id == "system" ? SelectSystemView : null,
-                () =>
-                {
-                    if (!CanConfigure(target)) return;
-                    changedScales[placementId] = 100;
-                    if (entry.Id == "system")
-                        changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, WidgetPresentation.FullSystemView);
-                    else
-                        foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(placementId, part.Key)] = true;
-                    Apply();
-                }, change => SetWindowOptions(target, change), () =>
-                {
-                    if (!CanConfigure(target)) return;
-                    if (target.Memo == null) OpenManagedWidget(entry, activate: true);
-                    else OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: true, memo: target.Memo);
-                });
+            settings = new WidgetSettings(entry, WidgetSettingsActionsFor(target));
             settingsTarget = target;
             settings.Window.Owner = owner
                 ?? (WidgetWindow(target) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null)
@@ -424,14 +386,73 @@ internal sealed partial class HabitApp
 
     private void RefreshSettings(WidgetSettingsTarget target)
     {
+        ScheduleWidgetTabRefresh();
         if (settingsTarget != target || settings == null) return;
         var placement = savedLayout.Placement(target.PlacementId);
-        var size = WidgetPresentation.DefaultSize(target.Entry);
-        if (placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
-            size = new Size(w, h);
         var open = WidgetWindow(target);
-        if (open is { IsLoaded: true } && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
-        settings.Refresh(placement, size, open != null, editingLayout, open != null && groupHiddenWidgets.Contains(open));
+        settings.Refresh(placement, WidgetSettingsSize(target.Entry, placement, open), open != null, editingLayout,
+            open != null && groupHiddenWidgets.Contains(open));
+    }
+
+    private static Size WidgetSettingsSize(WidgetEntry entry, DesktopWidgetPlacement placement, ProPigWindow? open)
+    {
+        if (open is { IsLoaded: true } && !open.WidgetBounds.IsEmpty) return open.WidgetBounds.Size;
+        return placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h)
+            ? new Size(w, h) : WidgetPresentation.DefaultSize(entry);
+    }
+
+    private WidgetSettingsActions WidgetSettingsActionsFor(WidgetSettingsTarget target, Action<WidgetOptionEdit>? remember = null)
+    {
+        var entry = target.Entry;
+        var id = target.PlacementId;
+        void Edit(string label, Action change)
+        {
+            if (!CanConfigure(target)) return;
+            if (remember == null) change();
+            else EditWidgetPlacement(target, label, change, remember);
+        }
+
+        void Apply()
+        {
+            FlushPlacement();
+            WidgetWindow(target)?.ApplyPresentation(savedLayout.Placement(id));
+            if (entry == WidgetEntry.HabitTracker && widget != null) PaintGuestHabitTracker();
+            RefreshSettings(target);
+        }
+
+        void SelectSystemView(string label) => Edit("표시 항목을 바꿨어요", () =>
+        {
+            changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, label);
+            Apply();
+        });
+
+        return new(size => Edit("창 크기를 바꿨어요", () => ResizeWidget(target, size)),
+            percent => Edit("글자와 내용 크기를 바꿨어요", () => { changedScales[id] = percent; Apply(); }),
+            (part, visible) => Edit("표시 항목을 바꿨어요", () =>
+            {
+                if (entry.Id == "system" && part != WidgetPresentation.Toolbar)
+                    changeSystemView += placement => WidgetPresentation.SetCustomSystemPart(placement, part, visible);
+                else changedParts[(id, part)] = visible;
+                Apply();
+            }),
+            entry.Id == "system" ? SelectSystemView : null,
+            () => Edit("표시 항목과 크기를 되돌렸어요", () =>
+            {
+                changedScales[id] = 100;
+                if (entry.Id == "system")
+                    changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, WidgetPresentation.FullSystemView);
+                else
+                    foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(id, part.Key)] = true;
+                Apply();
+            }),
+            change => Edit("창 설정을 바꿨어요", () => SetWindowOptions(target, change)),
+            () =>
+            {
+                if (!CanConfigure(target)) return;
+                if (remember != null) ToggleWidgetFromXL(entry, remember);
+                else if (target.Memo == null) OpenManagedWidget(entry, activate: true);
+                else OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: true, memo: target.Memo);
+            });
     }
 
     private void ResizeWidget(WidgetSettingsTarget target, Size requested)
@@ -763,6 +784,7 @@ internal sealed partial class HabitApp
             changedWindowOptions.Clear();
             changeSystemView = null;
             NotifyDeviceLayoutChanged();
+            ScheduleWidgetTabRefresh();
             return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)

@@ -71,6 +71,7 @@ internal sealed partial class HabitApp
 
     private void RefreshWidgetVisibility()
     {
+        ScheduleWidgetTabRefresh();
         manager.Refresh();
         if (settingsTarget is { } target) RefreshSettings(target);
     }
