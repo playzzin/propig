@@ -81,19 +81,19 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
     const tab = catalog.locator(`#product-category-tab-${category}`);
     await activate(tab);
     const panel = catalog.locator(`#product-category-panel-${category}`);
-    const triggers = panel.locator('[data-product-accordion] > button');
+    const triggers = panel.locator('button[data-product-id][role="tab"]');
     await triggers.first().waitFor();
-    assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-controls'))),
-      products.map(id => `product-detail-${category}-${id}`));
+    assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.dataset.productId)), products);
 
     for (const [index, id] of products.entries()) {
       const trigger = triggers.nth(index);
-      if (await trigger.getAttribute('aria-expanded') !== 'true') await activate(trigger);
-      const detail = panel.locator(`#product-detail-${category}-${id}`);
-      const catalogName = (await trigger.locator('strong').innerText()).trim();
+      if (await trigger.getAttribute('aria-selected') !== 'true') await activate(trigger);
+      const detail = panel.locator('#product-purchase-detail');
+      const catalogName = (await trigger.locator('span').first().innerText()).trim();
       const productName = creEditorNames[id] ?? catalogName;
       assert.equal(catalogName, productName);
-
+      await detail.getByRole('heading', { name: productName, exact: true }).waitFor();
+      assert.equal(await detail.getAttribute('aria-labelledby'), 'product-tab-' + id);
       if (id.startsWith('cy-')) {
         const link = detail.getByRole('link', { name: 'CY 상품 견적 요청', exact: true });
         const mail = await readSupportMail(link);
@@ -116,7 +116,7 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
 
 async function verifyViewport(browser, viewport) {
   const mobile = viewport.width === 390;
-  const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile });
+  const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -128,35 +128,45 @@ async function verifyViewport(browser, viewport) {
 
   const productId = 'partner-onboarding';
   const contact = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
-  assert.equal(await page.getByRole('link', { name: '제휴 유형으로 건너뛰기' }).getAttribute('href'), '#partnership-types');
+  assert.equal(await page.getByRole('link', { name: '제휴 구함 게시판으로 건너뛰기' }).getAttribute('href'), '#partnership-board');
   assert.equal(await page.locator('#partnership-inquiry').count(), 0);
-  const accordion = page.locator('#partnership-types');
+  const board = page.locator('#partnership-board');
   const chapters = ['business', 'advertising', 'investment', 'sponsorship'];
-  const triggers = accordion.locator('button[id^="partnership-type-button-"]');
-  assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.id)),
-    chapters.map(chapter => `partnership-type-button-${chapter}`));
-  assert.equal(await triggers.and(page.locator('[aria-expanded="false"]')).count(), chapters.length);
+  const posters = board.locator('button[data-partner-id]');
+  assert.deepEqual(await posters.evaluateAll(buttons => buttons.map(button => button.dataset.partnerId)), chapters);
+  await page.getByRole('button', { name: '제휴 구함 게시판 보기', exact: true }).first().click();
+  await page.waitForFunction(() => document.activeElement?.id === 'partnership-board');
 
-  await page.getByRole('button', { name: '제휴 유형 살펴보기', exact: true }).first().click();
-  await page.waitForFunction(() => document.activeElement?.id === 'partnership-type-button-business');
-
+  const sheet = board.locator('#partnership-sheet');
   for (const chapter of chapters) {
-    const trigger = accordion.locator(`#partnership-type-button-${chapter}`);
-    await trigger.click();
-    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
-    assert.equal(await triggers.and(page.locator('[aria-expanded="true"]')).count(), 1);
-    const panelId = `partnership-type-panel-${chapter}`;
-    assert.equal(await trigger.getAttribute('aria-controls'), panelId);
-    assert.equal(await accordion.locator(`#${panelId}`).getAttribute('inert'), null);
+    const poster = posters.and(page.locator(`[data-partner-id="${chapter}"]`));
+    if (mobile) await poster.tap();
+    else await poster.press('Enter');
+    await poster.and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await posters.and(page.locator('[aria-pressed="true"]')).count(), 1);
+    assert.equal(await poster.getAttribute('aria-controls'), 'partnership-sheet');
+    await sheet.getByRole('heading', { level: 3 }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/corp/partnership/${chapter}`);
     assert.equal(new URL(page.url()).searchParams.get('product'), productId);
+    const sheetMail = await readSupportMail(sheet.locator('a[href^="mailto:"]'));
+    assert.ok(sheetMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
   }
   const sponsorshipMail = await readSupportMail(contact);
   assert.match(sponsorshipMail.get('body') ?? '', /관심 있는 제휴: 후원/);
-  assert.ok(sponsorshipMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
-  await accordion.locator('#partnership-type-button-sponsorship').click();
-  assert.equal(await triggers.and(page.locator('[aria-expanded="true"]')).count(), 0);
+  const sponsorPoster = posters.and(page.locator('[data-partner-id="sponsorship"]'));
+  await sponsorPoster.locator('img').evaluate(image => image.decode());
+  const tear = board.getByRole('button', { name: '연락처 쪽지 1 뜯기' }).last();
+  await tear.click();
+  assert.ok(await tear.isDisabled());
 
+  const mou = board.locator('[data-game="mou"]');
+  for (const clause of await mou.getByRole('checkbox').all()) await clause.check();
+  await mou.getByRole('button', { name: '을 도장 쾅!' }).click();
+  await mou.getByRole('status').getByText('MOU 체결 (농담)').waitFor();
+  const negotiatedMail = await readSupportMail(mou.getByRole('link', { name: /진짜 제안 보내기/ }));
+  assert.match(negotiatedMail.get('body') ?? '', /농담 MOU: 5개 조항 모두 동의/);
+  await verifyProductContext(page, `/corp/partnership/sponsorship?product=${productId}`, creEditorNames[productId]);
+  await page.getByRole('img', { name: /후원금 사용 비율: 식대 90%/ }).waitFor();
   const dimensions = await page.evaluate(() => ({
     viewport: window.innerWidth,
     documentWidth: document.documentElement.scrollWidth,
@@ -175,7 +185,7 @@ async function verifyViewport(browser, viewport) {
   if (process.env.PARTNERSHIP_SCREENSHOT_DIR) {
     const screenshotDirectory = path.resolve(process.env.PARTNERSHIP_SCREENSHOT_DIR);
     await mkdir(screenshotDirectory, { recursive: true });
-    await accordion.scrollIntoViewIfNeeded();
+    await board.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: path.join(screenshotDirectory, `partnership-inquiry-${viewport.width}.png`),
       fullPage: false,
@@ -186,7 +196,7 @@ async function verifyViewport(browser, viewport) {
   const productRoutes = await verifyCatalogRoutes(catalogPage, page, mobile);
   assert.deepEqual(errors, [], `Browser errors: ${errors.join('\n')}`);
   await context.close();
-  return { viewport, productRoutes, productContext: true, accordion: true, overflow: false };
+  return { viewport, productRoutes, productContext: true, posterBoard: true, overflow: false };
 }
 
 const response = await fetch(new URL(partnershipPath, baseUrl), { signal: AbortSignal.timeout(10_000) });
