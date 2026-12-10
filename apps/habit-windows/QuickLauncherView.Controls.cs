@@ -334,6 +334,8 @@ internal sealed partial class QuickLauncherView
     private void CloseForm(bool returnToParent = true)
     {
         var wasForm = formFrame.Visibility == Visibility.Visible;
+        showingConfiguration = false;
+        profileDraftField = null;
         form.Children.Clear();
         StopImport();
         formFrame.Visibility = Visibility.Collapsed;
@@ -385,11 +387,11 @@ internal sealed partial class QuickLauncherView
         }));
     }
 
-    private void ShowInput(At at, string? groupId)
+    private void ShowInput(At at, string? groupId, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
         var target = state!.Groups.FirstOrDefault(g => g.Id == groupId);
-        BeginForm(target == null ? "새 바로가기" : $"‘{target.Name}’에 추가", groupId);
+        BeginForm(target == null ? (emptySlot is {} slot ? $"{slot+1}번 칸에 바로가기 추가" : "새 바로가기") : $"‘{target.Name}’에 추가", groupId);
         form.Children.Add(Label("주소 또는 경로", 11, "HabitMuted"));
         var field = Field("파일 경로 또는 웹 주소", multiline: true);
         field.ToolTip = "웹 주소나 이 PC의 파일·폴더 경로를 한 줄에 하나씩 입력하세요.";
@@ -403,7 +405,7 @@ internal sealed partial class QuickLauncherView
         title.ToolTip = groupId == null ? "비워 두면 파일 이름 또는 웹 주소에서 가져옵니다." : "한 항목을 추가할 때 이름을 정할 수 있습니다.";
         var actions = FormActions();
         if (groupId == null)
-            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null)));
+            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
         AddCancel(actions);
         AddTo(actions, Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
         void Submit()
@@ -417,7 +419,7 @@ internal sealed partial class QuickLauncherView
                 var entries = GeuttunDeckDropData.Capture(new DataObject(DataFormats.UnicodeText, field.Text));
                 if (groupId != null && entries.Length > 1 && name.Length > 0)
                 { Say("그룹에 여러 항목을 추가할 때는 개별 이름을 비워 주세요.", true); return; }
-                _ = Register(at, groupId, entries, chosenName: name.Length == 0 ? null : name);
+                _ = Register(at, groupId, entries, chosenName: name.Length == 0 ? null : name, emptySlot: emptySlot);
             }
             catch (Exception error) when (Expected(error)) { Report(at, error); }
         }
@@ -456,7 +458,7 @@ internal sealed partial class QuickLauncherView
         catch (Exception error) when (Expected(error)) { Report(at, error); }
     }
 
-    private void ShowGroupName(At at, LauncherGroup? group)
+    private void ShowGroupName(At at, LauncherGroup? group, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
         BeginForm(group == null ? "빈 그룹 만들기" : "그룹 이름 변경", group?.Id);
@@ -464,7 +466,7 @@ internal sealed partial class QuickLauncherView
         field.SelectAll();
         void Submit()
         {
-            if (group == null) Save(at, () => store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.");
+            if (group == null) Save(at, () => emptySlot is {} slot ? store.AddAt(at.Revision, slot, field.Text, []) : store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.");
             else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "그룹 이름을 변경했습니다.", group.Id);
         }
         var actions = FormActions();

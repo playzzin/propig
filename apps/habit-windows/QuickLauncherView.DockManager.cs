@@ -48,6 +48,7 @@ internal sealed partial class QuickLauncherView
             item.Click += (_, _) => { if (Live && !busy && !dockFolded) action(); };
             return item;
         }
+        options.Items.Add(Entry("QuickLauncherConfigure", "배치 · 프로필…", ShowLauncherConfiguration));
         options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager));
         options.Items.Add(Entry("QuickLauncherImportWindows", "현재 열린 항목 가져오기…", () =>
         {
@@ -82,10 +83,16 @@ internal sealed partial class QuickLauncherView
     {
         try
         {
-            appearance = store.SaveAppearance(value);
-            PaintDock();
+            if (state == null || Position() is not {} at) return;
+            bool localPose = state.ActiveProfileId != QuickLauncherStore.DefaultProfileId;
+            if (localPose && value.Mascot != appearance.Mascot)
+                state = store.SetProfileMascot(at.Revision,value.Mascot);
+            else
+                accountAppearance = store.SaveAppearance(localPose ? value with { Mascot = accountAppearance.Mascot } : value);
+            SetDockAppearance(accountAppearance);
             RenderDock();
             if (ManagerWindow != null) ApplySheetPalette();
+            if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,"QuickLauncherConfigMascot-"+appearance.Mascot);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }

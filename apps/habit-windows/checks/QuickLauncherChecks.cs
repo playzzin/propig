@@ -27,6 +27,8 @@ internal static partial class QuickLauncherChecks
         if (args is ["--quick-launcher"]) Run();
         else if (args is ["--quick-launcher-dock"]) RunDock();
         else if (args is ["--quick-launcher-skins"]) RunSkins();
+        else if (args is ["--quick-launcher-layouts"]) RunLayouts();
+        else if (args is ["--quick-launcher-layouts-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, layouts: true));
         else if (args is ["--quick-launcher-skins-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, skins: true));
         else if (args is ["--quick-launcher-child"]) DesktopLayerChecks.RunSta(() => RunChild(false));
         else if (args is ["--quick-launcher-dock-child"]) DesktopLayerChecks.RunSta(() => RunChild(true));
@@ -39,13 +41,15 @@ internal static partial class QuickLauncherChecks
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
         RunDock();
         RunSkins();
+        RunLayouts();
     }
 
     private static void RunDock() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-dock-child");
 
     private static void RunSkins() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-skins-child");
+    private static void RunLayouts() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
 
-    private static void RunChild(bool dockOnly, bool skins = false)
+    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "The launcher window requires a private desktop.");
         var fixture = Directory.CreateTempSubdirectory("propig-quick-launcher-");
@@ -58,12 +62,19 @@ internal static partial class QuickLauncherChecks
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
             _ = new WidgetThemeResources(app);
+            if (layouts)
+            {
+                CheckProfiles(fixture.FullName);
+                CheckLayoutWindows(fixture.FullName);
+                Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
+                return;
+            }
             if (skins)
             {
                 CheckSkinState(fixture.FullName);
                 CheckSkinRendering();
                 CheckSkinDock(fixture.FullName);
-                Console.WriteLine("PASS launcher skins: legacy preferences, layered native artwork and fallback, tint, group tiles and dock menus.");
+                Console.WriteLine("PASS launcher artwork: five bundled Geuttun poses, retired selections, native rendering, tint, group tiles and dock menus.");
                 return;
             }
             var files = MakeFiles(fixture.FullName);

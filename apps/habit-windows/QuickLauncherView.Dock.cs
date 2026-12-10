@@ -13,11 +13,11 @@ namespace ProPig.Habits;
 
 internal sealed partial class QuickLauncherView
 {
-    private const double SlotHeight = 50, DockEdge = 8;
+    private const double DockEdge = 8;
     private readonly Dictionary<string, Button> dockButtons = new(StringComparer.Ordinal);
-    private LauncherAppearance appearance = new();
+    private LauncherAppearance appearance = new(), accountAppearance = new();
     private Grid? dockRoot, expandedDock, foldedDock;
-    private StackPanel? dockBody;
+    private Grid? dockBody;
     private Border? foldedShell;
     private QuickLauncherCompanion? openArt, foldedArt;
     private readonly Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage;
@@ -25,8 +25,8 @@ internal sealed partial class QuickLauncherView
     private QuickLauncherPalette Colors { get; set; } = QuickLauncherSkins.Palette(new(), true, SystemParameters.HighContrast);
     private bool dockDark;
     private Border? dockShell;
-    private StackPanel? dockList;
-    private ScrollViewer? dockScroll;
+    private Canvas? dockList;
+    private Action<Size,Size>? extentHost;
     private Button? dockMenu, dockAdd, dockFold, dockMascot, foldedMascot;
     private TextBlock? dockStatus;
     private Popup? notification;
@@ -37,12 +37,14 @@ internal sealed partial class QuickLauncherView
     private bool dockFolded;
     private int lastRows = -1;
 
-    internal void ConfigureDock(Action<bool> fold, Action move, Action settings, Action close, Action center, Action<int> rows, Action<string>? shape = null)
+    internal void ConfigureDock(Action<bool> fold, Action move, Action settings, Action close, Action center, Action<int> rows, Action<string>? shape = null, Action<Size,Size>? extent = null)
     {
         shapeHost = shape;
+        extentHost = extent;
         (foldHost, moveHost, settingsHost, closeHost, centerHost, resizeHost) = (fold, move, settings, close, center, rows);
         lastRows = -1;
         ReportRows();
+        ArrangeDockArt();
     }
 
     internal void SetDockFolded(bool folded)
@@ -85,37 +87,25 @@ internal sealed partial class QuickLauncherView
         dockRoot.Children.Add(foldedDock);
         dockShell = Shell();
         expandedDock.Children.Add(dockShell);
-        dockBody = new StackPanel { Width = 58, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        dockBody = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.HeaderHeight) });
+        dockBody.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.FooterHeight) });
         expandedDock.Children.Add(dockBody);
 
-        // This transparent handle covers just the overhang, never the cells beneath the paws.
-        dockMascot = DockButton("QuickLauncherMascot", "런처 메뉴 · 캐릭터를 끌어 이동", 58, 34);
+        dockMascot = DockButton("QuickLauncherMascot", "런처 메뉴 · 캐릭터를 끌어 이동", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
         dockMascot.Click += (_, _) => ShowDockMenu();
         WireMove(dockMascot);
         expandedDock.Children.Add(dockMascot);
 
-        dockMenu = DockButton("QuickLauncherDockMenu", "런처 메뉴", 44, 14);
-        dockMenu.Margin = new Thickness(0,0,0,6);
-        dockMenu.Click += (_, _) => ShowDockMenu();
-        WireMove(dockMenu);
-        dockBody.Children.Add(dockMenu);
-        dockList = new StackPanel { Width = 58 };
-        dockScroll = Identify(new ScrollViewer { Content = dockList, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, CanContentScroll = false, MaxHeight = SlotHeight * 5,
-            Focusable = false }, "QuickLauncherDockScroll", "저장한 바로가기");
-        dockBody.Children.Add(dockScroll);
-        dockAdd = DockButton("QuickLauncherDrop", "파일·폴더·웹 주소 추가", 44, 44);
-        dockAdd.Click += (_, _) => { if (Position() is { } at) ShowInput(at, null); };
-        dockBody.Children.Add(dockAdd);
-        WireDrop(dockAdd, null);
-        dockFold = DockButton("QuickLauncherDockFold", "런처 접기", 44, 16);
-        dockFold.Margin = new Thickness(0,6,0,0);
-        dockFold.Click += (_, _) => RequestFold(true);
-        dockBody.Children.Add(dockFold);
+        BuildArrangementChrome();
+        dockList = Identify(new Canvas { HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true }, "QuickLauncherDockSlots","바로가기 버튼");
+        dockList.IsEnabledChanged += (_,_) => RefreshNavigationAvailability();
+        Grid.SetRow(dockList,1);
+        dockBody.Children.Add(dockList);
         WireBackgroundMove(expandedDock);
-        WireDrop(expandedDock, null);
-
         foldedShell = Shell();
         foldedDock.Children.Add(foldedShell);
         foldedMascot = DockButton("QuickLauncherCharacter", "런처 펼치기 · 끌어서 이동", 58, 34);
@@ -133,7 +123,7 @@ internal sealed partial class QuickLauncherView
         return dockRoot;
     }
 
-    private static Border Shell() => new() { Width = 58, CornerRadius = new CornerRadius(14),
+    private static Border Shell() => new() { CornerRadius = new CornerRadius(14),
         Child = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1) },
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
         Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = System.Windows.Media.Colors.Black,
@@ -196,8 +186,10 @@ internal sealed partial class QuickLauncherView
 
     internal void SetDockAppearance(LauncherAppearance value)
     {
-        if (appearance == value && dockShell != null) return;
-        appearance = value;
+        accountAppearance = value;
+        var effective = state?.ProfileMascot is {} pet ? value with { Mascot = pet } : value;
+        if (appearance == effective && dockShell != null) return;
+        appearance = effective;
         PaintDock();
     }
 
@@ -256,9 +248,8 @@ internal sealed partial class QuickLauncherView
             foldedArt = new(appearance.Mascot, true, dockDark, foldedDock!, readSkinImage);
             Attach(expandedDock!,openArt); Attach(foldedDock!,foldedArt);
         }
-        bool legacyPet = appearance.Mascot is "pig" or "star";
-        dockMascot!.Content = legacyPet ? Character(false) : null;
-        dockMascot.Visibility = appearance.Mascot == "none" ? Visibility.Collapsed : Visibility.Visible;
+        dockMascot!.Content = null;
+        dockMascot.Visibility = skin ? Visibility.Visible : Visibility.Collapsed;
         dockShell.Background = foldedShell!.Background = Colors.Panel;
         ((Border)dockShell.Child).BorderBrush = ((Border)foldedShell.Child).BorderBrush = Colors.Ring;
         dockMenu!.Content = Mark("menu", Colors.Dim);
@@ -266,58 +257,11 @@ internal sealed partial class QuickLauncherView
         var handle = new Border { Width = 44, Height = 20, CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,0,7),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1), Child = Mark("up", Colors.Dim) };
-        foldedMascot!.Content = legacyPet ? Character(true) : handle;
+        foldedMascot!.Content = handle;
+        TintArrangementChrome();
         PaintDockAdd();
         ArrangeDockArt();
         shapeHost?.Invoke(appearance.Mascot);
-    }
-
-    private void ArrangeDockArt()
-    {
-        if (dockRoot == null || dockBody == null || foldedShell == null) return;
-        var rows = Math.Clamp(state?.Groups.Count ?? 0, 0, 5);
-        var open = ProPigWindow.LauncherInsets(appearance.Mascot,false);
-        var folded = ProPigWindow.LauncherInsets(appearance.Mascot,true);
-        var edge = dockFolded ? folded : open;
-        dockRoot.Width = 74 + edge.Left + edge.Right;
-        dockRoot.Height = (dockFolded ? 50 : 116 + 50 * rows) + edge.Top;
-        dockShell!.Margin = new Thickness(8+open.Left,8+open.Top,0,0);
-        dockShell.Height = 100 + 50 * rows;
-        dockBody.Margin = new Thickness(8+open.Left,15+open.Top,0,0);
-        dockMascot!.Height = open.Top;
-        dockMascot.Width = 58 + open.Left + open.Right;
-        dockMascot.Margin = new Thickness(0,8,0,0);
-        foldedShell.Margin = new Thickness(8+folded.Left,8+folded.Top,0,0);
-        foldedShell.Height = 34;
-        foldedMascot!.Width = 58;
-        foldedMascot.Height = 34+folded.Top;
-        foldedMascot.HorizontalAlignment = HorizontalAlignment.Left;
-        foldedMascot.VerticalAlignment = VerticalAlignment.Top;
-        foldedMascot.Margin = new Thickness(8+folded.Left,8,0,0);
-    }
-
-    private FrameworkElement Character(bool folded)
-    {
-        if (appearance.Mascot == "none")
-        {
-            var back = GlyphLabel("\uE70E", 18);
-            back.Foreground = DockInk;
-            return new Border { Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10), Width = 32, Height = 23, Child = back };
-        }
-        if (appearance.Mascot == "star")
-        {
-            var star = new Viewbox { Width = folded ? 39 : 47, Height = folded ? 38 : 47, Stretch = Stretch.Uniform };
-            var shape = new Polygon { Points = new PointCollection { new(20,2),new(25,13),new(38,15),new(29,24),
-                new(31,37),new(20,30),new(9,37),new(11,24),new(2,15),new(15,13) }, Fill = Accent,
-                Stroke = DockInk, StrokeThickness = 1.1, StrokeLineJoin = PenLineJoin.Round };
-            star.Child = shape;
-            return star;
-        }
-        var pig = new Image { Width = folded ? 55 : 64, Height = folded ? 44 : 55, Stretch = Stretch.Uniform,
-            IsHitTestVisible = false };
-        pig.SetResourceReference(Image.SourceProperty, "QuickLauncherRestingPig");
-        return pig;
     }
 
     private void PaintDockAdd()
@@ -325,52 +269,34 @@ internal sealed partial class QuickLauncherView
         if (dockAdd == null) return;
         dockAdd.ClearValue(BorderBrushProperty);
         dockAdd.Background = Brushes.Transparent;
-        var face = new Grid { Width = 44, Height = 44, IsHitTestVisible = false };
-        face.Children.Add(new Rectangle { RadiusX = 11, RadiusY = 11, StrokeThickness = .8, Stroke = DockLine,
-            Fill = Brushes.Transparent, StrokeDashArray = new DoubleCollection { 2, 2 } });
+        var face = new Grid { Width = 20, Height = 20, IsHitTestVisible = false };
+        face.Children.Add(new Rectangle { RadiusX = 6, RadiusY = 6, StrokeThickness = .8, Stroke = DockLine, Fill = DockTile });
         var plus = Mark("plus", Colors.Dim);
         face.Children.Add(plus);
         dockAdd.Content = face;
     }
 
-    private void ReportRows()
+    private GroupCard MakeDockSlot(At at, LauncherGroup group, QuickLauncherArrangement.Cell cell, int absoluteSlot)
     {
-        var rows = Math.Clamp(state?.Groups.Count ?? 0, 0, 5);
-        if (lastRows == rows || resizeHost == null) return;
-        lastRows = rows;
-        resizeHost(rows);
-    }
-
-    private void RenderDock()
-    {
-        if (dockList == null || dockScroll == null) return;
-        var offset = dockScroll.VerticalOffset;
-        dockList.Children.Clear();
-        dockButtons.Clear();
-        var at = new At(lifetime, state?.Revision ?? 0);
-        if (state != null) foreach (var group in state.Groups) dockList.Children.Add(MakeDockSlot(at, group));
-        ArrangeDockArt();
-        dockScroll.ScrollToVerticalOffset(offset);
-        ReportRows();
-    }
-
-    private GroupCard MakeDockSlot(At at, LauncherGroup group)
-    {
-        var tile = Identify(new GroupCard { IsDock = true, Tag = group.Id, Width = 58, Height = SlotHeight,
+        var tile = Identify(new GroupCard { IsDock = true, Tag = group.Id, Width = cell.Bounds.Width, Height = cell.Bounds.Height,
             Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(11), SnapsToDevicePixels = true }, "QuickLauncherGroup-" + group.Id, group.Name);
+            Clip = cell.Face(), SnapsToDevicePixels = true }, "QuickLauncherGroup-" + group.Id, group.Name);
         var grid = new Grid { Background = Brushes.Transparent };
         tile.Child = grid;
-        var run = DockButton("QuickLauncherRun-" + group.Id, group.Name, 44, 44);
-        run.VerticalAlignment = VerticalAlignment.Top;
-        var art = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(11), Background = DockTile,
-            Child = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
-                BorderBrush = DockLine, Child = GroupPicture(group) }, IsHitTestVisible = false };
+        var run = DockButton("QuickLauncherRun-" + group.Id, group.Name, cell.Bounds.Width, cell.Bounds.Height);
+        var picture = GroupPicture(group);
+        var art = new Grid { Width = cell.Bounds.Width, Height = cell.Bounds.Height, IsHitTestVisible = false };
+        var surface = CellSurface(cell,false);
+        art.Children.Add(surface);
+        art.Children.Add(new Viewbox { Width = Math.Min(33,cell.Bounds.Width-12), Height = Math.Min(33,cell.Bounds.Height-12), Child = picture,
+            HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
+        AddFaceFocus(run,art,cell);
         run.Content = art;
-        run.MouseEnter += (_, _) => { art.Background = Colors.Hover; if (SystemParameters.ClientAreaAnimation) art.RenderTransform = new ScaleTransform(1.05,1.05,22,22); };
-        run.MouseLeave += (_, _) => { art.Background = DockTile; art.RenderTransform = Transform.Identity; };
+        run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
+        run.MouseLeave += (_, _) => surface.Fill = DockTile;
+        AttachSlotKeys(run,absoluteSlot);
         run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 그룹" : $" · {group.Items.Count}개 열기");
-        AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+위·아래로 순서를 변경합니다.");
+        AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         run.Click += (_, _) => { if (group.Items.Count == 0) ShowInput(at, group.Id); else _ = Run(at, group.Id, null); };
         run.PreviewKeyDown += (_, e) =>
         {
@@ -382,9 +308,9 @@ internal sealed partial class QuickLauncherView
                 e.Handled = true;
             }
             else if (e.Key == Key.Delete) { ShowRemove(at, group, null); e.Handled = true; }
-            else if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.Control)
+            else if ((e.Key is Key.Up or Key.Down or Key.Left or Key.Right) && Keyboard.Modifiers == ModifierKeys.Control)
             {
-                BumpGroup(at, group.Id, e.Key == Key.Down);
+                BumpGroup(at, group.Id, e.Key is Key.Down or Key.Right);
                 e.Handled = true;
             }
         };
@@ -405,7 +331,7 @@ internal sealed partial class QuickLauncherView
             var action = DockButton(id + group.Id, group.Name + " " + name, 18, 18);
             action.HorizontalAlignment = side;
             action.VerticalAlignment = VerticalAlignment.Top;
-            action.Margin = new Thickness(1,0,1,0);
+            action.Margin = new Thickness(cell.Hex || cell.Round ? 4 : 1,cell.Hex || cell.Round ? 7 : 1,cell.Hex || cell.Round ? 4 : 1,0);
             var mark = GlyphLabel(symbol, 9);
             mark.Foreground = Colors.SheetInk;
             action.Content = new Border { Width = 18, Height = 18, Padding = new Thickness(0),
@@ -432,21 +358,17 @@ internal sealed partial class QuickLauncherView
         tile.AfterGuide = EdgeLayer(true);
         Border EdgeLayer(bool after)
         {
-            var location = after ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-            var surface = Identify(new Grid { Height = DockEdge, VerticalAlignment = location, Background = Brushes.Transparent },
+            var surface = Identify(new Grid { Width = cell.Bounds.Width,Height = cell.Bounds.Height,Background = Brushes.Transparent },
                 "QuickLauncherInsert" + (after ? "After-" : "Before-") + group.Id, after ? "다음에 놓기" : "앞에 놓기");
-            var line = Identify(new Border { Height = 3, Width = 44, CornerRadius = new CornerRadius(1), Background = Accent,
-                Visibility = Visibility.Hidden, VerticalAlignment = location, IsHitTestVisible = false },
+            var line = Identify(ArrangementGuide(cell, after),
                 "QuickLauncherGuide" + (after ? "After-" : "Before-") + group.Id, after ? "뒤 삽입선" : "앞 삽입선");
             surface.Children.Add(line);
-            // Pointer hits go to the underlying tile. OLE chooses the edge from its local y coordinate.
-            // A routed drop delivered directly to an edge uses the same fixed before/after operation.
             surface.IsHitTestVisible = false;
             grid.Children.Add(surface);
-            WireDrop(surface, group.Id, tile, after);
+            WireDrop(surface, group.Id, tile, after, observed: at);
             return line;
         }
-        WireDrop(tile, group.Id, tile);
+        WireDrop(tile, group.Id, tile, cell: cell, observed: at);
         return tile;
     }
 

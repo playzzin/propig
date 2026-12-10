@@ -216,7 +216,13 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (state?.Revision != latest.Revision)
             {
                 CloseForm();
+                if (state?.ActiveProfileId != latest.ActiveProfileId)
+                {
+                    StopImport(); drag=null; ClearHighlight(); expanded.Clear(); lastRun=null; sheetGroup=null;
+                    if (menu != null) menu.IsOpen=false;
+                }
                 state = latest;
+                if (compact) ReadDockAppearance();
                 RenderGroups();
             }
         }
@@ -231,7 +237,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Say(error.Message, true);
     }
 
-    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null)
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -248,7 +254,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (!Valid(at)) return;
             if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
             var before = state!;
-            state = insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
+            state = emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
+                insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
                 store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
@@ -300,6 +307,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (ticket != lifetime || !Live || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true) return;
             if (compact && ManagerWindow == null)
             {
+                RevealDockGroup(id);
                 if (id != null && dockButtons.TryGetValue(id, out var tile)) tile.Focus();
                 else dockAdd?.Focus();
             }
@@ -325,6 +333,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
+            Keyboard.FocusedElement is not TextBox)
+        { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }
         if (e.Key == Key.Escape && compact && ManagerWindow != null && !formFrame.IsVisible)
         { ManagerWindow.Close(); e.Handled = true; return; }
         if (e.Key == Key.Escape && formFrame.IsVisible)
@@ -342,7 +353,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
             Position() is not { } position) return;
         string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
-        Paste(position, groupId);
+        var slot = groupId == null ? SlotUnder(e.OriginalSource as DependencyObject) : -1;
+        Paste(position, groupId, slot >= 0 ? slot : null);
         e.Handled = true;
     }
 

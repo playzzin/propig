@@ -7,8 +7,9 @@ namespace ProPig.Habits;
 internal static class QuickLauncherSkins
 {
     internal static readonly (string Id, string Text)[] Themes = [("system", "시스템"), ("light", "밝게"), ("midnight", "어둡게")];
-    internal static readonly (string Id, string Text)[] Mascots = [("none","없음"), ("tabby","줄무늬 고양이"),
-        ("angora","하얀 고양이"), ("croc","악어"), ("croc_lie","엎드린 악어"), ("dino","공룡"), ("pig","그뚠 돼지"), ("star","별")];
+    internal const string DefaultMascot = "geuttun-basic";
+    internal static readonly (string Id, string Text)[] Mascots = [(DefaultMascot,"무뚝뚝"), ("geuttun-wave","반가워"),
+        ("geuttun-think","생각 중"), ("geuttun-cheer","파이팅"), ("geuttun-rest","쉬는 중"), ("none","숨기기")];
     internal static readonly (string Id, string Text)[] Tints = [("neutral","기본"), ("pink","핑크"),
         ("blue","파랑"), ("green","초록"), ("violet","보라"), ("sand","모래")];
 

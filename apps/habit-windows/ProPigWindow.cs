@@ -145,7 +145,7 @@ internal sealed partial class ProPigWindow : Window
             if (IsWidgetCollapsed && !bounds.IsEmpty)
             {
                 bounds.Height = expandedHeight;
-                if (HasLauncherDock) bounds.Width = NaturalWidth(launcherPet,false) * launcherZoom;
+                if (HasLauncherDock) bounds.Width = LauncherExpandedFor(MonitorWorkArea().Size).Width;
             }
             return bounds;
         }
@@ -180,7 +180,7 @@ internal sealed partial class ProPigWindow : Window
         if (HasLauncherDock)
         {
             CaptureLauncherZoom(size.Width);
-            size = LauncherDockSize(NaturalWidth(launcherPet,false)*launcherZoom, launcherRows, false, launcherPet);
+            size = LauncherExpandedFor(work.Size);
         }
         Width = size.Width;
         if (IsWidgetCollapsed)

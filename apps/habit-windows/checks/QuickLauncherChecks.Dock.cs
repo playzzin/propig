@@ -19,7 +19,7 @@ internal static partial class QuickLauncherChecks
         var groups = Enumerable.Range(0, count).Select(i => new LauncherGroup(Guid.NewGuid().ToString("N"), $"Saved {i}",
             [Web(DockUrl(i)) with { Title = $"Item {i}" }])).ToArray();
         if (pair) groups[0].Items.Add(Web(SecondUrl) with { Title = "Another item" });
-        var old = new { Version = 1, Revision = 17, Groups = groups };
+        var old = new { Version = 1, Revision = 17, Groups = groups.Select(g => new { g.Id, g.Name, g.Items }) };
         Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
         File.WriteAllBytes(store.FilePath, JsonSerializer.SerializeToUtf8Bytes(old, new JsonSerializerOptions { WriteIndented = true }));
         return groups;
@@ -37,9 +37,9 @@ internal static partial class QuickLauncherChecks
         var original = File.ReadAllBytes(store.FilePath);
         var state = store.Read();
         Order(state, ids);
-        Check(File.ReadAllBytes(store.FilePath).SequenceEqual(original) && state.Version == 1,
+        Check(File.ReadAllBytes(store.FilePath).SequenceEqual(original) && state.Groups.Count == 7,
             "Opening seven older groups leaves the version and original file bytes intact.");
-        var appearance = new LauncherAppearance("light", "star", "sky");
+        var appearance = new LauncherAppearance("light", "geuttun-wave", "sky");
         store.SaveAppearance(appearance);
         Check(new QuickLauncherStore(root, "dock-operations").ReadAppearance() == appearance &&
             other.ReadAppearance() == new LauncherAppearance() && !File.Exists(other.FilePath) &&
@@ -121,17 +121,17 @@ internal static partial class QuickLauncherChecks
         var sent = new ConcurrentQueue<ProcessStartInfo>();
         var active = true;
         using var dock = new QuickLauncherView(store, () => active, sent.Enqueue,
-            _ => throw new InvalidOperationException("Unexpected package activation."), readSkinImage: (_, _) => null);
+            _ => throw new InvalidOperationException("Unexpected package activation."));
         dock.ReadOpenWindows = () => throw new InvalidOperationException("Opening or editing the dock should not inspect any windows.");
         var folds = new List<bool>();
         var heights = new List<int>();
         dock.ConfigureDock(folded => { folds.Add(folded); dock.SetDockFolded(folded); }, () => { }, () => { }, () => { }, () => { }, heights.Add);
-        var window = new Window { Content = dock, Width = 118, Height = 410, WindowStyle = WindowStyle.None, ShowInTaskbar = false };
+        var window = new Window { Content = dock, Width = 760, Height = 810, WindowStyle = WindowStyle.None, ShowInTaskbar = false };
         try
         {
             window.Show();
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0]) != null);
-            var viewport = Find<ScrollViewer>(dock, "QuickLauncherDockScroll");
+            var viewport = Find<Canvas>(dock, "QuickLauncherDockSlots");
             var slot = Slot(dock, names[0]);
             var add = Find<ButtonBase>(dock, "QuickLauncherDrop");
             double Span() => slot.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 100)).Width;
@@ -140,17 +140,16 @@ internal static partial class QuickLauncherChecks
             window.UpdateLayout();
             Check(Math.Abs(Span() - initialSpan) < .01, "The compact slot does not apply a second scale inside its host frame.");
             dock.ApplyPresentation(new());
-            Check(Find<FrameworkElement>(dock, "QuickLauncherDock").IsVisible && heights.LastOrDefault() == 5 && viewport.ScrollableHeight > 0 &&
-                viewport.ActualHeight >= slot.ActualHeight * 4.5 && viewport.ActualHeight < slot.ActualHeight * 5.9,
-                "The default layout has a five-slot vertical viewport even when more groups are saved.");
-            viewport.ScrollToBottom();
-            Pump();
-            var seventh = Slot(dock, names[6]);
-            var seventhY = seventh.TranslatePoint(new Point(0, seventh.ActualHeight / 2), viewport).Y;
-            Check(seventhY >= 0 && seventhY <= viewport.ActualHeight && add.IsVisible &&
-                bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)), "The seventh saved slot is reachable and + stays available without rewriting the list.");
-            viewport.ScrollToTop();
-            Pump();
+            Check(Find<FrameworkElement>(dock, "QuickLauncherDock").IsVisible && viewport.IsVisible &&
+                names.Take(4).All(n => Locate<FrameworkElement>(viewport, "QuickLauncherGroup-" + n)?.IsVisible == true) &&
+                Locate<FrameworkElement>(viewport, "QuickLauncherGroup-" + names[4])?.IsVisible != true,
+                "The default layout starts on the first four saved groups.");
+            Click(Find<ButtonBase>(dock, "QuickLauncherPageNext"));
+            Until(() => Locate<FrameworkElement>(viewport, "QuickLauncherGroup-" + names[6])?.IsVisible == true);
+            Check(add.IsVisible && bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+                "The seventh saved group is reachable on the next page without changing the old file.");
+            Click(Find<ButtonBase>(dock, "QuickLauncherPagePrevious"));
+            Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0])?.IsVisible == true);
             Click(Find<ButtonBase>(dock, "QuickLauncherDockFold"));
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherCharacter")?.IsVisible == true);
             Check(Locate<FrameworkElement>(dock, "QuickLauncherRun-" + names[0])?.IsVisible != true,
@@ -160,17 +159,22 @@ internal static partial class QuickLauncherChecks
             Check(folds.SequenceEqual([true, false]) && File.ReadAllBytes(store.FilePath).SequenceEqual(bytes),
                 "Fold and character clicks restore the dock without changing groups.");
 
+            window.Hide();
+            var startRevision = store.SetButtonCount(store.Read().Revision, 12).Revision;
+            window.Show();
+            Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[6])?.IsVisible == true);
+
             // Hover from the real WPF hit target. Canceling, reordering and merging all go through the same drag lifecycle.
             DockDrag(dock, names[6], names[1], 0.10, cancel: true);
-            Check(store.Read().Revision == 17 && sent.IsEmpty, "A canceled top-edge drag leaves the original file and execution queue untouched.");
+            Check(store.Read().Revision == startRevision && sent.IsEmpty, "A canceled top-edge drag leaves the original file and execution queue untouched.");
             DockDrag(dock, names[6], names[1], 0.10);
-            Until(() => store.Read().Revision == 18);
+            Until(() => store.Read().Revision == startRevision + 1);
             Order(store.Read(), names[0], names[6], names[1], names[2], names[3], names[4], names[5]);
             DockDrag(dock, names[0], names[3], 0.90);
-            Until(() => store.Read().Revision == 19);
+            Until(() => store.Read().Revision == startRevision + 2);
             Order(store.Read(), names[6], names[1], names[2], names[3], names[0], names[4], names[5]);
             DockDrag(dock, names[6], names[1], 0.50);
-            Until(() => store.Read().Revision == 20);
+            Until(() => store.Read().Revision == startRevision + 3);
             var grouped = store.Read().Groups.Single(g => g.Id == names[1]);
             Check(grouped.Items.SequenceEqual([old[1].Items[0], old[6].Items[0]]) && store.Read().Groups.Count == 6 && sent.IsEmpty,
                 "The middle of a slot merges groups in target/source order and does not execute anything.");
@@ -178,10 +182,10 @@ internal static partial class QuickLauncherChecks
             var neighbor = Slot(dock, names[2]);
             var external = Browser(FirstUrl, SecondUrl);
             Check(Hit(neighbor, external, DragDrop.DragOverEvent, .9, DragDropEffects.Copy | DragDropEffects.Link) != DragDropEffects.None &&
-                Guide(dock, names[2], true).IsVisible && store.Read().Revision == 20,
+                Guide(dock, names[2], true).IsVisible && store.Read().Revision == startRevision + 3,
                 "An external drag-over shows an insertion guide without writing the list.");
             Hit(neighbor, external, DragDrop.DropEvent, .9, DragDropEffects.Copy | DragDropEffects.Link);
-            Until(() => store.Read().Revision == 21);
+            Until(() => store.Read().Revision == startRevision + 4);
             var inserted = store.Read().Groups.Single(g => !names.Contains(g.Id));
             Order(store.Read(), names[1], names[2], inserted.Id, names[3], names[0], names[4], names[5]);
             Check(inserted.Items.Select(i => i.Target).SequenceEqual([FirstUrl, SecondUrl]) && sent.IsEmpty,

@@ -6,21 +6,36 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherAppearance(string Theme = "system", string Mascot = "tabby", string Tint = "neutral", bool Folded = false);
-internal sealed record LauncherItem(string Title, string Action, string Target);
-internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items);
+internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral", bool Folded = false);
+internal sealed record LauncherItem(string Title, string Action, string Target)
+{
+    // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target;
+    public override int GetHashCode() => HashCode.Combine(Title, Action, Target);
+}
+internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Slot { get; set; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+}
 internal sealed record LauncherState(int Version, long Revision, List<LauncherGroup> Groups)
 {
     public long Revision { get; set; } = Revision;
     [JsonIgnore] internal string? SourcePath { get; set; }
+    [JsonIgnore] internal string ActiveProfileId { get; init; } = QuickLauncherStore.DefaultProfileId;
+    [JsonIgnore] internal IReadOnlyList<LauncherProfile> Profiles { get; init; } = [];
+    [JsonIgnore] internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
+    [JsonIgnore] internal string? ProfileMascot { get; init; }
+    [JsonIgnore] internal int ButtonCount { get; init; } = QuickLauncherStore.DefaultButtonCount;
 }
 
-internal sealed class QuickLauncherStore
+internal sealed partial class QuickLauncherStore
 {
     internal const int MaxGroups = 24, MaxItems = 8;
-    private const int MaxFileBytes = 4 * 1024 * 1024;
+    private const int MaxFileBytes = 32 * 1024 * 1024;
     private const string Stale = "빠른 실행 목록이 바뀌었습니다. 다시 선택해 주세요.";
-    private readonly WidgetSettingsFile<LauncherState> file;
+    private readonly WidgetSettingsFile<ProfilesFile> file;
     internal string FilePath { get; }
 
     internal QuickLauncherStore(string root, string? uid)
@@ -32,41 +47,21 @@ internal sealed class QuickLauncherStore
     internal static string PathFor(string root, string? uid) => Path.Combine(Path.GetFullPath(root), "QuickLauncher",
         PublicWidgetView.AccountProfileName(uid), "groups.json");
 
-    internal LauncherState Read() => Access();
-    private LauncherState Access(long? expected = null, Func<List<LauncherGroup>, bool>? edit = null)
-    {
-        var info = new FileInfo(FilePath);
-        if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
-        bool changed = false;
-        void Apply(LauncherState state)
-        {
-            if (state.Revision != expected) throw new InvalidOperationException(Stale);
-            changed = edit!(state.Groups);
-            if (!changed) return;
-            if (state.Revision == long.MaxValue) throw new InvalidDataException("빠른 실행의 저장 버전을 갱신할 수 없습니다.");
-            state.Revision++;
-            Validate(state);
-        }
-        try
-        {
-            var state = file.ReadOrUpdate(() => new(1, 0, []), edit == null ? null : Apply,
-                inspect: Validate, shouldWrite: () => changed);
-            state.SourcePath = FilePath;
-            return state;
-        }
-        catch (JsonException error) { throw new InvalidDataException("빠른 실행 파일의 형식을 읽을 수 없습니다.", error); }
-    }
+    internal LauncherState Read() => ProfilesAccess();
+    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit) =>
+        ProfilesAccess(revision, doc => edit(Active(doc).Groups));
 
-    private static void Validate(LauncherState state)
+    private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
-        if (state.Version != 1 || state.Revision < 0 || state.Groups is not { Count: <= MaxGroups })
-            throw new InvalidDataException("빠른 실행 파일의 형식과 버전을 확인해 주세요.");
+        if (groups == null || groups.Count > MaxGroups) throw new InvalidDataException("빠른 실행 그룹 수를 확인해 주세요.");
+        var slots = new HashSet<int>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in state.Groups)
+        foreach (var group in groups)
         {
             if (group == null || !Guid.TryParseExact(group.Id, "N", out _) || !ids.Add(group.Id) ||
                 !GeuttunDeckTargets.ValidLabel(group.Name) || group.Items is not { Count: <= MaxItems } ||
-                group.Items.Any(item => !ValidShape(item)))
+                group.Items.Any(item => !ValidShape(item)) ||
+                (requireSlots && (group.Slot is not int slot || (uint)slot >= MaxGroups || !slots.Add(slot))))
                 throw new InvalidDataException("빠른 실행 그룹이나 항목의 형식을 확인해 주세요.");
         }
     }
@@ -157,7 +152,7 @@ internal sealed class QuickLauncherStore
     }
 
     internal LauncherState Add(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items) =>
-        AddAt(revision, groupId, newName, items, null, false);
+        AddAtCore(revision, groupId, newName, items, null, false);
 
     internal LauncherState AddSeparately(long revision, IReadOnlyList<LauncherItem> items)
     {
@@ -168,11 +163,17 @@ internal sealed class QuickLauncherStore
             var item = Normalize(raw);
             if (!candidates.Any(existing => SameTarget(existing, item))) candidates.Add(item);
         }
+        if (Read().Revision != revision) throw new InvalidOperationException(Stale);
+        foreach (var item in candidates)
+            if (item.Action != "web" && QuickLauncherRunner.Resolve(item) == null) throw InvalidTarget();
         return Access(revision, groups =>
         {
             if (groups.Count + candidates.Count > MaxGroups)
                 throw new ArgumentException($"바로가기는 {MaxGroups}개까지 만들 수 있습니다.");
-            foreach (var item in candidates) groups.Add(new(Guid.NewGuid().ToString("N"), item.Title, [item]));
+            var slots = FreeInOrder(groups, candidates.Count);
+            for (int i = 0; i < candidates.Count; i++)
+                groups.Add(new(Guid.NewGuid().ToString("N"), candidates[i].Title, [candidates[i]]) { Slot = slots[i] });
+            SortGroups(groups);
             return candidates.Count != 0;
         });
     }
@@ -180,10 +181,16 @@ internal sealed class QuickLauncherStore
     internal LauncherState Insert(long revision, string neighbor, bool after, IReadOnlyList<LauncherItem> items)
     {
         if (string.IsNullOrEmpty(neighbor)) throw new InvalidOperationException(Stale);
-        return AddAt(revision, null, null, items, neighbor, after);
+        return AddAtCore(revision, null, null, items, neighbor, after);
     }
 
-    private LauncherState AddAt(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items, string? neighbor, bool after)
+    internal LauncherState AddAt(long revision, int slot, string? name, IReadOnlyList<LauncherItem> items)
+    {
+        VerifySlot(slot);
+        return AddAtCore(revision, null, name, items, null, false, slot);
+    }
+
+    private LauncherState AddAtCore(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items, string? neighbor, bool after, int? slot = null)
     {
         if (items == null || items.Count > GeuttunDeckDropData.Limit || (items.Count == 0 && (groupId != null || newName == null)))
             throw new ArgumentException("추가할 항목을 선택해 주세요.");
@@ -205,8 +212,16 @@ internal sealed class QuickLauncherStore
             }
             if (groups.Count >= MaxGroups) throw new ArgumentException($"그룹은 {MaxGroups}개까지 만들 수 있습니다.");
             name ??= ShortName(added[0].Title, added.Count == 1 ? "" : $" 외 {added.Count - 1}개");
-            var at = neighbor == null ? groups.Count : groups.IndexOf(Find(groups, neighbor)) + (after ? 1 : 0);
-            groups.Insert(at, new(Guid.NewGuid().ToString("N"), name, added));
+            var group = new LauncherGroup(Guid.NewGuid().ToString("N"), name, added);
+            if (neighbor == null)
+            {
+                var destination = slot ?? FreeInOrder(groups, 1)[0];
+                RequireEmpty(groups, destination);
+                group.Slot = destination;
+                groups.Add(group);
+                SortGroups(groups);
+            }
+            else PlaceBeside(groups, Find(groups, neighbor), group, after);
             return true;
         });
     }
@@ -253,8 +268,10 @@ internal sealed class QuickLauncherStore
         var to = groups.IndexOf(target) + (after ? 1 : 0);
         if (from < to) to--;
         if (from == to) return false;
+        var positions = groups.Select(g => g.Slot).ToArray();
         groups.RemoveAt(from);
         groups.Insert(to, source);
+        for (int i = 0; i < groups.Count; i++) groups[i].Slot = positions[i];
         return true;
     });
 
@@ -264,11 +281,15 @@ internal sealed class QuickLauncherStore
         if (group.Items.Count < 2) return false;
         if (groups.Count - 1 + group.Items.Count > MaxGroups)
             throw new ArgumentException($"그룹을 풀면 {MaxGroups}개를 넘습니다. 먼저 다른 그룹을 정리해 주세요.");
-        var at = groups.IndexOf(group);
-        var singles = group.Items.Select((item, index) =>
-            new LauncherGroup(index == 0 ? id : Guid.NewGuid().ToString("N"), item.Title, [item])).ToArray();
-        groups.RemoveAt(at);
-        groups.InsertRange(at, singles);
+        var first = group with { Name = group.Items[0].Title, Items = [group.Items[0]] };
+        groups[groups.IndexOf(group)] = first;
+        var previous = first;
+        foreach (var item in group.Items.Skip(1))
+        {
+            var single = new LauncherGroup(Guid.NewGuid().ToString("N"), item.Title, [item]);
+            PlaceBeside(groups, previous, single, true);
+            previous = single;
+        }
         return true;
     });
 
@@ -306,11 +327,17 @@ internal sealed class QuickLauncherStore
     }
 
     internal LauncherAppearance ReadAppearance() => Appearance(null);
-    internal LauncherAppearance SaveAppearance(LauncherAppearance value) =>
-        Appearance(ValidAppearance(value) ? value : throw new ArgumentException("지원되는 테마, 캐릭터, 강조색을 선택해 주세요."));
+    internal LauncherAppearance SaveAppearance(LauncherAppearance value)
+    {
+        var compatible = CompatibleAppearance(value);
+        return Appearance(ValidAppearance(compatible) ? compatible : throw new ArgumentException("지원되는 테마, 캐릭터, 강조색을 선택해 주세요."));
+    }
 
     internal bool ReadFolded() => ReadAppearance().Folded;
     internal void SaveFolded(bool folded) => Appearance(null, folded);
+
+    private static LauncherAppearance? CompatibleAppearance(LauncherAppearance? value) => value?.Mascot is
+        "tabby" or "angora" or "croc" or "croc_lie" or "dino" or "pig" or "star" ? value with { Mascot = QuickLauncherSkins.DefaultMascot } : value;
 
     private static bool ValidAppearance(LauncherAppearance? value) => value != null && QuickLauncherSkins.Valid(value);
 
@@ -328,15 +355,15 @@ internal sealed class QuickLauncherStore
                 {
                     var previous = state.Value ?? new();
                     var next = (change ?? previous) with { Folded = folded ?? previous.Folded };
-                    changed = previous != next;
+                    changed = CompatibleAppearance(previous) != CompatibleAppearance(next);
                     if (changed) state.Value = next;
                 },
                 inspect: state =>
                 {
-                    if (state.Version != 1 || state.Value != null && !ValidAppearance(state.Value))
+                    if (state.Version != 1 || state.Value != null && !ValidAppearance(CompatibleAppearance(state.Value)))
                         throw new InvalidDataException("빠른 실행 모양 설정의 형식과 버전을 확인해 주세요.");
                 }, shouldWrite: () => changed);
-            return saved.Value ?? new();
+            return CompatibleAppearance(saved.Value) ?? new();
         }
         catch (JsonException error) { throw new InvalidDataException("빠른 실행 모양 설정을 읽을 수 없습니다.", error); }
     }

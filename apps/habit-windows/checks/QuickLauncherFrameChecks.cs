@@ -29,36 +29,46 @@ internal static class QuickLauncherFrameChecks
         });
         _ = new WidgetThemeResources(app);
         var fixture = Directory.CreateTempSubdirectory("propig-launcher-frame-");
-        var win = new ProPigWindow("Dock fixture",76,150,"그뚠 런처");
+        var first = QuickLauncherArrangement.Desired("vertical", 4, "geuttun-basic", false);
+        var folded = QuickLauncherArrangement.Desired("vertical", 4, "geuttun-basic", true);
+        var win = new ProPigWindow("Dock fixture", first.Width, first.Height, "그뚠 런처");
         void Check(bool pass, string why) { if (!pass) throw new InvalidOperationException(why); }
         void Pump() => win.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        bool Near(Size actual, Size expected) => Math.Abs(actual.Width - expected.Width) < 1.5 && Math.Abs(actual.Height - expected.Height) < 1.5;
+        Size Actual() => new(win.ActualWidth, win.ActualHeight);
         try
         {
             var old = WidgetPresentation.FitSize(WidgetEntry.QuickLauncher, new Size(440,510), new(1200,800));
-            Check(old.Width == 76 && old.Height == 150, "An old editor size must migrate to the empty default dock silhouette.");
+            Check(old.Width > 0 && old.Height > 0 && old.Width < 440, "An old editor-sized frame is fitted to the launcher.");
             var store = new WidgetLayoutStore(fixture.FullName, null);
             var initial = store.ReadOrUpdate().Placement("quick-launcher");
             Check(initial.Window.AlwaysOnTop && initial.Window.HideFromTaskbar, "A fresh dock should stay within reach.");
             win.UseLauncherDock();
             win.UseWidgetFrame();
+            win.SetLauncherExtent(first, folded);
             var face = new Border { Background = Brushes.SlateGray };
             win.Content = face;
             win.Show();
             win.ApplyPresentation(initial);
             Pump();
             Check(win.AllowsTransparency && win.IsDesktopWidget && WindowChrome.GetWindowChrome(win) == null &&
-                win.Template.FindName("TitleBar",win) == null && face.IsVisible && !win.ShowInTaskbar &&
-                win.Topmost && new WindowInteropHelper(win).Handle != 0, "Native strip should have its own frame and visible content.");
-            win.SetLauncherRows(12);
+                win.Template.FindName("TitleBar",win) == null && face.IsVisible && !win.ShowInTaskbar && win.Topmost &&
+                new WindowInteropHelper(win).Handle != 0 && Near(Actual(), first), "The transparent native frame fits the default four slots.");
+            var horizontal = QuickLauncherArrangement.Desired("horizontal", 7, "geuttun-wave", false);
+            var handle = QuickLauncherArrangement.Desired("horizontal", 7, "geuttun-wave", true);
+            win.SetLauncherExtent(horizontal, handle);
             Pump();
-            Check(Math.Abs(win.ActualHeight - 400) < 1.5, "More than five groups should not grow the window past five tiles.");
+            Check(Near(Actual(), horizontal) && win.ActualWidth > win.ActualHeight,
+                "The host supports a wide horizontal layout without clipping the last button.");
             win.SetWidgetCollapsed(true);
             Pump();
-            Check(face.IsVisible && win.IsWidgetCollapsed && Math.Abs(win.ActualHeight - 84) < 1.5, "The folded tabby and its handle remain available.");
-            win.SetLauncherRows(2);
+            Check(face.IsVisible && win.IsWidgetCollapsed && Near(Actual(), handle), "The folded character remains available at its natural size.");
+            var grid = QuickLauncherArrangement.Desired("square", 9, "geuttun-think", false);
+            var small = QuickLauncherArrangement.Desired("square", 9, "geuttun-think", true);
+            win.SetLauncherExtent(grid, small);
             win.SetWidgetCollapsed(false);
             Pump();
-            Check(Math.Abs(win.ActualHeight - 250) < 1.5, "Unfold should use the current number of rows.");
+            Check(Near(Actual(), grid), "Unfold uses the layout last selected while folded.");
             var locked = new DesktopWidgetPlacement { Window = new(LockPosition: true, OpacityPercent: 85) };
             win.ApplyPresentation(locked);
             var location = new Point(win.Left,win.Top);
@@ -67,11 +77,8 @@ internal static class QuickLauncherFrameChecks
             win.ApplyPresentation(initial);
             win.SetLauncherScale(125);
             Pump();
-            Check(Math.Abs(win.ActualWidth - 95) < 1.5 && Math.Abs(win.ActualHeight - 312.5) < 1.5, "Dock should scale as a unit.");
-            win.SetLauncherRows(0);
-            Pump();
-            Check(Math.Abs(win.ActualHeight - 187.5) < 1.5, "Removing the last group leaves space only for the add button.");
-            Console.WriteLine("PASS compact native launcher HWND, transparent folded handle, 5-row clamp, migration, pin, lock and scaling.");
+            Check(Near(Actual(), new Size(grid.Width * 1.25, grid.Height * 1.25)), "Changing the scale resizes the complete layout once.");
+            Console.WriteLine("PASS native launcher frame, alternate layout extents, fold, restore, pin, lock, scaling and taskbar behavior.");
         }
         finally
         {

@@ -11,81 +11,69 @@ namespace ProPig.Habits;
 internal sealed partial class ProPigWindow
 {
     internal bool HasLauncherDock { get; private set; }
-    private int launcherRows, launcherScale = 100;
-    private string launcherPet = "tabby";
+    private int launcherScale = 100;
     private double launcherZoom = 1;
+    private Size launcherOpen = LauncherBaseSize(), launcherFold = QuickLauncherArrangement.Desired("vertical",4,QuickLauncherSkins.DefaultMascot,true);
 
-    internal static Thickness LauncherInsets(string mascot, bool folded) => QuickLauncherCompanion.Supports(mascot)
-        ? QuickLauncherCompanion.Insets(mascot,folded)
-        : mascot is "pig" or "star" ? new Thickness(0, folded ? 22 : 34, 2, 0) : new Thickness(0);
-
-    private static double NaturalWidth(string mascot, bool folded)
+    internal static Size LauncherBaseSize(double scale = 1) =>
+        Scaled(QuickLauncherArrangement.Desired("vertical",4,QuickLauncherSkins.DefaultMascot),scale);
+    private static Size Scaled(Size s,double z) => new(s.Width*z,s.Height*z);
+    private static bool FiniteSize(Size s) => double.IsFinite(s.Width) && double.IsFinite(s.Height) && s.Width>0 && s.Height>0;
+    internal static Size FitLauncherRectangle(Size size,Size work)
     {
-        var pad = LauncherInsets(mascot,folded);
-        return 74 + pad.Left + pad.Right;
+        if (!FiniteSize(size)) size=LauncherBaseSize();
+        return Scaled(size,Math.Min(1,Math.Min(work.Width/size.Width,work.Height/size.Height)));
     }
-
-    internal static Size LauncherDockSize(double width, int rows, bool folded = false, string mascot = "tabby")
+    internal Size LauncherExpandedFor(Size work) => FitLauncherRectangle(Scaled(launcherOpen,launcherZoom),work);
+    internal Size LauncherPreset(Size requested) => Scaled(launcherOpen,Math.Clamp(requested.Width/LauncherBaseSize().Width,.5,3));
+    internal void SetLauncherExtent(Size open,Size folded)
     {
-        var natural = NaturalWidth(mascot,folded);
-        if (!double.IsFinite(width) || width < 42 || width > natural * 3.1) width = natural;
-        var height = LauncherInsets(mascot,folded).Top + (folded ? 50 : 116 + 50 * Math.Clamp(rows,0,5));
-        return new(width, height * width / natural);
-    }
-
-    // A saved rectangle describes the expanded window. Reuse its zoom when swapping animals
-    // so a wide tail can extend past the shell without shrinking the clickable cells.
-    internal void SetLauncherCompanion(string mascot)
-    {
-        if (mascot == launcherPet) return;
-        var before = LauncherInsets(launcherPet, IsWidgetCollapsed);
-        var after = LauncherInsets(mascot, IsWidgetCollapsed);
-        if (IsLoaded && !IsLayoutLocked && double.IsFinite(Left) && double.IsFinite(Top))
-        {
-            Left += (before.Left - after.Left) * launcherZoom;
-            Top += (before.Top - after.Top) * launcherZoom;
-        }
-        launcherPet = mascot;
+        if (!FiniteSize(open) || !FiniteSize(folded) || (open == launcherOpen && folded == launcherFold)) return;
+        launcherOpen=open; launcherFold=folded;
         ApplyLauncherExtent();
     }
 
-    internal void CaptureLauncherZoom(double width)
+    internal void RestoreLauncherZoom(double? savedWidth, int savedScale, bool legacy = false, double? savedHeight = null, int previousGroups = 0)
     {
-        var size = LauncherDockSize(width,launcherRows,false,launcherPet);
-        launcherZoom = Math.Clamp(size.Width / NaturalWidth(launcherPet,false),.66,3);
-    }
-
-    internal void RestoreLauncherZoom(double? savedWidth, int savedScale)
-    {
-        if (savedWidth is {} width)
+        launcherScale=WidgetPresentation.ValidScale(savedScale);
+        launcherZoom=launcherScale/100d;
+        if (savedWidth is > 0 and double w && double.IsFinite(w))
         {
-            CaptureLauncherZoom(width);
-            launcherScale = WidgetPresentation.ValidScale(savedScale);
+            double ratio=w/launcherOpen.Width;
+            // Older builds saved a strip that was 76 DIP wide at 100%, or the much larger manager rectangle.
+            // An untouched v1 group file can coexist with a rectangle already saved by the new dock.
+            bool sameShape=savedHeight is >0 and double h && Math.Abs(h/launcherOpen.Height-ratio) < Math.Max(.05,ratio*.06);
+            if (sameShape) launcherZoom=ratio;
+            else if(legacy && savedHeight is >0 and double oldHeight)
+            {
+                // Older transparent silhouettes had different widths. Match the prior rectangle
+                // without loading any retired art. A former manager window keeps the user's scale setting.
+                (int width,int top)[] former = [(76,34),(83,29),(79,19),(97,48),(167,68),(74,0)];
+                var rows=Math.Clamp(previousGroups,0,5);
+                var best=former.OrderBy(f=>Math.Abs(w/f.width-oldHeight/(116+f.top+50*rows))).First();
+                var oldScale=w/best.width;
+                if(oldScale is >= .49 and <= 3.05 && Math.Abs(oldScale-oldHeight/(116+best.top+50*rows)) < .07)
+                    launcherZoom=oldScale;
+            }
+            else if(!legacy && ratio is >= .50 and <= 3) launcherZoom=ratio;
         }
+        launcherZoom=Math.Clamp(launcherZoom,.5,3);
         ApplyLauncherExtent();
     }
 
-    internal Size LauncherPreset(Size requested) =>
-        LauncherDockSize(requested.Width / 76 * NaturalWidth(launcherPet,false),launcherRows,false,launcherPet);
-
-    internal void UseLauncherDock(string mascot = "tabby")
+    internal void UseLauncherDock(string mascot=QuickLauncherSkins.DefaultMascot,string layout="vertical",int buttonCount=4)
     {
         HasLauncherDock = true;
-        launcherPet = mascot;
+        launcherOpen=QuickLauncherArrangement.Desired(layout,buttonCount,mascot);
+        launcherFold=QuickLauncherArrangement.Desired(layout,buttonCount,mascot,true);
         WindowChrome.SetWindowChrome(this, null);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         ResizeMode = ResizeMode.NoResize;
-        MinWidth = 50;
-        MinHeight = 26;
-        MaxWidth = 508;
+        MinWidth = 32;
+        MinHeight = 24;
         Background = Brushes.Transparent;
         Template = (ControlTemplate)FindResource("QuickLauncherDockFrame");
-    }
-
-    internal void SetLauncherRows(int value)
-    {
-        launcherRows = Math.Clamp(value, 0, 5);
         ApplyLauncherExtent();
     }
 
@@ -93,23 +81,24 @@ internal sealed partial class ProPigWindow
     {
         var next = Math.Clamp(WidgetPresentation.ValidScale(value), 50, 300);
         if (next == launcherScale) return;
-        var before = launcherScale;
+        launcherZoom = Math.Clamp(launcherZoom * next / launcherScale, .5, 3);
         launcherScale = next;
-        launcherZoom = Math.Clamp(launcherZoom * next / before, .66, 3);
         ApplyLauncherExtent();
     }
 
+    private void CaptureLauncherZoom(double width) => launcherZoom=Math.Clamp(width/launcherOpen.Width,.5,3);
     private void ApplyLauncherExtent()
     {
-        var folded = IsWidgetCollapsed;
-        var size = LauncherDockSize(Math.Max(MinWidth, NaturalWidth(launcherPet,folded) * launcherZoom), launcherRows, folded, launcherPet);
-        Width = size.Width;
-        Height = size.Height;
-        if (folded) expandedHeight = LauncherDockSize(NaturalWidth(launcherPet,false) * launcherZoom, launcherRows, false, launcherPet).Height;
-        if (!IsLoaded || WindowState != WindowState.Normal) return;
-        var work = MonitorWorkArea();
-        if (double.IsFinite(Left)) Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - Width));
-        if (double.IsFinite(Top)) Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+        var folded=IsWidgetCollapsed;
+        var work=IsLoaded && WindowState==WindowState.Normal ? MonitorWorkArea() : Rect.Empty;
+        var size=Scaled(folded ? launcherFold : launcherOpen,launcherZoom);
+        if (!work.IsEmpty) size=FitLauncherRectangle(size,work.Size);
+        Width=Math.Max(MinWidth,size.Width);
+        Height=Math.Max(MinHeight,size.Height);
+        if(folded) expandedHeight=work.IsEmpty ? launcherOpen.Height*launcherZoom : LauncherExpandedFor(work.Size).Height;
+        if(work.IsEmpty) return;
+        if(double.IsFinite(Left)) Left=Math.Clamp(Left,work.Left,Math.Max(work.Left,work.Right-Width));
+        if(double.IsFinite(Top)) Top=Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-Height));
     }
 
     internal void DragLauncher()

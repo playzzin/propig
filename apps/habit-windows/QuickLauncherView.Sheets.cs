@@ -105,7 +105,7 @@ internal sealed partial class QuickLauncherView
         drop.Visibility = !showingForm && sheetGroup == null ? Visibility.Visible : Visibility.Collapsed;
         if (catalogHeading != null) catalogHeading.Visibility = drop.Visibility;
         groups.Visibility = showingForm ? Visibility.Collapsed : Visibility.Visible;
-        var desired = showingForm ? 291 : sheetGroup == null ? 321 : 288;
+        var desired = showingConfiguration ? 354 : showingForm ? 291 : sheetGroup == null ? 321 : 288;
         window.Width = desired * (managerRoot.LayoutTransform is ScaleTransform zoom ? zoom.ScaleX : 1);
         if (form.Children.OfType<TextBlock>().FirstOrDefault() is {} title) title.Margin = new Thickness(1, 1, 24, 8);
         QueueSheetPosition();
@@ -214,6 +214,8 @@ internal sealed partial class QuickLauncherView
     private void AddSkinMenu(ContextMenu options, string id, string label, string selected, (string Id,string Text)[] catalog,
         Func<string,LauncherAppearance> next)
     {
+        var ticket=Position();
+        bool CurrentChoice() => ticket is {} at && Valid(at) && !busy && !dockFolded;
         var main = Identify(new MenuItem(), id, label);
         var line = new DockPanel { LastChildFill = true, MinWidth = 178 };
         var tag = Label(label, 11, "HabitMuted"); tag.Width = 48; DockPanel.SetDock(tag, Dock.Left); line.Children.Add(tag);
@@ -238,8 +240,16 @@ internal sealed partial class QuickLauncherView
                 var chip = ChoiceChip(shortLabel, choice.Id, choice.Text, chosen);
                 preview.Children.Add(chip);
             }
-            else if (chosen) preview.Children.Add(Label(choice.Text, 12));
-            option.Click += (_, _) => { if (Live && !busy && !dockFolded) SetAppearance(next(choice.Id)); };
+            else
+            {
+                if (QuickLauncherCompanion.Portrait(choice.Id) is {} portrait)
+                {
+                    option.Icon = new Image { Source = portrait, Width = 22, Height = 23 };
+                    if (chosen) preview.Children.Add(new Image { Source = portrait, Width = 25, Height = 25, Margin = new Thickness(0,0,5,0) });
+                }
+                if (chosen) preview.Children.Add(Label(choice.Text, 12));
+            }
+            option.Click += (_, _) => { if (CurrentChoice()) SetAppearance(next(choice.Id)); };
             main.Items.Add(option);
         }
         AutomationProperties.SetHelpText(main, "현재 선택 " + (catalog.FirstOrDefault(c => c.Id == selected).Text ?? ""));
@@ -253,7 +263,7 @@ internal sealed partial class QuickLauncherView
                 MinWidth = id == "QuickLauncherTint" ? 17 : 30, MinHeight = 21, Focusable = false, ToolTip = name },
                 id + "Inline-" + value, name + (chosen ? " 선택됨" : ""));
             chip.SetResourceReference(StyleProperty, "WidgetManagerButton");
-            chip.Click += (_, e) => { e.Handled = true; if (!Live || busy || dockFolded) return; options.IsOpen = false; SetAppearance(next(value)); };
+            chip.Click += (_, e) => { e.Handled = true; if (!CurrentChoice()) return; options.IsOpen = false; SetAppearance(next(value)); };
             return chip;
         }
         Border ColorDot(string value, double size) => new() { Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),

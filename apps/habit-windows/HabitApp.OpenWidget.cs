@@ -127,14 +127,15 @@ internal sealed partial class HabitApp
         if (surface == DesktopSurface.QuickLauncher)
         {
             currentLauncher = new QuickLauncherStore(firebase.DataDirectory, uid);
-            var pet = new LauncherAppearance().Mascot;
-            try { pet = currentLauncher.ReadAppearance().Mascot; }
+            var pet = QuickLauncherSkins.DefaultMascot;
+            LauncherState? profile = null;
+            try { pet = currentLauncher.ReadAppearance().Mascot; profile = currentLauncher.Read(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
-            window.UseLauncherDock(pet);
+            window.UseLauncherDock(profile?.ProfileMascot ?? pet, profile?.Layout ?? "vertical",profile?.ButtonCount ?? 4);
+            window.RestoreLauncherZoom(placement.Width,placement.ScalePercent,profile?.Version == 1, placement.Height, profile?.Groups.Count ?? 0);
         }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
-        if (currentLauncher != null) window.RestoreLauncherZoom(placement.Width, placement.ScalePercent);
 
         if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
         var body = new ContentControl
@@ -270,7 +271,7 @@ internal sealed partial class HabitApp
                     () => { if (SameWindow()) window.DragLauncher(); },
                     () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
                     () => { if (SameWindow()) window.RequestClose(); },
-                    () => { if (SameWindow()) window.CenterLauncher(); }, window.SetLauncherRows, window.SetLauncherCompanion);
+                    () => { if (SameWindow()) window.CenterLauncher(); }, _ => { }, extent: window.SetLauncherExtent);
                 void FoldStateChanged()
                 {
                     native.SetDockFolded(window.IsWidgetCollapsed);

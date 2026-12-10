@@ -5,7 +5,7 @@
     <!-- 색은 design/tokens/geuttun.tokens.json에서 생성한 테마 사전에서 가져온다. 기본 테마는 neon-glass다. -->
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Themes/Geuttun.NeonGlass.xaml" />
-        <ResourceDictionary Source="Themes/QuickLauncher.Mascot.xaml" />
+        <ResourceDictionary Source="Themes/QuickLauncher.Chrome.xaml" />
     </ResourceDictionary.MergedDictionaries>
     <SolidColorBrush x:Key="HabitMint" Color="{StaticResource GeuttunColorAccent}" />
     <SolidColorBrush x:Key="HabitInk" Color="{StaticResource GeuttunColorOnAccent}" />

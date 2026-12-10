@@ -476,7 +476,23 @@ internal sealed partial class HabitApp
             window.SetWidgetSize(window.HasLauncherDock ? window.LauncherPreset(size) : size, work);
             RememberBounds(window);
         }
-        else changedSizes[target.PlacementId] = size;
+        else
+        {
+            if (target.Entry.Surface == DesktopSurface.QuickLauncher)
+            {
+                var store = new QuickLauncherStore(firebase.DataDirectory,firebase.Uid);
+                try
+                {
+                    var p=store.Read();
+                    var natural=QuickLauncherArrangement.Desired(p.Layout,p.ButtonCount,p.ProfileMascot ?? store.ReadAppearance().Mascot);
+                    double factor=requested.Width/ProPigWindow.LauncherBaseSize().Width;
+                    size=ProPigWindow.FitLauncherRectangle(new(natural.Width*factor,natural.Height*factor),work.Size);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or System.Text.Json.JsonException)
+                { return; }
+            }
+            changedSizes[target.PlacementId] = size;
+        }
         FlushPlacement();
         RefreshSettings(target);
     }
@@ -629,7 +645,7 @@ internal sealed partial class HabitApp
         var work = monitor?.Work ?? SystemParameters.WorkArea;
         var requested = new Size(RestoreDimension(placement.Width, window.Width, window.MinWidth, double.PositiveInfinity),
             RestoreDimension(placement.Height, window.Height, window.MinHeight, double.PositiveInfinity));
-        var size = WidgetPresentation.FitSize(entry, requested, work.Size);
+        var size = window.HasLauncherDock ? window.LauncherExpandedFor(work.Size) : WidgetPresentation.FitSize(entry, requested, work.Size);
         Point position;
         if (saved is { } restored) position = restored.Position;
         else if (detachedMemo)

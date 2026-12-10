@@ -14,6 +14,7 @@
     <InternalsVisibleTo Include="ProPig.WidgetChecks" />
     <Content Include="Submit-ProPigAiStatus.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets/ProPig.ico" />
+    <Resource Include="Assets/Launcher/geuttun-*.png" />
     <Resource Include="../../public/widgets/mirabox/*-frames.png" Link="Assets/MiraBox/%(Filename)%(Extension)" />
     <Resource Include="../../public/widgets/weather/*.png" Link="Assets/Weather/%(Filename)%(Extension)" />
     <Content Include="../../public/widgets/weather/Meteocons-LICENSE.txt" Link="Licenses/Meteocons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

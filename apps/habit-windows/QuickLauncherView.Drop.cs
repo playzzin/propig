@@ -14,6 +14,7 @@ internal sealed partial class QuickLauncherView
     {
         internal string? Destination { get; set; }
         internal bool? InsertAfter { get; set; }
+        internal int? EmptySlot { get; set; }
     }
 
     private GroupDrag? drag;
@@ -31,9 +32,9 @@ internal sealed partial class QuickLauncherView
         return null;
     }
 
-    private void Paste(At at, string? groupId) => Capture(at, groupId, readClipboard);
+    private void Paste(At at, string? groupId, int? emptySlot = null) => Capture(at, groupId, readClipboard, emptySlot: emptySlot);
 
-    private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null)
+    private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
         try
@@ -47,17 +48,19 @@ internal sealed partial class QuickLauncherView
             GeuttunDeckDropData.Entry[] items;
             try { items = GeuttunDeckDropData.Capture(data); }
             catch (ArgumentException) { Say("등록할 항목을 확인해 주세요. 파일 경로나 웹 주소를 한 줄에 하나씩 입력할 수 있습니다.", true); return; }
-            _ = Register(at, groupId, items, insertAfter);
+            _ = Register(at, groupId, items, insertAfter, emptySlot: emptySlot);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
 
-    private void WireDrop(FrameworkElement target, string? groupId, GroupCard? dockSlot = null, bool? fixedEdge = null)
+    private void WireDrop(FrameworkElement target, string? groupId, GroupCard? dockSlot = null, bool? fixedEdge = null, QuickLauncherArrangement.Cell? cell = null, int? emptySlot = null, At? observed = null)
     {
         target.AllowDrop = true;
+        bool StaleCell() => observed is {} before && (!Valid(before) || dockFolded || dockList?.IsAncestorOf(target)!=true);
         bool? Edge(DragEventArgs e)
         {
             if (dockSlot == null || fixedEdge.HasValue) return fixedEdge;
+            if (cell != null) return cell.Edge(e.GetPosition(dockSlot));
             var y = e.GetPosition(dockSlot).Y;
             return y < DockEdge ? false : y >= dockSlot.ActualHeight - DockEdge ? true : null;
         }
@@ -65,12 +68,13 @@ internal sealed partial class QuickLauncherView
         {
             if (target != drop && target is not GroupCard && OverInput(e.OriginalSource)) return;
             e.Handled = true;
+            if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot);
             if (e.Effects == DragDropEffects.None) { ClearHighlight(); return; }
             bool managerArea = ReferenceEquals(target, managerRoot) || ReferenceEquals(target, drop);
-            var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard ? target : compact && !managerArea ? dockAdd! : drop);
-            var hint = edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
+            var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard || emptySlot.HasValue ? target : compact && !managerArea ? dockAdd! : drop);
+            var hint = emptySlot is {} number ? $"{number+1}번 빈칸에 놓기" : edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
                 e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
             Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null);
@@ -86,28 +90,30 @@ internal sealed partial class QuickLauncherView
         {
             if (target != drop && target is not GroupCard && OverInput(e.OriginalSource)) return;
             e.Handled = true;
+            if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot);
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
-            if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; }
-            else Capture(at, groupId, () => e.Data, edge);
+            if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
+            else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (ReferenceEquals(target,dockAdd) ? FirstFreeInView() : null));
         };
     }
 
     private bool OverInput(object source) => input != null && source is Visual visual &&
         (ReferenceEquals(visual, input) || visual.IsDescendantOf(input));
 
-    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge)
+    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot)
     {
         if (busy || !Live || state == null) return DragDropEffects.None;
         var at = new At(lifetime, state.Revision);
+        if (emptySlot is {} vacant && ((uint)vacant >= QuickLauncherStore.MaxGroups || state.Groups.Any(g=>g.Slot==vacant))) return DragDropEffects.None;
         try
         {
             if (data.GetDataPresent(GroupFormat, false))
             {
                 // The serialized value is only a nonce. The active in-process drag supplies source and revision.
-                return drag is { } own && own.Position == at && groupId != null && groupId != own.Source &&
+                return drag is { } own && own.Position == at && (emptySlot.HasValue || (groupId != null && groupId != own.Source)) &&
                     data.TryGetData<string>(GroupFormat, false, out var token) && token == own.Token
                     ? allowed & DragDropEffects.Move : DragDropEffects.None;
             }
@@ -127,7 +133,7 @@ internal sealed partial class QuickLauncherView
         if (guide != null) guide.Visibility = Visibility.Visible;
         var border = target is GroupCard ? Border.BorderBrushProperty : Control.BorderBrushProperty;
         var fill = target is GroupCard ? Border.BackgroundProperty : Control.BackgroundProperty;
-        if (compact && (target is GroupCard { IsDock: true } || ReferenceEquals(target,dockAdd)))
+        if (compact && (target is GroupCard { IsDock: true } || ReferenceEquals(target,dockAdd) || SlotUnder(target)>=0))
         {
             target.SetValue(border, Accent);
             if (guide == null) target.SetValue(fill, Colors.Hover);
@@ -154,6 +160,8 @@ internal sealed partial class QuickLauncherView
         {
             PaintDockAdd();
         }
+        else if (compact && SlotUnder(target)>=0 && target is Control empty)
+        { empty.Background = empty.BorderBrush = Brushes.Transparent; }
         else if (target is GroupCard)
         {
             target.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
@@ -197,10 +205,14 @@ internal sealed partial class QuickLauncherView
         {
             var effect = performDrag(data);
             if (effect == DragDropEffects.Move && ReferenceEquals(drag, session) &&
-                session.Destination is { } target && Valid(at))
+                Valid(at))
             {
-                if (session.InsertAfter is { } after) Reorder(at, groupId, target, after);
-                else Merge(at, groupId, target);
+                if(session.EmptySlot is {} vacant) Save(at,()=>store.MoveTo(at.Revision,groupId,vacant),$"{vacant+1}번 칸으로 옮겼습니다.",groupId);
+                else if(session.Destination is {} target)
+                {
+                    if (session.InsertAfter is { } after) Reorder(at, groupId, target, after);
+                    else Merge(at, groupId, target);
+                }
             }
         }
         catch (Exception error) when (Expected(error)) { if (Valid(at)) Say(error.Message, true); }
