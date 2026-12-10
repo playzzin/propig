@@ -623,8 +623,9 @@ internal static class GeuttunDeckPressLogicChecks
             Choose(actions, "sequence");
             var review = Field<ListBox>("연속 동작 실행 순서");
             var remove = Field<Button>("선택한 단계 삭제");
-            Check(review.Items.Count == 1 && !remove.IsEnabled && KeyAt(12)?.Steps?[0].Action == "none" &&
-                !Field<Button>("▶ 실행해 보기").IsEnabled, "연속 동작은 미지정 단계 하나를 저장하고 시험 실행을 비활성화합니다.");
+            Check(review.Items.Count == 1 && !remove.IsEnabled && KeyAt(12) is { Action: "none", Steps: null } &&
+                !Field<Button>("▶ 실행해 보기").IsEnabled,
+                "연속 동작은 패널에 미지정 단계 하나를 보여 주고, 저장 파일에는 이전 버전도 여는 '동작 없음'으로 둡니다.");
 
             Choose(hold, "web");
             Choose(twice, "web");
@@ -656,8 +657,8 @@ internal static class GeuttunDeckPressLogicChecks
             Click(Field<Button>("단계 추가"));
             Choose(Field<ComboBox>("단계 동작"), "app");
             Check(VisibleAutomationName(Field<TextBox>("3단계 · 앱")) == "3단계 · 앱", "An app target identifies its step.");
-            Check(KeyAt(12)?.Steps?[2] is { Action: "app", Target: "" } && !Field<Button>("▶ 실행해 보기").IsEnabled,
-                "대상 없는 단계도 저장하며 시험 실행을 비활성화합니다.");
+            Check(review.Items.Count == 3 && KeyAt(12)?.Steps?.Count == 2 && !Field<Button>("▶ 실행해 보기").IsEnabled,
+                "대상 없는 단계는 패널에만 남고 저장 파일에는 들어가지 않으며, 시험 실행을 비활성화합니다.");
             Click(remove);
             var saved = KeyAt(12);
             Check(saved is { Action: "sequence" } && saved.Hold == new GeuttunDeckStep("audio", "mic") &&
@@ -665,9 +666,10 @@ internal static class GeuttunDeckPressLogicChecks
                     [new("page", next, 1200), new("widget", "todo-planner", 300)]) &&
                 store.HistoryLabel(store.Read()) == "‘연속 동작’ 연속 동작 편집", "단계 제거와 순서, 대기 시간, 누르는 방법이 자동 저장됩니다.");
             var afterUndo = store.ApplyHistory(redo: false, store.Read())?.State ?? throw new InvalidOperationException("Missing sequence edit history.");
-            Check(afterUndo.Pages.Single(page => page.Id == home).Keys[12].Steps?[2] is { Action: "app", Target: "" },
-                "한 번의 실행 취소로 방금 제거한 단계가 복원됩니다.");
-            store.ApplyHistory(redo: true, afterUndo);
+            Check(afterUndo.Pages.Single(page => page.Id == home).Keys.GetValueOrDefault(12) != saved,
+                "실행 취소는 마지막으로 저장된 편집을 되돌립니다.");
+            var redone = store.ApplyHistory(redo: true, afterUndo)?.State ?? throw new InvalidOperationException("Missing sequence redo.");
+            Check(redone.Pages.Single(page => page.Id == home).Keys[12] == saved, "다시 실행하면 저장된 연속 동작으로 돌아옵니다.");
             view.ReloadProfiles();
 
             Click(Slot(13));
@@ -689,8 +691,8 @@ internal static class GeuttunDeckPressLogicChecks
             Click(Slot(15));
             view.ApplyCatalogToSelection(new("sequence"));
             Pump();
-            Check(Choice(Field<ComboBox>("키 동작")) == "sequence" && KeyAt(15)?.Steps?[0].Action == "none",
-                "카탈로그의 연속 동작은 편집 패널에서 미지정 단계로 표시합니다.");
+            Check(Choice(Field<ComboBox>("키 동작")) == "sequence" && KeyAt(15) is null or { Action: "none" },
+                "카탈로그의 연속 동작은 편집 패널에서 미지정 단계로 표시하고, 저장 파일에는 '동작 없음'으로 둡니다.");
 
             host.Width = 420;
             Pump();

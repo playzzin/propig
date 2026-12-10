@@ -149,11 +149,11 @@ internal static class GeuttunDeckInspectorChecks
             var actions = Named<ComboBox>(panel, "키 동작");
             Choose(actions, "web");
             Pump();
-            Check(SavedKey(8) is { Action: "web", Target: "" } && !Command("▶ 실행해 보기").IsEnabled &&
+            Check(SavedKey(8) is { Action: "none", Target: "" } && Equals((actions.SelectedItem as ComboBoxItem)?.Tag, "web") &&
+                !Command("▶ 실행해 보기").IsEnabled &&
                 Equals(Command("▶ 실행해 보기").ToolTip, "주소를 입력하면 실행할 수 있어요.") &&
-                Visuals<TextBlock>(panel).Any(t => t.IsVisible && t.Text == "주소를 입력하면 실행할 수 있어요.") &&
-                ById<TextBlock>(Slot(8), "XLKeyNeedsTarget").Text == "!",
-                "웹 주소 없이도 키를 저장하며 입력 안내, 실행 버튼 툴팁, 키의 느낌표를 표시합니다.");
+                Visuals<TextBlock>(panel).Any(t => t.IsVisible && t.Text == "주소를 입력하면 실행할 수 있어요."),
+                "웹 주소가 없으면 패널은 웹 열기와 입력 안내를 유지하고, 파일에는 이전 버전도 여는 '동작 없음'으로 저장합니다.");
             var address = Named<TextBox>(panel, "동작 대상");
             address.Text = "https://example.test/loaded";
             Press(Command("이전 키 ‹"));

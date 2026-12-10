@@ -72,6 +72,20 @@ internal static class GeuttunDeckKeyLogicChecks
         Reject(() => store.SetKey(home, 2, plain with { Action = "audio", Target = "volume" }), "Audio keys toggle the speaker or microphone.");
         store.SetKey(home, 2, plain with { Title = "마이크", Action = "audio", Target = "mic" });
 
+        // The auto-saving panel stores unfinished actions as none, so earlier versions still open the whole file.
+        Reject(() => store.SetKey(home, 3, plain with { Action = "web", Target = "" }), "The file refuses an action without its target.");
+        var unfinished = plain with { Title = "웹", Action = "web", Target = "", Hold = new("folder", ""), Double = new("widget", "memo") };
+        var stored = unfinished.ForStorage();
+        Check(stored == plain with { Title = "웹", Action = "none", Target = "", Double = new("widget", "memo") },
+            "An unfinished main action becomes none and an unfinished long press is dropped; finished parts stay.");
+        store.SetKey(home, 3, stored);
+        var partial = sequence with { Steps = Steps(new("widget", "todo"), new("web", "", 200), new("none", "")) };
+        Check(partial.ForStorage().Steps!.SequenceEqual([new GeuttunDeckStep("widget", "todo")]), "Unfinished sequence steps are left out.");
+        Check(sequence.ForStorage() == sequence && plain.ForStorage() == plain, "Finished keys are stored unchanged.");
+        Check((sequence with { Steps = Steps(new GeuttunDeckStep("web", "")) }).ForStorage() is { Action: "none", Steps: null },
+            "A sequence with no finished step is stored as no action.");
+        store.SetKey(home, 3, null);
+
         // Deleting a page removes every link to it but keeps the rest of the key.
         var removed = store.RemovePage(other).Pages.Single(p => p.Id == home).Keys[1];
         Check(removed.Action == "sequence" && removed.Steps!.Count == 2 && removed.Double == null && removed.Hold == sequence.Hold,

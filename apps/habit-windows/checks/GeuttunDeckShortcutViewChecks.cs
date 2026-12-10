@@ -44,7 +44,7 @@ internal static class GeuttunDeckShortcutViewChecks
             record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, record));
             Pump();
             Check(panel.IsVisible && view.IsEditing && !owner.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
-                Get(0) is { Action: "hotkey", Target: "" }, "우클릭 단축키는 패널을 열고 대상 없이 먼저 저장합니다.");
+                Get(0) is null or { Action: "none", Target: "" }, "우클릭 단축키는 패널을 열고, 조합을 정하기 전에는 '동작 없음'으로 저장합니다.");
             var field = Visuals<GeuttunDeckShortcutField>(panel).Single();
             var capture = Name<Button>(field, "키보드로 단축키 입력");
             Press(capture);

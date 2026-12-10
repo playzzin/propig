@@ -83,6 +83,30 @@ internal static class GeuttunDeckKeyLogic
         (key.Hold is { } hold && TargetHint(hold.Action, hold.Target) is { } holdHint ? "길게 · " + holdHint : null) ??
         (key.Double is { } twice && TargetHint(twice.Action, twice.Target) is { } doubleHint ? "두 번 · " + doubleHint : null);
 
+    // What the layout file keeps of a key that is still being set up. Versions before the auto-saving panel refuse the whole
+    // layout file when any action lacks its target, so an action without a valid target is stored as no action: the main
+    // action becomes "none", a long or double press is dropped, and so is a sequence step. The panel keeps showing the
+    // person's choice until they finish it; only a restart forgets an unfinished choice.
+    internal static GeuttunDeckKey ForStorage(this GeuttunDeckKey key)
+    {
+        static bool Incomplete(GeuttunDeckStep step) => step.Action == "none" || TargetHint(step.Action, step.Target) != null;
+        var result = key with
+        {
+            Hold = key.Hold is { } hold && Incomplete(hold) ? null : key.Hold,
+            Double = key.Double is { } twice && Incomplete(twice) ? null : key.Double,
+        };
+        if (key.Steps is { } steps)
+        {
+            var kept = steps.Where(step => !Incomplete(step)).ToArray();
+            result = kept.Length == 0
+                ? result with { Action = "none", Target = "", Steps = null }
+                : kept.Length == steps.Count ? result : result with { Steps = new(kept) };
+        }
+        else if (key.Action != "sequence" && Incomplete(new(key.Action, key.Target)) && key.Action != "none")
+            result = result with { Action = "none", Target = "" };
+        return result;
+    }
+
     // True when the key uses fields that apps before version 3 would drop on rewrite.
     internal static bool HasExtensions(this GeuttunDeckKey key) => key.Hold != null || key.Double != null || key.Steps != null;
 

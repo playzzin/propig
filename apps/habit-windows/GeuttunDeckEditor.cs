@@ -307,7 +307,8 @@ internal static partial class GeuttunDeckEditor
                     ? url.Host : Kind(draft.Action).Name;
                 if (!GeuttunDeckTargets.ValidLabel(name)) name = slot;
             }
-            var value = draft with
+            // Unfinished actions are saved as none so earlier versions still open the layout; the panel keeps the choice.
+            var value = (draft with
             {
                 Title = name,
                 Target = draft.Action == "sequence" ? "" : Clean(new(draft.Action, draft.Target)).Target,
@@ -315,7 +316,7 @@ internal static partial class GeuttunDeckEditor
                 Hold = draft.Hold == null ? null : Clean(draft.Hold),
                 Double = draft.Double == null ? null : Clean(draft.Double),
                 Steps = draft.Steps == null ? null : new(draft.Steps.Select(Clean))
-            };
+            }).ForStorage();
             if (!TrySave(() => save(value, editGroup), error)) return false;
             savedColor = value.Color;
             baseline = draft;

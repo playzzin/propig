@@ -152,9 +152,9 @@ internal static class GeuttunDeckCatalogDragChecks
             {
                 Drop(new(action), 8);
                 Check(Choice(Named<ComboBox>(panel, "키 동작")) == action && GeuttunDeckView.GetInspectorSelected(Slot(8)) &&
-                    KeyAt(8) is { Target: "" } key && key.Action == action &&
+                    KeyAt(8) is null or { Action: "none", Target: "" } &&
                     !Named<Button>(panel, "▶ 실행해 보기").IsEnabled && !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible),
-                    $"대상이 필요한 {action} 항목은 오른쪽 패널을 열고 미지정 대상으로 저장합니다.");
+                    $"대상이 필요한 {action} 항목은 오른쪽 패널에서 고른 동작을 보여 주고, 파일에는 '동작 없음'으로 둡니다.");
                 Press(undo);
                 Check(KeyAt(8) == null, "대상 미지정 키도 실행 취소할 수 있습니다.");
             }
@@ -162,7 +162,8 @@ internal static class GeuttunDeckCatalogDragChecks
             var web = ById<Button>(panel, "XLActionResult-web-action");
             Check(web.Focus() && GeuttunDeckInspectorChecks.SendKey(web, Key.Enter, ModifierKeys.Control), "Ctrl+Enter로 동작을 적용합니다.");
             Pump();
-            Check(KeyAt(9) is { Action: "web", Target: "" }, "Ctrl+Enter가 선택한 키를 등록합니다.");
+            Check(KeyAt(9) is { Action: "none", Target: "" } && Choice(Named<ComboBox>(panel, "키 동작")) == "web",
+                "Ctrl+Enter가 선택한 키에 동작을 적용합니다(주소 전에는 파일에 '동작 없음').");
 
             Press(Slot(10));
             var search = Named<TextBox>(panel, "동작 또는 대상 검색");
@@ -191,7 +192,7 @@ internal static class GeuttunDeckCatalogDragChecks
             });
             Check(feedback.Text == "이 동작의 대상이 없습니다. 목록을 새로 고쳤습니다." &&
                 afterDeletion != null && File.ReadAllBytes(store.FilePath).SequenceEqual(afterDeletion) &&
-                KeyAt(9)?.Action == "web" && Visuals<Button>(panel).All(button => AutomationProperties.GetAutomationId(button) != missingResultId),
+                KeyAt(9)?.Action == "none" && Visuals<Button>(panel).All(button => AutomationProperties.GetAutomationId(button) != missingResultId),
                 "삭제된 대상은 목록에서 제거하고 놓으려던 키는 그대로 둡니다.");
 
             Drop(Clock, 12, beforeOleReturns: () => outside.SelectPage(other));
@@ -213,8 +214,8 @@ internal static class GeuttunDeckCatalogDragChecks
             host.Width = 500;
             Pump();
             Drop(new("sequence"), 15, "occupied");
-            Check(KeyAt(15) is { Action: "sequence", Hold: null, Double: null, Steps.Count: 1 } sequence &&
-                sequence.Steps[0].Action == "none" && Choice(Named<ComboBox>(panel, "키 동작")) == "sequence" &&
+            Check(KeyAt(15) is { Action: "none", Hold: null, Double: null, Steps: null } && Choice(Named<ComboBox>(panel, "키 동작")) == "sequence" &&
+                Named<ListBox>(panel, "연속 동작 실행 순서").Items.Count == 1 &&
                 GeuttunDeckView.GetInspectorSelected(Slot(15)) && !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible),
                 "좁은 창에서 사용 중인 키에 연속 동작을 놓으면 오른쪽 패널에서 미지정 단계로 시작합니다.");
             Press(undo);

@@ -148,11 +148,12 @@ internal sealed partial class GeuttunDeckStore
     }
 
     private static bool ValidStep(GeuttunDeckStep? step, bool delay) => step is { Action: not null, Target: not null } &&
-        (GeuttunDeckKeyLogic.StepAction(step.Action) || delay && step.Action == "none") && ValidAction(step.Action, step.Target) &&
+        GeuttunDeckKeyLogic.StepAction(step.Action) && ValidAction(step.Action, step.Target) &&
         (delay ? step.Delay is >= 0 and <= GeuttunDeckSteps.MaxDelay : step.Delay == 0);
 
-    // An empty target is the unconfigured value in the existing key format.
-    internal static bool ValidAction(string action, string target) => target.Length == 0 && GeuttunDeckKeyLogic.RequiresTarget(action) || action switch
+    // The file keeps only complete actions, as every earlier version reads them; the panel saves unfinished ones as none
+    // (GeuttunDeckKeyLogic.ForStorage).
+    internal static bool ValidAction(string action, string target) => action switch
     {
         "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
         "web" => GeuttunDeckTargets.CanAdd("web", target),
