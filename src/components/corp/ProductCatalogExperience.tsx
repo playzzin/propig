@@ -2,26 +2,24 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   ArrowRight,
-  ChartNoAxesCombined,
+  BadgeCheck,
   Check,
-  ChevronDown,
   Code2,
   Film,
   House,
-  ShieldCheck,
   ShoppingBag,
-  Target,
+  ShoppingCart,
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 import ProductMotionShowcase from '@/components/corp/ProductMotionShowcase';
-import CompanyExecutionSystem from '@/components/corp/CompanyExecutionSystem';
+import { EXECUTION_TRACKS } from '@/components/corp/CompanyExecutionSystem';
 
-import { PRODUCT_CATEGORIES, findProductCategory, productInquiryHref, type ProductCategory, type ProductCategoryId, type ProductId, type ProductItem } from './productCatalogData';
+import { PRODUCT_CATEGORIES, findProductCategory, productInquiryHref, type ProductCategory, type ProductCategoryId, type ProductId } from './productCatalogData';
 
 const CATEGORY_ICONS: Record<ProductCategoryId, LucideIcon> = {
   'web-app': Code2,
@@ -31,9 +29,27 @@ const CATEGORY_ICONS: Record<ProductCategoryId, LucideIcon> = {
   iot: House,
 };
 
-const TOTAL_PRODUCT_COUNT = PRODUCT_CATEGORIES.reduce((total, category) => total + category.products.length, 0);
+/** 제품군 → 통합 실행 체계(구매 후 진행 5단계) 연결 */
+const CATEGORY_TRACK: Record<ProductCategoryId, string> = {
+  'web-app': 'product',
+  automation: 'automation',
+  media: 'video',
+  partner: 'reseller',
+  iot: 'iot',
+};
 
-function getCyQuoteMailto(product: ProductItem): string {
+const TOTAL_PRODUCT_COUNT = PRODUCT_CATEGORIES.reduce((total, category) => total + category.products.length, 0);
+const CY_PRODUCT_COUNT = PRODUCT_CATEGORIES.reduce((total, category) => total + category.products.filter((product) => product.isCy).length, 0);
+
+function getArrowIndex(key: string, current: number, last: number): number | null {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return current === last ? 0 : current + 1;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return current === 0 ? last : current - 1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return last;
+  return null;
+}
+
+function getCyQuoteMailto(product: { name: string; delivery: string }): string {
   const subject = `[PRO PIG 웹개발 견적] ${product.name}`;
   const body = [
     '안녕하세요. CY 실제 구동 화면을 보고 웹개발 견적을 문의합니다.',
@@ -51,44 +67,38 @@ function getCyQuoteMailto(product: ProductItem): string {
   return `mailto:support@propig.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-const PARTNER_VALUE_PROPOSITIONS = [
-  {
-    icon: Target,
-    label: '콘텐츠를 판매 상품으로',
-    description: '영상·이미지·웹툰의 구성, 미리보기와 사용 범위를 정리해 상품의 가치를 전달합니다.',
-  },
-  {
-    icon: ShieldCheck,
-    label: '광고에서 상품으로 연결',
-    description: '콘텐츠마다 적절한 스토어·제휴 링크와 상품 정보를 연결해 구매까지의 흐름을 설계합니다.',
-  },
-  {
-    icon: ChartNoAxesCombined,
-    label: '반응을 다음 제작에 반영',
-    description: '조회·클릭과 확인 가능한 판매 데이터를 비교해 다음 콘텐츠와 상품 구성을 개선합니다.',
-  },
-] as const;
-
-const PARTNER_JOURNEY = [
-  ['01', '상품 기획', '판매할 콘텐츠나 소개할 상품과 고객을 정합니다.'],
-  ['02', '콘텐츠 제작', '생성형 상품과 채널별 광고 소재를 제작합니다.'],
-  ['03', '판매 연결', '콘텐츠 판매 페이지와 스토어·제휴 링크를 구성합니다.'],
-  ['04', '반응 개선', '조회·클릭·판매 결과를 다음 제작에 반영합니다.'],
-] as const;
-
 export default function ProductCatalogExperience() {
   const [activeCategoryId, setActiveCategoryId] = useState(PRODUCT_CATEGORIES[0]!.id);
-  const [openProductId, setOpenProductId] = useState<ProductId | null>(PRODUCT_CATEGORIES[0]!.products[0]!.id);
+  const [openProductId, setOpenProductId] = useState<ProductId>(PRODUCT_CATEGORIES[0]!.products[0]!.id);
+  const [screenIndex, setScreenIndex] = useState(0);
+  const [stageByCategory, setStageByCategory] = useState<Partial<Record<ProductCategoryId, number>>>({});
   const activeCategory = findProductCategory(activeCategoryId) ?? PRODUCT_CATEGORIES[0]!;
   const ActiveIcon = CATEGORY_ICONS[activeCategory.id];
+  const activeProduct = activeCategory.products.find((product) => product.id === openProductId) ?? activeCategory.products[0]!;
+  const screens = activeProduct.screens ?? [];
+  const activeScreen = screens[Math.min(screenIndex, Math.max(0, screens.length - 1))];
+  const track = EXECUTION_TRACKS.find((item) => item.id === CATEGORY_TRACK[activeCategory.id]) ?? EXECUTION_TRACKS[0]!;
+  const stageIndex = Math.min(stageByCategory[activeCategory.id] ?? 0, track.stages.length - 1);
+  const stage = track.stages[stageIndex]!;
+  const isLive = Boolean(activeProduct.isCy);
 
   const selectCategory = (category: ProductCategory) => {
     setActiveCategoryId(category.id);
     setOpenProductId(category.products[0]!.id);
+    setScreenIndex(0);
 
     if (window.location.hash !== `#${category.id}`) {
       window.history.pushState({}, '', `#${category.id}`);
     }
+  };
+
+  const selectProduct = (productId: ProductId) => {
+    setOpenProductId(productId);
+    setScreenIndex(0);
+  };
+
+  const selectStage = (index: number) => {
+    setStageByCategory((current) => ({ ...current, [activeCategory.id]: index }));
   };
 
   const followCatalogLink = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -116,10 +126,11 @@ export default function ProductCatalogExperience() {
       if (category) {
         setActiveCategoryId(category.id);
         setOpenProductId(category.products[0]!.id);
+        setScreenIndex(0);
       }
-      const target = category ? 'product-catalog'
-        : ['product-catalog', 'product-business-panorama', 'company-introduction-execution'].includes(hash) ? hash : null;
-      // Restore category deep links inside the page's own scroll container.
+      // 예전 '통합 실행 체계' 주소(#company-introduction-execution)도 합쳐진 제품구매 섹션으로 보낸다.
+      const target = category || hash === 'company-introduction-execution' ? 'product-catalog'
+        : ['product-catalog', 'product-business-panorama'].includes(hash) ? hash : null;
       if (target) frameId = window.requestAnimationFrame(() => {
         document.getElementById(target)?.scrollIntoView({ block: 'start', behavior: 'instant' });
       });
@@ -135,22 +146,7 @@ export default function ProductCatalogExperience() {
 
   const handleCategoryKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const currentIndex = PRODUCT_CATEGORIES.findIndex((category) => category.id === activeCategory.id);
-    const lastIndex = PRODUCT_CATEGORIES.length - 1;
-    const nextIndex =
-      event.key === 'ArrowRight' || event.key === 'ArrowDown'
-        ? currentIndex === lastIndex
-          ? 0
-          : currentIndex + 1
-        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-          ? currentIndex === 0
-            ? lastIndex
-            : currentIndex - 1
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? lastIndex
-              : null;
-
+    const nextIndex = getArrowIndex(event.key, currentIndex, PRODUCT_CATEGORIES.length - 1);
     if (nextIndex === null) return;
     event.preventDefault();
     const nextCategory = PRODUCT_CATEGORIES[nextIndex];
@@ -160,236 +156,241 @@ export default function ProductCatalogExperience() {
     requestAnimationFrame(() => document.getElementById(`product-category-tab-${nextCategory.id}`)?.focus());
   };
 
+  const handleProductKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = getArrowIndex(event.key, index, activeCategory.products.length - 1);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = activeCategory.products[nextIndex];
+    if (!next) return;
+    selectProduct(next.id);
+    requestAnimationFrame(() => document.getElementById(`product-tab-${next.id}`)?.focus());
+  };
+
+  const handleStageKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = getArrowIndex(event.key, index, track.stages.length - 1);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    selectStage(nextIndex);
+    requestAnimationFrame(() => document.getElementById(`purchase-stage-tab-${nextIndex}`)?.focus());
+  };
+
   return (
     <CatalogPage id="content-area" aria-labelledby="product-catalog-title">
-      <SkipLink href="#product-catalog" onClick={followCatalogLink}>제품 목록으로 건너뛰기</SkipLink>
+      <SkipLink href="#product-catalog" onClick={followCatalogLink}>제품구매로 건너뛰기</SkipLink>
       <ProductMotionShowcase onCatalogLink={followCatalogLink} />
-      <CompanyExecutionSystem readyToReveal />
-      <CatalogContent data-product-catalog>
-      <CatalogHeader>
-        <HeaderCopy>
-          <CatalogKicker>
-            <ShoppingBag size={17} strokeWidth={2.3} aria-hidden="true" />
-            Product introduction
-          </CatalogKicker>
-          <h1 id="product-catalog-title">제품소개</h1>
-          <p>필요한 제품군을 먼저 고르고, 각 제품의 구성과 구매 상담 방법을 확인하세요.</p>
-        </HeaderCopy>
-        <CatalogSignal>
-          <span>PRODUCTS</span>
-          <strong>{TOTAL_PRODUCT_COUNT}</strong>
-          <small>기존 제품 16개 · CY 실구동 웹제품 8개</small>
-        </CatalogSignal>
-      </CatalogHeader>
 
-      <CatalogSection id="product-catalog" aria-labelledby="product-catalog-section-title" tabIndex={-1} $accent={activeCategory.accent}>
-        <SectionHeading>
-          <div>
-            <span>PRODUCT CATALOG</span>
-            <h2 id="product-catalog-section-title">제품소개</h2>
-            <p>웹·앱, 업무자동화, 생성형 콘텐츠, 크리에디터까지. 실제 구동 화면과 제품별 구성으로 비즈니스에 맞는 서비스를 확인하세요.</p>
-          </div>
-          <ActiveCategoryMark aria-hidden="true" $accent={activeCategory.accent}>
-            <ActiveIcon size={24} strokeWidth={2.1} />
-            <span>{activeCategory.eyebrow}</span>
-          </ActiveCategoryMark>
-        </SectionHeading>
-
-        <CategoryTabs role="tablist" aria-label="제품군 선택" onKeyDown={handleCategoryKeyDown}>
-          {PRODUCT_CATEGORIES.map((category, index) => {
-            const CategoryIcon = CATEGORY_ICONS[category.id];
-            const isActive = category.id === activeCategory.id;
-            return (
-              <CategoryTab
-                id={`product-category-tab-${category.id}`}
-                key={category.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-controls={`product-category-panel-${category.id}`}
-                tabIndex={isActive ? 0 : -1}
-                $active={isActive}
-                $accent={category.accent}
-                onClick={() => selectCategory(category)}
-              >
-                <span>{String(index + 1).padStart(2, '0')}</span>
-                <CategoryIcon size={21} strokeWidth={2.3} aria-hidden="true" />
-                <strong>{category.label}</strong>
-                <small>제품 {category.products.length}개</small>
-              </CategoryTab>
-            );
-          })}
-        </CategoryTabs>
-
-        <ProductPanel
-          id={`product-category-panel-${activeCategory.id}`}
-          role="tabpanel"
-          aria-labelledby={`product-category-tab-${activeCategory.id}`}
-          aria-live="polite"
-        >
-          <PanelHeader>
+      <PurchaseSection
+        id="product-catalog"
+        aria-labelledby="product-catalog-title"
+        tabIndex={-1}
+        style={{ '--accent': activeCategory.accent, '--accent-soft': track.accentSoft } as CSSProperties}
+      >
+        <PurchaseInner>
+          <PurchaseHeader>
             <div>
-              <span>{activeCategory.eyebrow}</span>
-              <h3>{activeCategory.label}</h3>
-              <p>{activeCategory.description}</p>
+              <PurchaseKicker>
+                <ShoppingCart size={15} strokeWidth={2.4} aria-hidden="true" />
+                Product purchase
+              </PurchaseKicker>
+              <h1 id="product-catalog-title">제품구매</h1>
+              <p>제품군 → 제품 → 구성·구매 상담까지, 구매 후 진행되는 5단계 실행 체계를 한 화면에서 확인하세요.</p>
             </div>
-            <strong>{activeCategory.products.length} PRODUCTS</strong>
-          </PanelHeader>
+            <PurchaseSignal aria-label={`전체 제품 ${TOTAL_PRODUCT_COUNT}개`}>
+              <strong>{TOTAL_PRODUCT_COUNT}</strong>
+              <span>PRODUCTS<small>기존 {TOTAL_PRODUCT_COUNT - CY_PRODUCT_COUNT} · CY 실구동 {CY_PRODUCT_COUNT}</small></span>
+            </PurchaseSignal>
+          </PurchaseHeader>
 
-          {activeCategory.id === 'partner' ? (
-            <PartnerOverview aria-labelledby="partner-overview-title">
-              <PartnerOverviewIntro>
-                <span>CREEDITOR · CREATE, CONNECT, SELL</span>
-                <h4 id="partner-overview-title">직접 만든 콘텐츠도, 소개하는 상품도 판매로 연결</h4>
-                <p>
-                  생성형은 영상·이미지·웹툰을 판매하고, 광고형은 네이버스토어·쿠팡파트너스·AliExpress·TEMU 등의
-                  상품을 콘텐츠로 소개합니다. 제작부터 상품 링크 연결과 반응 확인까지 한 흐름으로 구성합니다.
-                </p>
-                <PartnerOverviewActions>
-                  <PartnerPrimaryLink href={productInquiryHref('partner-onboarding')}>
-                    크리에디터 도입 상담하기
-                    <ArrowRight size={17} strokeWidth={2.4} aria-hidden="true" />
-                  </PartnerPrimaryLink>
-                  <PartnerTextLink href="#partner-products">4개 판매·운영 패키지 보기</PartnerTextLink>
-                </PartnerOverviewActions>
-              </PartnerOverviewIntro>
-
-              <PartnerValueGrid aria-label="크리에디터 핵심 가치">
-                {PARTNER_VALUE_PROPOSITIONS.map((value) => {
-                  const ValueIcon = value.icon;
-                  return (
-                    <PartnerValueCard key={value.label}>
-                      <span><ValueIcon size={19} strokeWidth={2.2} aria-hidden="true" /></span>
-                      <strong>{value.label}</strong>
-                      <p>{value.description}</p>
-                    </PartnerValueCard>
-                  );
-                })}
-              </PartnerValueGrid>
-
-              <PartnerJourney aria-labelledby="partner-journey-title">
-                <PartnerJourneyHeading>
-                  <span><Workflow size={18} strokeWidth={2.2} aria-hidden="true" /></span>
-                  <div>
-                    <strong id="partner-journey-title">콘텐츠 기획부터 판매와 개선까지</strong>
-                    <p>생성형 콘텐츠 판매와 광고형 상품 소개에 맞춰 필요한 패키지를 선택합니다.</p>
-                  </div>
-                </PartnerJourneyHeading>
-                <PartnerJourneySteps>
-                  {PARTNER_JOURNEY.map(([number, title, description]) => (
-                    <li key={number}>
-                      <span>{number}</span>
-                      <strong>{title}</strong>
-                      <p>{description}</p>
-                    </li>
-                  ))}
-                </PartnerJourneySteps>
-              </PartnerJourney>
-            </PartnerOverview>
-          ) : null}
-
-          <ProductAccordions
-            id={activeCategory.id === 'partner' ? 'partner-products' : undefined}
-            aria-label={`${activeCategory.label} 제품 목록`}
-          >
-            {activeCategory.products.map((product, index) => {
-              const isOpen = product.id === openProductId;
-              const productPanelId = `product-detail-${activeCategory.id}-${product.id}`;
-              const primaryScreen = product.screens?.[0];
+          <CategoryTabs role="tablist" aria-label="대분류 · 제품군 선택" onKeyDown={handleCategoryKeyDown}>
+            {PRODUCT_CATEGORIES.map((category, index) => {
+              const CategoryIcon = CATEGORY_ICONS[category.id];
+              const isActive = category.id === activeCategory.id;
               return (
-                <ProductAccordion key={product.id} $open={isOpen} $accent={activeCategory.accent} data-product-accordion data-product-id={product.id}>
-                  <ProductTrigger
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={productPanelId}
-                    onClick={() => setOpenProductId((current) => (current === product.id ? null : product.id))}
-                  >
-                    <ProductNumber>{String(index + 1).padStart(2, '0')}</ProductNumber>
-                    <ProductTriggerCopy>
-                      {product.isCy ? <CyLiveBadge>CY 실제 구동</CyLiveBadge> : null}
-                      <strong>{product.name}</strong>
-                      <span>{product.summary}</span>
-                    </ProductTriggerCopy>
-                    <ChevronBox $open={isOpen}>
-                      <ChevronDown size={20} strokeWidth={2.4} aria-hidden="true" />
-                    </ChevronBox>
-                  </ProductTrigger>
-
-                  <ProductDetail id={productPanelId} hidden={!isOpen} $live={Boolean(product.isCy)}>
-                    {isOpen && <>
-                      <ProductDescription $live={Boolean(product.isCy)}>
-                        <div>
-                          <h4>{product.name}</h4>
-                          <p>{product.description}</p>
-                        </div>
-                        <div>
-                          <h5>포함 범위</h5>
-                          <ProductIncludes>
-                            {product.includes.map((item) => (
-                              <li key={item}>
-                                <Check size={16} strokeWidth={2.6} aria-hidden="true" />
-                                {item}
-                              </li>
-                            ))}
-                          </ProductIncludes>
-                          <PurchaseRow>
-                            <div>
-                              <span>구매 방식</span>
-                              <strong>{product.delivery}</strong>
-                            </div>
-                            <PurchaseLink href={product.isCy ? getCyQuoteMailto(product) : productInquiryHref(product.id)} prefetch={false}>
-                              {product.isCy ? 'CY 상품 견적 요청' : '구매 상담 신청'}
-                              <ArrowRight size={17} strokeWidth={2.4} aria-hidden="true" />
-                            </PurchaseLink>
-                          </PurchaseRow>
-                        </div>
-                      </ProductDescription>
-                      <ProductPhoto $contain={activeCategory.id === 'partner' || Boolean(product.isCy)} $live={Boolean(product.isCy)}>
-                        <div className="product-photo-image">
-                          <Image
-                            src={primaryScreen?.src ?? product.image}
-                            alt={primaryScreen?.alt ?? product.imageAlt}
-                            fill
-                            sizes={product.isCy ? '(max-width: 760px) 100vw, 1000px' : '(max-width: 760px) 100vw, 44vw'}
-                            loading="lazy"
-                          />
-                        </div>
-                        {product.isCy && (
-                          <figcaption>
-                            <strong>{primaryScreen?.title ?? 'CY 실제 구동 화면'}</strong>
-                            {primaryScreen && <span>{primaryScreen.description}</span>}
-                          </figcaption>
-                        )}
-                      </ProductPhoto>
-                      {product.screens && product.screens.length > 1 && (
-                        <ProductScreenGallery aria-label={`${product.name} 실제 구동 화면`}>
-                          <GalleryHeading>
-                            <strong>업무 단계별 실제 화면</strong>
-                          </GalleryHeading>
-                          <GalleryGrid>
-                            {product.screens.slice(1).map((screen) => (
-                              <ScreenCard key={screen.src}>
-                                <ScreenImage>
-                                  <Image src={screen.src} alt={screen.alt} fill sizes="(max-width: 760px) 100vw, 520px" loading="lazy" />
-                                </ScreenImage>
-                                <figcaption>
-                                  <strong>{screen.title}</strong>
-                                  <span>{screen.description}</span>
-                                </figcaption>
-                              </ScreenCard>
-                            ))}
-                          </GalleryGrid>
-                        </ProductScreenGallery>
-                      )}
-                    </>}
-                  </ProductDetail>
-                </ProductAccordion>
+                <CategoryTab
+                  id={`product-category-tab-${category.id}`}
+                  key={category.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-controls={`product-category-panel-${category.id}`}
+                  tabIndex={isActive ? 0 : -1}
+                  style={{ '--tab-accent': category.accent } as CSSProperties}
+                  onClick={() => selectCategory(category)}
+                >
+                  <span className="tab-icon"><CategoryIcon size={19} strokeWidth={2.3} aria-hidden="true" /></span>
+                  <span className="tab-copy">
+                    <small>{String(index + 1).padStart(2, '0')} · 제품 {category.products.length}개</small>
+                    <strong>{category.label}</strong>
+                  </span>
+                </CategoryTab>
               );
             })}
-          </ProductAccordions>
-        </ProductPanel>
-      </CatalogSection>
-      </CatalogContent>
+          </CategoryTabs>
+
+          <PurchaseGrid
+            id={`product-category-panel-${activeCategory.id}`}
+            role="tabpanel"
+            aria-labelledby={`product-category-tab-${activeCategory.id}`}
+          >
+            <PurchaseCard aria-labelledby="purchase-products-title">
+              <CardHeading>
+                <span className="card-icon"><ActiveIcon size={18} strokeWidth={2.3} aria-hidden="true" /></span>
+                <div>
+                  <small>{activeCategory.eyebrow}</small>
+                  <h2 id="purchase-products-title">{activeCategory.label} · 제품 선택</h2>
+                </div>
+              </CardHeading>
+
+              <ProductChips role="tablist" aria-label={`${activeCategory.label} 제품 선택`}>
+                {activeCategory.products.map((product, index) => {
+                  const isActive = product.id === activeProduct.id;
+                  return (
+                    <ProductChip
+                      key={product.id}
+                      id={`product-tab-${product.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls="product-purchase-detail"
+                      tabIndex={isActive ? 0 : -1}
+                      data-product-accordion
+                      data-product-id={product.id}
+                      onClick={() => selectProduct(product.id)}
+                      onKeyDown={(event) => handleProductKeyDown(event, index)}
+                    >
+                      <b>{String(index + 1).padStart(2, '0')}</b>
+                      <span>{product.name}</span>
+                      {product.isCy ? <i aria-label="CY 실제 구동">CY</i> : null}
+                    </ProductChip>
+                  );
+                })}
+              </ProductChips>
+
+              <ProductDetail
+                key={activeProduct.id}
+                id="product-purchase-detail"
+                role="tabpanel"
+                aria-labelledby={`product-tab-${activeProduct.id}`}
+                aria-live="polite"
+              >
+                <ProductMedia $contain={activeCategory.id === 'partner' || isLive}>
+                  <div className="product-photo-image">
+                    <Image
+                      src={activeScreen?.src ?? activeProduct.image}
+                      alt={activeScreen?.alt ?? activeProduct.imageAlt}
+                      fill
+                      sizes="(max-width: 760px) 100vw, 640px"
+                      loading="lazy"
+                    />
+                  </div>
+                  {screens.length > 1 ? (
+                    <ScreenThumbs aria-label={`${activeProduct.name} 실제 구동 화면`}>
+                      {screens.map((screen, index) => (
+                        <button
+                          key={screen.src}
+                          type="button"
+                          aria-pressed={index === screenIndex}
+                          aria-label={screen.title}
+                          title={screen.title}
+                          onClick={() => setScreenIndex(index)}
+                        >
+                          <Image src={screen.src} alt="" fill sizes="64px" loading="lazy" />
+                        </button>
+                      ))}
+                    </ScreenThumbs>
+                  ) : null}
+                  {isLive && activeScreen ? <figcaption>{activeScreen.title}</figcaption> : null}
+                </ProductMedia>
+
+                <ProductInfo>
+                  {isLive ? <LiveBadge>CY 실제 구동</LiveBadge> : null}
+                  <h3>{activeProduct.name}</h3>
+                  <p>{activeProduct.description}</p>
+                  <ProductIncludes aria-label="포함 범위">
+                    {activeProduct.includes.map((item) => (
+                      <li key={item}>
+                        <Check size={14} strokeWidth={2.8} aria-hidden="true" />
+                        {item}
+                      </li>
+                    ))}
+                  </ProductIncludes>
+                  <PurchaseRow>
+                    <div>
+                      <span>구매 방식</span>
+                      <strong>{activeProduct.delivery}</strong>
+                    </div>
+                    <PurchaseLink href={isLive ? getCyQuoteMailto(activeProduct) : productInquiryHref(activeProduct.id)} prefetch={false}>
+                      {isLive ? 'CY 상품 견적 요청' : '구매 상담 신청'}
+                      <ArrowRight size={16} strokeWidth={2.4} aria-hidden="true" />
+                    </PurchaseLink>
+                  </PurchaseRow>
+                </ProductInfo>
+              </ProductDetail>
+            </PurchaseCard>
+
+            <PurchaseCard aria-labelledby="purchase-flow-title">
+              <CardHeading>
+                <span className="card-icon"><BadgeCheck size={18} strokeWidth={2.3} aria-hidden="true" /></span>
+                <div>
+                  <small>Integrated execution · {track.role}</small>
+                  <h2 id="purchase-flow-title">구매 후 진행 5단계</h2>
+                </div>
+              </CardHeading>
+              <FlowOutcome>목표 결과 · {track.outcome}</FlowOutcome>
+
+              <StageTabs role="tablist" aria-label={`${activeCategory.label} 실행 단계 선택`}>
+                {track.stages.map((item, index) => {
+                  const isActive = index === stageIndex;
+                  return (
+                    <StageTab
+                      key={`${track.id}-${item.title}`}
+                      id={`purchase-stage-tab-${index}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls="purchase-stage-detail"
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => selectStage(index)}
+                      onKeyDown={(event) => handleStageKeyDown(event, index)}
+                    >
+                      <b>{String(index + 1).padStart(2, '0')}</b>
+                      <small>{item.eyebrow}</small>
+                      <strong>{item.title}</strong>
+                    </StageTab>
+                  );
+                })}
+              </StageTabs>
+
+              <StageDetail
+                key={`${track.id}-${stageIndex}`}
+                id="purchase-stage-detail"
+                role="tabpanel"
+                aria-labelledby={`purchase-stage-tab-${stageIndex}`}
+                aria-live="polite"
+              >
+                <dl>
+                  <div>
+                    <dt>목표</dt>
+                    <dd>{stage.objective}</dd>
+                  </div>
+                  <div>
+                    <dt>실행 내용</dt>
+                    <dd>{stage.detail}</dd>
+                  </div>
+                  <div>
+                    <dt>산출물</dt>
+                    <dd className="chips">{stage.deliverables.map((item) => <span key={item}>{item}</span>)}</dd>
+                  </div>
+                  <div>
+                    <dt>검증 기준</dt>
+                    <dd className="check"><BadgeCheck size={15} strokeWidth={2.4} aria-hidden="true" />{stage.checkpoint}</dd>
+                  </div>
+                </dl>
+              </StageDetail>
+            </PurchaseCard>
+          </PurchaseGrid>
+        </PurchaseInner>
+      </PurchaseSection>
     </CatalogPage>
   );
 }
@@ -404,10 +405,6 @@ const CatalogPage = styled.main`
   overscroll-behavior-y: contain;
   background: #061126;
   color: #f4f7ef;
-`;
-
-const CatalogContent = styled.div`
-  padding: clamp(20px, 3vw, 40px) clamp(16px, 3vw, 54px) 64px;
 `;
 
 const SkipLink = styled.a`
@@ -437,991 +434,491 @@ const SkipLink = styled.a`
   }
 `;
 
-const CatalogHeader = styled.header`
-  width: min(1240px, 100%);
+const enter = keyframes`
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: none; }
+`;
+
+const PurchaseSection = styled.section`
+  position: relative;
+  scroll-margin-top: 0;
+  padding: clamp(22px, 3vw, 40px) clamp(14px, 3vw, 44px) clamp(28px, 4vw, 52px);
+  border-top: 1px solid #1d3352;
+  background-color: #061126;
+  outline: none;
+`;
+
+const PurchaseInner = styled.div`
+  width: min(1320px, 100%);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(230px, 300px);
-  gap: 22px;
-  align-items: stretch;
-
-  @media (max-width: 760px) {
-    grid-template-columns: 1fr;
-  }
+  gap: 14px;
 `;
 
-const HeaderCopy = styled.div`
-  min-width: 0;
-  border: 1px solid rgba(244, 247, 239, 0.13);
-  border-radius: 10px;
-  background: rgba(244, 247, 239, 0.045);
-  padding: clamp(26px, 4vw, 48px);
-
-  h1 {
-    margin: 18px 0 0;
-    color: #ffffff;
-    font-size: clamp(2.25rem, 4.4vw, 4.25rem);
-    font-weight: 950;
-    line-height: 1;
-    text-wrap: balance;
-    word-break: keep-all;
-  }
-
-  p {
-    max-width: 660px;
-    margin: 16px 0 0;
-    color: rgba(244, 247, 239, 0.7);
-    font-size: 1rem;
-    font-weight: 700;
-    line-height: 1.65;
-    word-break: keep-all;
-  }
-`;
-
-const CatalogKicker = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: #7dd3fc;
-  font-size: 0.75rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-`;
-
-const CatalogSignal = styled.aside`
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  border: 1px solid rgba(96, 165, 250, 0.45);
-  border-radius: 10px;
-  background: #0b2143;
-  padding: 26px;
-
-  > span {
-    color: rgba(244, 247, 239, 0.62);
-    font-size: 0.72rem;
-    font-weight: 900;
-    letter-spacing: 0.09em;
-  }
-
-  strong {
-    margin-top: 6px;
-    color: #ffffff;
-    font-size: 4rem;
-    font-weight: 950;
-    line-height: 0.95;
-  }
-
-  small {
-    margin-top: 12px;
-    color: #7dd3fc;
-    font-size: 0.82rem;
-    font-weight: 800;
-    line-height: 1.45;
-    word-break: keep-all;
-  }
-`;
-
-const CatalogSection = styled.section<{ $accent: string }>`
-  --catalog-accent: ${(props) => props.$accent};
-  width: min(1240px, 100%);
-  margin: 22px auto 0;
-  border: 1px solid rgba(244, 247, 239, 0.13);
-  border-radius: 10px;
-  background: #081a36;
-  padding: clamp(20px, 3vw, 36px);
-`;
-
-const SectionHeading = styled.header`
-  min-width: 0;
+const PurchaseHeader = styled.header`
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 18px;
 
-  > div {
-    min-width: 0;
-  }
-
-  > div > span,
-  h2 {
-    color: #ffffff;
-  }
-
-  > div > span {
-    color: var(--catalog-accent);
-    font-size: 0.73rem;
-    font-weight: 900;
-    letter-spacing: 0.1em;
-  }
-
-  h2 {
-    margin: 10px 0 0;
-    font-size: clamp(1.7rem, 3vw, 2.6rem);
+  h1 {
+    margin: 8px 0 0;
+    color: #f4f7ef;
+    font-size: clamp(1.9rem, 3.2vw, 2.7rem);
     font-weight: 950;
     line-height: 1.1;
-    word-break: keep-all;
   }
 
   p {
-    margin: 11px 0 0;
-    color: rgba(244, 247, 239, 0.66);
-    font-size: 0.92rem;
+    margin: 8px 0 0;
+    color: #b9c6d8;
+    font-size: 0.9rem;
     font-weight: 700;
     line-height: 1.55;
     word-break: keep-all;
   }
 
   @media (max-width: 640px) {
-    align-items: flex-start;
     flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
   }
 `;
 
-const ActiveCategoryMark = styled.div<{ $accent: string }>`
-  flex: 0 0 auto;
+const PurchaseKicker = styled.span`
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  border: 1px solid ${(props) => `${props.$accent}70`};
-  border-radius: 8px;
-  background: #07152c;
-  padding: 10px 12px;
-  color: ${(props) => props.$accent};
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 950;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: color 240ms ease, border-color 240ms ease;
+`;
 
-  span {
-    color: rgba(244, 247, 239, 0.78);
-    font-size: 0.68rem;
-    font-weight: 900;
-    letter-spacing: 0.06em;
+const PurchaseSignal = styled.aside`
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 1px solid #22395a;
+  border-radius: 14px;
+  background-color: #0a1a33;
+
+  strong { color: var(--accent); font-size: 1.9rem; font-weight: 950; line-height: 1; }
+  span { display: grid; gap: 2px; color: #dbe5f2; font-size: 0.7rem; font-weight: 950; letter-spacing: 0.08em; }
+  small { color: #93a4bb; font-size: 0.68rem; font-weight: 800; letter-spacing: 0; }
+
+  @media (max-width: 640px) {
+    padding: 6px 12px;
+    strong { font-size: 1.3rem; }
   }
 `;
 
 const CategoryTabs = styled.div`
-  min-width: 0;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 26px;
-
-  @media (max-width: 1100px) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  @media (max-width: 840px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-`;
-
-const CategoryTab = styled.button<{ $active: boolean; $accent: string }>`
-  min-width: 0;
-  min-height: 156px;
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: 12px;
-  border: 1px solid ${(props) => (props.$active ? `${props.$accent}99` : 'rgba(244, 247, 239, 0.12)')};
-  border-radius: 9px;
-  background: ${(props) => (props.$active ? '#0d274d' : '#07172e')};
-  padding: 18px;
-  color: #ffffff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
-
-  > span {
-    color: ${(props) => (props.$active ? props.$accent : 'rgba(244, 247, 239, 0.45)')};
-    font-size: 0.71rem;
-    font-weight: 950;
-  }
-
-  > svg {
-    color: ${(props) => props.$accent};
-  }
-
-  strong {
-    color: #ffffff;
-    font-size: 1rem;
-    font-weight: 900;
-    line-height: 1.25;
-    word-break: keep-all;
-  }
-
-  small {
-    margin-top: auto;
-    color: rgba(244, 247, 239, 0.62);
-    font-size: 0.75rem;
-    font-weight: 750;
-  }
-
-  &:hover {
-    border-color: ${(props) => `${props.$accent}cc`};
-    transform: translateY(-2px);
-  }
-
-  &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: 3px;
-  }
-
-  @media (max-width: 640px) {
-    min-height: 138px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-
-    &:hover {
-      transform: none;
-    }
-  }
-`;
-
-const ProductPanel = styled.section`
-  min-width: 0;
-  margin-top: 14px;
-  border: 1px solid color-mix(in srgb, var(--catalog-accent) 48%, rgba(244, 247, 239, 0.17));
-  border-radius: 10px;
-  background: #07172e;
-  overflow: hidden;
-`;
-
-const PanelHeader = styled.header`
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  border-bottom: 1px solid rgba(244, 247, 239, 0.1);
-  padding: 24px;
-
-  > div {
-    min-width: 0;
-  }
-
-  span {
-    color: var(--catalog-accent);
-    font-size: 0.7rem;
-    font-weight: 900;
-    letter-spacing: 0.1em;
-  }
-
-  h3 {
-    margin: 8px 0 0;
-    color: #ffffff;
-    font-size: clamp(1.35rem, 2.4vw, 2rem);
-    font-weight: 950;
-    line-height: 1.16;
-    word-break: keep-all;
-  }
-
-  p {
-    margin: 9px 0 0;
-    color: rgba(244, 247, 239, 0.65);
-    font-size: 0.89rem;
-    font-weight: 700;
-    line-height: 1.55;
-    word-break: keep-all;
-  }
-
-  > strong {
-    flex: 0 0 auto;
-    color: var(--catalog-accent);
-    font-size: 0.72rem;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-  }
-
-  @media (max-width: 560px) {
-    padding: 20px;
-
-    > strong {
-      display: none;
-    }
-  }
-`;
-
-const PartnerOverview = styled.section`
-  display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  gap: 24px;
-  margin: 14px 12px 2px;
-  border: 1px solid rgba(245, 199, 102, 0.34);
-  border-radius: 12px;
-  background:
-    radial-gradient(circle at 8% 0%, rgba(245, 199, 102, 0.12), transparent 36%),
-    linear-gradient(135deg, #0b2344 0%, #08182f 62%, #07152a 100%);
-  padding: clamp(22px, 3vw, 34px);
+  gap: 8px;
 
   @media (max-width: 900px) {
-    grid-template-columns: 1fr;
-  }
-
-  @media (max-width: 560px) {
-    gap: 20px;
-    margin-inline: 8px;
-    padding: 22px 18px;
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
   }
 `;
 
-const PartnerOverviewIntro = styled.div`
+const CategoryTab = styled.button`
   min-width: 0;
-  align-self: center;
-
-  > span {
-    color: var(--catalog-accent);
-    font-size: 0.68rem;
-    font-weight: 950;
-    letter-spacing: 0.11em;
-  }
-
-  h4 {
-    max-width: 520px;
-    margin: 12px 0 0;
-    color: #ffffff;
-    font-size: clamp(1.5rem, 2.8vw, 2.35rem);
-    font-weight: 950;
-    line-height: 1.16;
-    text-wrap: balance;
-    word-break: keep-all;
-  }
-
-  > p {
-    max-width: 580px;
-    margin: 16px 0 0;
-    color: rgba(244, 247, 239, 0.72);
-    font-size: 0.92rem;
-    font-weight: 700;
-    line-height: 1.7;
-    word-break: keep-all;
-  }
-`;
-
-const PartnerOverviewActions = styled.div`
+  min-height: 58px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 24px;
-
-  @media (max-width: 480px) {
-    align-items: stretch;
-    flex-direction: column;
-  }
-`;
-
-const PartnerPrimaryLink = styled(Link)`
-  min-height: 46px;
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  border: 1px solid var(--catalog-accent);
-  border-radius: 8px;
-  background: var(--catalog-accent);
-  padding: 0 16px;
-  color: #061126;
-  font-size: 0.83rem;
-  font-weight: 950;
-  text-decoration: none;
-  transition: background-color 180ms ease, color 180ms ease;
-
-  &:hover,
-  &:focus-visible {
-    background: transparent;
-    color: var(--catalog-accent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: 3px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-`;
-
-const PartnerTextLink = styled.a`
-  min-height: 46px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(244, 247, 239, 0.19);
-  border-radius: 8px;
-  background: rgba(244, 247, 239, 0.04);
-  padding: 0 15px;
-  color: rgba(244, 247, 239, 0.86);
-  font-size: 0.8rem;
-  font-weight: 850;
-  text-decoration: none;
-
-  &:hover,
-  &:focus-visible {
-    border-color: var(--catalog-accent);
-    color: var(--catalog-accent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: 3px;
-  }
-`;
-
-const PartnerValueGrid = styled.div`
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-
-  @media (max-width: 620px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const PartnerValueCard = styled.article`
-  min-width: 0;
-  min-height: 190px;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid rgba(244, 247, 239, 0.12);
-  border-radius: 10px;
-  background: rgba(4, 15, 32, 0.58);
-  padding: 18px;
-
-  > span {
-    width: 38px;
-    height: 38px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid rgba(245, 199, 102, 0.44);
-    border-radius: 9px;
-    background: rgba(245, 199, 102, 0.09);
-    color: var(--catalog-accent);
-  }
-
-  strong {
-    margin-top: 18px;
-    color: #ffffff;
-    font-size: 0.95rem;
-    font-weight: 900;
-    line-height: 1.3;
-  }
-
-  p {
-    margin: 9px 0 0;
-    color: rgba(244, 247, 239, 0.64);
-    font-size: 0.78rem;
-    font-weight: 700;
-    line-height: 1.58;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 620px) {
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr);
-    column-gap: 12px;
-    padding: 15px;
-
-    > span {
-      grid-row: 1 / span 2;
-    }
-
-    strong,
-    p {
-      margin-top: 0;
-    }
-
-    p {
-      margin-top: 4px;
-    }
-  }
-`;
-
-const PartnerJourney = styled.div`
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(200px, 0.72fr) minmax(0, 2fr);
-  gap: 22px;
-  align-items: start;
-  border-top: 1px solid rgba(244, 247, 239, 0.12);
-  padding-top: 22px;
-
-  @media (max-width: 760px) {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-`;
-
-const PartnerJourneyHeading = styled.div`
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 11px;
-  align-items: start;
-
-  > span {
-    width: 38px;
-    height: 38px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    background: var(--catalog-accent);
-    color: #061126;
-  }
-
-  strong {
-    color: #ffffff;
-    font-size: 0.93rem;
-    font-weight: 900;
-    line-height: 1.35;
-  }
-
-  p {
-    margin: 5px 0 0;
-    color: rgba(244, 247, 239, 0.58);
-    font-size: 0.75rem;
-    font-weight: 700;
-    line-height: 1.5;
-    word-break: keep-all;
-  }
-`;
-
-const PartnerJourneySteps = styled.ol`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-
-  li {
-    position: relative;
-    min-width: 0;
-    border-left: 1px solid rgba(245, 199, 102, 0.27);
-    padding: 1px 14px 3px;
-  }
-
-  li > span {
-    color: var(--catalog-accent);
-    font-size: 0.66rem;
-    font-weight: 950;
-    letter-spacing: 0.08em;
-  }
-
-  li > strong {
-    display: block;
-    margin-top: 7px;
-    color: #ffffff;
-    font-size: 0.84rem;
-    font-weight: 900;
-  }
-
-  li > p {
-    margin: 7px 0 0;
-    color: rgba(244, 247, 239, 0.6);
-    font-size: 0.72rem;
-    font-weight: 700;
-    line-height: 1.5;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 640px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 0;
-  }
-`;
-
-const ProductAccordions = styled.div`
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-`;
-
-const ProductAccordion = styled.article<{ $open: boolean; $accent: string }>`
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid ${(props) => (props.$open ? `${props.$accent}9c` : 'rgba(244, 247, 239, 0.11)')};
-  border-radius: 9px;
-  background: ${(props) => (props.$open ? '#0c2344' : '#081a33')};
-`;
-
-const ProductTrigger = styled.button`
-  width: 100%;
-  min-width: 0;
-  min-height: 84px;
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 36px;
-  gap: 13px;
-  align-items: center;
-  border: 0;
-  background: transparent;
-  padding: 16px 18px;
-  color: inherit;
-  font: inherit;
+  padding: 9px 12px;
+  border: 1px solid #22395a;
+  border-radius: 12px;
+  background-color: #0a1a33;
+  color: #f4f7ef;
   text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
 
-  &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: -4px;
+  .tab-icon {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background-color: color-mix(in srgb, var(--tab-accent) 14%, transparent);
+    color: var(--tab-accent);
   }
+  .tab-copy { min-width: 0; display: grid; gap: 1px; }
+  .tab-copy small { color: #93a4bb; font-size: 0.64rem; font-weight: 850; }
+  .tab-copy strong { overflow: hidden; font-size: 0.92rem; font-weight: 950; text-overflow: ellipsis; white-space: nowrap; }
+
+  &:hover { border-color: var(--tab-accent); transform: translateY(-1px); }
+  &[aria-selected='true'] {
+    border-color: var(--tab-accent);
+    background-color: color-mix(in srgb, var(--tab-accent) 14%, #0a1a33);
+    box-shadow: inset 0 -3px 0 var(--tab-accent);
+  }
+  &[aria-selected='true'] .tab-icon { background-color: var(--tab-accent); color: #061126; }
+  &:focus-visible { outline: 2px solid var(--tab-accent); outline-offset: 2px; }
+
+  @media (max-width: 900px) {
+    flex: 0 0 min(46vw, 190px);
+    scroll-snap-align: start;
+  }
+  @media (prefers-reduced-motion: reduce) { transition: none; &:hover { transform: none; } }
 `;
 
-const ProductNumber = styled.span`
-  width: 40px;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--catalog-accent) 58%, rgba(244, 247, 239, 0.2));
-  border-radius: 8px;
-  color: var(--catalog-accent);
-  font-size: 0.74rem;
-  font-weight: 950;
+const PurchaseGrid = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+
+  @media (max-width: 1080px) { grid-template-columns: 1fr; }
 `;
 
-const ProductTriggerCopy = styled.span`
+const PurchaseCard = styled.section`
   min-width: 0;
-  display: grid;
-  gap: 5px;
-
-  strong {
-    color: #ffffff;
-    font-size: 1rem;
-    font-weight: 900;
-    line-height: 1.24;
-    word-break: keep-all;
-  }
-
-  span {
-    overflow: hidden;
-    color: rgba(244, 247, 239, 0.66);
-    font-size: 0.8rem;
-    font-weight: 700;
-    line-height: 1.35;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  @media (max-width: 560px) {
-    span {
-      white-space: normal;
-    }
-  }
-`;
-
-const CyLiveBadge = styled.span`
-  width: fit-content;
-  overflow: visible !important;
-  border: 1px solid color-mix(in srgb, var(--catalog-accent) 52%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--catalog-accent) 12%, transparent);
-  padding: 4px 8px;
-  color: var(--catalog-accent) !important;
-  font-size: 0.62rem !important;
-  font-weight: 950 !important;
-  letter-spacing: 0.05em;
-  line-height: 1 !important;
-  white-space: nowrap !important;
-`;
-
-const ChevronBox = styled.span<{ $open: boolean }>`
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(244, 247, 239, 0.15);
-  border-radius: 8px;
-  color: rgba(244, 247, 239, 0.76);
-  transform: rotate(${(props) => (props.$open ? '180deg' : '0deg')});
-  transition: transform 180ms ease;
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-`;
-
-const ProductDetail = styled.div<{ $live: boolean }>`
-  display: grid;
-  grid-template-columns: ${(props) => (props.$live ? '1fr' : 'minmax(0, 1.14fr) minmax(0, 0.86fr)')};
-  border-top: 1px solid rgba(244, 247, 239, 0.1);
-  animation: product-detail-reveal 180ms ease both;
-
-  @keyframes product-detail-reveal {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  &[hidden] {
-    display: none;
-  }
-
-  @media (max-width: 760px) {
-    grid-template-columns: 1fr;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
-`;
-
-const ProductPhoto = styled.figure<{ $contain: boolean; $live: boolean }>`
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, #1d3352);
+  border-radius: 16px;
+  background-color: #0a1a33;
+
+  @media (max-width: 640px) { padding: 12px; }
+`;
+
+const CardHeading = styled.header`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  .card-icon {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background-color: var(--accent);
+    color: #061126;
+  }
+  small { color: var(--accent); font-size: 0.62rem; font-weight: 950; letter-spacing: 0.06em; text-transform: uppercase; }
+  h2 { margin: 2px 0 0; color: #f4f7ef; font-size: 1.05rem; font-weight: 950; line-height: 1.3; word-break: keep-all; }
+`;
+
+const ProductChips = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  /* 모바일은 한 줄 가로 스크롤로 높이를 아낀다 */
+  @media (max-width: 640px) {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
+    > button { flex: 0 0 auto; white-space: nowrap; }
+  }
+`;
+
+const ProductChip = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 11px 0 6px;
+  border: 1px solid #22395a;
+  border-radius: 999px;
+  background-color: #0d2140;
+  color: #dbe5f2;
+  font-size: 0.78rem;
+  font-weight: 850;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+
+  b {
+    min-width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    font-size: 0.64rem;
+    font-weight: 950;
+  }
+  i {
+    padding: 2px 5px;
+    border-radius: 5px;
+    background-color: #f5c766;
+    color: #061126;
+    font-size: 0.56rem;
+    font-style: normal;
+    font-weight: 950;
+  }
+
+  &:hover { border-color: var(--accent); }
+  &[aria-selected='true'] { border-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 18%, #0d2140); color: #fff; }
+  &[aria-selected='true'] b { background-color: var(--accent); color: #061126; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+`;
+
+const ProductDetail = styled.article`
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid #1d3352;
+  border-radius: 12px;
+  background-color: #08162c;
+  animation: ${enter} 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  @media (max-width: 640px) { grid-template-columns: 1fr; }
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+`;
+
+const ProductMedia = styled.figure<{ $contain: boolean }>`
   min-width: 0;
   margin: 0;
-  border-left: ${({ $live }) => $live ? '0' : '1px solid rgba(244, 247, 239, 0.1)'};
-  border-top: ${({ $live }) => $live ? '1px solid rgba(244, 247, 239, 0.1)' : '0'};
-  background: radial-gradient(circle at 50% 44%, rgba(37, 99, 235, 0.18), transparent 56%), #061126;
-  overflow: hidden;
+  display: grid;
+  align-content: start;
+  gap: 6px;
 
   .product-photo-image {
     position: relative;
-    flex: 1 0 auto;
-    min-height: ${({ $live }) => $live ? 'clamp(320px, 44vw, 540px)' : '280px'};
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: 10px;
+    background-color: #050d1c;
   }
+  .product-photo-image img { object-fit: ${({ $contain }) => ($contain ? 'contain' : 'cover')}; }
 
-  img {
-    object-fit: ${({ $contain }) => $contain ? 'contain' : 'cover'};
-    padding: ${({ $contain }) => $contain ? 'clamp(8px, 1.5vw, 20px)' : '0'};
-  }
-
-  figcaption {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px 16px;
-    padding: 12px clamp(18px, 2.5vw, 28px);
-    border-top: 1px solid rgba(244, 247, 239, 0.1);
-    color: #afc4dd;
-    font-size: 0.82rem;
-    line-height: 1.6;
-    word-break: keep-all;
-  }
-
-  figcaption strong { color: #f4f7ef; font-size: 0.88rem; }
-
-  @media (max-width: 760px) {
-    border-left: 0;
-    border-top: 1px solid rgba(244, 247, 239, 0.1);
-    .product-photo-image { min-height: min(62vw, 300px); }
-  }
+  figcaption { color: #93a4bb; font-size: 0.7rem; font-weight: 800; }
 `;
 
-const ProductDescription = styled.div<{ $live: boolean }>`
-  display: grid;
-  align-content: start;
-  gap: 20px;
+const ScreenThumbs = styled.div`
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+
+  button {
+    position: relative;
+    flex: 0 0 52px;
+    height: 36px;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid #22395a;
+    border-radius: 6px;
+    background-color: #050d1c;
+    cursor: pointer;
+    opacity: 0.6;
+    transition: opacity 160ms ease, border-color 160ms ease;
+  }
+  button img { object-fit: cover; }
+  button[aria-pressed='true'], button:hover { opacity: 1; border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+`;
+
+const ProductInfo = styled.div`
   min-width: 0;
-  padding: clamp(18px, 2.5vw, 30px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 
-  h4 {
-    margin: 0;
-    color: #ffffff;
-    font-size: clamp(1.3rem, 2.1vw, 1.85rem);
-    font-weight: 850;
-    line-height: 1.25;
-    word-break: keep-all;
-  }
-
-  p {
-    margin: 10px 0 0;
-    color: rgba(244, 247, 239, 0.76);
-    font-size: 0.92rem;
-    line-height: 1.65;
-    word-break: keep-all;
-  }
-
-  h5 {
-    margin: 0 0 8px;
-    color: #f4f7ef;
-    font-size: 0.85rem;
-    font-weight: 750;
-  }
-
-  @media (min-width: 1024px) {
-    grid-template-columns: ${({ $live }) => $live ? 'minmax(0, 1fr) minmax(0, 1.2fr)' : '1fr'};
-    column-gap: 30px;
-  }
+  h3 { margin: 0; color: #f4f7ef; font-size: 1.1rem; font-weight: 950; line-height: 1.3; word-break: keep-all; }
+  > p { margin: 0; color: #b9c6d8; font-size: 0.8rem; font-weight: 700; line-height: 1.6; word-break: keep-all; }
 `;
 
-const ProductScreenGallery = styled.section`
-  grid-column: 1 / -1;
-  border-top: 1px solid rgba(244, 247, 239, 0.11);
-  background: rgba(3, 11, 25, 0.42);
-  padding: clamp(22px, 3vw, 34px);
-`;
-
-const GalleryHeading = styled.header`
-  margin-bottom: 14px;
-  color: #ffffff;
-  font-size: clamp(1.1rem, 1.8vw, 1.4rem);
-  line-height: 1.25;
-  word-break: keep-all;
-`;
-
-const GalleryGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: 14px;
-
-  @media (max-width: 760px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const ScreenCard = styled.figure`
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  border: 1px solid rgba(125, 211, 252, 0.18);
-  border-radius: 10px;
-  background: #07162c;
-
-  figcaption {
-    display: grid;
-    gap: 7px;
-    border-top: 1px solid rgba(244, 247, 239, 0.09);
-    padding: 16px;
-  }
-
-  figcaption strong {
-    color: #ffffff;
-    font-size: 0.94rem;
-    font-weight: 900;
-    line-height: 1.3;
-    word-break: keep-all;
-  }
-
-  figcaption span {
-    color: rgba(244, 247, 239, 0.67);
-    font-size: 0.8rem;
-    font-weight: 700;
-    line-height: 1.55;
-    word-break: keep-all;
-  }
-`;
-
-const ScreenImage = styled.div`
-  position: relative;
-  aspect-ratio: 1280 / 653;
-  background: #eef2f7;
-
-  img {
-    object-fit: contain;
-  }
+const LiveBadge = styled.span`
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background-color: #f5c766;
+  color: #061126;
+  font-size: 0.62rem;
+  font-weight: 950;
 `;
 
 const ProductIncludes = styled.ul`
   display: grid;
-  gap: 9px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
 
   li {
-    min-width: 0;
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    gap: 8px;
-    align-items: start;
-    color: rgba(244, 247, 239, 0.8);
-    font-size: 0.86rem;
-    font-weight: 700;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: #dbe5f2;
+    font-size: 0.76rem;
+    font-weight: 800;
     line-height: 1.45;
     word-break: keep-all;
   }
-
-  svg {
-    margin-top: 2px;
-    color: var(--catalog-accent);
-  }
+  svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
 `;
 
 const PurchaseRow = styled.div`
-  min-width: 0;
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(244, 247, 239, 0.11);
+  gap: 8px 12px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid #1d3352;
 
-  > div {
-    min-width: 0;
-    display: grid;
-    gap: 6px;
-  }
-
-  > div > span {
-    color: rgba(244, 247, 239, 0.52);
-    font-size: 0.68rem;
-    font-weight: 900;
-  }
-
-  > div > strong {
-    color: rgba(244, 247, 239, 0.86);
-    font-size: 0.8rem;
-    font-weight: 800;
-    line-height: 1.4;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 560px) {
-    align-items: stretch;
-    flex-direction: column;
-  }
+  > div { display: grid; gap: 2px; min-width: 0; }
+  span { color: #93a4bb; font-size: 0.64rem; font-weight: 900; }
+  strong { color: #f4f7ef; font-size: 0.76rem; font-weight: 850; line-height: 1.4; word-break: keep-all; }
 `;
 
 const PurchaseLink = styled(Link)`
-  min-height: 44px;
-  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--catalog-accent);
-  border-radius: 8px;
-  background: var(--catalog-accent);
+  gap: 6px;
+  min-height: 38px;
   padding: 0 14px;
+  border-radius: 999px;
+  background-color: var(--accent);
   color: #061126;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 950;
   text-decoration: none;
-  touch-action: manipulation;
-  transition: background-color 180ms ease, color 180ms ease;
+  white-space: nowrap;
+  transition: transform 160ms ease, filter 160ms ease;
 
-  &:hover,
-  &:focus-visible {
-    background: transparent;
-    color: var(--catalog-accent);
-    outline: none;
+  &:hover { transform: translateY(-1px); filter: brightness(1.06); }
+  &:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { transition: none; &:hover { transform: none; } }
+`;
+
+const FlowOutcome = styled.p`
+  margin: -4px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: #e6edf7;
+  font-size: 0.78rem;
+  font-weight: 850;
+  line-height: 1.5;
+  word-break: keep-all;
+`;
+
+const StageTabs = styled.div`
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+
+  @media (max-width: 520px) {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
+  }
+`;
+
+const StageTab = styled.button`
+  position: relative;
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid #22395a;
+  border-radius: 10px;
+  background-color: #0d2140;
+  color: #f4f7ef;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+
+  b {
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    font-size: 0.64rem;
+    font-weight: 950;
+  }
+  small { color: var(--accent); font-size: 0.56rem; font-weight: 950; letter-spacing: 0.05em; text-transform: uppercase; }
+  strong { font-size: 0.72rem; font-weight: 900; line-height: 1.3; word-break: keep-all; }
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: -7px;
+    width: 10px;
+    height: 10px;
+    border-right: 1px solid var(--accent);
+    border-bottom: 1px solid var(--accent);
+    background-color: color-mix(in srgb, var(--accent) 18%, #0d2140);
+    transform: translateX(-50%) rotate(45deg);
+    opacity: 0;
   }
 
-  &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: 3px;
-  }
+  &:hover { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+  &[aria-selected='true'] { border-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 18%, #0d2140); }
+  &[aria-selected='true'] b { background-color: var(--accent); color: #061126; }
+  &[aria-selected='true']::after { opacity: 1; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
+  @media (max-width: 520px) {
+    flex: 0 0 120px;
+    scroll-snap-align: start;
+    &::after { display: none; }
   }
+`;
+
+const StageDetail = styled.article`
+  flex: 1;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  border-radius: 12px;
+  background-color: #08162c;
+  animation: ${enter} 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  dl { display: grid; gap: 8px; margin: 0; }
+  dl > div { min-width: 0; }
+  dt { color: var(--accent); font-size: 0.64rem; font-weight: 950; letter-spacing: 0.04em; }
+  dd { margin: 3px 0 0; color: #dbe5f2; font-size: 0.8rem; font-weight: 750; line-height: 1.55; word-break: keep-all; }
+  dd.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  dd.chips span {
+    padding: 4px 8px;
+    border-radius: 999px;
+    background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+    font-size: 0.7rem;
+    font-weight: 900;
+  }
+  dd.check { display: flex; align-items: flex-start; gap: 6px; color: var(--accent); font-weight: 900; }
+  dd.check svg { flex: 0 0 auto; margin-top: 3px; }
+
+  @media (prefers-reduced-motion: reduce) { animation: none; }
 `;
