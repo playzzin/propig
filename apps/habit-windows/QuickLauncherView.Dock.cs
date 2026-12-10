@@ -133,7 +133,8 @@ internal sealed partial class QuickLauncherView
         return dockRoot;
     }
 
-    private static Border Shell() => new() { Width = 58, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1),
+    private static Border Shell() => new() { Width = 58, CornerRadius = new CornerRadius(14),
+        Child = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1) },
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
         Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = System.Windows.Media.Colors.Black,
             Opacity = .16, BlurRadius = 8, ShadowDepth = 2, Direction = 270 }, IsHitTestVisible = false };
@@ -224,9 +225,9 @@ internal sealed partial class QuickLauncherView
             }
             return dots;
         }
-        return new System.Windows.Shapes.Path { Width = kind == "plus" ? 14 : 8, Height = kind == "plus" ? 14 : 4.6,
+        return new System.Windows.Shapes.Path { Width = kind == "plus" ? 10.7 : 8.4, Height = kind == "plus" ? 10.7 : 5.0,
             Stretch = Stretch.Fill, Data = Geometry.Parse(kind switch { "plus" => "M7 1 V13 M1 7 H13", "up" => "M1 5 L5 1 9 5", _ => "M1 1 L5 5 9 1" }),
-            Stroke = ink, StrokeThickness = kind == "plus" ? 1.6 : 1.45, StrokeStartLineCap = PenLineCap.Round,
+            Stroke = ink, StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     }
@@ -259,7 +260,7 @@ internal sealed partial class QuickLauncherView
         dockMascot!.Content = legacyPet ? Character(false) : null;
         dockMascot.Visibility = appearance.Mascot == "none" ? Visibility.Collapsed : Visibility.Visible;
         dockShell.Background = foldedShell!.Background = Colors.Panel;
-        dockShell.BorderBrush = foldedShell.BorderBrush = Colors.Ring;
+        ((Border)dockShell.Child).BorderBrush = ((Border)foldedShell.Child).BorderBrush = Colors.Ring;
         dockMenu!.Content = Mark("menu", Colors.Dim);
         dockFold!.Content = Mark("down", Colors.Dim);
         var handle = new Border { Width = 44, Height = 20, CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,0,7),
@@ -325,8 +326,8 @@ internal sealed partial class QuickLauncherView
         dockAdd.ClearValue(BorderBrushProperty);
         dockAdd.Background = Brushes.Transparent;
         var face = new Grid { Width = 44, Height = 44, IsHitTestVisible = false };
-        face.Children.Add(new Rectangle { RadiusX = 11, RadiusY = 11, StrokeThickness = 1, Stroke = DockLine,
-            Fill = Brushes.Transparent, StrokeDashArray = new DoubleCollection { 2.5, 2 } });
+        face.Children.Add(new Rectangle { RadiusX = 11, RadiusY = 11, StrokeThickness = .8, Stroke = DockLine,
+            Fill = Brushes.Transparent, StrokeDashArray = new DoubleCollection { 2, 2 } });
         var plus = Mark("plus", Colors.Dim);
         face.Children.Add(plus);
         dockAdd.Content = face;
@@ -362,8 +363,9 @@ internal sealed partial class QuickLauncherView
         tile.Child = grid;
         var run = DockButton("QuickLauncherRun-" + group.Id, group.Name, 44, 44);
         run.VerticalAlignment = VerticalAlignment.Top;
-        var art = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
-            Background = DockTile, BorderBrush = DockLine, Child = GroupPicture(group), IsHitTestVisible = false };
+        var art = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(11), Background = DockTile,
+            Child = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
+                BorderBrush = DockLine, Child = GroupPicture(group) }, IsHitTestVisible = false };
         run.Content = art;
         run.MouseEnter += (_, _) => { art.Background = Colors.Hover; if (SystemParameters.ClientAreaAnimation) art.RenderTransform = new ScaleTransform(1.05,1.05,22,22); };
         run.MouseLeave += (_, _) => { art.Background = DockTile; art.RenderTransform = Transform.Identity; };
