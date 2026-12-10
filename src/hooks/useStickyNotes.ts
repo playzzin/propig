@@ -203,6 +203,50 @@ export function subscribeStickyNotes(
     };
 }
 
+function readCachedCategoryNames(key: string): MemoCategoryNames {
+    try {
+        const raw = JSON.parse(window.localStorage.getItem(key) ?? 'null') as unknown;
+        return parseMemoCategoryNames(isPlainRecord(raw) ? raw.names : undefined);
+    } catch {
+        return {};
+    }
+}
+
+// Desktop widgets show the memo category names without the whole memo hook: the PC copy first (the memo screen
+// keeps it), then users/{uid} memoCategoryNames when signed in, and renames from another window of the same app.
+// Read only: names are changed on the memo screen.
+export function subscribeMemoCategoryNames(uid: string | null, onNames: (names: MemoCategoryNames) => void) {
+    const key = getMemoCategoryNamesStorageKey(uid);
+    let current = readCachedCategoryNames(key);
+    const show = (names: MemoCategoryNames) => {
+        if (sameMemoCategoryNames(current, names)) return;
+        current = names;
+        onNames(names);
+    };
+    onNames(current);
+    const onStorage = (event: StorageEvent) => {
+        if (event.key === key) show(readCachedCategoryNames(key));
+    };
+    window.addEventListener('storage', onStorage);
+    const account = auth.currentUser;
+    const stopSnapshot = uid && account?.uid === uid
+        ? onSnapshot(doc(db, 'users', uid), (snapshot) => {
+            if (auth.currentUser !== account || snapshot.metadata.hasPendingWrites) return;
+            const names = parseMemoCategoryNames(snapshot.data()?.[MEMO_CATEGORY_NAMES_FIELD]);
+            try {
+                window.localStorage.setItem(key, JSON.stringify({ version: 1, names }));
+            } catch {
+                // The names still show; the PC copy is only a head start for the next window.
+            }
+            show(names);
+        }, () => undefined)
+        : () => undefined;
+    return () => {
+        window.removeEventListener('storage', onStorage);
+        stopSnapshot();
+    };
+}
+
 type StickyNoteViewport = { scrollLeft: number; scrollTop: number; clientWidth?: number; clientHeight?: number };
 type StickyNoteLayout = Pick<StickyNote, 'x' | 'y' | 'w' | 'h' | 'zIndex'>;
 type StickyNoteTextDraft = {

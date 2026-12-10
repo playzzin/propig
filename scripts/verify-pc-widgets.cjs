@@ -1621,6 +1621,11 @@ async function checkResponsiveWidgets() {
         return () => { window.memoSnapshot = undefined; };
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
+      export function subscribeMemoCategoryNames(_, next) {
+        window.setMemoCategoryNames = names => next(names);
+        next(window.memoCategoryNames ?? {});
+        return () => { window.setMemoCategoryNames = undefined; };
+      }
       export function watchMemoGeneration(uid, onChange) {
         const entry = { uid, onChange };
         (window.generationWatchers ||= []).push(entry);
@@ -2625,8 +2630,12 @@ async function checkResponsiveWidgets() {
     await page.waitForFunction(() => window.memoReplies.some(message => message.type === 'workspace-memo-title' && message.title === '회의 준비'));
     assert.deepEqual(await page.evaluate(() => window.memoReplies.findLast(message => message.type === 'workspace-memo-title')),
       { type: 'workspace-memo-title', version: 1, requestId: 'fixture-memo', title: '회의 준비' });
-    await page.getByRole('button', { name: '색상' }).click();
-    await page.getByRole('button', { name: '보라' }).click();
+    await page.getByRole('button', { name: '색상 · 노랑' }).click();
+    // A memo's colour is its category: the palette follows names renamed on the memo screen.
+    await page.evaluate(() => window.setMemoCategoryNames({ violet: '프로젝트' }));
+    assert.equal(await page.getByRole('button', { name: '보라', exact: true }).count(), 0);
+    await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+    await page.getByRole('button', { name: '색상 · 프로젝트' }).waitFor();
     await editor.fill('크기를 바꾸며 편집');
     await page.setViewportSize({ width: 176, height: 170 });
     assert(await editor.evaluate(input => input === document.activeElement));
