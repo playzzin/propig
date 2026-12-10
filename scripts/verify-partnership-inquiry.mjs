@@ -10,19 +10,22 @@ const { chromium } = require('playwright-core');
 
 const baseUrl = process.env.PARTNERSHIP_URL || process.env.BASE_URL || 'http://127.0.0.1:3002';
 const partnershipPath = '/corp/partnership/business';
-const catalogProductIds = {
-  iot: ['iot-deskterior-setup', 'iot-smart-dashboard', 'iot-routine-automation', 'iot-energy-security'],
-  'web-app': [
-    'web-product-starter', 'web-mobile-app', 'web-iot-sensor', 'web-data-pipeline',
-    'web-operations-dashboard', 'web-customer-portal', 'web-ai-assistant',
-    'cy-field-report', 'cy-workforce-database', 'cy-dashboard-starter', 'cy-integrated-suite',
+const packageRoutes = {
+  '데스크테리어 IoT': [
+    ['pkg-iot-starter', '데스크테리어 IoT 스타터'],
+    ['pkg-iot-allinone', '스마트홈 올인원'],
   ],
-  automation: [
-    'automation-document', 'automation-approval', 'automation-data-sync', 'automation-ai-workflow',
-    'cy-payroll-settlement', 'cy-tax-invoice', 'cy-monthly-closing', 'cy-progress-board',
+  업무자동화: [['pkg-auto-starter', '서류 자동화 패키지']],
+  '웹·앱 개발': [
+    ['pkg-cy-erp', 'CY 현장관리 ERP'],
+    ['pkg-web-launch', '웹·앱 런칭'],
+    ['pkg-web-ai', 'AI 업무 도우미'],
   ],
-  media: ['media-product-film', 'media-short-form', 'media-education', 'media-brand-campaign'],
-  partner: ['partner-onboarding', 'partner-portal', 'partner-co-selling', 'partner-performance'],
+  '영상 제작·편집': [
+    ['pkg-media-shorts', '숏폼 콘텐츠 월 패키지'],
+    ['pkg-media-film', '제품 소개 영상'],
+  ],
+  크리에디터: [['pkg-partner-creator', '크리에이터 판매 패키지']],
 };
 const creEditorNames = {
   'partner-onboarding': '생성형 콘텐츠 판매 패키지',
@@ -77,37 +80,30 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
   const activate = control => mobile ? control.tap() : control.click();
   const routes = [];
 
-  for (const [category, products] of Object.entries(catalogProductIds)) {
-    const tab = catalog.locator(`#product-category-tab-${category}`);
-    await activate(tab);
-    const panel = catalog.locator(`#product-category-panel-${category}`);
-    const triggers = panel.locator('button[data-product-id][role="tab"]');
-    await triggers.first().waitFor();
-    assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.dataset.productId)), products);
+  const filters = catalog.getByRole('group', { name: '패키지 분류' });
+  const triggers = catalog.locator('button[data-product-id][aria-haspopup="dialog"]');
+  for (const [category, packages] of Object.entries(packageRoutes)) {
+    const filter = filters.getByRole('button').filter({ has: catalogPage.getByText(category, { exact: true }) });
+    await activate(filter);
+    assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.dataset.productId)),
+      packages.map(([id]) => id));
 
-    for (const [index, id] of products.entries()) {
-      const trigger = triggers.nth(index);
-      if (await trigger.getAttribute('aria-selected') !== 'true') await activate(trigger);
-      const detail = panel.locator('#product-purchase-detail');
-      const catalogName = (await trigger.locator('span').first().innerText()).trim();
-      const productName = creEditorNames[id] ?? catalogName;
-      assert.equal(catalogName, productName);
-      await detail.getByRole('heading', { name: productName, exact: true }).waitFor();
-      assert.equal(await detail.getAttribute('aria-labelledby'), 'product-tab-' + id);
-      if (id.startsWith('cy-')) {
-        const link = detail.getByRole('link', { name: 'CY 상품 견적 요청', exact: true });
-        const mail = await readSupportMail(link);
-        assert.equal(mail.get('subject'), `[PRO PIG 웹개발 견적] ${productName}`);
-        assert.ok(mail.get('body')?.includes(`관심 상품: ${productName}`));
-        assert.match(mail.get('body') ?? '', /예상 구축 기간: \S/);
-        routes.push({ id, name: productName, route: 'cy-quote' });
-      } else {
-        const link = detail.getByRole('link', { name: '구매 상담 신청', exact: true });
-        const href = await link.getAttribute('href');
-        assert.equal(href, `${partnershipPath}?product=${id}`);
-        await verifyProductContext(inquiryPage, href, productName);
-        routes.push({ id, name: productName, route: 'partnership' });
-      }
+    for (const [id, productName] of packages) {
+      const trigger = catalog.locator(`button[data-product-id="${id}"]`);
+      await trigger.getByText(productName, { exact: true }).waitFor();
+      await activate(trigger);
+      const detail = catalogPage.getByRole('dialog', { name: productName, exact: true });
+      await detail.waitFor();
+      const quote = await readSupportMail(detail.getByRole('link', { name: '견적서 메일로 받기', exact: true }));
+      assert.equal(quote.get('subject'), `[PRO PIG 패키지 구매 상담] ${productName}`);
+      assert.ok(quote.get('body')?.includes(`패키지: ${productName}`));
+      const href = await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href');
+      assert.equal(href, `${partnershipPath}?product=${id}`);
+      await verifyProductContext(inquiryPage, href, productName);
+      routes.push({ id, name: productName, route: 'partnership' });
+      await activate(detail.getByRole('button', { name: '닫기', exact: true }));
+      await detail.waitFor({ state: 'detached' });
     }
   }
 
