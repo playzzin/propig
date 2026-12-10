@@ -66,10 +66,9 @@ async function inspectJobs(browser, viewport) {
     assert.ok(await activePhoto.evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
   }
 
-  const law = main.getByRole('region', { name: '그뚠이 연애법' });
-  const epilogue = law.getByRole('group', { name: '연애법 장 선택' }).getByRole('button').last();
-  await epilogue.click();
-  assert.equal(await epilogue.getAttribute('aria-pressed'), 'true');
+  const apply = main.locator('a[href="/corp/careers/apply?job=girlfriend"]').first();
+  await apply.waitFor();
+  assert.ok(await apply.isVisible());
 
   const evidence = await page.evaluate(() => {
     const tooSmall = Array.from(document.querySelector('#content-area').querySelectorAll('a[href],button,summary,input,select,textarea'))
@@ -104,8 +103,31 @@ async function inspectJobs(browser, viewport) {
   return evidence;
 }
 
+async function openApplicationForm(main, playSlot) {
+  const wizard = main.locator('#apply-wizard');
+  const next = wizard.getByRole('button', { name: /^다음 ·/ });
+  const skip = wizard.getByRole('button', { name: '건너뛰기', exact: true });
+  await main.locator('[data-step="job"]').waitFor();
+  await next.click();
+  await main.locator('[data-step="covenant"]').waitFor();
+  await next.click();
+  await main.locator('[data-step="slot"]').waitFor();
+  assert.ok(await next.isDisabled(), 'The salary game must gate its next button until completed');
+  if (playSlot) {
+    await wizard.getByRole('button', { name: '연봉 슬롯 레버 당기기' }).click();
+    await next.click();
+  } else {
+    await skip.click();
+  }
+  for (const step of ['gacha', 'roulette', 'pledge']) {
+    await main.locator(`[data-step="${step}"]`).waitFor();
+    await skip.click();
+  }
+  await main.locator('[data-step="form"]').waitFor();
+}
+
 async function inspectApply(browser, viewport) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const observed = observe(page);
   const response = await page.goto(`${baseUrl}/corp/careers/apply?track=creative`, {
@@ -115,6 +137,8 @@ async function inspectApply(browser, viewport) {
   assert.equal(response?.status(), 200);
   // The static React stream can retain a hidden copy while the route hydrates.
   const main = page.locator('main:visible');
+  await main.locator('input[name="job"][value="career"]:checked').waitFor();
+  await openApplicationForm(main, true);
   const form = main.locator('form:visible');
   const nameInput = form.locator('#career-name');
   const applicantName = '회귀 검증 지원자';
@@ -122,7 +146,7 @@ async function inspectApply(browser, viewport) {
   assert.equal(await form.count(), 1, 'exactly one application form must be active');
   assert.equal(await nameInput.count(), 1, 'the active form must have one name input');
 
-  const openEmailDraft = form.getByRole('button', { name: '이메일 지원 초안 열기' });
+  const openEmailDraft = form.getByRole('button', { name: '도장 쾅! 이메일 앱 열기' });
   await openEmailDraft.click();
   assert.equal(await nameInput.evaluate((input) => input === document.activeElement), true, 'invalid submission must focus the name field');
   await form.locator('#career-name-error').waitFor({ state: 'visible' });
@@ -137,8 +161,8 @@ async function inspectApply(browser, viewport) {
   await form.locator('#career-consent').check();
   await form.getByText('초안이 이 브라우저에 저장됐습니다.').waitFor();
 
-  const progressLabel = await main.locator('[aria-label^="지원서 준비 진행률"]:visible').getAttribute('aria-label');
-  assert.equal(progressLabel, '지원서 준비 진행률 100%', 'completed application draft must report 100% progress');
+  const progressLabel = await main.locator('[aria-label^="그뚠이 감동 게이지"]:visible').getAttribute('aria-label');
+  assert.equal(progressLabel, '그뚠이 감동 게이지 100%', 'completed application draft must report 100% progress');
   await openEmailDraft.click();
   await form.getByRole('status').filter({ hasText: '이메일 앱을 열었습니다' }).waitFor();
 
@@ -152,12 +176,13 @@ async function inspectApply(browser, viewport) {
     timeout: 30_000,
   });
   assert.equal(restoredResponse?.status(), 200);
+  await main.locator('input[name="job"][value="career"]:checked').waitFor();
+  await openApplicationForm(main, false);
   await form.waitFor({ state: 'visible' });
   assert.equal(await form.count(), 1, 'exactly one application form must be active after navigation');
   assert.equal(await nameInput.count(), 1, 'the restored form must have one name input');
   await nameInput.and(form.locator(`input[value="${applicantName}"]`)).waitFor();
   assert.equal(await nameInput.inputValue(), applicantName, 'saved name must be restored');
-  assert.equal(await form.locator('#career-track-creative').isChecked(), true, 'saved interest track must be restored');
   assert.deepEqual(observed.pageErrors, [], 'restored application emitted page errors');
   await context.close();
   return { overflow, progress: 100 };

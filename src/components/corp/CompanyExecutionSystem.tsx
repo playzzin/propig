@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
-  ArrowRight,
+  ArrowDown,
   BadgeCheck,
+  House,
   Clapperboard,
   MonitorSmartphone,
   Route,
@@ -11,9 +12,9 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 
-type ExecutionStage = {
+export type ExecutionStage = {
   eyebrow: string;
   title: string;
   objective: string;
@@ -22,7 +23,7 @@ type ExecutionStage = {
   checkpoint: string;
 };
 
-type ExecutionTrack = {
+export type ExecutionTrack = {
   id: string;
   eyebrow: string;
   title: string;
@@ -35,7 +36,7 @@ type ExecutionTrack = {
   stages: ExecutionStage[];
 };
 
-const EXECUTION_TRACKS: ExecutionTrack[] = [
+export const EXECUTION_TRACKS: ExecutionTrack[] = [
   {
     id: 'product',
     eyebrow: '01 Product',
@@ -248,12 +249,79 @@ const EXECUTION_TRACKS: ExecutionTrack[] = [
       },
     ],
   },
+  {
+    id: 'iot',
+    eyebrow: '05 IoT',
+    title: '데스크테리어 IoT',
+    role: 'Smart Space Installation',
+    summary: '책상과 방의 기기를 하나의 앱·음성·루틴으로 움직이는 공간으로 바꿉니다.',
+    outcome: '켜고 끄는 수고 없이 생활 패턴대로 움직이는 작업 공간',
+    accent: '#c084fc',
+    accentSoft: '#2a1740',
+    icon: House,
+    stages: [
+      {
+        eyebrow: 'Survey',
+        title: '공간과 생활 패턴 진단',
+        objective: '어떤 기기를 언제, 어떤 순서로 쓰는지부터 확인합니다.',
+        detail: '방 구조, 콘센트·통신 환경, 보유 기기와 하루 동선을 점검해 자동화할 장면과 우선순위를 정합니다.',
+        deliverables: ['공간·기기 현황표', '자동화 장면 목록'],
+        checkpoint: '호환 기기와 추가 구매 범위 합의',
+      },
+      {
+        eyebrow: 'Design',
+        title: '기기와 연결 설계',
+        objective: '허브·센서·스위치와 배선이 무리 없이 연결되도록 설계합니다.',
+        detail: '통신 방식(Wi-Fi·Zigbee·Matter)과 설치 위치, 전원·선 정리 방법을 정하고 예산에 맞춘 기기 구성을 제안합니다.',
+        deliverables: ['기기 배치도', '견적·구매 목록'],
+        checkpoint: '전원 용량·설치 위치 안전 확인',
+      },
+      {
+        eyebrow: 'Install',
+        title: '설치와 기기 연결',
+        objective: '기기를 설치하고 하나의 앱과 음성 비서에 묶습니다.',
+        detail: '조명·커튼·냉난방·데스크·가전을 설치·등록하고 방·그룹 이름을 정리해 누구나 같은 이름으로 부를 수 있게 합니다.',
+        deliverables: ['기기 등록 완료', '방·그룹 구성'],
+        checkpoint: '기기별 개별 제어 동작 확인',
+      },
+      {
+        eyebrow: 'Routine',
+        title: '루틴과 대시보드 세팅',
+        objective: '기상·출근·집중·외출·취침 장면을 한 번에 실행되게 만듭니다.',
+        detail: '시간·센서·음성 조건으로 루틴을 만들고, 전력과 공기질을 볼 수 있는 대시보드를 구성합니다.',
+        deliverables: ['장면 루틴 세트', '에너지·공기질 대시보드'],
+        checkpoint: '루틴 실행·예외 상황 테스트 통과',
+      },
+      {
+        eyebrow: 'Care',
+        title: '사용 교육과 사후관리',
+        objective: '설치 후에도 스스로 바꾸고 고칠 수 있게 넘겨드립니다.',
+        detail: '앱 사용법과 루틴 수정 방법을 안내하고, 기기 추가·고장·펌웨어 문제는 원격과 방문으로 지원합니다.',
+        deliverables: ['사용 가이드', '사후관리 연락 창구'],
+        checkpoint: '사용자가 직접 루틴 한 개 수정 성공',
+      },
+    ],
+  },
 ];
+
+const STANDALONE_TRACKS = EXECUTION_TRACKS.filter((track) => track.id !== 'iot');
+
+function getArrowIndex(key: string, current: number, last: number): number | null {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return current === last ? 0 : current + 1;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return current === 0 ? last : current - 1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return last;
+  return null;
+}
 
 export default function CompanyExecutionSystem({ motionDirection, readyToReveal = true }: { motionDirection?: 'left' | 'right'; readyToReveal?: boolean } = {}) {
   const sectionRef = useRef<HTMLElement>(null);
+  // 대분류(전문 영역) 버튼 → 중분류(실행 단계) 버튼 → 아래로 상세내역
   const [activeTrackId, setActiveTrackId] = useState(EXECUTION_TRACKS[0]!.id);
+  const [stageByTrack, setStageByTrack] = useState<Record<string, number>>({});
   const activeTrack = EXECUTION_TRACKS.find((track) => track.id === activeTrackId) ?? EXECUTION_TRACKS[0]!;
+  const activeStageIndex = Math.min(stageByTrack[activeTrack.id] ?? 0, activeTrack.stages.length - 1);
+  const activeStage = activeTrack.stages[activeStageIndex]!;
   const ActiveIcon = activeTrack.icon;
 
   useEffect(() => {
@@ -286,7 +354,6 @@ export default function CompanyExecutionSystem({ motionDirection, readyToReveal 
       });
     }, { root: root.closest('main'), rootMargin: '0px 0px -6% 0px', threshold: 0.16 });
 
-    // Keep visited content visible; only newly selected stages enter again.
     targets.forEach((target) => {
       if (target.dataset.executionState === 'visible') return;
       target.dataset.executionState = 'pending';
@@ -305,36 +372,28 @@ export default function CompanyExecutionSystem({ motionDirection, readyToReveal 
       motionQuery.removeEventListener('change', handleMotionChange);
       root.removeEventListener('focusin', handleFocus);
     };
-  }, [activeTrackId, readyToReveal]);
+  }, [readyToReveal]);
 
-  const focusTrack = (index: number) => {
-    const track = EXECUTION_TRACKS[index];
+  const selectStage = (index: number) => {
+    setStageByTrack((current) => ({ ...current, [activeTrack.id]: index }));
+  };
+
+  const handleTrackKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = getArrowIndex(event.key, index, STANDALONE_TRACKS.length - 1);
+    if (next === null) return;
+    event.preventDefault();
+    const track = STANDALONE_TRACKS[next];
     if (!track) return;
-
     setActiveTrackId(track.id);
     requestAnimationFrame(() => document.getElementById(`company-execution-tab-${track.id}`)?.focus());
   };
 
-  const handleTrackKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    const lastIndex = EXECUTION_TRACKS.length - 1;
-    const nextIndex =
-      event.key === 'ArrowRight' || event.key === 'ArrowDown'
-        ? currentIndex === lastIndex
-          ? 0
-          : currentIndex + 1
-        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-          ? currentIndex === 0
-            ? lastIndex
-            : currentIndex - 1
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? lastIndex
-              : null;
-
-    if (nextIndex === null) return;
+  const handleStageKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = getArrowIndex(event.key, index, activeTrack.stages.length - 1);
+    if (next === null) return;
     event.preventDefault();
-    focusTrack(nextIndex);
+    selectStage(next);
+    requestAnimationFrame(() => document.getElementById(`company-execution-stage-tab-${activeTrack.id}-${next}`)?.focus());
   };
 
   return (
@@ -355,18 +414,24 @@ export default function CompanyExecutionSystem({ motionDirection, readyToReveal 
           </ExecutionEyebrow>
           <h2 id="company-execution-title">통합 실행 체계</h2>
           <p>
-            네 가지 전문 영역 중 하나를 선택하면 해당 사업이 실제 결과로 이어지는 다섯 단계를 확인할 수 있습니다.
-            각 단계의 목표, 실행 내용, 산출물과 검증 기준까지 구체적으로 정리했습니다.
+            대분류(네 가지 전문 영역)를 고르고, 중분류(다섯 실행 단계)를 고르면 아래에 상세내역(목표·실행 내용·산출물·검증 기준)이 펼쳐집니다.
           </p>
+          <ExecutionLegend aria-hidden="true">
+            <span><b>1</b>대분류 · 전문 영역</span>
+            <i />
+            <span><b>2</b>중분류 · 실행 단계</span>
+            <i />
+            <span><b>3</b>상세내역</span>
+          </ExecutionLegend>
         </ExecutionHeader>
 
-        <ExecutionTabs role="tablist" aria-label="통합 실행 영역 선택" data-execution-reveal="right">
-          {EXECUTION_TRACKS.map((track, index) => {
+        <ExecutionLevelLabel data-execution-reveal="left"><b>1</b>대분류 · 전문 영역</ExecutionLevelLabel>
+        <ExecutionTrackRow role="tablist" aria-label="대분류 · 전문 영역 선택" data-execution-reveal="right">
+          {STANDALONE_TRACKS.map((track, index) => {
             const TrackIcon = track.icon;
             const isActive = track.id === activeTrack.id;
-
             return (
-              <ExecutionTab
+              <ExecutionTrackTab
                 key={track.id}
                 id={`company-execution-tab-${track.id}`}
                 type="button"
@@ -374,70 +439,111 @@ export default function CompanyExecutionSystem({ motionDirection, readyToReveal 
                 aria-selected={isActive}
                 aria-controls="company-execution-panel"
                 tabIndex={isActive ? 0 : -1}
-                $active={isActive}
-                $accent={track.accent}
-                $accentSoft={track.accentSoft}
+                style={{ '--execution-accent': track.accent, '--execution-soft': track.accentSoft } as CSSProperties}
                 onClick={() => setActiveTrackId(track.id)}
                 onKeyDown={(event) => handleTrackKeyDown(event, index)}
               >
-                <span>
-                  <TrackIcon size={21} strokeWidth={2.35} aria-hidden="true" />
+                <span className="track-icon"><TrackIcon size={22} strokeWidth={2.3} aria-hidden="true" /></span>
+                <span className="track-copy">
                   <small>{track.eyebrow}</small>
+                  <strong>{track.title}</strong>
                 </span>
-                <strong>{track.title}</strong>
-                <p>{track.summary}</p>
-                <em>{isActive ? '5단계 보기' : '선택하기'} <ArrowRight size={15} aria-hidden="true" /></em>
-              </ExecutionTab>
+              </ExecutionTrackTab>
             );
           })}
-        </ExecutionTabs>
+        </ExecutionTrackRow>
 
         <ExecutionPanel
-          key={activeTrack.id}
           id="company-execution-panel"
           role="tabpanel"
           aria-labelledby={`company-execution-tab-${activeTrack.id}`}
-          aria-live="polite"
           style={{ '--execution-accent': activeTrack.accent, '--execution-soft': activeTrack.accentSoft } as CSSProperties}
+          data-execution-reveal="up"
         >
-          <ExecutionPanelHeader data-execution-reveal="left">
+          <ExecutionPanelHeader key={`head-${activeTrack.id}`}>
             <ExecutionPanelIcon aria-hidden="true">
-              <ActiveIcon size={28} strokeWidth={2.2} />
+              <ActiveIcon size={26} strokeWidth={2.2} />
             </ExecutionPanelIcon>
             <div>
               <span>{activeTrack.role}</span>
-              <h3>{activeTrack.title} · 5단계 실행 로드맵</h3>
-              <p>{activeTrack.outcome}</p>
+              <h3>{activeTrack.title}</h3>
+              <p>{activeTrack.summary} <em>목표 결과 · {activeTrack.outcome}</em></p>
             </div>
           </ExecutionPanelHeader>
 
-          <ExecutionStageGrid aria-label={`${activeTrack.title} 실행 5단계`}>
-            {activeTrack.stages.map((stage, index) => (
-              <ExecutionStageCard
-                key={stage.title}
-                data-execution-stage=""
-                data-execution-reveal={index % 3 === 0 ? 'left' : index % 3 === 1 ? 'right' : 'up'}
-                style={{ '--reveal-delay': `${index * 45}ms` } as CSSProperties}
-              >
-                <ExecutionStageTop>
-                  <b>{String(index + 1).padStart(2, '0')}</b>
-                  <span>{stage.eyebrow}</span>
-                </ExecutionStageTop>
-                <h4>{stage.title}</h4>
-                <strong>{stage.objective}</strong>
-                <p>{stage.detail}</p>
-                <ExecutionDeliverables>
-                  {stage.deliverables.map((deliverable) => (
-                    <span key={deliverable}>{deliverable}</span>
-                  ))}
-                </ExecutionDeliverables>
-                <ExecutionCheckpoint>
-                  <BadgeCheck size={16} strokeWidth={2.4} aria-hidden="true" />
-                  <span>{stage.checkpoint}</span>
-                </ExecutionCheckpoint>
-              </ExecutionStageCard>
-            ))}
-          </ExecutionStageGrid>
+          <ExecutionPanelBody>
+            <ExecutionLevelLabel><b>2</b>중분류 · 실행 단계</ExecutionLevelLabel>
+            <ExecutionStageRow role="tablist" aria-label={`${activeTrack.title} · 중분류 실행 단계 선택`}>
+              {activeTrack.stages.map((stage, index) => {
+                const isActive = index === activeStageIndex;
+                return (
+                  <ExecutionStageTab
+                    key={`${activeTrack.id}-${stage.title}`}
+                    id={`company-execution-stage-tab-${activeTrack.id}-${index}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls="company-execution-detail"
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => selectStage(index)}
+                    onKeyDown={(event) => handleStageKeyDown(event, index)}
+                  >
+                    <b>{String(index + 1).padStart(2, '0')}</b>
+                    <span className="stage-copy">
+                      <small>{stage.eyebrow}</small>
+                      <strong>{stage.title}</strong>
+                    </span>
+                  </ExecutionStageTab>
+                );
+              })}
+            </ExecutionStageRow>
+
+            <ExecutionLevelLabel><b>3</b>상세내역 <ArrowDown size={14} aria-hidden="true" /></ExecutionLevelLabel>
+            <ExecutionDetail
+              key={`${activeTrack.id}-${activeStageIndex}`}
+              id="company-execution-detail"
+              role="tabpanel"
+              aria-labelledby={`company-execution-stage-tab-${activeTrack.id}-${activeStageIndex}`}
+              aria-live="polite"
+            >
+              <ExecutionDetailTitle>
+                <b>{String(activeStageIndex + 1).padStart(2, '0')}</b>
+                <div>
+                  <span>{activeStage.eyebrow}</span>
+                  <h4>{activeStage.title}</h4>
+                </div>
+              </ExecutionDetailTitle>
+              <dl>
+                <div>
+                  <dt>목표</dt>
+                  <dd>{activeStage.objective}</dd>
+                </div>
+                <div>
+                  <dt>실행 내용</dt>
+                  <dd>{activeStage.detail}</dd>
+                </div>
+                <div>
+                  <dt>산출물</dt>
+                  <dd>
+                    <ExecutionDeliverables>
+                      {activeStage.deliverables.map((deliverable) => (
+                        <span key={deliverable}>{deliverable}</span>
+                      ))}
+                    </ExecutionDeliverables>
+                  </dd>
+                </div>
+                <div>
+                  <dt>검증 기준</dt>
+                  <dd>
+                    <ExecutionCheckpoint>
+                      <BadgeCheck size={16} strokeWidth={2.4} aria-hidden="true" />
+                      <span>{activeStage.checkpoint}</span>
+                    </ExecutionCheckpoint>
+                  </dd>
+                </div>
+              </dl>
+            </ExecutionDetail>
+          </ExecutionPanelBody>
         </ExecutionPanel>
       </ExecutionInner>
     </ExecutionSection>
@@ -552,185 +658,38 @@ const ExecutionEyebrow = styled.span`
   text-transform: uppercase;
 `;
 
-const ExecutionTabs = styled.div`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 42px;
-
-  @media (max-width: 980px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  @media (max-width: 580px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  @media (max-width: 350px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const ExecutionTab = styled.button<{ $active: boolean; $accent: string; $accentSoft: string }>`
-  min-width: 0;
-  min-height: 218px;
+const ExecutionLegend = styled.div`
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  border: 1px solid ${(props) => (props.$active ? props.$accent : 'rgb(203 213 225 / 18%)')};
-  border-radius: 14px;
-  background: ${(props) => (props.$active ? props.$accentSoft : 'rgb(10 24 48 / 74%)')};
-  padding: 22px;
-  color: #f3f7ff;
-  text-align: left;
-  cursor: pointer;
-  box-shadow: ${(props) => (props.$active ? `0 16px 40px ${props.$accent}18` : 'inset 0 1px 0 rgb(255 255 255 / 4%)')};
-  transform: ${(props) => (props.$active ? 'translateY(-4px)' : 'none')};
-  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
-
-  > span:first-child {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: ${(props) => props.$accent};
-  }
-
-  small {
-    font-size: 0.7rem;
-    font-style: normal;
-    font-weight: 950;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-
-  > strong {
-    margin-top: 18px;
-    font-size: 1.14rem;
-    font-weight: 950;
-    line-height: 1.25;
-    word-break: keep-all;
-  }
-
-  p {
-    margin: 10px 0 0;
-    color: #bdc9da;
-    font-size: 0.82rem;
-    font-weight: 700;
-    line-height: 1.58;
-    word-break: keep-all;
-  }
-
-  em {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: auto;
-    padding-top: 18px;
-    color: ${(props) => props.$accent};
-    font-size: 0.78rem;
-    font-style: normal;
-    font-weight: 950;
-  }
-
-  &:hover {
-    border-color: ${(props) => props.$accent};
-    background: ${(props) => props.$accentSoft};
-    transform: translateY(-4px);
-  }
-
-  &:focus-visible {
-    outline: 2px solid ${(props) => props.$accent};
-    outline-offset: 3px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-    transform: none;
-
-    &:hover {
-      transform: none;
-    }
-  }
-
-  @media (max-width: 580px) {
-    min-height: 224px;
-    padding: 17px 15px;
-
-    > span:first-child {
-      align-items: flex-start;
-    }
-
-    small {
-      font-size: 0.61rem;
-    }
-
-    > strong {
-      margin-top: 15px;
-      font-size: 0.98rem;
-    }
-
-    p {
-      font-size: 0.73rem;
-      line-height: 1.5;
-    }
-
-    em {
-      font-size: 0.7rem;
-    }
-  }
-`;
-
-const ExecutionPanel = styled.div`
-  margin-top: 18px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--execution-accent) 32%, #24364b);
-  border-radius: 18px;
-  background: #0a1830;
-  box-shadow: 0 34px 80px rgb(2 6 14 / 22%);
-`;
-
-const ExecutionPanelHeader = styled.header`
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 28px 30px;
-  border-bottom: 1px solid rgb(203 213 225 / 14%);
-  background: linear-gradient(110deg, var(--execution-soft), #0a1830 78%);
-
-  > div:last-child {
-    min-width: 0;
-  }
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 22px;
 
   span {
-    color: var(--execution-accent);
-    font-size: 0.72rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: #c9d6e8;
+    font-size: 0.8rem;
+    font-weight: 850;
+  }
+
+  b {
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: rgb(96 165 250 / 18%);
+    color: #a8cfff;
+    font-size: 0.7rem;
     font-weight: 950;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
 
-  h3 {
-    margin: 8px 0 0;
-    color: #f3f7ff;
-    font-size: 2rem;
-    font-weight: 950;
-    line-height: 1.2;
-    word-break: keep-all;
-  }
-
-  p {
-    margin: 8px 0 0;
-    color: #bdc9da;
-    font-size: 0.9rem;
-    font-weight: 750;
-    line-height: 1.55;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 600px) {
-    padding: 24px 20px;
-    h3 { font-size: 1.35rem; }
+  i {
+    width: 18px;
+    height: 1px;
+    background: rgb(203 213 225 / 34%);
   }
 `;
 
@@ -746,151 +705,379 @@ const ExecutionPanelIcon = styled.div`
   color: var(--execution-accent);
 `;
 
-const ExecutionStageGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1px;
-  background: #243449;
-
-  @media (max-width: 1120px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    background: #09162a;
-    padding: 16px;
-  }
-
-  @media (max-width: 680px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const ExecutionStageCard = styled.article`
-  position: relative;
-  isolation: isolate;
-  min-width: 0;
-  min-height: 430px;
-  display: flex;
-  flex-direction: column;
-  background: #0c1c33;
-  padding: 24px 20px;
-
-  &::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    background: linear-gradient(155deg, color-mix(in srgb, var(--execution-accent) 14%, transparent), transparent 68%);
-    transition: opacity 800ms ease;
-    transition-delay: var(--reveal-delay, 0ms);
-  }
-
-  &[data-execution-state='pending']::before { opacity: 0; }
-
-  h4 {
-    margin: 22px 0 0;
-    color: #f3f7ff;
-    font-size: 1.08rem;
-    font-weight: 950;
-    line-height: 1.25;
-    word-break: keep-all;
-  }
-
-  > strong {
-    margin-top: 10px;
-    color: #d6e0ee;
-    font-size: 0.82rem;
-    font-weight: 900;
-    line-height: 1.55;
-    word-break: keep-all;
-  }
-
-  > p {
-    margin: 12px 0 0;
-    color: #adbbcf;
-    font-size: 0.78rem;
-    font-weight: 700;
-    line-height: 1.65;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 1120px) {
-    min-height: 360px;
-    border: 1px solid rgb(203 213 225 / 14%);
-    border-radius: 12px;
-  }
-
-  @media (max-width: 680px) {
-    min-height: 0;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    &::before { opacity: 1 !important; transition: none; }
-  }
-`;
-
-const ExecutionStageTop = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-
-  b {
-    width: 42px;
-    height: 42px;
-    display: grid;
-    place-items: center;
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--execution-accent) 54%, transparent);
-    background: color-mix(in srgb, var(--execution-accent) 11%, transparent);
-    color: var(--execution-accent);
-    font-size: 0.76rem;
-    font-weight: 950;
-  }
-
-  span {
-    color: var(--execution-accent);
-    font-size: 0.68rem;
-    font-weight: 950;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-`;
-
 const ExecutionDeliverables = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 18px;
 
   span {
     border-radius: 999px;
     background: var(--execution-soft);
-    padding: 6px 8px;
+    padding: 6px 9px;
     color: var(--execution-accent);
-    font-size: 0.67rem;
+    font-size: 0.72rem;
     font-weight: 900;
   }
 `;
 
-const ExecutionCheckpoint = styled.footer`
+const ExecutionCheckpoint = styled.span`
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  margin-top: auto;
-  padding-top: 20px;
   color: var(--execution-accent);
 
   svg {
     flex: 0 0 auto;
-    margin-top: 1px;
+    margin-top: 2px;
   }
 
   span {
+    font-size: 0.84rem;
+    font-weight: 950;
+    line-height: 1.5;
+    word-break: keep-all;
+  }
+`;
+
+const detailEnter = keyframes`
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: none; }
+`;
+
+const ExecutionLevelLabel = styled.p`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 34px 0 12px;
+  color: #c9d6e8;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+
+  b {
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--execution-accent, #60a5fa) 22%, transparent);
+    color: var(--execution-accent, #a8cfff);
+    font-size: 0.7rem;
+    font-weight: 950;
+  }
+`;
+
+const ExecutionTrackRow = styled.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+
+  @media (max-width: 760px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+`;
+
+const ExecutionTrackTab = styled.button`
+  min-width: 0;
+  min-height: 82px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid rgb(203 213 225 / 18%);
+  border-radius: 14px;
+  background: rgb(10 24 48 / 78%);
+  padding: 14px 16px;
+  color: #f3f7ff;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+
+  .track-icon {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    display: grid;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--execution-accent) 50%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--execution-accent) 10%, transparent);
+    color: var(--execution-accent);
+  }
+
+  .track-copy { min-width: 0; display: grid; gap: 3px; }
+  .track-copy small {
+    color: var(--execution-accent);
+    font-size: 0.66rem;
+    font-weight: 950;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .track-copy strong { font-size: 1.02rem; font-weight: 950; line-height: 1.25; word-break: keep-all; }
+
+  &:hover { border-color: var(--execution-accent); transform: translateY(-2px); }
+
+  &[aria-selected='true'] {
+    border-color: var(--execution-accent);
+    background: var(--execution-soft);
+    box-shadow: 0 14px 34px color-mix(in srgb, var(--execution-accent) 20%, transparent), inset 0 -3px 0 var(--execution-accent);
+    transform: translateY(-2px);
+  }
+  &[aria-selected='true'] .track-icon { background: var(--execution-accent); color: #07101f; }
+
+  &:focus-visible { outline: 2px solid var(--execution-accent); outline-offset: 3px; }
+
+  @media (max-width: 760px) {
+    min-height: 72px;
+    padding: 12px;
+    gap: 10px;
+    .track-icon { width: 36px; height: 36px; flex-basis: 36px; border-radius: 10px; }
+    .track-copy strong { font-size: 0.88rem; }
+    .track-copy small { font-size: 0.58rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover, &[aria-selected='true'] { transform: none; }
+  }
+`;
+
+const ExecutionPanel = styled.div`
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--execution-accent) 36%, #24364b);
+  border-radius: 18px;
+  background: #0a1830;
+  box-shadow: 0 34px 80px rgb(2 6 14 / 26%);
+  transition: border-color 260ms ease;
+`;
+
+const ExecutionPanelHeader = styled.header`
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 24px 28px;
+  border-bottom: 1px solid rgb(203 213 225 / 14%);
+  background: linear-gradient(110deg, var(--execution-soft), #0a1830 78%);
+  animation: ${detailEnter} 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  > div:last-child { min-width: 0; }
+
+  span {
+    color: var(--execution-accent);
+    font-size: 0.7rem;
+    font-weight: 950;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  h3 {
+    margin: 6px 0 0;
+    color: #f3f7ff;
+    font-size: 1.7rem;
+    font-weight: 950;
+    line-height: 1.2;
+    word-break: keep-all;
+  }
+
+  p {
+    margin: 8px 0 0;
+    color: #bdc9da;
+    font-size: 0.88rem;
+    font-weight: 750;
+    line-height: 1.6;
+    word-break: keep-all;
+  }
+
+  em {
+    display: inline-block;
+    color: #e6edf7;
+    font-style: normal;
+    font-weight: 900;
+  }
+
+  @media (max-width: 600px) {
+    padding: 20px 18px;
+    h3 { font-size: 1.3rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+`;
+
+const ExecutionPanelBody = styled.div`
+  padding: 0 28px 28px;
+
+  > p:first-child { margin-top: 22px; }
+
+  @media (max-width: 600px) { padding: 0 14px 18px; }
+`;
+
+const ExecutionStageRow = styled.div`
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+
+  @media (max-width: 900px) {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    &::-webkit-scrollbar { display: none; }
+  }
+`;
+
+const ExecutionStageTab = styled.button`
+  position: relative;
+  min-width: 0;
+  min-height: 74px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid rgb(203 213 225 / 14%);
+  border-radius: 12px;
+  background: #0c1c33;
+  padding: 12px;
+  color: #f3f7ff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 180ms ease, background 180ms ease;
+
+  > b {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--execution-accent) 54%, transparent);
+    background: color-mix(in srgb, var(--execution-accent) 11%, transparent);
+    color: var(--execution-accent);
     font-size: 0.72rem;
     font-weight: 950;
-    line-height: 1.45;
+  }
+
+  .stage-copy { min-width: 0; display: grid; gap: 2px; }
+  .stage-copy small {
+    color: var(--execution-accent);
+    font-size: 0.6rem;
+    font-weight: 950;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .stage-copy strong { font-size: 0.86rem; font-weight: 950; line-height: 1.3; word-break: keep-all; }
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: -9px;
+    width: 14px;
+    height: 14px;
+    border-right: 1px solid var(--execution-accent);
+    border-bottom: 1px solid var(--execution-accent);
+    background: color-mix(in srgb, var(--execution-soft) 70%, #0c1c33);
+    transform: translateX(-50%) rotate(45deg);
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+
+  &:hover { border-color: color-mix(in srgb, var(--execution-accent) 60%, transparent); }
+
+  &[aria-selected='true'] {
+    border-color: var(--execution-accent);
+    background: color-mix(in srgb, var(--execution-soft) 70%, #0c1c33);
+  }
+  &[aria-selected='true'] > b { background: var(--execution-accent); color: #07101f; }
+  &[aria-selected='true']::after { opacity: 1; }
+
+  &:focus-visible { outline: 2px solid var(--execution-accent); outline-offset: 2px; }
+
+  @media (max-width: 900px) {
+    flex: 0 0 min(64vw, 210px);
+    scroll-snap-align: start;
+    &::after { display: none; }
+  }
+`;
+
+const ExecutionDetail = styled.div`
+  border: 1px solid color-mix(in srgb, var(--execution-accent) 40%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--execution-soft) 45%, #0c1c33);
+  padding: 20px;
+  animation: ${detailEnter} 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 16px 0 0;
+  }
+
+  dl > div {
+    min-width: 0;
+    padding: 14px 16px;
+    border: 1px solid rgb(203 213 225 / 12%);
+    border-radius: 10px;
+    background: rgb(7 16 31 / 55%);
+  }
+
+  dt {
+    color: var(--execution-accent);
+    font-size: 0.7rem;
+    font-weight: 950;
+    letter-spacing: 0.04em;
+  }
+
+  dd {
+    margin: 7px 0 0;
+    color: #d6e0ee;
+    font-size: 0.88rem;
+    font-weight: 750;
+    line-height: 1.65;
+    word-break: keep-all;
+  }
+
+  @media (max-width: 720px) {
+    padding: 14px;
+    dl { grid-template-columns: 1fr; }
+  }
+
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+`;
+
+const ExecutionDetailTitle = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  > b {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    background: var(--execution-accent);
+    color: #07101f;
+    font-size: 0.8rem;
+    font-weight: 950;
+  }
+
+  span {
+    color: var(--execution-accent);
+    font-size: 0.66rem;
+    font-weight: 950;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  h4 {
+    margin: 3px 0 0;
+    color: #f3f7ff;
+    font-size: 1.2rem;
+    font-weight: 950;
+    line-height: 1.25;
     word-break: keep-all;
   }
 `;
