@@ -8,6 +8,8 @@ internal sealed partial class HabitApp
     {
         internal static WidgetGeometry? Read(ProPigWindow window)
         {
+            if (window.SurfaceName == WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label && DeckView(window)?.InspectorHome is { } home)
+                return new(home.Bounds, home.Monitor);
             var bounds = window.WidgetBounds;
             return bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
                 !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) ||

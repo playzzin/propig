@@ -30,53 +30,41 @@ internal static class GeuttunDeckShortcutViewChecks
         var captures=Environment.GetEnvironmentVariable("PROPIG_XL_DESKTOP_CHECK_CAPTURES");
         Button Slot(int index)=>(Button)((UniformGrid)view.FindName("Keys")).Children[index];
         GeuttunDeckKey? Get(int index)=>store.Read().Pages.Single(p=>p.Id==page).Keys.GetValueOrDefault(index);
-        void Edit(int slot,Action<Window> input)
-        {
-            var anchor=Slot(slot);var menu=anchor.ContextMenu!;
-            menu.PlacementTarget=anchor;menu.IsOpen=true;Pump();
-            var record=menu.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,"키보드 단축키 기록…"));
-            menu.IsOpen=false;
-            Exception? failure=null;
-            var prepare=Dispatcher.CurrentDispatcher.BeginInvoke(()=>
-            {
-                var dialog=app.Windows.OfType<Window>().Single(w=>w.Owner==owner);
-                try {input(dialog);}
-                catch(Exception error){failure=error;}
-                finally{if(dialog.IsVisible) dialog.Close();}
-            },DispatcherPriority.ContextIdle);
-            record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,record));Pump();
-            Check(prepare.Status==DispatcherOperationStatus.Completed,"The context menu opens the native modal shortcut editor.");
-            if(failure!=null)throw new InvalidOperationException("Failed to test the focused keyboard editor.",failure);
-        }
+        var panel = (GroupBox)view.FindName("InspectorHost");
         try
         {
             owner.Show();owner.Activate();Pump();
-            Edit(0,dialog=>
-            {
-                var field=Visuals<GeuttunDeckShortcutField>(dialog).Single();
-                var capture=Name<Button>(field,"키보드로 단축키 입력");
-                Press(capture);Check(capture.IsKeyboardFocused,"The recorder owns actual WPF keyboard focus.");
-                var recorded=WithThreadModifiers(ModifierKeys.Control|ModifierKeys.Shift,()=>KeyTo(capture,Key.K));
-                Check(recorded.Handled&&field.Value=="Ctrl+Shift+K"&&sends==0,"Recording consumes the combination without sending it to the OS.");
-                Press(capture);var cancel=WithThreadModifiers(ModifierKeys.None,()=>KeyTo(capture,Key.Escape));
-                Check(cancel.Handled&&field.Value=="Ctrl+Shift+K"&&dialog.IsVisible,"Escape disarms the capture without saving or closing the editor.");
-                var disarmed=WithThreadModifiers(ModifierKeys.None,()=>KeyTo(capture,Key.F9));
-                Check(!disarmed.Handled&&field.Value=="Ctrl+Shift+K","An unarmed field does not monitor other keys.");
-                Press(capture);Name<ComboBox>(field,"조합의 마지막 키").Focus();Pump();
-                Check(!capture.IsKeyboardFocused&&Equals(capture.Content,"키보드로 조합 입력"),"Leaving the recorder cancels capture.");
-                Press(Name<Button>(dialog,"취소"));
-            });
-            Check(Get(0)==null && sends==0&&launches==0,"Cancelling the editor preserves the slot and executes nothing.");
-            Edit(0,dialog=>
-            {
-                var field=Visuals<GeuttunDeckShortcutField>(dialog).Single();
-                var capture=Name<Button>(field,"키보드로 단축키 입력");
-                Press(capture);
-                WithThreadModifiers(ModifierKeys.Control|ModifierKeys.Shift,()=>KeyTo(capture,Key.K));
-                CaptureIfRequested(field,captures,"xl-key-recording.png");
-                Press(Name<Button>(dialog,"저장"));
-            });
-            Check(Get(0) is {Action:"hotkey",Target:"Ctrl+Shift+K"}&&sends==0&&launches==0,"Saving stores the canonical key without executing it.");
+            var anchor = Slot(0);
+            var menu = anchor.ContextMenu!;
+            menu.PlacementTarget = anchor;
+            menu.IsOpen = true;
+            Pump();
+            var record = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "단축키"));
+            menu.IsOpen = false;
+            record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, record));
+            Pump();
+            Check(panel.IsVisible && view.IsEditing && !owner.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
+                Get(0) is { Action: "hotkey", Target: "" }, "우클릭 단축키는 패널을 열고 대상 없이 먼저 저장합니다.");
+            var field = Visuals<GeuttunDeckShortcutField>(panel).Single();
+            var capture = Name<Button>(field, "키보드로 단축키 입력");
+            Press(capture);
+            Check(capture.IsKeyboardFocused, "조합 입력 버튼이 키보드 초점을 받습니다.");
+            var recorded = WithThreadModifiers(ModifierKeys.Control | ModifierKeys.Shift, () => KeyTo(capture, Key.K));
+            Check(recorded.Handled && field.Value == "Ctrl+Shift+K" && Get(0)?.Target == "Ctrl+Shift+K" && sends == 0,
+                "입력한 조합을 바로 저장하고 OS에는 보내지 않습니다.");
+            CaptureIfRequested(field, captures, "xl-key-recording.png");
+            Press(capture);
+            var cancel = WithThreadModifiers(ModifierKeys.None, () => KeyTo(capture, Key.Escape));
+            Check(cancel.Handled && field.Value == "Ctrl+Shift+K" && panel.IsVisible, "Esc는 조합 입력만 취소합니다.");
+            var disarmed = WithThreadModifiers(ModifierKeys.None, () => KeyTo(capture, Key.F9));
+            Check(!disarmed.Handled && field.Value == "Ctrl+Shift+K", "조합 입력을 시작하지 않으면 다른 키를 가로채지 않습니다.");
+            Press(capture);
+            Name<ComboBox>(field, "조합의 마지막 키").Focus();
+            Pump();
+            Check(!capture.IsKeyboardFocused && Equals(capture.Content, "키보드로 조합 입력"), "포커스를 옮기면 조합 입력을 끝냅니다.");
+            Press((Button)view.FindName("Edit"));
+            Check(Get(0) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && sends == 0 && launches == 0,
+                "편집이 끝나도 저장된 조합이 유지됩니다.");
             static DataObject Text(string format,string value){var d=new DataObject();d.SetData(format,value,false);return d;}
             void Drop(int slot,DataObject data){var task=view.RegisterFrom(slot,()=>data);Until(()=>task.IsCompleted);task.GetAwaiter().GetResult();}
             Drop(1,Text(DataFormats.UnicodeText,"Ctrl+C"));
@@ -89,10 +77,12 @@ internal static class GeuttunDeckShortcutViewChecks
             Check(Get(3)==null&&sends==0&&launches==0,"An invalid/reserved chord is declined without any system or shell action.");
             owner.Width=395;owner.Height=330;Pump();
             Drop(0,Text(DataFormats.UnicodeText,"https://example.test/new"));
-            Check(((Border)view.FindName("RegistrationPrompt")).IsVisible,"Occupied slot offers replacement.");
-            CaptureIfRequested(view,captures,"xl-compact-registration.png");
-            Press((Button)view.FindName("KeepKey"));Check(Get(0)?.Target=="Ctrl+Shift+K","Compact confirmation can be cancelled.");
-            Console.WriteLine("PASS XL native shortcut field: focus, record Ctrl+Shift+K, Escape/blur/cancel/save, plain-text chord registration, zero sends/launches.");
+            var undo = (Button)view.FindName("UndoNotice");
+            Check(undo.IsVisible && Get(0)?.Action == "web", "좁은 창에서도 키를 즉시 교체하고 실행 취소를 표시합니다.");
+            CaptureIfRequested(view, captures, "xl-compact-registration.png");
+            Press(undo);
+            Check(Get(0)?.Target == "Ctrl+Shift+K", "실행 취소로 기존 조합을 복원합니다.");
+            Console.WriteLine("PASS XL 단축키 입력과 자동 저장, Esc와 초점 이동, 텍스트 등록 및 교체 실행 취소");
         }
         finally{owner.Close();app.Shutdown();directory.Delete(true);}
     }

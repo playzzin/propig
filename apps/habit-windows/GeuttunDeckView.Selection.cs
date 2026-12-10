@@ -37,7 +37,7 @@ internal sealed partial class GeuttunDeckView
     private int? selectionAnchor, selectionLead;
     private bool HasMultiSelection => editing && selectedSlots.Count > 1;
     private bool CanSelectKeys => IsLoaded && current() && editing && Page != null &&
-        !editorDialogOpen && !resolvingInspectorDraft && !launching && !RegistrationInProgress &&
+        !editorDialogOpen && !launching && !RegistrationInProgress &&
         dragging == null && moving == null;
 
     private (string Profile, string Page)? CurrentSelectionPage() =>
@@ -80,7 +80,7 @@ internal sealed partial class GeuttunDeckView
     {
         if (!CanSelectKeys) return false;
         var page = CurrentSelectionPage();
-        if ((slots.Length != 1 || !IsInspectorSlot(slots[0])) && !ResolveUnsavedDraft()) return false;
+        if ((slots.Length != 1 || !IsInspectorSlot(slots[0])) && !FlushInspectorEdit()) return false;
         if (!CanSelectKeys || page != CurrentSelectionPage()) return false;
 
         var changed = SetKeySelection(slots, anchor, lead);

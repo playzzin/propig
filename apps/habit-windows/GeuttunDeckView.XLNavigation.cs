@@ -65,7 +65,7 @@ internal sealed partial class GeuttunDeckView
 
 
     private bool AutoProfileSwitchBlocked() =>
-        editing || HasUnsavedDraft || resolvingInspectorDraft || editorDialogOpen || RegistrationInProgress ||
+        editing || editorDialogOpen || RegistrationInProgress ||
         launching || HasMultiSelection || choosingSnapshot || choosingBackground ||
         XlProfiles.IsDropDownOpen || Pages.IsDropDownOpen || MonitorChoices.IsDropDownOpen ||
         ProfileMenu.ContextMenu?.IsOpen == true || buttons.Any(button => button.ContextMenu?.IsOpen == true) ||
@@ -91,7 +91,7 @@ internal sealed partial class GeuttunDeckView
 
     // The profile selector wires this callback in ConfigureXL.
     private void Change(Func<GeuttunDeckState> selectProfile) =>
-        ChangeLayout(selectProfile, "", profile: (XlProfiles.SelectedItem as ComboBoxItem)?.Tag as string);
+        ChangeLayout(selectProfile, "");
 
     internal event Action? ImportProfileRequested;
     internal event Action? ExportProfileRequested;
@@ -177,7 +177,7 @@ internal sealed partial class GeuttunDeckView
         var message = state == null || target < 0 ? "" : showPageName
             ? $"✓ {state.Pages[target].Name} · {target + 1}/{state.Pages.Count} 페이지"
             : $"✓ {target + 1}/{state.Pages.Count} 페이지";
-        ChangeLayout(() => store.SelectPage(id), message, page: id);
+        ChangeLayout(() => store.SelectPage(id), message);
     }
 
     private void ReadScreens()
@@ -270,9 +270,9 @@ internal sealed partial class GeuttunDeckView
         var menu = new ContextMenu { PlacementTarget = ProfileMenu, Placement = PlacementMode.Bottom };
         AddAutoProfileItems(menu, owner, snapshot, id, name);
         menu.Items.Add(new Separator());
-        void Name(string title, string initial, Func<string, GeuttunDeckState> save, bool changesProfile = false)
+        void Name(string title, string initial, Func<string, GeuttunDeckState> save)
         {
-            if (!current() || changesProfile && !ResolveUnsavedDraft()) return;
+            if (!current()) return;
             if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, initial, value =>
             {
                 if (!current() || store.ActiveProfile(store.Read()) != id) throw new InvalidOperationException("프로필 또는 계정이 바뀌었습니다.");
@@ -284,12 +284,12 @@ internal sealed partial class GeuttunDeckView
                 Say("✓ 프로필을 저장했습니다.");
             }
         }
-        AddMenuItem(menu, "프로필 추가…", () => Name("프로필 추가", "", store.AddProfile, changesProfile: true), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "프로필 추가…", () => Name("프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "빠른 작업 추가", () =>
         {
             if (current()) ChangeLayout(() => GeuttunXLStarter.Add(store), "✓ Windows · 브라우저 · OBS 빠른 작업을 새 프로필에 추가했습니다.");
         }, profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value), changesProfile: true), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "프로필 이름 변경…", () => Name("프로필 이름 변경", name, value => store.RenameProfile(id, value)));
         menu.Items.Add(new Separator());
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });

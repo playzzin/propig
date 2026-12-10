@@ -62,7 +62,9 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             ResetKeySelection();
-            HideConfirmation();
+            CloseInspector();
+            editing = false;
+            RestoreInspectorPlacement();
             UnloadXL();
         };
         base.PreviewKeyDown += (_, e) =>
@@ -71,14 +73,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (e.Key == Key.ImeProcessed) return;
             if (e.Key == Key.Escape)
             {
-                if (confirmation != null)
-                {
-                    if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
-                    e.Handled = true;
-                    return;
-                }
                 if (IsXLDropDownOpen) return;
-                if (!editing && CancelSequence(announce: true))
+                if ((!editing || sequenceRun?.Source.Trial == true) && CancelSequence(announce: true))
                 {
                     e.Handled = true;
                     return;
@@ -120,17 +116,21 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SetEditing(bool value)
     {
-        if (!current() || editorDialogOpen || !value && !ResolveUnsavedDraft()) return;
+        if (!current() || editorDialogOpen || editing == value || !value && !FlushInspectorEdit()) return;
+        var interrupted = CancelSequence();
         editing = value;
         moving = null;
-        if (!value)
+        if (value) ExpandForInspector();
+        else
         {
             ResetKeySelection();
             CloseInspector();
+            RestoreInspectorPlacement();
         }
         FitInspector();
         LoadState();
-        if (value && state != null) EditingHint();
+        if (interrupted) Say(SequenceCanceled, warning: true);
+        else if (value && state != null) EditingHint();
     }
 
     private void EditingHint() => Say("Ctrl+클릭으로 키를 고르고 Shift+클릭으로 범위를 선택하세요. Ctrl+A로 모두 선택합니다.");
@@ -158,7 +158,10 @@ internal sealed partial class GeuttunDeckView : UserControl
             AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
+            {
+                AddMenuItem(menu, "비우기 (Delete)", () => ClearSelection(slot));
                 AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot));
+            }
         };
         button.PreviewMouseLeftButtonDown += (_, e) => dragStart = Keyboard.Modifiers == ModifierKeys.None ? e.GetPosition(this) : null;
         button.PreviewMouseMove += (_, e) =>
@@ -183,7 +186,8 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void BeginMove(int slot)
     {
         if (!current() || Page is not { } page || !page.Keys.TryGetValue(slot, out var key)) return;
-        editing = true;
+        if (!editing) SetEditing(true);
+        if (Page?.Keys.GetValueOrDefault(slot) != key) return;
         moving = new(store.ActiveProfile(state!), page.Id, slot, key);
         Display();
         Say($"{SlotName(slot)}와 자리를 바꿀 키를 선택하세요. Esc를 누르면 취소합니다.");
@@ -202,7 +206,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             Say("! 자리를 바꿀 키가 바뀌었습니다. 다시 선택해 주세요.", warning: true);
             return;
         }
-        if (!ResolveUnsavedDraft()) { Display(); return; }
+        if (!FlushInspectorEdit()) { Display(); return; }
         if (!SamePage()) return;
         if (!Page!.Keys.TryGetValue(source.Slot, out var key))
         {
@@ -210,8 +214,9 @@ internal sealed partial class GeuttunDeckView : UserControl
             return;
         }
         var target = Page.Keys.GetValueOrDefault(to);
-        ApplyDeckChange(() => store.ApplySlotChanges(source.Profile, source.PageId,
-            [new(source.Slot, key, target), new(to, target, key)], restoring: true), "✓ 키 자리를 바꿨습니다.");
+        var at = RegistrationAt(to, GeuttunDeckBatchKind.Edit);
+        if (CommitSlotChanges(at, [new(source.Slot, key, target), new(to, target, key)], restoring: true))
+            ShowLayoutNotice($"{SlotName(source.Slot)}와 {SlotName(to)}의 자리를 바꿨어요");
     }
 
     private void LoadState()
@@ -219,30 +224,19 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (!current()) return;
         WithFeedback(() =>
         {
-            var latest = store.Read();
-            var profile = store.ActiveProfile(latest);
-            if (HasUnsavedDraft && !resolvingInspectorDraft && state is { } shown &&
-                (store.ActiveProfile(shown) != profile || shown.ActivePageId != latest.ActivePageId) &&
-                !ReturningToDraft(profile, latest.ActivePageId))
-            {
-                // Another view already moved the saved layout. Cancel keeps the draft while the selectors show where the file is now.
-                ResolveInspectorDraft(latest);
-                if (!current()) return;
-                latest = store.Read();
-            }
-            state = latest;
+            state = store.Read();
             Display();
             if (editing) EditingHint();
             else Say(SequenceProgress ?? "");
         });
     }
 
-    private void ChangeLayout(Func<GeuttunDeckState> change, string message, string? profile = null, string? page = null)
+    private void ChangeLayout(Func<GeuttunDeckState> change, string message)
     {
         if (!current()) return;
-        if (!ReturningToDraft(profile, page) && !ResolveUnsavedDraft())
+        if (!FlushInspectorEdit())
         {
-            Display(); // Restore a page or profile selector that requested the canceled change.
+            Display();
             return;
         }
         ApplyDeckChange(change, message);
@@ -296,7 +290,6 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void Display()
     {
         SyncSelectionPage();
-        ResetBatchPrompt();
         var page = Page;
         RefreshPressContext();
         ClearKeyResult();
@@ -331,7 +324,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             var button = buttons[i];
             button.IsEnabled = page != null;
             var name = SlotName(i) + (key == null ? " · 빈 자리" : " · " + key.Title);
-            if (key?.Action == "none") name += " · 동작 미지정";
+            if (key?.Action == "none") name += " · 동작 없음";
             AutomationProperties.SetName(button, name);
             var gestures = "";
             if (!editing && key?.Hold != null)
@@ -343,12 +336,14 @@ internal sealed partial class GeuttunDeckView : UserControl
             else button.ClearValue(Stylus.IsPressAndHoldEnabledProperty);
             if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
             if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
+            var warning = key?.KeyWarning();
             button.ToolTip = name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
-                (editing || key == null || key.Action == "none" ? " · 편집" : " · 실행 (F2로 편집)") + gestures;
+                (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
+                (warning == null ? "" : " · " + warning);
             var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다." + gestures;
             AutomationProperties.SetHelpText(button, editing
-                ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help
-                : help);
+                ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
+                : help + " " + warning);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
@@ -391,7 +386,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void EditPageName(Window owner, GeuttunDeckPage? page)
     {
-        if (!current() || page == null && !ResolveUnsavedDraft()) return;
+        if (!current()) return;
         var title = page == null ? "페이지 추가" : "페이지 이름 변경";
         if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, page?.Name ?? "", name =>
         {
@@ -407,51 +402,18 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false)
     {
-        if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Window.GetWindow(this) is not { } owner) return;
-        var location = CurrentSelectionPage();
-        if ((!UsesInspector || initialAction != null || !IsInspectorSlot(slot)) && !ResolveUnsavedDraft()) return;
-        if (editing && (location == null || location != CurrentSelectionPage())) return;
-        if (editing && SetKeySelection([slot], slot, slot)) AnnounceKeySelection();
-        if (UsesInspector)
-        {
-            moving = null;
-            SelectInspectorSlot(slot, initialAction, focusName, replaceExisting);
-            return;
-        }
-        if (Page is not { } page || state == null) return;
-        var profile = store.ActiveProfile(state);
-        var pageId = page.Id;
-        var last = slot;
+        if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Page == null ||
+            Window.GetWindow(this) == null) return;
+        if ((initialAction != null || !IsInspectorSlot(slot)) && !FlushInspectorEdit()) return;
+        var enteringEdit = !editing;
+        if (enteringEdit) SetEditing(true);
+        if (!editing || Page == null) return;
         moving = null;
-        GeuttunDeckEditor.EditorSlot Step(int index, GeuttunDeckPage snapshot, bool manualRegistration)
-        {
-            var expected = snapshot.Keys.GetValueOrDefault(index);
-            var replacing = replaceExisting && index == slot;
-            return new(SlotName(index), replacing ? null : expected, key =>
-            {
-                if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-                GeuttunDeckSlotChange[] changes = [new(index, expected, key)];
-                state = store.ApplySlotChanges(profile, pageId, changes, label: GeuttunDeckEditor.LogicEditLabel(replacing ? null : expected, key));
-                var savedKey = state.Pages.Single(p => p.Id == pageId).Keys.GetValueOrDefault(index);
-                if (manualRegistration && expected != savedKey) store.ShowRegistrationUndo(state);
-                expected = savedKey;
-                last = index;
-            }, index + 1 >= buttons.Count ? null : () =>
-            {
-                if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-                var latest = store.Read();
-                if (store.ActiveProfile(latest) != profile || latest.ActivePageId != pageId) throw new InvalidOperationException("프로필 또는 페이지가 바뀌었습니다.");
-                state = latest;
-                last = index + 1;
-                return Step(index + 1, latest.Pages.Single(p => p.Id == pageId), false);
-            });
-        }
-        PaintMultiInspector();
-        PaintInspectorSelection();
-        var saved = ShowEditorDialog(() => GeuttunDeckEditor.Edit(owner, Step(slot, page, initialAction != null), state.Pages, initialAction));
-        if (!IsLoaded || !current()) return;
-        if (editing && CurrentSelectionPage() == location && SetKeySelection([last], last, last)) PaintInspectorSelection();
-        if (saved) { WithFeedback(() => { state = store.Read(); Display(); Say("✓ 키를 저장했습니다."); }); }
-        buttons[last].Focus();
+        var changed = SetKeySelection([slot], slot, slot);
+        if (!IsInspectorSlot(slot) || replaceExisting) BindInspector(slot, replaceExisting);
+        RefreshInspector();
+        if (changed && (!enteringEdit || Feedback.Text != SequenceCanceled)) AnnounceKeySelection();
+        if (initialAction != null) inspector?.Form.SelectAction(initialAction);
+        if (focusName) FocusInspectorName();
     }
 }

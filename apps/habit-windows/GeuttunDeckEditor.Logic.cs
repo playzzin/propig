@@ -3,7 +3,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Microsoft.Win32;
 
@@ -24,10 +23,12 @@ internal static partial class GeuttunDeckEditor
     {
         private readonly ComboBox widget, page, audio;
         private readonly TextBlock targetLabel;
+        private readonly TextBlock targetHint;
         private readonly DockPanel targetPanel = new();
-        private readonly TextBox address = Field("동작 대상", "", 2048);
+        private readonly TextBox address = Field("동작 대상", "", 2048, autoSave: true);
         private readonly Button browse;
         private readonly Dictionary<string, string> addresses = [];
+        private readonly GeuttunDeckStep initial;
         private GeuttunDeckShortcutField shortcut;
         private string lastAction = "";
         private string? targetContext;
@@ -35,12 +36,15 @@ internal static partial class GeuttunDeckEditor
 
         internal ComboBox Choice { get; }
         internal string KindId => Selection(Choice);
-        internal string Target => KindId switch
+        private string SelectedTarget => KindId switch
         {
             "widget" => Selection(widget), "page" => Selection(page), "audio" => Selection(audio),
             "hotkey" => shortcut.Value, "app" or "folder" or "file" or "web" or "reveal" => address.Text.Trim(),
             _ => ""
         };
+        internal string Target => KindId == initial.Action &&
+            (KindId == "widget" && WidgetEntry.CurrentId(initial.Target) == SelectedTarget ||
+             KindId == "hotkey" && GeuttunDeckHotkey.Named(initial.Target)?.Name == SelectedTarget) ? initial.Target : SelectedTarget;
 
         internal string TargetName => KindId switch
         {
@@ -52,19 +56,24 @@ internal static partial class GeuttunDeckEditor
         internal GeuttunDeckStep? OptionalStep => KindId == "none" ? null : Step;
         internal Action<string>? SuggestTitle { get; set; }
         internal Action<GeuttunDeckKey>? SuggestArtwork { get; set; }
-        internal event Action? Changed;
+        internal event Action<TextBox?>? Changed;
 
         internal ActionPicker(Window owner, Panel panel, IReadOnlyList<GeuttunDeckPage> pages,
-            string label, GeuttunDeckStep initial, TextBlock error, Style? chip, string? unset = null, string? targetContext = null)
+            string label, GeuttunDeckStep initial, TextBlock error, Style chip, bool step = false, string? targetContext = null)
         {
+            this.initial = initial;
             this.targetContext = targetContext;
-            Choice = ActionChoices(label, initial.Action, unset);
+            Choice = ActionChoices(label, initial.Action, step);
             panel.Children.Add(Choice);
             targetLabel = Label(panel, "위젯");
             panel.Children.Add(targetPanel);
-            widget = Choices("열 위젯", GeuttunDeckStore.WidgetTargets.Select(pair => (pair.Key, pair.Value)), initial.Target);
-            page = Choices("이동할 페이지", pages.Select(p => (p.Id, p.Name)), initial.Target);
-            audio = Choices("음소거 전환 대상", AudioTargets, initial.Target);
+            targetHint = Validation();
+            panel.Children.Add(targetHint);
+            ComboBox Targets(string name, IEnumerable<(string, string)> items, string? target = null) => Choices(name,
+                items.Prepend(("", "대상 선택…")), target ?? initial.Target);
+            widget = Targets("열 위젯", GeuttunDeckStore.WidgetTargets.Select(pair => (pair.Key, pair.Value)), WidgetEntry.CurrentId(initial.Target));
+            page = Targets("이동할 페이지", pages.Select(p => (p.Id, p.Name)));
+            audio = Targets("음소거 전환 대상", AudioTargets);
             shortcut = Shortcut(initial.Action == "hotkey" ? initial.Target : null);
             if (targetContext == null)
                 foreach (var control in new FrameworkElement[] { widget, page, audio, address })
@@ -95,35 +104,49 @@ internal static partial class GeuttunDeckEditor
                     var draft = kind == "reveal" && WindowsLaunchTarget.ResolveContainingFolder(path) != null
                         ? new GeuttunDeckKey(Path.GetFileName(path), "reveal", path, "#51412C", "folder")
                         : GeuttunDeckDropTargets.FromPath(path);
-                    Choose(Choice, draft.Action);
-                    address.Text = draft.Target;
-                    SuggestTitle?.Invoke(draft.Title);
-                    SuggestArtwork?.Invoke(draft);
                     error.Text = "";
+                    updating = true;
+                    try
+                    {
+                        Choose(Choice, draft.Action);
+                        address.Text = draft.Target;
+                        SuggestTitle?.Invoke(draft.Title);
+                        SuggestArtwork?.Invoke(draft);
+                    }
+                    finally { updating = false; }
+                    NotifyChanged();
                 }, error);
             }, secondaryStyle: chip);
             DockPanel.SetDock(browse, Dock.Right);
             ShowTarget();
+            UpdateHint();
             Choice.SelectionChanged += (_, _) => { ShowTarget(); NotifyChanged(); };
             widget.SelectionChanged += (_, _) => NotifyChanged();
             page.SelectionChanged += (_, _) => NotifyChanged();
             audio.SelectionChanged += (_, _) => NotifyChanged();
-            address.TextChanged += (_, _) => NotifyChanged();
+            address.TextChanged += (_, _) => NotifyChanged(address);
         }
 
         private static string SelectedName(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Content as string ?? "";
 
-        private GeuttunDeckShortcutField Shortcut(string? value)
+        private GeuttunDeckShortcutField Shortcut(string? value) => new(value, name =>
         {
-            var field = new GeuttunDeckShortcutField(value, name => { SuggestTitle?.Invoke(name); NotifyChanged(); });
-            field.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => NotifyChanged()), true);
-            field.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => NotifyChanged()), true);
-            return field;
+            if (name.Length != 0) SuggestTitle?.Invoke(name);
+            NotifyChanged();
+        });
+
+        private void NotifyChanged(TextBox? field = null)
+        {
+            if (updating) return;
+            UpdateHint();
+            Changed?.Invoke(field);
         }
 
-        private void NotifyChanged()
+        private void UpdateHint()
         {
-            if (!updating) Changed?.Invoke();
+            var hint = GeuttunDeckKeyLogic.TargetHint(KindId, Target);
+            targetHint.Visibility = hint == null ? Visibility.Collapsed : Visibility.Visible;
+            if (targetHint.Text != (hint ?? "")) ShowValidation(targetHint, hint ?? "");
         }
 
         private void ShowTarget()
@@ -145,9 +168,10 @@ internal static partial class GeuttunDeckEditor
             targetLabel.Text = caption;
             if (control == address)
             {
+                var wasUpdating = updating;
                 updating = true;
                 address.Text = addresses.GetValueOrDefault(lastAction) ?? "";
-                updating = false;
+                updating = wasUpdating;
                 if (lastAction != "web") targetPanel.Children.Add(browse);
             }
             targetPanel.Children.Add(control);
@@ -171,43 +195,28 @@ internal static partial class GeuttunDeckEditor
 
         internal void ApplyPick(Pick pick)
         {
-            if (pick.Target != null)
+            updating = true;
+            try
             {
-                if (pick.Action == "widget") Choose(widget, pick.Target);
-                else if (pick.Action == "page") Choose(page, pick.Target);
-                else if (pick.Action == "audio") Choose(audio, pick.Target);
-                else if (pick.Action == "hotkey") shortcut = Shortcut(pick.Target);
-                SuggestTitle?.Invoke(pick.Action == "audio" ? AudioKey(pick.Target).Title : pick.Name);
+                if (pick.Target != null)
+                {
+                    if (pick.Action == "widget") Choose(widget, pick.Target);
+                    else if (pick.Action == "page") Choose(page, pick.Target);
+                    else if (pick.Action == "audio") Choose(audio, pick.Target);
+                    else if (pick.Action == "hotkey") shortcut = Shortcut(pick.Target);
+                    SuggestTitle?.Invoke(pick.Action == "audio" ? AudioKey(pick.Target).Title : pick.Name);
+                }
+                if (KindId == pick.Action) ShowTarget();
+                else Choose(Choice, pick.Action);
             }
-            if (KindId == pick.Action) { ShowTarget(); NotifyChanged(); }
-            else Choose(Choice, pick.Action);
+            finally { updating = false; }
+            NotifyChanged();
 
             if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
             else if (targetPanel.Children.OfType<FrameworkElement>().LastOrDefault() is { } target) target.Focus();
             else Choice.Focus();
         }
 
-        internal void RefreshPages(IReadOnlyList<GeuttunDeckPage> availablePages)
-        {
-            var previous = page.SelectedItem as ComboBoxItem;
-            updating = true;
-            page.Items.Clear();
-            foreach (var entry in availablePages) page.Items.Add(new ComboBoxItem { Tag = entry.Id, Content = entry.Name });
-            if (previous?.Tag is string target)
-            {
-                Choose(page, target);
-                if (page.SelectedItem == null)
-                {
-                    // Keep a missing target in the draft until another page is chosen.
-                    previous.IsEnabled = false;
-                    page.Items.Add(previous);
-                    page.SelectedItem = previous;
-                }
-            }
-            else if (page.Items.Count > 0) page.SelectedIndex = 0;
-            updating = false;
-            NotifyChanged();
-        }
     }
 
     private sealed class SequenceFields
@@ -224,14 +233,15 @@ internal static partial class GeuttunDeckEditor
         private readonly Button add, up, down, remove;
         private readonly Window owner;
         private readonly TextBlock error;
-        private readonly Style? chip;
-        private IReadOnlyList<GeuttunDeckPage> pages;
+        private readonly Style chip;
+        private readonly IReadOnlyList<GeuttunDeckPage> pages;
+        private readonly TextBlock hint;
 
-        internal event Action? Changed;
+        internal event Action<TextBox?>? Changed;
         internal GeuttunDeckSteps Steps => new(rows.Select(row => row.Step));
 
         internal SequenceFields(Window owner, Panel parent, IReadOnlyList<GeuttunDeckPage> pages,
-            GeuttunDeckSteps? steps, TextBlock error, Style? chip)
+            GeuttunDeckSteps? steps, TextBlock error, Style chip)
         {
             this.owner = owner;
             this.pages = pages;
@@ -256,6 +266,8 @@ internal static partial class GeuttunDeckEditor
             AutomationProperties.SetName(remove, "선택한 단계 삭제");
             foreach (var command in new[] { add, up, down, remove }) commands.Children.Add(command);
             section.Children.Add(detail);
+            hint = Validation();
+            section.Children.Add(hint);
             review.SelectionChanged += (_, e) =>
             {
                 if (e.OriginalSource == review) ShowSelection();
@@ -274,10 +286,10 @@ internal static partial class GeuttunDeckEditor
             if (visible && rows.Count == 0) AddStep(new("none", ""));
         }
 
-        internal void RefreshPages(IReadOnlyList<GeuttunDeckPage> availablePages)
+        internal void ShowHint(string? message)
         {
-            pages = availablePages;
-            foreach (var row in rows) row.Picker.RefreshPages(pages);
+            hint.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+            if (hint.Text != (message ?? "")) ShowValidation(hint, message ?? "");
         }
 
         private void AddStep(GeuttunDeckStep step, bool focus = false)
@@ -286,7 +298,7 @@ internal static partial class GeuttunDeckEditor
             var panel = new StackPanel();
             var action = Label(panel, "단계 동작");
             var picker = new ActionPicker(owner, panel, pages, "단계 동작", step, error, chip,
-                unset: "동작 선택", targetContext: $"{rows.Count + 1}단계");
+                step: true, targetContext: $"{rows.Count + 1}단계");
             AutomationProperties.SetLabeledBy(picker.Choice, action);
             var wait = Label(panel, "");
             var delay = new Slider
@@ -301,11 +313,11 @@ internal static partial class GeuttunDeckEditor
             var row = new Row(picker, delay, panel, item, summary);
             rows.Add(row);
             review.Items.Add(item);
-            void Update()
+            void Update(TextBox? field = null)
             {
                 wait.Text = $"실행 전 대기 · {Seconds(row.Step)}초";
                 UpdateSummary(row);
-                Changed?.Invoke();
+                Changed?.Invoke(field);
             }
             picker.Changed += Update;
             delay.ValueChanged += (_, _) => Update();
@@ -324,7 +336,7 @@ internal static partial class GeuttunDeckEditor
         private void UpdateSummary(Row row)
         {
             var step = row.Step;
-            var kind = step.Action == "none" ? "동작 선택" : Kind(step.Action).Name;
+            var kind = Kind(step.Action).Name;
             var target = StepName(step, pages);
             var description = step.Action == "none" || target == kind ? kind : $"{kind} · {target}";
             var number = rows.IndexOf(row) + 1;
@@ -357,7 +369,7 @@ internal static partial class GeuttunDeckEditor
             review.SelectedItem = row.Item;
             ShowSelection();
             foreach (var entry in rows) UpdateSummary(entry);
-            Changed?.Invoke();
+            Changed?.Invoke(null);
             review.ScrollIntoView(row.Item);
             if (!(delta < 0 ? up : down).IsEnabled) row.Item.Focus();
         }
@@ -371,21 +383,9 @@ internal static partial class GeuttunDeckEditor
             review.SelectedIndex = Math.Min(index, rows.Count - 1);
             ShowSelection();
             foreach (var row in rows) UpdateSummary(row);
-            Changed?.Invoke();
+            Changed?.Invoke(null);
             if (!remove.IsEnabled) rows[review.SelectedIndex].Item.Focus();
         }
     }
 
-    private static string? KeyLogicError(GeuttunDeckKey draft)
-    {
-        static bool MissingTarget(GeuttunDeckStep step) => step.Target.Length == 0 &&
-            step.Action is "widget" or "page" or "audio" or "hotkey" or "web" or "app" or "folder" or "file" or "reveal";
-        if (draft.Hold is { } hold && MissingTarget(hold)) return "길게 누를 때 실행할 동작의 대상을 지정해 주세요.";
-        if (draft.Double is { } twice && MissingTarget(twice)) return "두 번 누를 때 실행할 동작의 대상을 지정해 주세요.";
-        if (draft.Steps is not { } steps) return null;
-        for (var i = 0; i < steps.Count; i++)
-            if (!GeuttunDeckKeyLogic.StepAction(steps[i].Action) || MissingTarget(steps[i]))
-                return $"{i + 1}단계의 동작과 대상을 지정해 주세요.";
-        return null;
-    }
 }

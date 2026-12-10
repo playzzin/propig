@@ -8,7 +8,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
-    private sealed record PressSource(string Profile, string Page, int Slot, GeuttunDeckKey Key);
+    private sealed record PressSource(string Profile, string Page, int Slot, GeuttunDeckKey Key, bool Trial);
     private sealed record Tap(PressSource Source, long Timestamp, TimeSpan Window);
 
     private sealed class PressContact(PressSource source, Tap? firstTap, bool consumed)
@@ -33,12 +33,14 @@ internal sealed partial class GeuttunDeckView
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
 
-    private bool CanPressKeys => XLVisible && current() && !editing && !editorDialogOpen && !RegistrationInProgress;
+    private bool CanLaunchKey => XLVisible && current() && !editorDialogOpen && !RegistrationInProgress;
+    private bool CanPressKeys => CanLaunchKey && !editing;
 
-    private PressSource? PressSourceAt(int slot) => CanPressKeys && state is { } layout && Page is { } page &&
-        page.Keys.TryGetValue(slot, out var key) ? new(store.ActiveProfile(layout), page.Id, slot, key) : null;
+    private PressSource? PressSourceAt(int slot, bool trial = false) => CanLaunchKey && trial == editing &&
+        state is { } layout && Page is { } page && page.Keys.TryGetValue(slot, out var key)
+            ? new(store.ActiveProfile(layout), page.Id, slot, key, trial) : null;
 
-    private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanPressKeys && state != null &&
+    private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanLaunchKey && source.Trial == editing && state != null &&
         (!requireActivePage || state.ActivePageId == source.Page) &&
         store.SourceKeyMatches(state, source.Profile, source.Page, source.Slot, source.Key);
 
@@ -287,10 +289,18 @@ internal sealed partial class GeuttunDeckView
     private void Activate(PressSource source, GeuttunDeckStep? step = null, string? variant = null)
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
-        if (step == null && source.Key.Action == "none") EditSlot(source.Slot);
+        if (step == null && (source.Key.Action == "none" || source.Key.MissingTarget() != null)) EditSlot(source.Slot);
         else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);
         else _ = RunXL(source, step, variant);
+    }
+
+    private void TryInspectorKey(int slot)
+    {
+        if (launching || !IsInspectorSlot(slot) || !FlushInspectorEdit() || PressSourceAt(slot, trial: true) is not { } source ||
+            source.Key.Action == "none" || source.Key.MissingTarget() != null) return;
+        if (source.Key.Action == "sequence") _ = RunSequenceXL(source);
+        else _ = RunXL(source, null, null);
     }
 
     private void RefreshPressContext(bool unloading = false)

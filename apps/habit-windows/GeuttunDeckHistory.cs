@@ -22,10 +22,7 @@ internal sealed class GeuttunDeckHistory
 
     internal readonly record struct FileRevision(WindowsLaunchTarget.FileIdentity? Identity, long Length, DateTime WriteTime);
 
-    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration)
-    {
-        internal bool Registration { get; set; } = Registration;
-    }
+    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup);
 
     internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages)
     {
@@ -72,6 +69,13 @@ internal sealed class GeuttunDeckHistory
 
     internal void Record(string profile, Entry entry)
     {
+        var previous = cursor == entries.Count ? Peek(redo: false) : null;
+        if (previous is { EditGroup: not null } && ReferenceEquals(previous.EditGroup, entry.EditGroup) && Profile == profile)
+        {
+            // Keep the first snapshot while timed saves update the end of the same field edit.
+            entries[cursor - 1] = previous with { After = entry.After };
+            return;
+        }
         entries.RemoveRange(cursor, entries.Count - cursor);
         entries.Add(entry);
         if (entries.Count > Limit) entries.RemoveAt(0);
@@ -124,7 +128,7 @@ internal sealed partial class GeuttunDeckStore
         return new(HistoryChanged);
     }
 
-    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false)
+    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null)
     {
         GeuttunDeckHistory.Layout? before = null;
         string? label = null;
@@ -136,25 +140,18 @@ internal sealed partial class GeuttunDeckStore
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
-                GeuttunDeckHistory.Layout.Capture(state, before), registration)));
+                GeuttunDeckHistory.Layout.Capture(state, before), registration, editGroup)));
     }
 
-    internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false)
+    internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>
+        HistoryEntry(state, redo, registrationOnly)?.Label;
+
+    internal GeuttunDeckHistory.Entry? HistoryEntry(GeuttunDeckState state, bool redo = false, bool registrationOnly = false)
     {
         lock (history)
         {
             return history.Profile == ActiveProfile(state) && history.Peek(redo) is { } entry &&
-                (!registrationOnly || entry.Registration) && HistoryFileMatches() ? entry.Label : null;
-        }
-    }
-
-    internal void ShowRegistrationUndo(GeuttunDeckState state)
-    {
-        lock (history)
-        {
-            if (history.Profile == ActiveProfile(state) && history.Peek(redo: false) is { } entry &&
-                HistoryFileMatches() && entry.After.Matches(state))
-                entry.Registration = true;
+                (!registrationOnly || entry.Registration) && HistoryFileMatches() ? entry : null;
         }
     }
 

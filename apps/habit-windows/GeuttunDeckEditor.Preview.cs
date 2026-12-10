@@ -18,12 +18,14 @@ internal static partial class GeuttunDeckEditor
         private BitmapSource? custom;
         private (string Icon, string? Brand, bool Back, string? Image, Brush? Ink)? face;
 
-        internal KeyPreview(string slot)
+        internal KeyPreview(string slot, Button run)
         {
             Padding=new Thickness(7);Margin=new Thickness(0,3,0,5);CornerRadius=new CornerRadius(8);BorderThickness=new Thickness(1);
             SetResourceReference(BackgroundProperty,"GeuttunBrushSurfaceRaised");SetResourceReference(BorderBrushProperty,"HabitControlLine");
             AutomationProperties.SetName(this,"키 미리보기"); AutomationProperties.SetAutomationId(this,"XLKeyPreview");
             var row=new Grid();row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});row.ColumnDefinitions.Add(new());
+            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
             Child=row;
             key=new Border {Width=67,Height=64,CornerRadius=new CornerRadius(7),BorderThickness=new Thickness(1),Padding=new Thickness(3)};
             AutomationProperties.SetAutomationId(key,"XLKeyPreviewFace"); AutomationProperties.SetAutomationId(symbol,"XLKeyPreviewSymbol");
@@ -42,6 +44,18 @@ internal static partial class GeuttunDeckEditor
             target.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
             AutomationProperties.SetAutomationId(action,"XLKeyPreviewAction");AutomationProperties.SetAutomationId(target,"XLKeyPreviewTarget");
             detail.Children.Add(action);detail.Children.Add(target);
+            run.HorizontalAlignment = HorizontalAlignment.Left;
+            detail.Children.Add(run);
+            SizeChanged += (_, _) =>
+            {
+                var compact = ActualWidth < 208;
+                Grid.SetColumnSpan(key, compact ? 2 : 1);
+                Grid.SetColumn(detail, compact ? 0 : 1);
+                Grid.SetColumnSpan(detail, compact ? 2 : 1);
+                Grid.SetRow(detail, compact ? 1 : 0);
+                detail.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(8, 0, 1, 0);
+                key.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            };
         }
 
         internal void Update(GeuttunDeckKey draft, string destination)

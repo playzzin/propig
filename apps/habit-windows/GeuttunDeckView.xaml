@@ -153,10 +153,6 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition x:Name="InspectorRow" Height="0"/>
-            </Grid.RowDefinitions>
             <Grid>
               <Border x:Name="Chassis" BorderThickness="1" CornerRadius="12" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
                   <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
@@ -185,14 +181,13 @@
                 </GroupBox.Template>
                 <ScrollViewer x:Name="InspectorViewport" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                     <DockPanel>
-                        <TextBlock x:Name="InspectorNotice" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,2,0,4"
-                                   TextWrapping="Wrap" Foreground="{DynamicResource GeuttunBrushStatusAttention}"
-                                   AutomationProperties.LiveSetting="Polite"/>
                         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                             <Button x:Name="InspectorUndo" Content="실행 취소" Style="{StaticResource XlChip}"
                                     AutomationProperties.Name="실행 취소" AutomationProperties.AutomationId="XLInspectorUndo"/>
                             <Button x:Name="InspectorRedo" Content="다시 실행" Style="{StaticResource XlChip}"
                                     AutomationProperties.Name="다시 실행" AutomationProperties.AutomationId="XLInspectorRedo"/>
+                            <Button x:Name="InspectorClear" Content="키 비우기" Style="{StaticResource XlChip}" Visibility="Collapsed"
+                                    AutomationProperties.Name="키 비우기"/>
                         </WrapPanel>
                         <Grid>
                             <TextBlock x:Name="InspectorEmpty" Text="편집할 키를 선택하세요." Margin="0,10,0,0"
@@ -240,19 +235,13 @@
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
         <StackPanel Grid.Row="4">
-          <Border x:Name="RegistrationPrompt" Visibility="Collapsed" BorderThickness="1" CornerRadius="6" Padding="6" Margin="2,3,2,0"
-                  Background="{DynamicResource GeuttunBrushSurfaceRaised}" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,0,0">
-                    <Button x:Name="KeepKey" Content="취소" Style="{StaticResource XlChip}" AutomationProperties.Name="키 교체 취소"/>
-                    <Button x:Name="ReplaceKey" Content="교체" Style="{StaticResource XlChip}" AutomationProperties.Name="새 키로 교체"/>
-                </StackPanel>
-                <TextBlock x:Name="ReplacementText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
-            </DockPanel>
-          </Border>
+        <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
+            <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{StaticResource XlChip}"
+                    AutomationProperties.Name="실행 취소"/>
+            <TextBlock x:Name="LayoutNoticeText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,0,4,0"
+                       Foreground="{DynamicResource GeuttunBrushStatusApplied}" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
         <DockPanel x:Name="Footer" Margin="3,4,3,0" Visibility="Collapsed">
-            <Button x:Name="UndoRegistration" DockPanel.Dock="Right" Visibility="Collapsed" Content="등록 취소" Style="{StaticResource XlChip}" MinHeight="22"
-                    ToolTip="마지막 키 등록 취소 (Ctrl+Z)" AutomationProperties.Name="마지막 키 등록 취소"/>
             <Button x:Name="Retry" DockPanel.Dock="Right" Style="{DynamicResource HabitButton}" MinHeight="24"
                     Padding="5,1" Visibility="Collapsed" Content="다시 읽기"/>
             <TextBlock x:Name="Feedback" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"

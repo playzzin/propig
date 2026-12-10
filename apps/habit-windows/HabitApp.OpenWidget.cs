@@ -234,10 +234,10 @@ internal sealed partial class HabitApp
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
                 var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
-                // Only a user close asks; app and account teardown cannot wait for an answer.
+                // Flush the active field before the user closes the XL.
                 window.Closing += (_, e) =>
                 {
-                    if (!e.Cancel && window.UnloadRequested && deck.HasUnsavedDraft && !deck.ResolveUnsavedDraft()) e.Cancel = true;
+                    if (!e.Cancel && window.UnloadRequested && !deck.FlushInspectorEdit()) e.Cancel = true;
                 };
                 body.Content = deck;
                 window.ApplyNativePresentation = deck.ApplyPresentation;

@@ -48,6 +48,7 @@ internal static class GeuttunDeckLiveChecks
             {
                 layout.GuestWidgets.UnionWith(["geuttun-n4", "mirabox-n4"]);
                 layout.Placements["geuttun-n4"] = new() {Width = 523};
+                layout.Placements["geuttun-xl"] = new() {Width = 560};
             });
             var retired = RetiredData(profile.FullName);
             Directory.CreateDirectory(Path.GetDirectoryName(retired)!);
@@ -63,6 +64,8 @@ internal static class GeuttunDeckLiveChecks
             if (saved.GuestWidgets.Any(GeuttunDeckRoutes.IsRetired) || saved.FindPlacement("geuttun-n4")?.Width != 523 ||
                 !File.ReadAllBytes(retired).AsSpan().SequenceEqual(bytes))
                 throw new InvalidOperationException("Retire only N4 open flags; keep its saved coordinates and key file.");
+            if (saved.FindPlacement("geuttun-xl")?.Width != 560)
+                throw new InvalidOperationException("편집 중 넓힌 그뚠XL 너비를 실행 모드 배치에 저장하면 안 됩니다.");
             Console.WriteLine("PASS native XL editing and two-process restoration. Retired N4 links and startup records open no window and preserve key data.");
         }
         finally { profile.Delete(recursive: true); }
@@ -144,6 +147,8 @@ internal static partial class WidgetSessionChecks
         await WaitFor(() => WindowFor("geuttun-xl") is {IsVisible: true}, "XL should be open after initial activation or saved-session restoration.");
         var xw = WindowFor("geuttun-xl")!;
         var xl = Native(xw, 32);
+        const string xlTitle = "그뚠뎃 그뚠xl 위젯";
+        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠xl", "MiraBox와 Stream Dock이 찾는 XL 창과 위젯 제목을 유지합니다.");
         Check(!app.Windows.OfType<Window>().Any(w => w.Title.Contains("N4", StringComparison.OrdinalIgnoreCase)),
             "A retired N4 startup record must not create a window.");
         if (!restore)
@@ -158,13 +163,18 @@ internal static partial class WidgetSessionChecks
             var add = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "페이지 추가…"));
             menu.IsOpen = false;
             await EditDialog(() => add.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, add)), d => Field<TextBox>(d, "페이지 이름").Text = pageName);
-            await EditDialog(() => ClickButton(Slot(xl)), d =>
-            {
-                Field<TextBox>(d, "키 이름").Text = title;
-                Choose(d, "키 동작", "next-page");
-                Field<TextBox>(d, "키 색상 코드").Text = color;
-                Choose(d, "기본 아이콘", "star");
-            });
+            ClickButton(Slot(xl));
+            xw.UpdateLayout();
+            var panel = (GroupBox)xl.FindName("InspectorHost");
+            Check(panel.IsVisible && xw.Title == xlTitle && !xw.OwnedWindows.OfType<Window>().Any(w => w.IsVisible),
+                "실제 위젯의 편집 패널은 기존 제목을 유지합니다.");
+            var advanced = Visuals<Expander>(panel).Single(expander => AutomationProperties.GetAutomationId(expander) == "XLAdvancedOptions");
+            Check(!advanced.IsExpanded, "세션에서 처음 연 고급 옵션은 접혀 있습니다.");
+            advanced.IsExpanded = true;
+            Field<TextBox>(panel, "키 이름").Text = title;
+            Choose(panel, "키 동작", "next-page");
+            Field<TextBox>(panel, "키 색상 코드").Text = color;
+            Choose(panel, "기본 아이콘", "star");
             CheckEdited(xl);
             ClickButton(NamedButton(xl, "편집 완료"));
             ClickButton(Slot(xl));
@@ -183,6 +193,13 @@ internal static partial class WidgetSessionChecks
             Check(!ReferenceEquals(xw, WindowFor("geuttun-xl")), "Reopening creates a new XL window.");
             xw = WindowFor("geuttun-xl")!;
             xl = Native(xw, 32);
+            Check(xw.Title == xlTitle, "기존 MiraBox 경로로 다시 열어도 창 제목을 유지합니다.");
+            xl.OpenEditor();
+            ClickButton(Slot(xl));
+            xw.UpdateLayout();
+            Check(Visuals<Expander>(xl).Single(expander => AutomationProperties.GetAutomationId(expander) == "XLAdvancedOptions").IsExpanded,
+                "앱 세션에서 XL 창을 다시 열어도 고급 옵션 펼침 상태가 유지됩니다.");
+            ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
         var screen = (ComboBox)xl.FindName("MonitorChoices");
@@ -222,10 +239,10 @@ internal static partial class WidgetSessionChecks
             finally { if (dialog.IsVisible) dialog.Close(); }
             await pending.Task.WaitAsync(TimeSpan.FromSeconds(3));
         }
-        static T Field<T>(Window window, string name) where T : FrameworkElement => Visuals<T>(window).Single(e => AutomationProperties.GetName(e) == name);
-        static void Choose(Window window, string name, string id)
+        static T Field<T>(DependencyObject root, string name) where T : FrameworkElement => Visuals<T>(root).Single(e => AutomationProperties.GetName(e) == name);
+        static void Choose(DependencyObject root, string name, string id)
         {
-            var combo = Field<ComboBox>(window, name);
+            var combo = Field<ComboBox>(root, name);
             combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().Single(i => Equals(i.Tag, id));
         }
     }

@@ -45,7 +45,6 @@ internal static class GeuttunDeckAutoProfilesChecks
         var directory = Directory.CreateTempSubdirectory("xl-app-profiles-");
         var foreground = new FakeForeground();
         var current = true;
-        var draftChoice = GeuttunDeckEditor.DraftChoice.Cancel;
         var ranHotkey = false;
         var heldDuringRun = false;
         var store = new GeuttunDeckStore(directory.FullName, null, GeuttunDeckKind.XL)
@@ -82,8 +81,7 @@ internal static class GeuttunDeckAutoProfilesChecks
         var view = new GeuttunDeckView(store, () => current, _ => throw new InvalidOperationException("Unexpected widget launch."),
             new GeuttunDeckLauncher(start: _ => throw new InvalidOperationException("Unexpected process launch.")))
         {
-            AutoProfilesSource = foreground,
-            InspectorDraftPrompt = () => draftChoice
+            AutoProfilesSource = foreground
         };
         var host = new Window { Width = 1040, Height = 630, Content = view, ShowInTaskbar = false };
         var profileButton = (Button)view.FindName("ProfileMenu");
@@ -191,8 +189,8 @@ internal static class GeuttunDeckAutoProfilesChecks
             Press(Slot(0));
             var inspector = (GroupBox)view.FindName("InspectorHost");
             var title = Descendants(inspector).OfType<TextBox>().Single(control => AutomationProperties.GetName(control) == "키 이름");
-            title.Text = "임시 키 이름";
-            Check(view.HasUnsavedDraft, "The editor has an unsaved draft.");
+            var manualPage = store.Read().ActivePageId;
+            title.Text = "편집한 키 이름";
 
             var previewMenu = OpenMenu();
             var mappings = MenuItemById(previewMenu, "XLProfileAppMappings");
@@ -202,16 +200,14 @@ internal static class GeuttunDeckAutoProfilesChecks
             var preview = MenuItemById(previewMenu, "XLProfileAppPreview");
             Check(AutomationProperties.GetName(preview) == "최근 앱 · Code → ‘개발’", "The edit-mode menu previews the matched profile.");
             foreground.Show(Reader);
-            Wait(435);
-            Check(Active() == manual && view.HasUnsavedDraft && AutomationProperties.GetName(preview) == "최근 앱 · Reader → ‘자료’",
-                "An incoming match updates the preview while editing and preserves the draft.");
+            Until(() => store.Read().Pages.SingleOrDefault(p => p.Id == manualPage)?.Keys.GetValueOrDefault(0)?.Title == title.Text,
+                "편집 중 키가 자동 저장됩니다.");
+            Until(() => AutomationProperties.GetName(preview) == "최근 앱 · Reader → ‘자료’", "연결 미리보기 갱신");
+            Check(Active() == manual, "연결 미리보기를 갱신하는 동안 현재 프로필을 유지합니다.");
             previewMenu.IsOpen = false;
             Press(edit);
-            Check(view.IsEditing && view.HasUnsavedDraft && Active() == manual, "A canceled draft confirmation keeps switching blocked.");
-            draftChoice = GeuttunDeckEditor.DraftChoice.Discard;
-            Press(edit);
             WaitForProfile(reading);
-            Check(!view.IsEditing && !view.HasUnsavedDraft, "Finishing the edit applies the latest match.");
+            Check(!view.IsEditing, "편집을 끝내면 마지막으로 일치한 앱의 프로필로 전환합니다.");
 
             var heldMenu = OpenMenu();
             foreground.Show(Code);
@@ -237,13 +233,15 @@ internal static class GeuttunDeckAutoProfilesChecks
             WaitForProfile(reading);
 
             var replacement = new DataObject(DataFormats.UnicodeText, "https://example.test/xl-profiles");
-            _ = view.RegisterFrom(0, () => replacement);
-            var prompt = (Border)view.FindName("RegistrationPrompt");
-            Until(() => prompt.IsVisible, "replacement confirmation");
-            foreground.Show(Code);
-            Wait(430);
-            Check(Active() == reading && prompt.IsVisible, "The pending replacement keeps the current profile.");
-            Press((Button)view.FindName("KeepKey"));
+            var registration = view.RegisterFrom(0, () =>
+            {
+                foreground.Show(Code);
+                Wait(430);
+                Check(Active() == reading, "드롭 데이터를 읽는 동안 현재 프로필을 유지합니다.");
+                return replacement;
+            });
+            Until(() => registration.IsCompleted, "드롭 등록 완료");
+            registration.GetAwaiter().GetResult();
             WaitForProfile(development);
 
             Pause(true);
@@ -255,7 +253,7 @@ internal static class GeuttunDeckAutoProfilesChecks
             Check(Active() == development, "Pausing stops a matched app switch.");
             Pause(false);
             WaitForProfile(reading);
-            Console.WriteLine("PASS XL app profiles: edit preview, draft, multi-selection, menu, running key, confirmation and pause/resume");
+            Console.WriteLine("PASS XL 앱 프로필 미리보기, 자동 저장, 다중 선택, 메뉴, 실행·등록 중 전환 대기 및 일시 중지");
 
             var connectMenu = OpenMenu();
             var connect = connectMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "앱 연결…"));

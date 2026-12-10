@@ -6,7 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using CatalogActionId = ProPig.Habits.GeuttunDeckCatalogDrag.ActionId;
-using CatalogModal = ProPig.Habits.GeuttunDeckCatalogDrag.ModalEditor;
 
 namespace ProPig.Habits;
 
@@ -14,16 +13,13 @@ internal sealed partial class GeuttunDeckView
 {
     private sealed record RegisterAt(string Profile, string Page, int Revision, int Slot,
         Dictionary<int, GeuttunDeckKey> Keys, GeuttunDeckBatchKind Kind);
-    private sealed record Confirmation(RegisterAt At, Action Apply);
-    private sealed record CatalogDrag(RegisterAt At, CatalogActionId Id, CatalogModal? Modal)
+    private sealed record CatalogDrag(RegisterAt At, CatalogActionId Id)
     {
         internal RegisterAt? Destination { get; set; }
     }
 
     private enum DropSource { External, Swap, Catalog }
 
-    private static readonly DependencyProperty CatalogDeckProperty = DependencyProperty.RegisterAttached(
-        "CatalogDeck", typeof(GeuttunDeckView), typeof(GeuttunDeckView));
     public static readonly DependencyProperty DropHintProperty = DependencyProperty.RegisterAttached(
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
@@ -31,38 +27,22 @@ internal sealed partial class GeuttunDeckView
 
     private readonly Func<IDataObject?> readClipboard;
     private CancellationTokenSource? resolving;
-    private Confirmation? confirmation;
+    private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private GeuttunDeckHistory.Entry? noticeEntry;
     private Button? dropOver;
     private CatalogDrag? catalogDrag;
-    private bool RegistrationInProgress => resolving != null || confirmation != null;
+    private bool RegistrationInProgress => resolving != null;
     private const string ClipboardHint = "파일·폴더·링크나 Ctrl+C 같은 단축키를 복사한 다음 등록할 키에서 Ctrl+V를 누르세요.";
 
     private void ConfigureRegistration()
     {
-        Window? catalogHost = null;
-        Loaded += (_, _) =>
+        noticeTimer.Tick += (_, _) => HideLayoutNotice();
+        UndoNotice.Click += (_, _) =>
         {
-            catalogHost = Window.GetWindow(this);
-            catalogHost?.SetValue(CatalogDeckProperty, this);
-        };
-        Unloaded += (_, _) =>
-        {
-            if (catalogHost?.GetValue(CatalogDeckProperty) == this) catalogHost.ClearValue(CatalogDeckProperty);
-            catalogHost = null;
-        };
-
-        ReplaceKey.Click += (_, _) =>
-        {
-            if (confirmation is not { } pending) return;
-            HideConfirmation();
-            pending.Apply();
-            if (IsLoaded && current()) buttons[pending.At.Slot].Focus();
-        };
-        KeepKey.Click += (_, _) => CancelConfirmation();
-        UndoRegistration.Click += (_, _) =>
-        {
+            if (!FlushInspectorEdit() || state == null || noticeEntry == null ||
+                !ReferenceEquals(store.HistoryEntry(state), noticeEntry)) { HideLayoutNotice(); return; }
             ApplyLayoutHistory(redo: false);
-            if (IsLoaded && current()) Focus();
+            if (IsLoaded && current()) FocusInspectorDeck();
         };
 
         Focusable = true;
@@ -89,7 +69,7 @@ internal sealed partial class GeuttunDeckView
     {
         var add = new MenuItem { Header = "직접 등록" };
         foreach (var (title, action) in new[] { ("파일 등록…", "file"), ("폴더 등록…", "folder"),
-            ("앱·바로가기 등록…", "app"), ("웹 링크 등록…", "web") })
+            ("앱 열기", "app"), ("웹 열기", "web") })
         {
             var item = new MenuItem { Header = title };
             AutomationProperties.SetName(item, title.TrimEnd('…'));
@@ -97,7 +77,7 @@ internal sealed partial class GeuttunDeckView
             add.Items.Add(item);
         }
         menu.Items.Add(add);
-        AddMenuItem(menu, "키보드 단축키 기록…", () => EditSlot(slot, "hotkey"));
+        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"));
         if (Page?.Keys.ContainsKey(slot) == true)
             AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot));
         AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard));
@@ -122,7 +102,7 @@ internal sealed partial class GeuttunDeckView
         var focus = Keyboard.FocusedElement;
         if (ReferenceEquals(focus, this) || focus is Button button && buttons.Contains(button)) return true;
         var source = focus as DependencyObject;
-        return InspectorOwnsInput(source) && InputAncestor<TextBox>(source) is not { IsReadOnly: false } &&
+        return InspectorOwnsInput(source) && InputAncestor<TextBox>(source) is not { IsReadOnly: false, IsUndoEnabled: true } &&
             InputAncestor<GeuttunDeckShortcutField>(source) == null;
     }
 
@@ -158,7 +138,7 @@ internal sealed partial class GeuttunDeckView
                 if (catalogDrag is { } catalog && data.GetDataPresent(GeuttunDeckCatalogDrag.Format, false))
                 {
                     source = DropSource.Catalog;
-                    return CanPlaceCatalogAction(catalog.Modal) && SameRegistration(catalog.At) &&
+                    return CanPlaceCatalogAction() && SameRegistration(catalog.At) &&
                         GeuttunDeckCatalogDrag.Matches(data, catalog.Id)
                         ? allowed & DragDropEffects.Copy : DragDropEffects.None;
                 }
@@ -180,7 +160,7 @@ internal sealed partial class GeuttunDeckView
             AutomationProperties.SetItemStatus(button, source switch
             {
                 DropSource.Swap => "키 자리 바꾸기",
-                DropSource.Catalog when hint == "occupied" => "놓으면 교체 확인",
+                _ when hint == "occupied" => "놓으면 키 변경",
                 _ => "여기에 놓아 등록"
             });
         }
@@ -219,32 +199,22 @@ internal sealed partial class GeuttunDeckView
 
     internal static GeuttunDeckView? CatalogInspectorFor(DependencyObject source) => InputAncestor<GeuttunDeckView>(source);
 
-    internal static void ConnectCatalogEditor(Window window, GeuttunDeckEditor.EditorSlot slot, GeuttunDeckEditor.KeyForm form)
+    internal bool CanPlaceCatalogAction() => editing && IsLoaded && current() && state != null && Page != null &&
+        !launching && !RegistrationInProgress && dragging == null && !editorDialogOpen;
+
+    private RegisterAt RegistrationAt(int slot, GeuttunDeckBatchKind kind) =>
+        new(store.ActiveProfile(state!), Page!.Id, revision, slot, new(Page.Keys), kind);
+
+    internal void DragCatalogAction(CatalogActionId id, Func<IDataObject, DragDropEffects> drag)
     {
-        if (window.Owner?.GetValue(CatalogDeckProperty) is not GeuttunDeckView { IsEditing: true } deck) return;
-        // Edit and Save-and-next supply the same unique slot name as the corresponding grid key.
-        var index = Enumerable.Range(0, deck.buttons.Count).FirstOrDefault(i => SlotName(i) == slot.Name, -1);
-        if (index >= 0) GeuttunDeckCatalogDrag.ConnectEditor(window, deck, index, form);
-    }
-
-    internal bool CanPlaceCatalogAction(CatalogModal? modal) => editing && IsLoaded && current() && state != null && Page != null &&
-        !launching && !RegistrationInProgress && !resolvingInspectorDraft && dragging == null &&
-        (modal == null ? !editorDialogOpen : modal.Deck == this && GeuttunDeckCatalogDrag.IsCurrent(modal));
-
-    private RegisterAt CatalogRegistrationAt(int slot) =>
-        new(store.ActiveProfile(state!), Page!.Id, revision, slot, new(Page.Keys), GeuttunDeckBatchKind.Registration);
-
-    internal void DragCatalogAction(CatalogActionId id, CatalogModal? modal, Func<IDataObject, DragDropEffects> drag)
-    {
-        if (catalogDrag != null || !CanPlaceCatalogAction(modal)) return;
-        var session = new CatalogDrag(CatalogRegistrationAt(0), id, modal);
+        if (catalogDrag != null || !CanPlaceCatalogAction() || !FlushInspectorEdit()) return;
+        var session = new CatalogDrag(RegistrationAt(0, GeuttunDeckBatchKind.Registration), id);
         var data = GeuttunDeckCatalogDrag.CreateData(id);
         catalogDrag = session;
         try
         {
-            var effect = GeuttunDeckCatalogDrag.WithDeckVisible(modal, () => drag(data));
-            // OLE can pump this dispatcher. Wait until DoDragDrop itself returns before a draft can open a dialog.
-            if (effect == DragDropEffects.Copy && session.Destination is { } at) QueueCatalogPlacement(at, id, modal);
+            // Apply only after OLE finishes delivering the drop.
+            if (drag(data) == DragDropEffects.Copy && session.Destination is { } at) QueueCatalogPlacement(at, id);
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -257,112 +227,50 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    internal void ApplyCatalogToSelection(CatalogActionId id, CatalogModal? modal)
+    internal void ApplyCatalogToSelection(CatalogActionId id)
     {
-        if (catalogDrag != null || !CanPlaceCatalogAction(modal)) return;
-        var slot = modal?.Slot ?? (SelectedInspectorKey()?.Tag is int selected ? selected : -1);
-        if (slot >= 0) QueueCatalogPlacement(CatalogRegistrationAt(slot), id, modal);
+        if (catalogDrag != null || !CanPlaceCatalogAction() || !FlushInspectorEdit()) return;
+        if (SelectedInspectorKey()?.Tag is int slot)
+            QueueCatalogPlacement(RegistrationAt(slot, GeuttunDeckBatchKind.Registration), id);
     }
 
-    private void QueueCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal) =>
-        _ = Dispatcher.InvokeAsync(() => OfferCatalogPlacement(at, id, modal), DispatcherPriority.Background);
+    private void QueueCatalogPlacement(RegisterAt at, CatalogActionId id) =>
+        _ = Dispatcher.InvokeAsync(() => PlaceCatalogAction(at, id), DispatcherPriority.Background);
 
-    private GeuttunDeckEditor.CatalogPlacement? ReadCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal = null)
+    private void PlaceCatalogAction(RegisterAt at, CatalogActionId id)
     {
+        if (!CanPlaceCatalogAction() || !SameRegistration(at)) return;
         try
         {
             var latest = store.Read();
-            if (store.ActiveProfile(latest) != at.Profile || latest.ActivePageId != at.Page)
+            var expected = at.Keys.GetValueOrDefault(at.Slot);
+            if (store.ActiveProfile(latest) != at.Profile || latest.ActivePageId != at.Page ||
+                latest.Pages.Single(page => page.Id == at.Page).Keys.GetValueOrDefault(at.Slot) != expected)
                 throw new InvalidOperationException("현재 배치가 바뀌었습니다. 놓을 키를 다시 선택해 주세요.");
 
             var placement = GeuttunDeckEditor.FindCatalogPlacement(id, latest.Pages);
             if (placement == null)
             {
-                var selected = inspector;
                 state = latest;
                 Display();
-                if (selected != null && ReferenceEquals(inspector, selected) && OnInspectorPage(selected, latest))
-                    selected.Form.RefreshCatalog(latest.Pages);
-                modal?.Form.RefreshCatalog(latest.Pages);
                 Say("이 동작의 대상이 없습니다. 목록을 새로 고쳤습니다.", warning: true);
-                return null;
             }
-            if (latest.Pages.Single(page => page.Id == at.Page).Keys.GetValueOrDefault(at.Slot) != at.Keys.GetValueOrDefault(at.Slot))
-                throw new InvalidOperationException("현재 배치가 바뀌었습니다. 놓을 키를 다시 선택해 주세요.");
-            return placement;
+            else if (placement.Key is { } key) OfferRegistration(at, [new(at.Slot, expected, key)]);
+            else EditSlot(at.Slot, id.Action, focusName: true, replaceExisting: true);
         }
-        catch (Exception error) when (RegistrationError(error))
-        {
-            RefreshAfterConflict(error);
-            return null;
-        }
-    }
-
-    private void OfferCatalogPlacement(RegisterAt at, CatalogActionId id, CatalogModal? modal, bool confirmed = false)
-    {
-        if (!CanPlaceCatalogAction(modal) || !SameRegistration(at) || ReadCatalogPlacement(at, id, modal) is not { } placement) return;
-        if (modal != null)
-        {
-            if (!modal.Window.IsVisible) return;
-            if (modal.Form.HasDraft())
-            {
-                if (GeuttunDeckEditor.ConfirmDraft(modal.Window, SlotName(modal.Slot),
-                    (Style)FindResource("XlChip"), canSave: false) != GeuttunDeckEditor.DraftChoice.Discard) return;
-                if (!modal.Window.IsVisible || !CanPlaceCatalogAction(modal) || !SameRegistration(at) ||
-                    ReadCatalogPlacement(at, id, modal) == null) return;
-            }
-            modal.Window.Close();
-            if (modal.Window.IsVisible) return;
-            _ = Dispatcher.InvokeAsync(() =>
-            {
-                // EditSlot may repaint on close after an earlier Save-and-next. Keep the original expected key.
-                if (revision == at.Revision || revision == at.Revision + 1)
-                    OfferCatalogPlacement(at with { Revision = revision }, id, modal: null);
-            }, DispatcherPriority.Background);
-            return;
-        }
-
-        if (placement.Key == null && inspector is { } selected && IsInspectorSlot(at.Slot) &&
-            selected.Form.HasDraftForAction(id.Action))
-        {
-            FocusInspectorName();
-            return;
-        }
-
-        var expected = at.Keys.GetValueOrDefault(at.Slot);
-        if (HasUnsavedDraft && (IsInspectorSlot(at.Slot) || placement.Key == null))
-        {
-            if (!ResolveUnsavedDraft() || !CanPlaceCatalogAction(null) || !SameRegistrationLocation(at)) return;
-            at = CatalogRegistrationAt(at.Slot);
-            if (ReadCatalogPlacement(at, id) is not { } refreshed) return;
-            placement = refreshed;
-            var afterDraft = at.Keys.GetValueOrDefault(at.Slot);
-            if (expected != afterDraft) confirmed = false;
-            expected = afterDraft;
-        }
-
-        if (!confirmed && expected != null)
-        {
-            AskReplacement(at, expected.Title, placement.Title, () => OfferCatalogPlacement(at, id, modal: null, confirmed: true));
-            return;
-        }
-        if (placement.Key is { } key)
-        {
-            moving = null;
-            CommitRegistration(at, [new(at.Slot, expected, key)], existingBinding: false);
-        }
-        else EditSlot(at.Slot, id.Action, focusName: true, replaceExisting: true);
+        catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
     }
 
     internal async Task RegisterFrom(int slot, Func<IDataObject?> source, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Paste)
     {
-        if (!IsLoaded || !current() || Page is not { } page || state == null || slot < 0 || slot >= buttons.Count) return;
+        if (!IsLoaded || !current() || Page == null || state == null || slot < 0 || slot >= buttons.Count || editorDialogOpen) return;
         if (launching || RegistrationInProgress)
         {
-            Say(confirmation != null ? "! 교체 또는 취소를 먼저 선택하세요." : "! 진행 중인 작업을 마친 뒤 다시 놓아 주세요.", warning: true);
+            Say("! 진행 중인 작업을 마친 뒤 다시 놓아 주세요.", warning: true);
             return;
         }
-        var at = new RegisterAt(store.ActiveProfile(state), page.Id, revision, slot, new(page.Keys), kind);
+        if (!FlushInspectorEdit() || state == null || Page == null) return;
+        var at = RegistrationAt(slot, kind);
         using var pending = new CancellationTokenSource();
         resolving = pending;
         try
@@ -419,55 +327,46 @@ internal sealed partial class GeuttunDeckView
         return result.Task;
     }
 
-    private void OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false)
+    private void OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false, string? label = null)
     {
         if (!SameRegistration(at)) return;
-        if (changes is [{ Expected: { } old, Value: { } replacement }])
+        if (changes.All(change => change.Expected == change.Value))
         {
-            if (old == replacement) { Say("이미 같은 키가 등록되어 있습니다."); return; }
-            var purpose = replacement.Action == "reveal" ? " (파일 위치 열기)" : "";
-            AskReplacement(at, old.Title, replacement.Title, () => CommitRegistration(at, changes, existingBinding), purpose);
+            Say("이미 같은 키가 등록되어 있습니다.");
             return;
         }
-        CommitRegistration(at, changes, existingBinding);
+        if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label)) return;
+        var locations = changes.Count(c => c.Value?.Action == "reveal");
+        var feedback = changes.Length == 1
+            ? $"{SlotName(changes[0].Slot)}를 {(changes[0].Expected == null ? "등록했어요" : "바꿨어요")}"
+            : $"키 {changes.Length}개를 {(at.Kind == GeuttunDeckBatchKind.Paste ? "붙여넣었어요" : "등록했어요")}";
+        if (locations > 0) feedback += changes.Length == 1 ? " · 파일 위치 열기" : $" · 파일 위치 열기 {locations}개";
+        ShowLayoutNotice(feedback);
     }
 
-    private void AskReplacement(RegisterAt at, string oldTitle, string newTitle, Action apply, string purpose = "")
+    private bool CommitSlotChanges(RegisterAt at, GeuttunDeckSlotChange[] changes, bool restoring, string? label = null)
     {
-        confirmation = new(at, apply);
-        ReplacementText.Text = $"{SlotName(at.Slot)}를 교체할까요?  ‘{oldTitle}’ → ‘{newTitle}’{purpose}";
-        RegistrationPrompt.Visibility = Visibility.Visible;
-        AutomationProperties.SetName(ReplacementText, ReplacementText.Text);
-        UIElementAutomationPeer.FromElement(ReplacementText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        KeepKey.Focus(); // Enter cannot inadvertently confirm a replacement.
-        Say("기존 키는 교체를 선택할 때까지 유지됩니다.");
-    }
-
-    private void CommitRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding)
-    {
-        if (!SameRegistration(at)) return;
+        if (!SameRegistration(at)) return false;
         try
         {
-            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring: existingBinding, kind: at.Kind);
+            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label);
+            moving = null;
             Display();
-            var locations = changes.Count(c => c.Value?.Action == "reveal");
-            var feedback = changes.Length == 1 ? $"✓ {SlotName(changes[0].Slot)}에 ‘{changes[0].Value!.Title}’ 등록" : $"✓ 빈 키 {changes.Length}개에 등록했습니다.";
-            if (locations > 0) feedback += changes.Length == 1 ? " · 파일 위치 열기" : $" · 파일 위치 열기 {locations}개";
-            Say(feedback);
+            return changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected);
         }
-        catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
+        catch (Exception error) when (RegistrationError(error))
+        {
+            moving = null;
+            RefreshAfterConflict(error);
+            return false;
+        }
     }
 
     private void ApplyLayoutHistory(bool redo)
     {
-        if (!CanUseLayoutHistory() || store.HistoryLabel(state!, redo) == null) return;
+        if (!CanUseLayoutHistory()) return;
         var panelHadFocus = InspectorHost.IsKeyboardFocusWithin;
-        if (!ResolveUnsavedDraft() || !CanUseLayoutHistory()) return;
-        if (store.HistoryLabel(state!, redo) == null)
-        {
-            if (redo) Say("새 변경을 저장했습니다. 다시 실행할 작업이 없습니다.");
-            return;
-        }
+        if (!FlushInspectorEdit() || !CanUseLayoutHistory() || store.HistoryLabel(state!, redo) == null) return;
         try
         {
             if (store.ApplyHistory(redo, state) is not { } change) return;
@@ -493,27 +392,34 @@ internal sealed partial class GeuttunDeckView
 
     private static bool RegistrationError(Exception error) => ExpectedError(error) || error is ExternalException or System.Security.SecurityException;
 
-    private void HideConfirmation()
+    private void ShowLayoutNotice(string message)
     {
-        confirmation = null;
-        RegistrationPrompt.Visibility = Visibility.Collapsed;
-        ResetBatchPrompt(); // A multi-key prompt renames the buttons; every way out restores them.
+        if (state == null || store.HistoryEntry(state) is not { } entry) return;
+        noticeEntry = entry;
+        LayoutNoticeText.Text = message + " ·";
+        LayoutNoticeText.ToolTip = message;
+        UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {entry.Label}";
+        AutomationProperties.SetHelpText(UndoNotice, entry.Label);
+        LayoutNotice.Visibility = Visibility.Visible;
+        UIElementAutomationPeer.CreatePeerForElement(LayoutNoticeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        noticeTimer.Stop();
+        noticeTimer.Start();
     }
-    private void CancelConfirmation()
+
+    private void HideLayoutNotice()
     {
-        var at = confirmation?.At;
-        HideConfirmation();
-        if (at != null && SameRegistration(at)) { Say("기존 키를 유지했습니다."); buttons[at.Slot].Focus(); }
+        noticeTimer.Stop();
+        noticeEntry = null;
+        LayoutNotice.Visibility = Visibility.Collapsed;
     }
 
     private void RefreshRegistration()
     {
         if (copiedBinding != null && (state == null || copiedBinding.Profile != store.ActiveProfile(state))) copiedBinding = null;
-        ClearDropHint(); resolving?.Cancel(); resolving = null; HideConfirmation();
-        var label = state == null ? null : store.HistoryLabel(state, registrationOnly: true);
-        UndoRegistration.Visibility = label != null ? Visibility.Visible : Visibility.Collapsed;
-        UndoRegistration.ToolTip = label == null ? null : $"등록 취소 (Ctrl+Z) · {label}";
-        AutomationProperties.SetHelpText(UndoRegistration, label ?? "");
+        ClearDropHint();
+        resolving?.Cancel();
+        resolving = null;
+        if (noticeEntry != null && (state == null || !ReferenceEquals(noticeEntry, store.HistoryEntry(state)))) HideLayoutNotice();
         PaintHistoryButton(InspectorUndo, redo: false, "실행 취소 (Ctrl+Z)");
         PaintHistoryButton(InspectorRedo, redo: true, "다시 실행 (Ctrl+Y)");
         if (IsLoaded && current() && store.TakeSnapshotWarning())
@@ -531,5 +437,10 @@ internal sealed partial class GeuttunDeckView
         AutomationProperties.SetHelpText(button, label ?? "");
     }
 
-    private void EndRegistrationSession() { copiedBinding = null; RefreshRegistration(); }
+    private void EndRegistrationSession()
+    {
+        copiedBinding = null;
+        HideLayoutNotice();
+        RefreshRegistration();
+    }
 }

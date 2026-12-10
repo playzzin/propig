@@ -56,22 +56,16 @@ internal static class GeuttunDeckSelectionChecks
         store.SelectPage(first);
 
         IDataObject? clipboard = null;
-        var choices = new Queue<GeuttunDeckEditor.DraftChoice>();
         var view = new GeuttunDeckView(store, () => current, _ => runs++, new GeuttunDeckLauncher(start: _ => runs++),
-            readClipboard: () => clipboard, writeClipboard: data => clipboard = data)
-        {
-            InspectorDraftPrompt = () => choices.Dequeue()
-        };
+            readClipboard: () => clipboard, writeClipboard: data => clipboard = data);
         var host = new Window { Width = 1040, Height = 660, Content = view, ShowInTaskbar = false };
         T Find<T>(string name) where T : FrameworkElement => (T)view.FindName(name);
         var grid = Find<UniformGrid>("Keys");
         var panel = Find<GroupBox>("InspectorHost");
         var multi = Find<StackPanel>("MultiInspector");
         var feedback = Find<TextBlock>("Feedback");
-        var prompt = Find<Border>("RegistrationPrompt");
-        var replacement = Find<TextBlock>("ReplacementText");
-        var ok = Find<Button>("ReplaceKey");
-        var cancel = Find<Button>("KeepKey");
+        var notice = Find<DockPanel>("LayoutNotice");
+        var noticeText = Find<TextBlock>("LayoutNoticeText");
         var profiles = Find<ComboBox>("XlProfiles");
 
         Button Slot(int index) => (Button)grid.Children[index];
@@ -148,28 +142,15 @@ internal static class GeuttunDeckSelectionChecks
             Selection(1);
 
             var title = Visuals<TextBox>(panel).Single(box => AutomationProperties.GetName(box) == "키 이름");
-            title.Text = "저장할 초안";
-            choices.Enqueue(GeuttunDeckEditor.DraftChoice.Cancel);
-            Pick(10, ModifierKeys.Control);
-            Selection(1);
-            choices.Enqueue(GeuttunDeckEditor.DraftChoice.Cancel);
-            Check(KeyAt(10, Key.A, ModifierKeys.Control), "Ctrl+A consumes the request even if the draft stays.");
-            Selection(1);
-            Check(view.HasUnsavedDraft && Saved(first)[1] == shortcut, "An unresolved draft blocks multiple selection and remains intact.");
-            choices.Enqueue(GeuttunDeckEditor.DraftChoice.Save);
+            title.Text = "선택 전 저장";
             Pick(10, ModifierKeys.Shift);
-            shortcut = shortcut with { Title = title.Text };
+            shortcut = shortcut with { Title = "선택 전 저장" };
             Selection(1, 2, 9, 10);
-            Check(Saved(first)[1] == shortcut && !view.HasUnsavedDraft && choices.Count == 0,
-                "Saving the draft completes before selecting the rectangle.");
+            Check(Saved(first)[1] == shortcut, "범위를 선택하기 전에 편집한 이름을 저장합니다.");
             Pick(1);
-            Visuals<TextBox>(panel).Single(box => AutomationProperties.GetName(box) == "키 이름").Text = "버릴 초안";
-            choices.Enqueue(GeuttunDeckEditor.DraftChoice.Discard);
             KeyAt(1, Key.A, ModifierKeys.Control);
             Selection(Enumerable.Range(0, 32).ToArray());
-            Check(Saved(first)[1] == shortcut && !view.HasUnsavedDraft && choices.Count == 0,
-                "Discard permits selecting all without changing the saved key.");
-            Console.WriteLine("PASS XL selection gestures, accessible names and count, high-contrast mark, and inspector draft blocking.");
+            Console.WriteLine("PASS XL 다중 선택, 접근성 이름과 선택 개수, 고대비 표시, 선택 이동 시 자동 저장");
 
             Pick(1);
             Pick(10, ModifierKeys.Control);
@@ -184,29 +165,22 @@ internal static class GeuttunDeckSelectionChecks
             GeuttunDeckInspectorChecks.SendKey(colorInput, Key.A, ModifierKeys.Control, imeProcessed: true);
             GeuttunDeckInspectorChecks.SendKey(colorInput, Key.C, ModifierKeys.Control, imeProcessed: true);
             GeuttunDeckInspectorChecks.SendKey(colorInput, Key.Back, imeProcessed: true);
-            Check(!prompt.IsVisible && clipboard == null && colorInput.IsKeyboardFocused && Bytes().SequenceEqual(before),
+            Check(!notice.IsVisible && clipboard == null && colorInput.IsKeyboardFocused && Bytes().SequenceEqual(before),
                 "IME-processed keys in a composing TextBox stay in that field.");
             Selection(1, 2, 10);
             colorInput.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
 
-            Check(Slot(10).Focus() && KeyAt(10, Key.Delete, imeProcessed: true) && prompt.IsVisible &&
-                replacement.Text == "키 2개를 비울까요?" && AutomationProperties.GetName(ok) == "키 2개 비우기" &&
-                cancel.IsKeyboardFocused && Bytes().SequenceEqual(before),
-                "IME-processed Delete offers a clear confirmation naming only occupied keys.");
-            Check(GeuttunDeckInspectorChecks.SendKey(cancel, Key.Escape) && !prompt.IsVisible &&
-                Bytes().SequenceEqual(before), "Escape cancels the pending clear.");
-            Selection(1, 2, 10);
-            Check(KeyAt(10, Key.Back), "Backspace opens the same clear prompt.");
-            Press(cancel);
-            Check(!prompt.IsVisible && Bytes().SequenceEqual(before), "Cancel preserves each key and the layout file.");
-            Press(Find<Button>("MultiClear"));
-            Press(ok);
+            Check(Slot(10).Focus() && KeyAt(10, Key.Delete, imeProcessed: true) && notice.IsVisible,
+                "격자에서 Delete를 누르면 확인 없이 선택한 키를 비웁니다.");
             var cleared = Saved(first);
             Check(cleared.Count == 1 && cleared[4] == unchanged && store.HistoryLabel(store.Read()) == "키 2개 비우기" &&
-                feedback.Text == "✓ 키 2개를 비웠습니다.", "Clear feedback and history count only the keys that were removed.");
+                noticeText.Text == "키 2개를 비웠어요 ·", "빈 칸을 빼고 실제로 비운 키 수를 표시합니다.");
             Check(KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before) &&
-                store.HistoryLabel(store.Read()) == priorLabel, "One undo restores both cleared keys.");
+                store.HistoryLabel(store.Read()) == priorLabel, "한 번의 실행 취소로 비운 키를 복원합니다.");
+            Press(Find<Button>("MultiClear"));
+            Check(Saved(first).Count == 1 && KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before),
+                "다중 선택 패널의 비우기 버튼도 한 번의 실행 취소로 복원됩니다.");
 
             colorInput.Text = "invalid";
             Press(Find<Button>("MultiApplyColor"));
@@ -225,7 +199,7 @@ internal static class GeuttunDeckSelectionChecks
                 "Applying the same colour again leaves the layout and history alone.");
             Check(GeuttunDeckInspectorChecks.SendKey(applyColor, Key.Z, ModifierKeys.Control) &&
                 Bytes().SequenceEqual(before) && store.HistoryLabel(store.Read()) == priorLabel, "One undo restores the colour batch.");
-            Console.WriteLine("PASS XL selection clear and colour counts, confirmation cancellation, IME isolation, and one undo per change.");
+            Console.WriteLine("PASS XL 여러 키 비우기와 색상 변경, 한글 입력란 보호, 일괄 실행 취소");
 
             Slot(18).Focus();
             Check(KeyAt(18, Key.C, ModifierKeys.Control, imeProcessed: true) && clipboard != null &&
@@ -234,15 +208,11 @@ internal static class GeuttunDeckSelectionChecks
                 "IME-processed Ctrl+C on a focused blank key copies the selected block as an opaque reference.");
             Press(Find<Button>("MultiCopy"));
             Pick(1);
-            var pasteDraft = Visuals<TextBox>(panel).Single(box => AutomationProperties.GetName(box) == "키 이름");
-            pasteDraft.Text = "그대로 둘 초안";
             before = Bytes();
             var beforeSelfPaste = store.HistoryLabel(store.Read());
             Paste(1);
-            Check(!prompt.IsVisible && feedback.Text == "이미 같은 키가 등록되어 있습니다." && Bytes().SequenceEqual(before) &&
-                store.HistoryLabel(store.Read()) == beforeSelfPaste && view.HasUnsavedDraft && pasteDraft.Text == "그대로 둘 초안",
-                "Pasting onto the source block leaves the saved keys, history and current draft intact.");
-            Press(Visuals<Button>(panel).Single(button => AutomationProperties.GetName(button) == "되돌리기"));
+            Check(!notice.IsVisible && feedback.Text == "이미 같은 키가 등록되어 있습니다." && Bytes().SequenceEqual(before) &&
+                store.HistoryLabel(store.Read()) == beforeSelfPaste, "같은 키에 다시 붙이면 파일과 기록이 유지됩니다.");
 
             store.SetKey(second, 10, shortcut);
             KeyPage(second);
@@ -252,57 +222,49 @@ internal static class GeuttunDeckSelectionChecks
             before = Bytes();
             Paste(10);
             var pasted = Saved(second);
-            Check(!prompt.IsVisible && pasted.Count == 4 && pasted[10] == shortcut && pasted[19] == link && pasted[11] == unchanged &&
-                store.HistoryLabel(store.Read()) == "키 1개 붙여넣기" && feedback.Text == "✓ 키 1개를 붙여넣었습니다.",
+            Check(notice.IsVisible && pasted.Count == 4 && pasted[10] == shortcut && pasted[19] == link && pasted[11] == unchanged &&
+                store.HistoryLabel(store.Read()) == "키 1개 붙여넣기" && noticeText.Text == "20번 키를 등록했어요 ·",
                 "An identical target requires no replacement and only the changed offset counts.");
             Check(KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before), "One undo removes the pasted block.");
 
             foreach (var overflow in new[] { 7, 27 })
             {
                 Paste(overflow);
-                Check(prompt.IsVisible && replacement.Text.Contains("키 2개") && !ok.IsVisible &&
-                    Bytes().SequenceEqual(before), "Horizontal and vertical overflow explain the failure without a partial paste.");
-                Press(cancel);
+                Check(!notice.IsVisible && feedback.Text.Contains("키 2개") && Bytes().SequenceEqual(before),
+                    "영역이 넘치면 붙여넣기가 불가능한 이유를 표시하고 파일은 그대로 둡니다.");
             }
 
             Paste(12);
-            Check(prompt.IsVisible && replacement.Text.Contains("키 2개") && replacement.Text.Contains("기존 키 1개") &&
-                AutomationProperties.GetName(ok) == "키 2개 붙여넣기" && cancel.IsKeyboardFocused && Bytes().SequenceEqual(before),
-                "Different occupied targets require one confirmation with the collision count.");
-            Press(cancel);
-            Check(Bytes().SequenceEqual(before), "Cancel leaves both the occupied and empty target intact.");
-            Paste(12);
-            Press(ok);
             pasted = Saved(second);
-            Check(pasted[12] == shortcut && pasted[21] == link && KeyAt(12, Key.Z, ModifierKeys.Control) &&
-                Bytes().SequenceEqual(before), "One paste uses the copied key's press actions, replaces the old steps, fills empty targets and undoes together.");
+            Check(notice.IsVisible && noticeText.Text == "키 2개를 붙여넣었어요 ·" &&
+                pasted[12] == shortcut && pasted[21] == link && KeyAt(12, Key.Z, ModifierKeys.Control) &&
+                Bytes().SequenceEqual(before), "빈 키와 사용 중인 키를 함께 교체하고 한 번에 복원합니다.");
 
-            Paste(12);
             store.SetKey(second, 21, occupied with { Title = "다른 창의 변경" });
             before = Bytes();
-            Press(ok);
-            Check(Bytes().SequenceEqual(before) && !Saved(second).ContainsKey(12), "A stale target prevents every write in the batch.");
-            Console.WriteLine("PASS XL block clipboard, self-paste and changed-key counts, overflow, and atomic conflict handling.");
+            Paste(12);
+            Check(Bytes().SequenceEqual(before) && !Saved(second).ContainsKey(12), "외부에서 대상이 바뀌면 붙여넣기 전체를 취소합니다.");
+            Console.WriteLine("PASS XL 키 묶음 복사와 붙여넣기, 경계 검사 및 외부 변경 보호");
 
-            KeyAt(12, Key.A, ModifierKeys.Control);
-            Check(KeyAt(12, Key.Delete) && prompt.IsVisible, "Leave a batch confirmation open before unloading.");
+            Paste(12);
+            Check(notice.IsVisible, "다시 붙여넣은 뒤 알림이 표시됩니다.");
+            before = Bytes();
             current = false;
             host.Content = null;
             Pump();
             host.Content = view;
             Pump();
-            Check(view.IsLoaded && prompt.Visibility == Visibility.Collapsed &&
-                AutomationProperties.GetName(ok) == "새 키로 교체" && Bytes().SequenceEqual(before),
-                "Unloading clears the pending confirmation even if the next load is stale.");
+            Check(view.IsLoaded && !notice.IsVisible && Bytes().SequenceEqual(before),
+                "창을 닫을 때 알림과 복사 참조를 제거합니다.");
             current = true;
-            Check(KeyAt(12, Key.A, ModifierKeys.Control), "Selection resumes when the reloaded view becomes current.");
+            view.OpenEditor();
+            Check(KeyAt(12, Key.A, ModifierKeys.Control), "다시 열면 키 선택을 사용할 수 있습니다.");
             Selection(Enumerable.Range(0, 32).ToArray());
-            Console.WriteLine("PASS XL pending confirmation cleared across unload and stale reload.");
             Press(Find<Button>("Edit"));
             Selection();
             Paste(10);
-            Check(!view.IsEditing && !multi.IsVisible && !prompt.IsVisible && Bytes().SequenceEqual(before),
-                "Edit exit resets selection and the copied block is unavailable in run mode.");
+            Check(!view.IsEditing && !multi.IsVisible && !notice.IsVisible && Bytes().SequenceEqual(before),
+                "편집이 끝나면 선택이 해제되고 이전 키 묶음 참조도 사용할 수 없습니다.");
             view.OpenEditor();
             Slot(12).Focus();
             KeyAt(12, Key.A, ModifierKeys.Control);
@@ -316,18 +278,17 @@ internal static class GeuttunDeckSelectionChecks
             host.Width = 700;
             Pump();
             Pick(1, ModifierKeys.Control);
-            Check(KeyAt(1, Key.Right, ModifierKeys.Shift) && !panel.IsVisible, "Narrow mode selects with the inspector hidden.");
+            Check(KeyAt(1, Key.Right, ModifierKeys.Shift) && panel.IsVisible, "좁은 창에서도 패널을 열고 방향키로 범위를 선택합니다.");
             Selection(1, 2);
             KeyAt(2, Key.A, ModifierKeys.Control);
             Selection(Enumerable.Range(0, 32).ToArray());
             Check(Slot(1).Focus() && KeyAt(1, Key.Escape), "Narrow Escape returns to the focused key.");
             Pick(10, ModifierKeys.Control);
             Selection(1, 10);
-            Check(KeyAt(10, Key.C, ModifierKeys.Control) && KeyAt(10, Key.Back) && prompt.IsVisible &&
+            Check(KeyAt(10, Key.C, ModifierKeys.Control) && KeyAt(10, Key.Back) && notice.IsVisible &&
                 !host.OwnedWindows.OfType<ProPigWindow>().Any(window => window.IsVisible),
-                "Narrow copy and clear are available without opening the modal editor.");
-            Press(ok);
-            Check(Saved(first).Count == 1 && KeyAt(10, Key.Z, ModifierKeys.Control), "Narrow clear is reversible in one undo.");
+                "좁은 창에서 복사와 Backspace 비우기가 새 창 없이 동작합니다.");
+            Check(Saved(first).Count == 1 && KeyAt(10, Key.Z, ModifierKeys.Control), "좁은 창에서도 비우기를 한 번에 되돌립니다.");
             KeyPage(second);
             Selection();
             Paste(0);

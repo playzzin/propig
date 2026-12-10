@@ -35,8 +35,8 @@ internal static class GeuttunDeckRegistrationViewChecks
         T Named<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
         Button Slot(int n) => (Button)((UniformGrid)view.FindName("Keys")).Children[n];
         GeuttunDeckKey? Get(int n) => store.Read().Pages.Single(p=>p.Id==page).Keys.GetValueOrDefault(n);
-        var prompt=Named<Border>("RegistrationPrompt"); var status=Named<TextBlock>("Feedback");
-        var undo=Named<Button>("UndoRegistration");
+        var notice=Named<TextBlock>("LayoutNoticeText"); var status=Named<TextBlock>("Feedback");
+        var undo=Named<Button>("UndoNotice");
         try
         {
             Check(((UniformGrid)view.FindName("Keys")).Children.Count == 32 && Slot(31).AllowDrop, "All 32 XL keys accept drops.");
@@ -60,12 +60,9 @@ internal static class GeuttunDeckRegistrationViewChecks
 
             var web=Data("UniformResourceLocatorW",new MemoryStream(Encoding.Unicode.GetBytes("https://example.test/first\0")));
             web.SetData(DataFormats.UnicodeText,"https://different.test/");
-            Send(Slot(1),DragDrop.PreviewDropEvent,web);Until(()=>prompt.IsVisible,"replacement confirmation");
-            Check(Get(1)==old && Named<TextBlock>("ReplacementText").Text.Contains(old.Title) && Named<TextBlock>("ReplacementText").Text.Contains("example.test"),
-                "Existing and proposed names are visible before saving.");
-            Press(Named<Button>("KeepKey"));Check(Get(1)==old && !prompt.IsVisible,"Cancel preserves the original key.");
-            Send(Slot(1),DragDrop.PreviewDropEvent,web);Until(()=>prompt.IsVisible,"second confirmation");Press(Named<Button>("ReplaceKey"));
-            Check(Get(1)?.Target=="https://example.test/first"&&undo.IsVisible,"Explicit replacement uses exact Unicode shell URL.");
+            Send(Slot(1), DragDrop.PreviewDropEvent, web);
+            Until(() => Get(1)?.Target == "https://example.test/first" && undo.IsVisible, "Unicode URL 교체를 기다립니다.");
+            Check(notice.Text == "2번 키를 바꿨어요 ·", "교체 결과와 실행 취소가 표시됩니다.");
             Press(undo);Check(Get(1)==old,"Single replacement undo restores old binding.");
 
             var list=Data("text/uri-list", new MemoryStream(Encoding.UTF8.GetBytes("# browser\r\nhttps://example.test/a\r\nhttps://example.test/b\r\n")));
@@ -121,14 +118,13 @@ internal static class GeuttunDeckRegistrationViewChecks
             Paste(2); Check(Copied(2) == sourceKey && calls == 0 && undo.IsVisible,"Copy target and appearance across pages even while its file is absent.");
             Press(undo); Check(Copied(2) == null, "Undo removes only the pasted key.");
             store.SetKey(copyPage, 2, old); view.ReloadProfiles(); Pump(); Paste(2);
-            Check(prompt.IsVisible && Copied(2)==old, "Key paste asks before replacing.");
-            Press(Named<Button>("KeepKey")); Check(Copied(2)==old, "Cancel preserves the existing action.");
-            Paste(2); Press(Named<Button>("ReplaceKey")); Check(Copied(2)==sourceKey, "Explicit replacement restores the full key.");
+            Check(Copied(2) == sourceKey && undo.IsVisible && notice.Text == "3번 키를 바꿨어요 ·",
+                "붙여넣기를 하면 대상, 동작과 모양이 함께 교체됩니다.");
             Press(undo); Check(Copied(2)==old,"Undo restores the previous binding.");
             store.AddProfile("별개 프로필"); view.ReloadProfiles(); Pump();
-            Paste(2); Check(status.Text.StartsWith('!') && !prompt.IsVisible, "References never cross profiles.");
+            Paste(2); Check(status.Text.StartsWith('!') && !undo.IsVisible, "References never cross profiles.");
             store.SelectProfile(referenceProfile); store.SelectPage(page); view.ReloadProfiles(); Pump();
-            Paste(11); Check(status.Text.StartsWith('!') && !prompt.IsVisible,"Re-entering the previous profile does not revive a stale reference.");
+            Paste(11); Check(status.Text.StartsWith('!') && !undo.IsVisible,"Re-entering the previous profile does not revive a stale reference.");
             var alien = new DataObject(); alien.SetData("ProPig.XL.KeyReference.v1", new MemoryStream(new byte[16]), false);
             clip = alien; Paste(9); Check(Get(9)==null && status.Text.StartsWith('!'),"An unrecognised clipboard marker is harmless.");
             clip = Data(DataFormats.UnicodeText, "https://example.test/later"); Paste(9);
@@ -140,8 +136,10 @@ internal static class GeuttunDeckRegistrationViewChecks
             var pending=view.RegisterFrom(8,()=>{store.SelectPage(restorePage);view.ReloadProfiles();return web;});
             Until(()=>pending.IsCompleted,"reentrant drop");Check(Get(8)==null,"A page change during data transfer aborts registration.");
             store.SelectPage(page);view.ReloadProfiles();
-            Send(Slot(1),DragDrop.PreviewDropEvent,web);Until(()=>prompt.IsVisible,"session confirmation");
-            current=false;Press(Named<Button>("ReplaceKey"));current=true;Check(Get(1)==old,"A changed session cannot confirm a stale replacement.");
+            var stale = view.RegisterFrom(1, () => { current = false; return web; });
+            Until(() => stale.IsCompleted, "세션 전환 중 드롭이 끝나기를 기다립니다.");
+            current = true;
+            Check(Get(1) == old, "세션이 바뀌면 이전 키를 덮어쓰지 않습니다.");
 
             var localhost=GeuttunDeckDropData.Capture(Data("text/uri-list","file://localhost/C:/Documents/a%20b.txt"));
             Check(localhost is [{IsPath:true}] && localhost[0].Value==@"C:\Documents\a b.txt","Local file URIs decode without treating the host as a network share.");
@@ -150,7 +148,7 @@ internal static class GeuttunDeckRegistrationViewChecks
             Check(refused&&calls==0,"Network file URIs are declined and registering has no launch side effects.");
             Console.WriteLine("PASS XL WPF drops, OLE copy/paste across pages, no payload disclosure, replacement/undo, focus and stale session/profile checks.");
         }
-        catch { Console.WriteLine("WPF status: "+status.Text+" / fileKey="+Get(0)+" / prompt="+prompt.IsVisible);throw; }
+        catch { Console.WriteLine("WPF status: "+status.Text+" / fileKey="+Get(0)+" / notice="+undo.IsVisible);throw; }
         finally {host.Close();app.Shutdown();dir.Delete(true);}
     }
 

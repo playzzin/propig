@@ -148,10 +148,11 @@ internal sealed partial class GeuttunDeckStore
     }
 
     private static bool ValidStep(GeuttunDeckStep? step, bool delay) => step is { Action: not null, Target: not null } &&
-        GeuttunDeckKeyLogic.StepAction(step.Action) && ValidAction(step.Action, step.Target) &&
+        (GeuttunDeckKeyLogic.StepAction(step.Action) || delay && step.Action == "none") && ValidAction(step.Action, step.Target) &&
         (delay ? step.Delay is >= 0 and <= GeuttunDeckSteps.MaxDelay : step.Delay == 0);
 
-    private static bool ValidAction(string action, string target) => action switch
+    // An empty target is the unconfigured value in the existing key format.
+    internal static bool ValidAction(string action, string target) => target.Length == 0 && GeuttunDeckKeyLogic.RequiresTarget(action) || action switch
     {
         "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
         "web" => GeuttunDeckTargets.CanAdd("web", target),
@@ -199,7 +200,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
-        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null)
+        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null, object? editGroup = null)
     {
         if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
@@ -213,7 +214,7 @@ internal sealed partial class GeuttunDeckStore
             foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
             // A selection batch names what the user asked for, even when some keys were already equal.
             return label ?? BatchLabel(kind, changes, keys);
-        }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste);
+        }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup);
     }
 
     private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,
@@ -224,7 +225,7 @@ internal sealed partial class GeuttunDeckStore
         // New local targets, including long/double press and sequence steps, must exist on this PC.
         var known = existing?.Actions().Select(step => (step.Action, step.Target)).ToHashSet() ?? [];
         if (!restoring && key.Actions().Any(step => step.Action is "app" or "folder" or "file" or "reveal" &&
-                !known.Contains((step.Action, step.Target)) && !GeuttunDeckLauncher.CanUseTarget(step.Action, step.Target)))
+                step.Target.Length != 0 && !known.Contains((step.Action, step.Target)) && !GeuttunDeckLauncher.CanUseTarget(step.Action, step.Target)))
             throw new ArgumentException("이 PC에서 열 수 있는 앱, 파일 또는 폴더를 선택해 주세요.");
         key = key with { Title = key.Title.Trim(), Color = key.Color.ToUpperInvariant() };
         if (key == existing) return;

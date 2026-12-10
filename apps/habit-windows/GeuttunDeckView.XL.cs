@@ -73,7 +73,7 @@ internal sealed partial class GeuttunDeckView
         MonitorRow.PreviewMouseWheel += (_, e) => WheelXL(e, false);
         PreviewKeyDown += (_, e) =>
         {
-            // Modal editors own their keys; open lists keep normal WPF selection semantics.
+            // Open lists keep normal WPF selection semantics.
             if (e.Handled || IsXLDropDownOpen) return;
             if (e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.None)) return;
             if (Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is ComboBox) return;
@@ -348,7 +348,7 @@ internal sealed partial class GeuttunDeckView
         }
 
         if (cancel.IsCancellationRequested) result = SequenceCanceled;
-        if (!CanPressKeys)
+        if (!CanLaunchKey || source.Trial != editing)
         {
             if (Feedback.Text == run.Progress)
                 Say(result, warning: result.StartsWith('!'), announce: !editorDialogOpen && XLVisible && current());
@@ -451,6 +451,16 @@ internal sealed partial class GeuttunDeckView
                 Margin = new Thickness(2,0,0,0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
+        }
+        if (key?.KeyWarning() != null)
+        {
+            var mark = new TextBlock { Text = "!", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+            if (ink != null) mark.Foreground = ink;
+            else mark.SetResourceReference(TextBlock.ForegroundProperty, "GeuttunBrushStatusAttention");
+            AutomationProperties.SetAutomationId(mark, "XLKeyNeedsTarget");
+            Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
+            grid.Children.Add(mark);
         }
         // Both Display and the size-band update build the slots in order.
         if (slot == buttons.Count - 1) UpdateXLLiveActivity();

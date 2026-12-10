@@ -23,7 +23,7 @@ internal sealed partial class GeuttunDeckView
     // Place only a random reference on the Windows clipboard. Paths, URLs and custom artwork stay in this view.
     private void CopyBindings(int[] slots, bool isBlock)
     {
-        if (!IsLoaded || !current() || launching || RegistrationInProgress || state == null || Page is not { } page) return;
+        if (!IsLoaded || !current() || launching || RegistrationInProgress || !FlushInspectorEdit() || state == null || Page is not { } page) return;
         var occupied = slots.Where(page.Keys.ContainsKey).ToArray();
         if (occupied.Length == 0)
         {
@@ -82,37 +82,16 @@ internal sealed partial class GeuttunDeckView
         if (at.Slot / columns + copy.Rows > Keys.Rows || at.Slot % columns + copy.Columns > columns)
         {
             var copiedCount = copy.Keys.Length;
-            ShowBatchPrompt(at, [], $"키 {copiedCount}개를 이 위치에 붙여넣을 수 없습니다. {copy.Columns}열 × {copy.Rows}행이 들어가는 키를 선택하세요.",
-                copiedCount, "");
+            Say($"! 키 {copiedCount}개를 붙여넣으려면 {copy.Columns}열 × {copy.Rows}행이 들어가는 위치를 선택하세요.", warning: true);
             return;
         }
 
         // Empty slots define the block's bounds without replacing keys in the gaps.
-        GeuttunDeckSlotChange[] PlanChanges(RegisterAt destination) => copy.Keys.Select(entry =>
+        var changes = copy.Keys.Select(entry =>
         {
-            var slot = destination.Slot + entry.Row * columns + entry.Column;
-            return new GeuttunDeckSlotChange(slot, destination.Keys.GetValueOrDefault(slot), entry.Key);
+            var slot = at.Slot + entry.Row * columns + entry.Column;
+            return new GeuttunDeckSlotChange(slot, at.Keys.GetValueOrDefault(slot), entry.Key);
         }).Where(change => change.Expected != change.Value).ToArray();
-
-        var changes = PlanChanges(at);
-        if (changes.Length > 0 && HasUnsavedDraft)
-        {
-            if (!ResolveUnsavedDraft() || !IsLoaded || !current() ||
-                CurrentSelectionPage() != (at.Profile, at.Page) || Page is not { } page) return;
-            at = at with { Revision = revision, Keys = new(page.Keys) };
-            changes = PlanChanges(at);
-        }
-        var count = changes.Length;
-        if (count == 0)
-        {
-            Say("이미 같은 키가 등록되어 있습니다.");
-            return;
-        }
-        at = at with { Kind = GeuttunDeckBatchKind.Paste };
-        var occupied = changes.Count(change => change.Expected != null);
-        var success = $"✓ 키 {count}개를 붙여넣었습니다.";
-        var label = $"키 {count}개 붙여넣기";
-        if (occupied == 0) CommitSelectionBatch(at, changes, success, restoring: true, label);
-        else ShowBatchPrompt(at, changes, $"키 {count}개를 붙여넣을까요? 기존 키 {occupied}개를 교체합니다.", count, success, label: label);
+        OfferRegistration(at with { Kind = GeuttunDeckBatchKind.Paste }, changes, existingBinding: true, label: $"키 {changes.Length}개 붙여넣기");
     }
 }

@@ -56,6 +56,7 @@ internal sealed partial class GeuttunDeckStore
         bool Current() => guard();
         try
         {
+            if (GeuttunDeckKeyLogic.TargetHint(key.Action, key.Target) is { } hint) return "! " + hint;
             if (key.Action is "page" or "next-page" or "previous-page")
             {
                 displayed = Load(state =>

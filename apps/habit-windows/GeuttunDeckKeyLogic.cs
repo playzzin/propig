@@ -49,6 +49,40 @@ internal static class GeuttunDeckKeyLogic
     internal static bool StepAction(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
         "hotkey" or "layouts" or "page" or "next-page" or "previous-page" or "audio";
 
+    internal static bool RequiresTarget(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
+        "hotkey" or "page" or "audio";
+
+    internal static string? TargetHint(string action, string target)
+    {
+        if (!RequiresTarget(action)) return null;
+        if (target.Length != 0)
+            return GeuttunDeckStore.ValidAction(action, target) ? null : action == "web"
+                ? "http:// 또는 https://로 시작하는 주소를 입력하면 실행할 수 있어요."
+                : "올바른 동작 대상을 지정하면 실행할 수 있어요.";
+        return action switch
+        {
+            "web" => "주소를 입력하면 실행할 수 있어요.",
+            "hotkey" => "단축키를 지정하면 실행할 수 있어요.",
+            "app" => "앱 또는 바로가기를 선택하면 실행할 수 있어요.",
+            "folder" => "폴더를 선택하면 실행할 수 있어요.",
+            "file" or "reveal" => "파일을 선택하면 실행할 수 있어요.",
+            _ => "대상을 선택하면 실행할 수 있어요."
+        };
+    }
+
+    internal static string? MissingTarget(this GeuttunDeckKey key)
+    {
+        if (key.Steps is not { } steps) return TargetHint(key.Action, key.Target);
+        for (var i = 0; i < steps.Count; i++)
+            if (steps[i].Action == "none" || TargetHint(steps[i].Action, steps[i].Target) != null)
+                return $"{i + 1}단계의 동작과 대상을 지정하면 실행할 수 있어요.";
+        return null;
+    }
+
+    internal static string? KeyWarning(this GeuttunDeckKey key) => key.MissingTarget() ??
+        (key.Hold is { } hold && TargetHint(hold.Action, hold.Target) is { } holdHint ? "길게 · " + holdHint : null) ??
+        (key.Double is { } twice && TargetHint(twice.Action, twice.Target) is { } doubleHint ? "두 번 · " + doubleHint : null);
+
     // True when the key uses fields that apps before version 3 would drop on rewrite.
     internal static bool HasExtensions(this GeuttunDeckKey key) => key.Hold != null || key.Double != null || key.Steps != null;
 
@@ -62,7 +96,7 @@ internal static class GeuttunDeckKeyLogic
     }
 
     internal static IEnumerable<string> PageLinks(this GeuttunDeckKey key) =>
-        key.Actions().Where(step => step.Action == "page").Select(step => step.Target);
+        key.Actions().Where(step => step is { Action: "page", Target.Length: > 0 }).Select(step => step.Target);
 
     // Run one of the key's other actions through the normal single-action path.
     internal static GeuttunDeckKey As(this GeuttunDeckKey key, GeuttunDeckStep step) =>
@@ -70,10 +104,10 @@ internal static class GeuttunDeckKeyLogic
 
     internal static GeuttunDeckKey MapPageLinks(this GeuttunDeckKey key, Func<string, string> map)
     {
-        GeuttunDeckStep? Map(GeuttunDeckStep? step) => step is { Action: "page" } ? step with { Target = map(step.Target) } : step;
+        GeuttunDeckStep? Map(GeuttunDeckStep? step) => step is { Action: "page", Target.Length: > 0 } ? step with { Target = map(step.Target) } : step;
         return key with
         {
-            Target = key.Action == "page" ? map(key.Target) : key.Target,
+            Target = key is { Action: "page", Target.Length: > 0 } ? map(key.Target) : key.Target,
             Hold = Map(key.Hold),
             Double = Map(key.Double),
             Steps = key.Steps == null ? null : new(key.Steps.Select(step => Map(step)!))

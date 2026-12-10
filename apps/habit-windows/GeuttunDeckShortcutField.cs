@@ -11,13 +11,13 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
     private readonly Button capture = new();
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,4,0,2) };
     private readonly Dictionary<GeuttunDeckHotkey.Modifiers, CheckBox> modifiers = [];
-    private readonly Action<string> chosen;
+    private readonly Action<string> changed;
     private bool painting, armed;
     internal string Value { get; private set; } = "";
 
-    internal GeuttunDeckShortcutField(string? initial, Action<string> chosen)
+    internal GeuttunDeckShortcutField(string? initial, Action<string> changed)
     {
-        this.chosen = chosen;
+        this.changed = changed;
         presets.SetResourceReference(StyleProperty, "WidgetWeatherCities");
         presets.Items.Add(new ComboBoxItem {Content = "기본 단축키 선택…"});
         foreach (var name in GeuttunDeckHotkey.Names) presets.Items.Add(new ComboBoxItem {Content = name, Tag = name});
@@ -90,9 +90,11 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
         if (painting) return;
         var flags = modifiers.Where(pair => pair.Value.IsChecked == true).Aggregate(GeuttunDeckHotkey.Modifiers.None, (value, pair) => value | pair.Key);
         if (main.SelectedItem is ComboBoxItem {Tag: ushort vk} && GeuttunDeckHotkey.Compose(vk, flags) is {} key) { Select(key, true); return; }
+        var hadValue = Value.Length != 0;
         Value = ""; painting = true; presets.SelectedIndex = 0; painting = false;
         Prompt();
         if (main.SelectedIndex > 0) status.Text = "등록할 수 없는 조합입니다. 보조 키나 마지막 키를 바꿔 주세요.";
+        if (hadValue) changed(Value);
     }
 
     private void Select(GeuttunDeckHotkey key, bool notify)
@@ -106,6 +108,6 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
             Value = key.Name; Prompt();
         }
         finally { painting = false; }
-        if (notify) chosen(Value);
+        if (notify) changed(Value);
     }
 }

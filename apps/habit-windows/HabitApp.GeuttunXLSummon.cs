@@ -57,7 +57,7 @@ internal sealed partial class HabitApp
         if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
         {
-            if (HoldsDraft(active.Window) || active.Deck is { IsEditing: true } or { IsSequenceRunning: true })
+            if (OwnsModalInput(active.Window) || active.Deck is { IsEditing: true } or { IsSequenceRunning: true })
             {
                 RevealStartWindow(active.Window);
                 return;
@@ -67,7 +67,7 @@ internal sealed partial class HabitApp
             if (wasFront) return;
         }
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-        if (WidgetWindow(entry) is ProPigWindow existing && (HoldsDraft(existing) || DeckView(existing)?.IsEditing == true || existing.IsLayoutLocked))
+        if (WidgetWindow(entry) is ProPigWindow existing && (OwnsModalInput(existing) || DeckView(existing)?.IsEditing == true || existing.IsLayoutLocked))
         {
             // Never move a window in key editing or with a locked position. Bring it forward instead.
             RevealStartWindow(existing);
@@ -112,8 +112,7 @@ internal sealed partial class HabitApp
         RevealStartWindow(window);
     }
 
-    private static bool HoldsDraft(ProPigWindow window) =>
-        DeckView(window)?.HasUnsavedDraft == true ||
+    private static bool OwnsModalInput(ProPigWindow window) =>
         window.OwnedWindows.OfType<Window>().Any(owned => owned.IsVisible) || ComponentDispatcher.IsThreadModal ||
         new WindowInteropHelper(window).Handle is var handle && handle != 0 && !IsWindowEnabled(handle);
 
@@ -201,14 +200,14 @@ internal sealed partial class HabitApp
         {
             // A sequence may activate another app. Keep the visit until its last step has finished.
             if (xlSummon != summon || summon.Ending || !sequenceFinished && window.IsActive ||
-                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } || HoldsDraft(window)) return;
+                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } || OwnsModalInput(window)) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void SummonKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || HoldsDraft(window) ||
+        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || OwnsModalInput(window) ||
             xlSummon?.Deck is { IsEditing: true } or { IsXLDropDownOpen: true }) return;
         e.Handled = true;
         EndXLSummon(restore: true);
@@ -243,8 +242,12 @@ internal sealed partial class HabitApp
         {
             summon.Moving = true;
             window.SummonTopmost = false;
-            if (!summon.Opened && summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
-            else if (summon.Opened && trackedPlacements.GetValueOrDefault(window)?.Observed is { } saved) ReturnHome(window, saved, false);
+            var home = summon.Opened ? trackedPlacements.GetValueOrDefault(window)?.Observed : summon.Home;
+            if (home is { } saved)
+            {
+                ReturnHome(window, saved, !summon.Opened && summon.WasMaximized);
+                summon.Deck?.RefreshInspectorPlacement();
+            }
             if (summon.Opened && keepOpen) changedActive[(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), firebase.Uid)] = true;
             else if (summon.Opened)
             {
@@ -264,7 +267,7 @@ internal sealed partial class HabitApp
     private void RetireXLSummon()
     {
         if (xlSummon is not { Ending: false } summon) return;
-        if (HoldsDraft(summon.Window)) SettleXLSummon(keepOpen: false);
+        if (summon.Deck?.IsEditing == true || OwnsModalInput(summon.Window)) SettleXLSummon(keepOpen: false);
         else EndXLSummon(restore: true);
     }
 

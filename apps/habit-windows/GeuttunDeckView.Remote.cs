@@ -17,7 +17,7 @@ internal sealed partial class GeuttunDeckView
             return "";
         }
         if (!current() || state is not { } saved || Page is not { } page) return "";
-        if (editing || HasUnsavedDraft || RegistrationInProgress || launching || editorDialogOpen)
+        if (editing || RegistrationInProgress || launching || editorDialogOpen)
         {
             const string busy = "! 키 편집이나 실행 중에는 외부 장치로 페이지를 바꾸지 않습니다.";
             Say(busy, warning: true);

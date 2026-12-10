@@ -78,7 +78,7 @@ internal static class GeuttunDeckTransfer
 
     internal static bool TryImport(GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckTransferData transfer, Func<bool> current)
     {
-        if (!current() || !view.ResolveUnsavedDraft() || !current()) return false;
+        if (!current() || !view.FlushInspectorEdit() || !current()) return false;
         store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId);
         view.ReloadProfiles();
         return true;

@@ -557,16 +557,6 @@ internal static class GeuttunDeckPressLogicChecks
         internal void EscapeDuringSequence()
         {
             calls.Clear();
-            var expected = KeyAt(2);
-            var registration = view.RegisterFrom(2, () => new DataObject(DataFormats.UnicodeText, "https://example.test/replacement"));
-            Until(() => registration.IsCompleted);
-            registration.GetAwaiter().GetResult();
-            var prompt = (Border)view.FindName("RegistrationPrompt");
-            var keep = (Button)view.FindName("KeepKey");
-            var field = typeof(GeuttunDeckView).GetField("confirmation", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var pending = field.GetValue(view);
-            Check(prompt.IsVisible && pending != null && Down(keep, Key.Escape), "Stage a real replacement prompt for the overlap check.");
-
             openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Click(Slot(7));
             Calls("web");
@@ -580,21 +570,15 @@ internal static class GeuttunDeckPressLogicChecks
                     $"Esc closes {name} without cancelling the in-flight sequence.");
             }
 
-            // Registration normally blocks overlapping actions. Reinstall the prompt to exercise input priority.
-            field.SetValue(view, pending);
-            prompt.Visibility = Visibility.Visible;
-            Check(Down(keep, Key.Escape) && !prompt.IsVisible && KeyAt(2) == expected &&
-                status.Text == "기존 키를 유지했습니다.", "Esc dismisses a pending replacement before it cancels the run.");
-
             Check(Down(Slot(7), Key.Escape) && status.Text.Contains("중단", StringComparison.Ordinal),
-                "The first Esc without a dropdown or prompt cancels the sequence.");
+                "목록이 닫힌 상태에서 Esc를 누르면 연속 동작을 중단합니다.");
             Check(view.IsSequenceRunning && !openWeb.Task.IsCompleted && !Down(Slot(7), Key.Escape),
                 "The second Esc can reach the window while the cancelled run is still awaiting its launch.");
             openWeb.SetResult(true);
             Until(() => !view.IsSequenceRunning);
             Calls("web");
             openWeb = null;
-            Console.WriteLine("PASS XL Escape priority: dropdowns and replacement prompt handle Esc first, and an already cancelled run releases Esc.");
+            Console.WriteLine("PASS XL Esc 처리 순서, 메뉴 닫기와 연속 동작 중단");
         }
 
         internal void EditDuringSequence()
@@ -608,24 +592,13 @@ internal static class GeuttunDeckPressLogicChecks
             Calls("memo-workspace");
             Check(status.Text.Contains("2/2", StringComparison.Ordinal), "The sequence shows progress before opening the editor.");
 
-            Exception? error = null;
-            var checkedEditor = false;
-            _ = host.Dispatcher.InvokeAsync(() =>
-            {
-                if (host.OwnedWindows.OfType<ProPigWindow>().SingleOrDefault(window => window.IsVisible) is not { } editor) return;
-                try
-                {
-                    Until(() => !view.IsSequenceRunning);
-                    Check(status.Text == "! 연속 동작: 중단했습니다.", "Cancellation replaces the progress status while the editor is open.");
-                    checkedEditor = true;
-                }
-                catch (Exception failure) { error = failure; }
-                finally { editor.Close(); }
-            }, DispatcherPriority.ContextIdle);
-            Check(Down(Slot(4), Key.F2), "F2 opens the editor for the focused key.");
-            if (error != null) throw new InvalidOperationException("The modal editor cancellation check failed.", error);
-            Check(checkedEditor && status.Text == "! 연속 동작: 중단했습니다.",
-                "Closing the editor leaves the sequence cancellation status in place.");
+            Check(Down(Slot(4), Key.F2), "F2로 실행 중인 키의 편집 패널을 엽니다.");
+            Until(() => !view.IsSequenceRunning);
+            Check(view.IsEditing && ((GroupBox)view.FindName("InspectorHost")).IsVisible &&
+                !host.OwnedWindows.OfType<ProPigWindow>().Any(window => window.IsVisible) &&
+                status.Text == "! 연속 동작: 중단했습니다.",
+                "연속 동작을 중단하고 기존 XL 창에 편집 패널과 결과를 표시합니다.");
+            Click((Button)view.FindName("Edit"));
             Advance(1000);
             Calls("memo-workspace");
             host.Width = 1020;
@@ -640,6 +613,8 @@ internal static class GeuttunDeckPressLogicChecks
             Click(Slot(12));
             var panel = (GroupBox)view.FindName("InspectorHost");
             T Field<T>(string name) where T : FrameworkElement => Named<T>(panel, name);
+            Field<Expander>("고급").IsExpanded = true;
+            Pump();
             var actions = Field<ComboBox>("키 동작");
             var hold = Field<ComboBox>("길게 누르면");
             var twice = Field<ComboBox>("두 번 누르면");
@@ -648,7 +623,8 @@ internal static class GeuttunDeckPressLogicChecks
             Choose(actions, "sequence");
             var review = Field<ListBox>("연속 동작 실행 순서");
             var remove = Field<Button>("선택한 단계 삭제");
-            Check(review.Items.Count == 1 && !remove.IsEnabled && KeyAt(12) == null, "A sequence starts with one required draft row.");
+            Check(review.Items.Count == 1 && !remove.IsEnabled && KeyAt(12)?.Steps?[0].Action == "none" &&
+                !Field<Button>("▶ 실행해 보기").IsEnabled, "연속 동작은 미지정 단계 하나를 저장하고 시험 실행을 비활성화합니다.");
 
             Choose(hold, "web");
             Choose(twice, "web");
@@ -680,17 +656,17 @@ internal static class GeuttunDeckPressLogicChecks
             Click(Field<Button>("단계 추가"));
             Choose(Field<ComboBox>("단계 동작"), "app");
             Check(VisibleAutomationName(Field<TextBox>("3단계 · 앱")) == "3단계 · 앱", "An app target identifies its step.");
-            Click(Field<Button>("저장"));
-            Check(view.HasUnsavedDraft && KeyAt(12) == null, "An incomplete step keeps the draft and creates no entry.");
+            Check(KeyAt(12)?.Steps?[2] is { Action: "app", Target: "" } && !Field<Button>("▶ 실행해 보기").IsEnabled,
+                "대상 없는 단계도 저장하며 시험 실행을 비활성화합니다.");
             Click(remove);
-            Click(Field<Button>("저장"));
             var saved = KeyAt(12);
             Check(saved is { Action: "sequence" } && saved.Hold == new GeuttunDeckStep("audio", "mic") &&
                 saved.Double == new GeuttunDeckStep("previous-page", "") && saved.Steps == new GeuttunDeckSteps(
                     [new("page", next, 1200), new("widget", "todo-planner", 300)]) &&
-                store.HistoryLabel(store.Read()) == "‘연속 동작’ 연속 동작 편집", "The inspector saves the entire draft in one labeled edit.");
+                store.HistoryLabel(store.Read()) == "‘연속 동작’ 연속 동작 편집", "단계 제거와 순서, 대기 시간, 누르는 방법이 자동 저장됩니다.");
             var afterUndo = store.ApplyHistory(redo: false, store.Read())?.State ?? throw new InvalidOperationException("Missing sequence edit history.");
-            Check(!afterUndo.Pages.Single(page => page.Id == home).Keys.ContainsKey(12), "One undo removes all parts of the edited key.");
+            Check(afterUndo.Pages.Single(page => page.Id == home).Keys[12].Steps?[2] is { Action: "app", Target: "" },
+                "한 번의 실행 취소로 방금 제거한 단계가 복원됩니다.");
             store.ApplyHistory(redo: true, afterUndo);
             view.ReloadProfiles();
 
@@ -703,47 +679,30 @@ internal static class GeuttunDeckPressLogicChecks
             Check(Choice(Field<ComboBox>("키 동작")) == "audio" && Choice(Field<ComboBox>("음소거 전환 대상")) == "mic" &&
                 Field<TextBox>("키 이름").Text == "마이크 음소거" && Choice(Field<ComboBox>("기본 아이콘")) == "music" &&
                 Field<TextBox>("키 색상 코드").Text == "#75BCFF", "Audio search uses the target and previews matching defaults.");
-            Click(Field<Button>("저장"));
             Check(KeyAt(13) is { Action: "audio", Target: "mic", Icon: "music" }, "An audio key round trips through the same form.");
 
             Click(Slot(14));
             var speaker = new GeuttunDeckCatalogDrag.ActionId("audio", "speaker");
-            view.ApplyCatalogToSelection(speaker, modal: null);
+            view.ApplyCatalogToSelection(speaker);
             Pump();
             Check(KeyAt(14) is { Action: "audio", Target: "speaker", Icon: "music" }, "Catalog application supports concrete audio targets.");
             Click(Slot(15));
-            view.ApplyCatalogToSelection(new("sequence"), modal: null);
+            view.ApplyCatalogToSelection(new("sequence"));
             Pump();
-            Check(Choice(Field<ComboBox>("키 동작")) == "sequence" && KeyAt(15) == null && view.HasUnsavedDraft,
-                "Catalog application opens a sequence draft for review.");
-            Click(Field<Button>("되돌리기"));
+            Check(Choice(Field<ComboBox>("키 동작")) == "sequence" && KeyAt(15)?.Steps?[0].Action == "none",
+                "카탈로그의 연속 동작은 편집 패널에서 미지정 단계로 표시합니다.");
 
             host.Width = 420;
             Pump();
-            Exception? modalFailure = null;
-            var inspected = false;
-            _ = host.Dispatcher.InvokeAsync(() =>
-            {
-                if (host.OwnedWindows.OfType<ProPigWindow>().SingleOrDefault(window => window.IsVisible) is not { } modal) return;
-                try
-                {
-                    Pump();
-                    Check(Choice(Named<ComboBox>(modal, "길게 누르면")) == "audio" &&
-                        Choice(Named<ComboBox>(modal, "두 번 누르면")) == "previous-page" &&
-                        Named<ListBox>(modal, "연속 동작 실행 순서").Items.Count == 2 &&
-                        Named<Slider>(modal, "실행 전 대기 시간(초)").Value == 1.2,
-                        "The narrow modal reopens the exact saved press variants and sequence.");
-                    Click(Named<Button>(modal, "저장"));
-                    inspected = true;
-                }
-                catch (Exception error) { modalFailure = error; }
-                finally { if (modal.IsVisible) modal.Close(); }
-            }, DispatcherPriority.ContextIdle);
             Click(Slot(12));
-            if (modalFailure != null) throw new InvalidOperationException("Modal round trip failed.", modalFailure);
-            Check(inspected && KeyAt(12) == saved, "The modal saves and preserves the same sequence.");
+            Check(panel.IsVisible && !host.OwnedWindows.OfType<Window>().Any(window => window.IsVisible) &&
+                Choice(Field<ComboBox>("길게 누르면")) == "audio" &&
+                Choice(Field<ComboBox>("두 번 누르면")) == "previous-page" &&
+                Field<ListBox>("연속 동작 실행 순서").Items.Count == 2 &&
+                Field<Slider>("실행 전 대기 시간(초)").Value == 1.2 && KeyAt(12) == saved,
+                "좁은 창의 오른쪽 패널에서도 저장된 누르는 방법과 연속 동작이 복원됩니다.");
             Calls();
-            Console.WriteLine("PASS XL key logic editor: inspector/modal round trip, step review/add/reorder/remove, one undo, audio defaults and catalog placement.");
+            Console.WriteLine("PASS XL 연속 동작 단계 편집과 실행 취소, 누르는 방법, 오디오 기본값 및 카탈로그 적용");
         }
 
         public void Dispose() => host.Close();

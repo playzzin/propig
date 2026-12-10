@@ -27,7 +27,6 @@ internal sealed partial class GeuttunDeckView
 
         InspectorHost.PreviewKeyDown += (_, e) =>
         {
-            HandleMultiShortcut(e);
             if (e.Handled || e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers != ModifierKeys.None ||
                 e.OriginalSource is not DependencyObject source || InputComboBox(source)?.IsDropDownOpen == true ||
                 InputAncestor<GeuttunDeckShortcutField>(source) != null) return;
@@ -43,10 +42,23 @@ internal sealed partial class GeuttunDeckView
     private void HandleSelectionKey(KeyEventArgs e)
     {
         var source = e.OriginalSource as DependencyObject;
-        if (!CanSelectKeys || InputAncestor<TextBox>(source) != null) return;
+        if (!CanSelectKeys || InputAncestor<TextBox>(source) != null || InputComboBox(source)?.IsDropDownOpen == true ||
+            InputAncestor<GeuttunDeckShortcutField>(source) != null) return;
         var slot = InputAncestor<SlotButton>(source)?.Tag as int?;
         var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         var modifiers = Keyboard.Modifiers;
+        if (selectedSlots.Count != 0 && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ClearSelection();
+            return;
+        }
+        if (HasMultiSelection && modifiers == ModifierKeys.Control && key == Key.C)
+        {
+            e.Handled = true;
+            CopySelection();
+            return;
+        }
         if (key == Key.A && modifiers == ModifierKeys.Control &&
             (slot != null || ReferenceEquals(e.OriginalSource, this) || ReferenceEquals(e.OriginalSource, Edit)))
         {
@@ -55,8 +67,6 @@ internal sealed partial class GeuttunDeckView
             return;
         }
         if (slot is not { } index) return;
-        HandleMultiShortcut(e);
-        if (e.Handled) return;
         if (key == Key.Enter && modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -84,23 +94,6 @@ internal sealed partial class GeuttunDeckView
         else if (HasMultiSelection || SelectKeys([destination], destination, destination))
         {
             buttons[destination].Focus();
-        }
-    }
-
-    private void HandleMultiShortcut(KeyEventArgs e)
-    {
-        if (!HasMultiSelection || !CanSelectKeys || InputAncestor<TextBox>(e.OriginalSource as DependencyObject) != null) return;
-        var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
-        var modifiers = Keyboard.Modifiers;
-        if (modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
-        {
-            e.Handled = true;
-            ClearSelection();
-        }
-        else if (modifiers == ModifierKeys.Control && key == Key.C)
-        {
-            e.Handled = true;
-            CopySelection();
         }
     }
 

@@ -35,125 +35,125 @@ internal static class GeuttunDeckEditorFlowChecks
         var view=new GeuttunDeckView(store,()=>true,_=>runs++,new GeuttunDeckLauncher(start:_=>runs++));
         var host=new Window{Title="Private XL editor",Width=560,Height=395,Content=view,ShowInTaskbar=false};
         GeuttunDeckKey? Key(int slot)=>store.Read().Pages.Single(p=>p.Id==page).Keys.GetValueOrDefault(slot);
-        void Edit(int index,Action<ProPigWindow> drive)
+        var panel = (GroupBox)view.FindName("InspectorHost");
+        Button Slot(int index) => (Button)((UniformGrid)view.FindName("Keys")).Children[index];
+        void Edit(int index)
         {
-            var entry=(Button)((UniformGrid)view.FindName("Keys")).Children[index];
-            Exception? failure=null;
-            var operation=Dispatcher.CurrentDispatcher.BeginInvoke(()=>
-            {
-                var dialog=app.Windows.OfType<ProPigWindow>().Single(w=>w.Owner==host);
-                try{drive(dialog);}
-                catch(Exception error){failure=error;}
-                finally{if(dialog.IsVisible)dialog.Close();}
-            },DispatcherPriority.ContextIdle);
-            // Enter the editor explicitly, including when the existing key is runnable.
-            var menu=entry.ContextMenu!;menu.PlacementTarget=entry;menu.IsOpen=true;
-            var edit=menu.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,$"{index+1}번 키 편집…"));
-            menu.IsOpen=false;
-            edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,edit));Pump();
-            Check(operation.Status==DispatcherOperationStatus.Completed,"Modal editor opened.");
-            if(failure!=null)throw new InvalidOperationException("XL key editor check failed.",failure);
+            var entry = Slot(index);
+            var menu = entry.ContextMenu!;
+            menu.PlacementTarget = entry;
+            menu.IsOpen = true;
+            var edit = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, $"{index + 1}번 키 편집…"));
+            menu.IsOpen = false;
+            edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, edit));
+            Pump();
+            Check(panel.IsVisible && GeuttunDeckView.GetInspectorSelected(entry) &&
+                !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible), "우클릭 편집은 기존 창의 오른쪽 패널을 엽니다.");
         }
         try
         {
-            host.Show();host.Activate();Pump();
-            Edit(7,dialog=>
+            host.Show();
+            host.Activate();
+            Pump();
+            Edit(7);
+            var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
+            var action = Name<ComboBox>(panel, "키 동작");
+            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => g.Name).Distinct().Count() == 5,
+                "동작 선택기는 다섯 개의 분류를 보여 줍니다.");
+            finder.Focus();
+            finder.Text = "없는 동작 975";
+            Pump();
+            Check(GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter) && Key(7) == null,
+                "결과가 없을 때 Enter를 눌러도 빈 키는 바뀌지 않습니다.");
+            finder.Text = "시계";
+            Pump();
+            var composition = new TextComposition(InputManager.Current, finder, "시");
+            finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
+            GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter);
+            Check(finder.Text == "시계" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
+            finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.TextInputEvent });
+            finder.Text = "시계";
+            Pump();
+            GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Down);
+            var firstMatch = Id<Button>(panel, "XLActionResult-widget-clock");
+            Check(firstMatch.IsKeyboardFocused, "아래 방향키로 검색 결과에 초점을 옮깁니다.");
+            Capture(view, "xl-editor-search.png");
+            Press(firstMatch);
+            Pump();
+            Check(Key(7) is { Action: "widget", Target: "clock" } && runs == 0,
+                "대상이 포함된 검색 결과는 실행 없이 키에 바로 반영합니다.");
+            var name = Name<TextBox>(panel, "키 이름");
+            name.Text = "집중 시계";
+            Press(Name<Button>(panel, "하늘"));
+            Choose(Name<ComboBox>(panel, "기본 아이콘"), "star");
+            Pump();
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 시계" &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["clock"] &&
+                (Id<Border>(panel, "XLKeyPreviewFace").Background as SolidColorBrush)?.Color.ToString() == "#FF75BCFF" &&
+                Visuals<TextBlock>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Any(t => t.Text == "\uE734"),
+                "미리보기에 이름, 대상, 색상과 아이콘이 반영됩니다.");
+            Capture(view, "xl-editor-default.png");
+
+            Name<TextBox>(panel, "키 색상 코드").Text = "오류";
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(7) is { Title: "집중 시계", Target: "clock", Icon: "star", Color: "#75BCFF" } &&
+                GeuttunDeckView.GetInspectorSelected(Slot(8)) && Name<TextBox>(panel, "키 이름").Text == "내 사진",
+                "다음 키로 이동하면 유효한 값이 유지되고 다음 키의 이름이 표시됩니다.");
+            var image = Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source;
+            Check(image is BitmapSource, "다음 키의 사용자 이미지도 표시합니다.");
+            Name<TextBox>(panel, "동작 대상").Text = "https://example.test/new";
+            Name<TextBox>(panel, "키 이름").Text = "새 제목";
+            Check(ReferenceEquals(image, Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source) &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == "https://example.test/new",
+                "입력 중에도 사용자 이미지를 유지하면서 대상을 갱신합니다.");
+            host.Width = 420;
+            Pump();
+            foreach (var caption in new[] { "이전 키 ‹", "다음 키 ›" })
             {
-                dialog.Width=315;dialog.Height=555;Pump();
-                var finder=Name<TextBox>(dialog,"동작 또는 대상 검색");
-                var action=Name<ComboBox>(dialog,"키 동작");
-                Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g=>g.Name).Distinct().Count()==5,"Action selector exposes five real groups.");
-                KeyEventArgs SearchKey(UIElement target, System.Windows.Input.Key key)
-                {
-                    var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), Environment.TickCount, key)
-                        { RoutedEvent=Keyboard.PreviewKeyDownEvent, Source=target };
-                    target.RaiseEvent(args);
-                    return args;
-                }
-                finder.Focus();finder.Text="없는 동작 975";Pump();
-                Check(SearchKey(finder,System.Windows.Input.Key.Enter).Handled && dialog.IsVisible && Key(7)==null,"No-result Enter cannot submit the draft.");
-                finder.Text="시계";Pump();
-                SearchKey(finder,System.Windows.Input.Key.ImeProcessed);
-                var composition=new TextComposition(InputManager.Current,finder,"시");
-                finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice,composition) { RoutedEvent=TextCompositionManager.PreviewTextInputStartEvent });
-                SearchKey(finder,System.Windows.Input.Key.Enter);
-                Check(finder.Text=="시계"&&Key(7)==null,"Enter during Korean composition never chooses a result or saves the form.");
-                finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice,composition) { RoutedEvent=TextCompositionManager.TextInputEvent });
-                finder.Text="시계";Pump();
-                SearchKey(finder,System.Windows.Input.Key.Down);Pump();
-                var firstMatch=Id<Button>(dialog,"XLActionResult-widget-clock");
-                Check(firstMatch.IsKeyboardFocused,"Down enters keyboard-accessible search results.");
-                SearchKey(firstMatch,System.Windows.Input.Key.Escape);Pump();
-                Check(finder.IsKeyboardFocused&&finder.Text==""&&dialog.IsVisible,"Escape closes only the search results.");
-                finder.Text="시계";Pump();
-                Check(finder.IsKeyboardFocused && Id<Button>(dialog,"XLActionResult-widget-clock").IsVisible,"Korean target search does not steal typing focus.");
-                Capture(dialog,"xl-editor-search.png");
-                Press(Id<Button>(dialog,"XLActionResult-widget-clock"));
-                Check((Name<ComboBox>(dialog,"열 위젯").SelectedItem as ComboBoxItem)?.Tag as string=="clock"&&Key(7)==null&&runs==0,"Concrete result selects its widget without firing it.");
-                var name=Name<TextBox>(dialog,"키 이름");
-                name.Text="집중 시계";Press(Name<Button>(dialog,"하늘"));
-                Choose(Name<ComboBox>(dialog,"기본 아이콘"),"star");Pump();
-                Check(Id<TextBlock>(dialog,"XLKeyPreviewTitle").Text=="집중 시계"&&Id<TextBlock>(dialog,"XLKeyPreviewTarget").Text==GeuttunDeckStore.WidgetTargets["clock"]&&
-                    (Id<Border>(dialog,"XLKeyPreviewFace").Background as SolidColorBrush)?.Color.ToString()=="#FF75BCFF","Preview updates name, target and color before save.");
-                Check(Visuals<TextBlock>(Id<ContentControl>(dialog,"XLKeyPreviewSymbol")).Any(t=>t.Text=="\uE734"),"Selected icon appears in the preview.");
-                dialog.Width=450;dialog.Height=640;Pump();Capture(dialog,"xl-editor-default.png");
-                dialog.Width=315;dialog.Height=555;Pump();
-                var next=Name<Button>(dialog,"저장 후 다음 키");
-                var color=Name<TextBox>(dialog,"키 색상 코드");
-                color.Text="오류";Press(next);
-                Check(dialog.Title.Contains("8번 키")&&name.Text=="집중 시계"&&color.Text=="오류"&&Key(7)==null,"An invalid draft remains editable in its original slot.");
-                color.Text="#75BCFF";Press(next);Pump();
-                Check(Key(7) is {Title:"집중 시계",Target:"clock",Icon:"star",Color:"#75BCFF"}&&dialog.Title.Contains("9번 키")&&
-                    app.Windows.OfType<Window>().Single(w=>w.Owner==host)==dialog&&Math.Abs(dialog.ActualWidth-315)<2,"Save-and-next keeps the same resized window and commits exactly the prior slot.");
-                Check(Name<TextBox>(dialog,"키 이름").Text=="내 사진"&&
-                    Visuals<Image>(Id<ContentControl>(dialog,"XLKeyPreviewSymbol")).Any(i=>i.Source is BitmapSource),"Next slot restores its custom picture and title.");
-                var image=Visuals<Image>(Id<ContentControl>(dialog,"XLKeyPreviewSymbol")).Single().Source;
-                Name<TextBox>(dialog,"동작 대상").Text="https://example.test/new";
-                Name<TextBox>(dialog,"키 이름").Text="초안";
-                Check(ReferenceEquals(image,Visuals<Image>(Id<ContentControl>(dialog,"XLKeyPreviewSymbol")).Single().Source)&&
-                    Id<TextBlock>(dialog,"XLKeyPreviewTarget").Text=="https://example.test/new","Typing updates the destination without decoding or replacing the custom art.");
-                foreach(var caption in new[]{"취소","저장","키 비우기","저장 후 다음 키"})
-                {
-                    var b=Name<Button>(dialog,caption);
-                    var bounds=b.TransformToAncestor(dialog).TransformBounds(new(0,0,b.ActualWidth,b.ActualHeight));
-                    Check(bounds.Left>=0&&bounds.Right<=dialog.ActualWidth&&bounds.Top>=0&&bounds.Bottom<=dialog.ActualHeight,"Compact footer fits: "+caption);
-                }
-                Capture(dialog,"xl-editor-art-compact.png");
-                Press(Name<Button>(dialog,"취소"));
-            });
-            Check(Key(8)==decorated&&Key(7)?.Title=="집중 시계"&&runs==0,"Cancel on the second slot preserves its original and keeps the first save.");
-            Edit(31,dialog=>
-            {
-                var next=Name<Button>(dialog,"저장 후 다음 키");
-                Check(!next.IsEnabled&&next.ToolTip?.ToString()?.Contains("마지막")==true,"Last slot explains why next is disabled.");
-                var finder=Name<TextBox>(dialog,"동작 또는 대상 검색");finder.Text="회의 자료";Pump();
-                Press(Id<Button>(dialog,"XLActionResult-page-"+other));Check(Id<TextBlock>(dialog,"XLKeyPreviewTarget").Text=="회의 자료","Page search sets a real page destination.");
-                finder.Text="Ctrl+Shift+K";Pump();Press(Id<Button>(dialog,"XLActionResult-hotkey-Ctrl+Shift+K"));
-                Check(Visuals<GeuttunDeckShortcutField>(dialog).Single().Value=="Ctrl+Shift+K"&&Id<TextBlock>(dialog,"XLKeyPreviewTarget").Text=="Ctrl+Shift+K","Search selects the draft chord without sending it.");
-                Press(Name<Button>(dialog,"저장"));
-            });
-            Check(Key(31) is {Action:"hotkey",Target:"Ctrl+Shift+K"}&&runs==0,"Normal save on the last slot does not advance or execute.");
-            Edit(10,dialog=>
-            {
-                Name<TextBox>(dialog,"키 이름").Text="바뀌기 전";
-                store.SelectPage(other);
-                Press(Name<Button>(dialog,"저장 후 다음 키"));
-                Check(dialog.IsVisible&&dialog.Title.Contains("11번 키")&&Name<TextBox>(dialog,"키 이름").Text=="바뀌기 전"&&Key(10)==null,"A page switch invalidates sequential save and keeps the unsaved draft.");
-                Press(Name<Button>(dialog,"취소"));
-            });
-            store.SelectPage(page);view.ReloadProfiles();Pump();
-            Edit(10,dialog=>
-            {
-                var external=new GeuttunDeckKey("다른 창의 키","widget","clock","#415455","clock");
-                store.SetKey(page,10,external);
-                Name<TextBox>(dialog,"키 이름").Text="내 초안"; Press(Name<Button>(dialog,"저장 후 다음 키"));
-                Check(dialog.Title.Contains("11번 키")&&Key(10)==external,"Another edit to this key is never silently replaced.");
-                Press(Name<Button>(dialog,"취소"));
-            });
-            Check(runs==0,"Editor search, typing and sequential navigation never dispatch actions.");
-            Console.WriteLine("PASS XL native editor: categorized Korean action/target search, live preview, compact footer, sequential/last/stale save, cancel and custom picture retention.");
+                var button = Name<Button>(panel, caption);
+                var bounds = button.TransformToAncestor(view).TransformBounds(new(0, 0, button.ActualWidth, button.ActualHeight));
+                Check(bounds.Left >= 0 && bounds.Right <= view.ActualWidth && bounds.Top >= 0 && bounds.Bottom <= view.ActualHeight,
+                    $"좁은 창에 이동 버튼이 들어갑니다. {caption}");
+            }
+            Capture(view, "xl-editor-art-compact.png");
+            Edit(31);
+            Check(Key(8) == decorated with { Title = "새 제목", Target = "https://example.test/new" } &&
+                !Name<Button>(panel, "다음 키 ›").IsEnabled, "키 이동 시 입력을 저장하고 마지막 키에서는 다음 키가 비활성화됩니다.");
+            finder = Name<TextBox>(panel, "동작 또는 대상 검색");
+            finder.Text = "회의 자료";
+            Pump();
+            Press(Id<Button>(panel, "XLActionResult-page-" + other));
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == "회의 자료" && Key(31)?.Target == other,
+                "페이지 검색 결과는 대상 페이지 ID를 저장합니다.");
+            finder.Text = "Ctrl+Shift+K";
+            Pump();
+            Press(Id<Button>(panel, "XLActionResult-hotkey-Ctrl+Shift+K"));
+            Check(Key(31) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && runs == 0,
+                "단축키 검색은 조합을 저장하고 시험 실행 전까지 보내지 않습니다.");
+
+            Edit(10);
+            Name<TextBox>(panel, "키 이름").Text = "바뀌기 전";
+            store.SelectPage(other);
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(10) == null && store.Read().ActivePageId == other, "외부에서 페이지를 바꾸면 이전 페이지에 쓰지 않습니다.");
+            store.SelectPage(page);
+            view.ReloadProfiles();
+            Pump();
+            Edit(10);
+            var external = new GeuttunDeckKey("다른 창의 키", "widget", "clock", "#415455", "clock");
+            store.SetKey(page, 10, external);
+            Name<TextBox>(panel, "키 이름").Text = "내 이름";
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(10) == external && Name<TextBox>(panel, "키 이름").Text == external.Title && runs == 0,
+                "다른 창에서 같은 키를 바꾸면 기존 입력으로 덮어쓰지 않고 최신 키를 표시합니다.");
+            Console.WriteLine("PASS XL 분류와 검색, 한글 입력, 미리보기, 키 이동, 사용자 이미지 및 외부 변경 보호");
         }
-        finally{host.Close();app.Shutdown();root.Delete(true);}
+        finally { host.Close(); app.Shutdown(); root.Delete(true); }
     }
 
     private static void Choose(ComboBox box,string id)=>box.SelectedItem=box.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,id));
