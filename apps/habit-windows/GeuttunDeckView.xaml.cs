@@ -6,7 +6,6 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace ProPig.Habits;
 
@@ -18,7 +17,6 @@ internal sealed partial class GeuttunDeckView : UserControl
     private readonly Func<bool> current;
     private readonly Action<string> openWidget;
     private readonly List<Button> buttons = [];
-    private readonly Dictionary<string, BitmapSource> icons = [];
     private GeuttunDeckState? state;
     private GeuttunDeckPage? Page => state?.Pages.FirstOrDefault(page => page.Id == state.ActivePageId);
     private bool editing, refreshing, showLabels = true, showPageName = true;
@@ -354,9 +352,6 @@ internal sealed partial class GeuttunDeckView : UserControl
         AutomationProperties.SetName(Edit, (string)Edit.Content);
         Edit.IsEnabled = PageMenu.IsEnabled = page != null;
         PageMenu.Visibility = editing && page?.IsGroup != true ? Visibility.Visible : Visibility.Collapsed;
-        var visibleIcons = state?.Pages.Where(p => p.Id == page?.Id || p.IsGroup && page?.Keys.Values.Any(key => key.Target == p.Id) == true)
-            .SelectMany(p => p.Keys.Values).Select(key => key.Image).Where(image => image != null).ToHashSet();
-        foreach (var image in icons.Keys.Where(image => visibleIcons?.Contains(image) != true).ToArray()) icons.Remove(image);
         for (var i = 0; i < buttons.Count; i++)
         {
             var key = page?.Keys.GetValueOrDefault(i);
@@ -378,6 +373,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
             if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
             var warning = key?.KeyWarning();
+            if (key?.Image is { } data && !GeuttunDeckArtwork.IsThumbnail(data))
+                warning = warning == null ? GeuttunDeckArtwork.MissingArtworkHint : warning + " · " + GeuttunDeckArtwork.MissingArtworkHint;
             button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
                 (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
                 (warning == null ? "" : " · " + warning);

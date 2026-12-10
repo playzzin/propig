@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace ProPig.Habits;
 
@@ -12,10 +11,10 @@ internal static partial class GeuttunDeckEditor
     {
         private readonly Border key;
         private readonly ContentControl symbol = new() { HorizontalContentAlignment=HorizontalAlignment.Center, VerticalContentAlignment=VerticalAlignment.Center };
-        private readonly TextBlock title, action, target;
+        private readonly TextBlock title, action, target, artworkHint;
         private readonly Button artOwner = new(); // Never attached or focused. Only the bundled still frame is reused.
         private string? lastImage;
-        private BitmapSource? custom;
+        private GeuttunDeckArtwork.KeyImage? custom;
         private (string Icon, string? Brand, bool Back, string? Image, Brush? Ink)? face;
 
         internal KeyPreview(string slot, Button run)
@@ -44,6 +43,11 @@ internal static partial class GeuttunDeckEditor
             target.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
             AutomationProperties.SetAutomationId(action,"XLKeyPreviewAction");AutomationProperties.SetAutomationId(target,"XLKeyPreviewTarget");
             detail.Children.Add(action);detail.Children.Add(target);
+            artworkHint = new TextBlock { Text = GeuttunDeckArtwork.MissingArtworkHint, FontSize = 11,
+                TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            artworkHint.SetResourceReference(TextBlock.ForegroundProperty, "GeuttunBrushStatusAttention");
+            AutomationProperties.SetAutomationId(artworkHint, "XLKeyPreviewArtworkHint");
+            detail.Children.Add(artworkHint);
             run.HorizontalAlignment = HorizontalAlignment.Left;
             detail.Children.Add(run);
             SizeChanged += (_, _) =>
@@ -74,18 +78,24 @@ internal static partial class GeuttunDeckEditor
             var help = $"{title.Text} · {action.Text} · {target.Text}";
             if (draft.Hold is { } hold) help += $" · 길게 누르면 {Kind(hold.Action).Name}";
             if (draft.Double is { } twice) help += $" · 두 번 누르면 {Kind(twice.Action).Name}";
+            if (lastImage != draft.Image)
+            {
+                lastImage = draft.Image;
+                custom = GeuttunDeckArtwork.LoadKeyImage(lastImage);
+            }
+            bool missingArt = draft.Image != null && custom == null;
+            artworkHint.Visibility = missingArt ? Visibility.Visible : Visibility.Collapsed;
+            if (missingArt) help += " · " + GeuttunDeckArtwork.MissingArtworkHint;
             AutomationProperties.SetHelpText(this, help);
 
             var brand=draft.Image==null?GeuttunDeckBrandFace.Brand(draft):null;
             var next=(draft.Icon,brand,draft.Action=="previous-page",draft.Image,ink);
             if(face==next)return;
             face=next;
-            if(lastImage!=draft.Image){lastImage=draft.Image;custom=GeuttunDeckArtwork.Preview(lastImage);}
-            ImageSource? art=custom;
-            if(art==null && brand!=null)art=GeuttunDeckBrandFace.Create(draft,artOwner)?.Source;
-            if(art!=null)
+            if (custom != null) symbol.Content = custom.Create(36);
+            else if (brand != null && GeuttunDeckBrandFace.Create(draft, artOwner) is { } bundled)
             {
-                var image=new Image{Source=art,Width=36,Height=36,Stretch=Stretch.Uniform};
+                var image=new Image{Source=bundled.Source,Width=36,Height=36,Stretch=Stretch.Uniform};
                 RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);symbol.Content=image;
             }
             else symbol.Content=Graphic(draft.Icon,27,ink,draft.Action=="previous-page");

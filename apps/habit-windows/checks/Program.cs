@@ -6,6 +6,7 @@ using ProPig.Habits;
 if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckInspectorChecks.TryRun(args)) return;
 if (GeuttunDeckGroupChecks.TryRun(args)) return;
+if (GeuttunDeckArtworkCompatibilityChecks.TryRun(args)) return;
 if (WidgetSessionChecks.TryRunXLSettings(args)) return;
 if (GeuttunDeckCatalogDragChecks.TryRun(args)) return;
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
@@ -776,6 +777,7 @@ try
     GeuttunDeckChecks.Run();
     if (args.Length == 0)
     {
+        GeuttunDeckArtworkCompatibilityChecks.Run();
         GeuttunDeckLiveChecks.Run();
         GeuttunDeckRegistrationViewChecks.Run(false);
         GeuttunDeckShortcutViewChecks.Run(false);

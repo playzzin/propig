@@ -10,7 +10,23 @@ internal enum GeuttunDeckKind { XL }
 internal sealed record GeuttunDeckKey(string Title, string Action, string Target, string Color, string Icon, string? Image = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckStep? Hold = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckStep? Double = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckSteps? Steps = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckSteps? Steps = null)
+{
+    [JsonConstructor]
+    private GeuttunDeckKey() : this(null!, null!, null!, null!, null!) { }
+
+    [JsonIgnore]
+    public string? Image
+    {
+        // A non-string still represents a saved but unreadable image; the view can show its built-in icon.
+        get => StoredImage == null ? null : StoredImage.Text ?? string.Empty;
+        init => StoredImage = GeuttunDeckStoredArtwork.FromText(value);
+    }
+
+    [JsonPropertyName(nameof(Image))]
+    public GeuttunDeckStoredArtwork? StoredImage { get; init; } = GeuttunDeckStoredArtwork.FromText(Image);
+    internal bool HasValidArtwork => StoredImage == null || GeuttunDeckArtwork.IsThumbnail(StoredImage.Text);
+}
 internal sealed record GeuttunDeckSlotChange(int Slot, GeuttunDeckKey? Expected, GeuttunDeckKey? Value);
 // Image: a JPEG stored inline (base64) and drawn once across the whole 8x4 key area. Dim: 0-0.8 dark veil for contrast.
 internal sealed record GeuttunDeckBackground(string Image, double Dim);
@@ -109,7 +125,18 @@ internal sealed partial class GeuttunDeckStore
                     history.Clear();
                 }
 
+                // Unknown images on this PC can survive an unrelated edit. Newly introduced images,
+                // including keys in pasted groups, must pass the same bounded checks as registration.
+                var prior = PageKeys(LayoutPages(state)).Select(key => key.StoredImage)
+                    .OfType<GeuttunDeckStoredArtwork>().ToHashSet<GeuttunDeckStoredArtwork>(ReferenceEqualityComparer.Instance);
                 change!(state);
+                if (!replayingHistory)
+                {
+                    HashSet<GeuttunDeckStoredArtwork>? byValue = null;
+                    foreach (var key in PageKeys(LayoutPages(state)))
+                        if (key.StoredImage is {} art && !prior.Contains(art) && !key.HasValidArtwork &&
+                            !(byValue ??= prior.ToHashSet()).Contains(art)) throw InvalidKeyArtwork();
+                }
                 MarkExtensions(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
@@ -139,11 +166,13 @@ internal sealed partial class GeuttunDeckStore
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
-    private bool ValidKey(GeuttunDeckKey? key, bool stored = false)
+    private static InvalidDataException InvalidKeyArtwork() => new("키 그림을 읽을 수 없습니다. 지원하는 PNG 또는 GIF를 선택해 주세요.");
+
+    private bool ValidKey(GeuttunDeckKey? key, bool stored = false, bool verifyArtwork = true)
     {
         if (key == null || !GeuttunDeckTargets.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
             key.Color is not { Length: 7 } || key.Color[0] != '#' || !key.Color.Skip(1).All(char.IsAsciiHexDigit) ||
-            key.Image != null && !GeuttunDeckArtwork.IsThumbnail(key.Image) || key.Target == null) return false;
+            verifyArtwork && !key.HasValidArtwork || key.Target == null) return false;
         if (key.Hold != null && !ValidStep(key.Hold, delay: false, stored) ||
             key.Double != null && !ValidStep(key.Double, delay: false, stored)) return false;
         if (key.Action == "sequence")
@@ -241,7 +270,12 @@ internal sealed partial class GeuttunDeckStore
         GeuttunDeckKey? key, bool restoring)
     {
         if (key == null) { keys.Remove(slot); return; }
-        if (!ValidKey(key, stored: restoring || key == existing)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
+        if (existing?.StoredImage?.OtherJson != null && key.Image == existing.Image && key.StoredImage?.OtherJson == null)
+            key = key with { StoredImage = existing.StoredImage };
+        // Moves can reuse original images from another slot of the same validated layout. Load verifies
+        // that this never introduces unreadable artwork from a new source.
+        if (!ValidKey(key, stored: restoring || key == existing, verifyArtwork: !restoring && key.StoredImage != existing?.StoredImage))
+            throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
         // New local targets, including long/double press and sequence steps, must exist on this PC.
         var known = existing?.Actions().Select(step => (step.Action, step.Target)).ToHashSet() ?? [];
         if (!restoring && key.Actions().Any(step => step.Action is "app" or "folder" or "file" or "reveal" &&

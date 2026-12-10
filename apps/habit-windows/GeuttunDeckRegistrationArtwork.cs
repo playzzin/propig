@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace ProPig.Habits;
 
-// Read artwork on explicit registration only. Saved keys contain a small PNG, never a live icon or thumbnail URL.
+// Read artwork on explicit registration only. The embedded PNG or bounded GIF paints without reopening its source.
 internal static class GeuttunDeckRegistrationArtwork
 {
     internal static GeuttunDeckKey Apply(GeuttunDeckKey draft, WindowsLaunchTarget target)

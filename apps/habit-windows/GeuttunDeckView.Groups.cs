@@ -114,18 +114,18 @@ internal sealed partial class GeuttunDeckView
         AutomationProperties.SetAutomationId(preview, "XLGroupPreview");
         foreach (var child in group.Keys.OrderBy(pair => pair.Key).Take(4).Select(pair => pair.Value))
         {
-            FrameworkElement image = child.Image is { } data && GetSlotArtwork(data) is { } artwork
+            var artwork = GeuttunDeckArtwork.Preview(child.Image);
+            FrameworkElement image = artwork != null
                 ? new Image { Source = artwork, Stretch = Stretch.Uniform }
                 : GeuttunDeckEditor.Graphic(child.Icon, 14, ink);
+            if (child.Image != null && artwork == null)
+            {
+                preview.ToolTip = GeuttunDeckArtwork.MissingArtworkHint;
+                AutomationProperties.SetHelpText(preview, GeuttunDeckArtwork.MissingArtworkHint);
+            }
             preview.Children.Add(new Viewbox { Child = image, Width = 16, Height = 16 });
         }
         return preview;
-    }
-
-    private ImageSource? GetSlotArtwork(string data)
-    {
-        if (!icons.TryGetValue(data, out var art) && GeuttunDeckArtwork.Preview(data) is { } decoded) icons[data] = art = decoded;
-        return art;
     }
 
     private bool CloseGroupAfterRun(GeuttunDeckState latest, PressSource source)

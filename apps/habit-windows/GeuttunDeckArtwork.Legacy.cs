@@ -34,43 +34,7 @@ internal static partial class GeuttunDeckArtwork
     {
         var source = data.AsSpan();
         if (source.StartsWith("BM"u8)) return data;
-        if (source.StartsWith("GIF87a"u8) || source.StartsWith("GIF89a"u8)) return FirstGifFrame(data);
         if (source.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0])) return IconVariant(data);
-        throw InvalidLegacyImage();
-    }
-
-    // WIC only receives a single GIF frame, regardless of the number of frames in the source.
-    private static byte[] FirstGifFrame(byte[] data)
-    {
-        if (data.Length < 13) throw InvalidLegacyImage();
-        int pos = 13;
-        void Skip(int count)
-        {
-            if (count > data.Length - pos) throw InvalidLegacyImage();
-            pos += count;
-        }
-        void Table(byte flags) { if ((flags & 128) != 0) Skip(3 * (2 << (flags & 7))); }
-        void Blocks()
-        {
-            for (;;)
-            {
-                Skip(1);
-                if (data[pos - 1] is 0) return;
-                Skip(data[pos - 1]);
-            }
-        }
-        Table(data[10]);
-        while (pos < data.Length)
-        {
-            byte marker = data[pos++];
-            if (marker == 0x21) { Skip(1); Blocks(); continue; }
-            if (marker != 0x2c) throw InvalidLegacyImage();
-            Skip(9); Table(data[pos - 1]); Skip(1); Blocks();
-            var frame = new byte[pos + 1];
-            data.AsSpan(0, pos).CopyTo(frame);
-            frame[pos] = 0x3b;
-            return frame;
-        }
         throw InvalidLegacyImage();
     }
 

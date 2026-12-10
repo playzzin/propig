@@ -434,19 +434,12 @@ internal sealed partial class GeuttunDeckView
         }
         else
         {
+            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image);
             var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
-            FrameworkElement symbol = AutomaticGroupImage(key, ink) ?? brand ?? GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
-            if (key.Image is { } data)
-            {
-                if (!icons.TryGetValue(data, out var art) && GeuttunDeckArtwork.Preview(data) is { } decoded) icons[data] = art = decoded;
-                if (art != null)
-                {
-                    symbol = new Image { Source = art, Stretch = Stretch.Uniform, Width = 66, Height = 66 };
-                    RenderOptions.SetBitmapScalingMode(symbol, BitmapScalingMode.HighQuality);
-                }
-            }
-            var box = new Viewbox { Child = symbol, MaxWidth = (key.Image == null && brand == null ? 34 : 64) * scale,
-                MaxHeight = (key.Image == null && brand == null ? 34 : 64) * scale, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
+                GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
+            double size = (custom == null && brand == null ? 34 : 64) * scale;
+            var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             grid.Children.Add(box);
             if (key.Action == "group")
@@ -477,13 +470,16 @@ internal sealed partial class GeuttunDeckView
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
         }
-        if (key?.KeyWarning() != null)
+        bool missingTarget = key?.KeyWarning() != null;
+        bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);
+        if (missingTarget || missingArt)
         {
             var mark = new TextBlock { Text = "!", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 2, 0),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
             if (ink != null) mark.Foreground = ink;
             else mark.SetResourceReference(TextBlock.ForegroundProperty, "GeuttunBrushStatusAttention");
-            AutomationProperties.SetAutomationId(mark, "XLKeyNeedsTarget");
+            AutomationProperties.SetAutomationId(mark, missingTarget ? "XLKeyNeedsTarget" : "XLKeyNeedsArtwork");
+            if (missingArt) AutomationProperties.SetName(mark, GeuttunDeckArtwork.MissingArtworkHint);
             Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
             grid.Children.Add(mark);
         }

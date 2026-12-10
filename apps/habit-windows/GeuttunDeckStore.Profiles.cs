@@ -42,22 +42,37 @@ internal sealed partial class GeuttunDeckStore
     }
 
     // Versions above 2 carry fields older apps would drop on rewrite, so those apps refuse the file instead.
-    // 3 adds page backgrounds; 4 adds long/double press actions, sequence steps and per-app profiles (an app
-    // that reads 3 would drop them). A file is marked with the lowest version that holds what it contains.
+    // 3 adds backgrounds and 4 adds key logic. Two shipped branches used 5 independently for groups
+    // and animated icons. Only 6 guarantees an older reader cannot misinterpret a layout combining both.
     internal const int BackgroundVersion = 3;
     internal const int ExtendedVersion = 4;
     internal const int GroupVersion = 5;
+    internal const int AnimatedIconVersion = GroupVersion;
+    internal const int GroupsAndAnimationVersion = 6;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion;
+
+    private static IEnumerable<GeuttunDeckPage> LayoutPages(GeuttunDeckState state) =>
+        (state.Pages ?? []).Concat(state.Profiles?.SelectMany(profile => profile?.Pages ?? []) ?? []).Where(page => page != null);
+
+    private static IEnumerable<GeuttunDeckKey> PageKeys(IEnumerable<GeuttunDeckPage> pages) =>
+        pages.Where(page => page?.Keys != null).SelectMany(page => page.Keys.Values).Where(key => key != null);
+
+    internal static bool HasAnimatedIcons(IEnumerable<GeuttunDeckPage> pages) =>
+        PageKeys(pages).Any(key => GeuttunDeckArtwork.IsAnimatedIcon(key.Image));
 
     private static void MarkExtensions(GeuttunDeckState state)
     {
-        IEnumerable<GeuttunDeckPage> pages = state.Pages.Concat(state.Profiles?.SelectMany(profile => profile?.Pages ?? []) ?? [])
-            .Where(page => page != null);
+        var pages = LayoutPages(state).ToArray();
+        var groups = pages.Any(page => page.IsGroup);
+        var animation = HasAnimatedIcons(pages);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = pages.Any(page => page.IsGroup) ? GroupVersion :
+        var version = groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
             keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
+        // Keep the original version floor when damaged art prevents identifying every feature it carried.
+        if (state.Version > version && PageKeys(pages).Any(key => !key.HasValidArtwork))
+            version = state.Version;
         if (version > 2) PrepareProfiles(state);
         if (version > 2 || state.Version > 2) state.Version = version;
     }
@@ -163,7 +178,7 @@ internal sealed partial class GeuttunDeckStore
         if (layout == null) throw new InvalidOperationException(changed);
         bool previewedLayout = (profileId == null && snapshot.IsActive) || snapshot.ProfileId == layout.Description.ProfileId;
         if (previewedLayout && layout.Description != snapshot) throw new InvalidOperationException(changed);
-        return AddImportedProfile(snapshot.RestoredName, layout.Pages, layout.ActivePageId);
+        return AddImportedProfile(snapshot.RestoredName, TransferPages(layout.Pages, out _), layout.ActivePageId);
     }
 
     private sealed record SnapshotLayout(GeuttunDeckSnapshot Description, List<GeuttunDeckPage> Pages, string ActivePageId);
@@ -214,7 +229,7 @@ internal sealed partial class GeuttunDeckStore
             try
             {
                 var pages = pagesElement.Deserialize<List<GeuttunDeckPage>>() ?? throw InvalidProfiles();
-                ValidatePages(pages, selected, new(StringComparer.Ordinal));
+                ValidatePages(pages, selected, new(StringComparer.Ordinal), verifyArtwork: false);
                 layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected));
             }
             catch (Exception error) when (error is JsonException or InvalidDataException)
@@ -231,9 +246,28 @@ internal sealed partial class GeuttunDeckStore
     private static bool HasSnapshotValue(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind != JsonValueKind.Null;
 
-    private (List<GeuttunDeckPage> Pages, string Selected) CopyPages(List<GeuttunDeckPage> from, string activePage)
+    internal static List<GeuttunDeckPage> TransferPages(IReadOnlyList<GeuttunDeckPage> pages, out int omittedImages)
     {
-        ValidatePages(from, activePage, new(StringComparer.Ordinal));
+        omittedImages = 0;
+        var result = new List<GeuttunDeckPage>(pages.Count);
+        foreach (var page in pages)
+        {
+            Dictionary<int, GeuttunDeckKey>? repaired = null;
+            foreach (var (slot, key) in page.Keys)
+            {
+                if (key.HasValidArtwork) continue;
+                repaired ??= new(page.Keys);
+                repaired[slot] = key with { Image = null };
+                omittedImages++;
+            }
+            result.Add(repaired == null ? page : page with { Keys = repaired });
+        }
+        return result;
+    }
+
+    private (List<GeuttunDeckPage> Pages, string Selected) CopyPages(List<GeuttunDeckPage> from, string activePage, bool verifyArtwork = true)
+    {
+        ValidatePages(from, activePage, new(StringComparer.Ordinal), verifyArtwork);
         var ids = from.ToDictionary(page => page.Id, _ => NewId(), StringComparer.Ordinal);
         var copied = from.Select(page => page with
         {
@@ -265,7 +299,7 @@ internal sealed partial class GeuttunDeckStore
             else
             {
                 var from = state.Profiles![ProfileIndex(state, source)];
-                var (pages, selected) = CopyPages(from.Pages ?? state.Pages, from.ActivePageId ?? state.ActivePageId);
+                var (pages, selected) = CopyPages(from.Pages ?? state.Pages, from.ActivePageId ?? state.ActivePageId, verifyArtwork: false);
                 InsertProfile(state, title, selected, pages);
             }
         });
@@ -308,13 +342,13 @@ internal sealed partial class GeuttunDeckStore
         if (state.Version == 1)
         {
             if (state.Profiles != null || state.ActiveProfileId != null) throw InvalidProfiles();
-            ValidatePages(state.Pages, state.ActivePageId, pageIds);
+            ValidatePages(state.Pages, state.ActivePageId, pageIds, verifyArtwork: false);
             return;
         }
         if (!KnownVersion(state.Version))
             throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
         if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
-        ValidatePages(state.Pages, state.ActivePageId, pageIds);
+        ValidatePages(state.Pages, state.ActivePageId, pageIds, verifyArtwork: false);
         bool active = false;
         var profileIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var profile in state.Profiles)
@@ -325,7 +359,7 @@ internal sealed partial class GeuttunDeckStore
                 if (profile.Pages != null || profile.ActivePageId != null) throw InvalidProfiles();
                 active = true;
             }
-            else ValidatePages(profile.Pages, profile.ActivePageId, pageIds);
+            else ValidatePages(profile.Pages, profile.ActivePageId, pageIds, verifyArtwork: false);
         }
         if (!active) throw InvalidProfiles();
         ValidateProfileApps(state);
@@ -336,7 +370,7 @@ internal sealed partial class GeuttunDeckStore
 
     private static InvalidDataException InvalidProfiles() => new("덱의 프로필 목록을 읽을 수 없습니다.");
 
-    private void ValidatePages(List<GeuttunDeckPage>? pages, string? activePage, HashSet<string> ids)
+    private void ValidatePages(List<GeuttunDeckPage>? pages, string? activePage, HashSet<string> ids, bool verifyArtwork = true)
     {
         if (pages is not {Count: >= 1 and <= MaxStoredPages} ||
             pages.Count(page => page is { IsGroup: false }) is < 1 or > MaxPages)
@@ -347,7 +381,7 @@ internal sealed partial class GeuttunDeckStore
             if (page is null || !ValidId(page.Id) || !ids.Add(page.Id) || !ValidName(page.Name) ||
                 page.Background != null && !ValidBackground(page.Background) ||
                 page.Keys == null || page.Keys.Count > Capacity ||
-                page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value, stored: true)))
+                page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value, stored: true, verifyArtwork: verifyArtwork)))
                 throw new InvalidDataException("덱의 페이지 또는 키 설정을 읽을 수 없습니다.");
             active |= page.Id == activePage;
         }

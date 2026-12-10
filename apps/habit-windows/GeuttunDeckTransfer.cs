@@ -12,7 +12,8 @@ internal static class GeuttunDeckTransfer
     private const string Format = "propig.geuttun-xl.profile";
     private const string Extension = ".geuttun-xl.json";
     private const int Limit = 40 * 1024 * 1024;
-    private const int GroupVersion = 4;
+    // Both older branches exported version 4. Combining groups and GIFs needs its own portable version.
+    private const int GroupOrAnimationVersion = 4, GroupsAndAnimationVersion = 5;
     private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages);
 
     internal static GeuttunDeckTransferData Read(string path)
@@ -23,24 +24,31 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: 1 or 2 or 3 or GroupVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
-            transfer.Pages.Any(p => p?.Keys == null || p.Keys.Values.Any(k => k == null)) ||
-            transfer.Version < GroupVersion && (transfer.Pages.Count > GeuttunDeckStore.MaxPages || transfer.Pages.Any(p => p.IsGroup)))
-            throw new InvalidDataException("그뚠XL에서 내보낸 프로필을 선택해 주세요.");
+        if (transfer is not { Format: Format, Version: >= 1 and <= GroupsAndAnimationVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+            transfer.Pages.Any(page => page?.Keys == null || page.Keys.Values.Any(key => key == null || !key.HasValidArtwork)))
+            throw new InvalidDataException("그뚠XL 프로필과 키 그림의 형식을 확인해 주세요.");
+        var groups = transfer.Pages.Any(page => page.IsGroup);
+        var animation = GeuttunDeckStore.HasAnimatedIcons(transfer.Pages);
+        if (transfer.Version < GroupOrAnimationVersion && (groups || animation || transfer.Pages.Count > GeuttunDeckStore.MaxPages) ||
+            transfer.Version < GroupsAndAnimationVersion && groups && animation)
+            throw new InvalidDataException("가져올 그뚠XL 프로필의 버전을 확인해 주세요.");
         return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")));
     }
 
-    internal static void Write(string destination, GeuttunDeckStore store, Func<bool> current)
+    internal static int Write(string destination, GeuttunDeckStore store, Func<bool> current)
     {
         RequireLocal(destination);
         if (!destination.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("파일 이름의 끝을 .geuttun-xl.json으로 지정해 주세요.");
         var snapshot = store.Read();
         var profile = store.Profiles(snapshot).Single(p => p.Id == store.ActiveProfile(snapshot));
-        var version = snapshot.Pages.Any(page => page.IsGroup) ? GroupVersion :
-            snapshot.Pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
-            snapshot.Pages.Any(page => page.Background != null) ? 2 : 1;
-        var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, snapshot.Pages);
+        var pages = GeuttunDeckStore.TransferPages(snapshot.Pages, out var omitted);
+        var groups = pages.Any(page => page.IsGroup);
+        var animation = GeuttunDeckStore.HasAnimatedIcons(pages);
+        var version = groups && animation ? GroupsAndAnimationVersion : groups || animation ? GroupOrAnimationVersion :
+            pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
+            pages.Any(page => page.Background != null) ? 2 : 1;
+        var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -52,6 +60,7 @@ internal static class GeuttunDeckTransfer
             }
             if (!current()) throw new InvalidOperationException("계정 또는 프로필이 바뀌어 내보내기를 취소했습니다.");
             File.Move(temp, destination, overwrite: true);
+            return omitted;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
@@ -100,8 +109,9 @@ internal static class GeuttunDeckTransfer
                     DefaultExt = Extension, Filter = "그뚠XL 프로필|*" + Extension, OverwritePrompt = true };
                 bool SameProfile() => current() && store.ActiveProfile(store.Read()) == initial;
                 if (dialog.ShowDialog(owner) != true || !SameProfile()) return;
-                Write(dialog.FileName, store, SameProfile);
-                view.ShowProfileStatus("✓ 현재 프로필의 키와 아이콘을 파일에 저장했습니다.");
+                var omitted = Write(dialog.FileName, store, SameProfile);
+                view.ShowProfileStatus(omitted == 0 ? "✓ 현재 프로필의 키와 아이콘을 파일에 저장했습니다." :
+                    $"✓ 프로필을 내보냈습니다. 읽을 수 없는 그림 {omitted}개는 복사본에서 기본 아이콘으로 표시됩니다.");
             }
             catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }
             finally { busy = false; }

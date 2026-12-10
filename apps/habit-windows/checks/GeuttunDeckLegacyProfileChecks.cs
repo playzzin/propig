@@ -53,7 +53,13 @@ internal static class GeuttunDeckLegacyProfileChecks
         Require(Enumerable.Range(3, 4).All(i => GeuttunDeckArtwork.IsThumbnail(keys[i].Image)), "GIF, BMP and ICO survive import; own artwork takes priority.");
         var first = new FormatConvertedBitmap(GeuttunDeckArtwork.Preview(keys[3].Image), PixelFormats.Rgb24, null, 0);
         var rgb = new byte[3]; first.CopyPixels(rgb, 3, 0);
-        Require(rgb[0] > 220 && rgb[1] < 30, "Animated custom GIFs preserve their first frame as a static face.");
+        Require(rgb[0] > 220 && rgb[1] < 30, "The original red frame is available as the static poster.");
+        // WPF encodes both images without graphic-control extensions. GDI+ reports one frame here.
+        var animation = GeuttunDeckArtwork.LoadKeyImage(keys[3].Image)?.Animation;
+        Require(animation?.KeyFrames.Count == 2, "Both full-frame images survive a legacy GIF without timing extensions.");
+        var second = new FormatConvertedBitmap((BitmapSource)animation!.KeyFrames[1].Value, PixelFormats.Rgb24, null, 0);
+        second.CopyPixels(rgb, 3, 0);
+        Require(rgb[1] > 220 && rgb[0] < 30, "The second local palette supplies the original green frame.");
         var later = new GeuttunDeckStore(test, "picture-copy", GeuttunDeckKind.XL);
         var data = GeuttunDeckLegacyProfile.Read(root);
         later.AddImportedProfile(data.Name, data.Pages, data.ActivePageId);
