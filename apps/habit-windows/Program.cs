@@ -169,6 +169,11 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if (QuickLauncherEntry.IsEntry(Environment.ProcessPath))
+        {
+            if (args.Length != 0) return;
+            args = ["propig-widgets:quick-launcher"];
+        }
         if (PcWidgetWindows.IsRetiredActivation(args)) return;
         var applicationId = DesktopShortcut.CurrentApplicationId();
         var startup = WidgetStartup.IsWidgetStartup(args, applicationId != null);

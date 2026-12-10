@@ -90,7 +90,7 @@ internal static class PcWidgetWindows
                 pipe.Connect(3500);
                 // An interactive second launch may hand its normal foreground permission to the verified
                 // same-user pipe server. Windows still decides whether activation is permitted.
-                if ((panel == StartScreen || panel?.StartsWith("geuttun-xl/", StringComparison.Ordinal) == true) &&
+                if ((panel == StartScreen || panel == WidgetEntry.QuickLauncher.Id || panel?.StartsWith("geuttun-xl/", StringComparison.Ordinal) == true) &&
                     GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) && server != 0)
                     AllowSetForegroundWindow(server);
                 var bytes = Encoding.ASCII.GetBytes(panel ?? "main");

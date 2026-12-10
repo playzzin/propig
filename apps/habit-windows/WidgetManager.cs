@@ -23,6 +23,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal const string RetiredBucketId = "bucket";
     internal const string LegacyCalendarId = "calendar";
     internal const string RetiredDockId = "dock";
+    internal static readonly WidgetEntry QuickLauncher = new("quick-launcher", "그뚠 런처", DesktopSurface.QuickLauncher);
     internal static bool IsRemovedWidgetId(string? id) => id is "todo" or "memo" or RetiredDockId;
     internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId || IsRemovedWidgetId(id);
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
@@ -39,6 +40,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
         HabitTracker,
+        QuickLauncher,
         .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
             panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
         new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
@@ -68,6 +70,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         {
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
             "clock" => ["시계날씨", "월간달력", "날씨예보"],
+            "quick-launcher" => ["빠른실행", "그룹실행", "앱런처", "launcher"],
             "geuttun-xl" => ["그뚠엑스엘", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
             "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
@@ -92,7 +95,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }));
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) || GeuttunDeckRoutes.IsDeck(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
-        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo;
+        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.QuickLauncher;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {

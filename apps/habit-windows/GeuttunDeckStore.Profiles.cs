@@ -49,8 +49,14 @@ internal sealed partial class GeuttunDeckStore
     internal const int GroupVersion = 5;
     internal const int AnimatedIconVersion = GroupVersion;
     internal const int GroupsAndAnimationVersion = 6;
+    internal const int NativeLauncherVersion = 7;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion;
+
+    private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
+        (key.Action, key.Target) == ("widget", "quick-launcher") ||
+        key.Hold is { Action: "widget", Target: "quick-launcher" } || key.Double is { Action: "widget", Target: "quick-launcher" } ||
+        key.Steps?.Any(step => step is { Action: "widget", Target: "quick-launcher" }) == true;
 
     private static IEnumerable<GeuttunDeckPage> LayoutPages(GeuttunDeckState state) =>
         (state.Pages ?? []).Concat(state.Profiles?.SelectMany(profile => profile?.Pages ?? []) ?? []).Where(page => page != null);
@@ -68,7 +74,8 @@ internal sealed partial class GeuttunDeckStore
         var animation = HasAnimatedIcons(pages);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
+        var version = PageKeys(pages).Any(HasNativeLauncherKey) ? NativeLauncherVersion :
+            groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
             keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
         // Keep the original version floor when damaged art prevents identifying every feature it carried.
         if (state.Version > version && PageKeys(pages).Any(key => !key.HasValidArtwork))
@@ -334,6 +341,8 @@ internal sealed partial class GeuttunDeckStore
     private void ValidateProfiles(GeuttunDeckState state)
     {
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
+        if (state.Version < NativeLauncherVersion && PageKeys(LayoutPages(state)).Any(HasNativeLauncherKey))
+            throw InvalidProfiles();
         var pageIds = new HashSet<string>(StringComparer.Ordinal);
         if (state.Version < GroupVersion &&
             (state.Pages?.Any(page => page?.IsGroup == true) == true ||

@@ -75,6 +75,11 @@ internal sealed partial class GeuttunDeckStore
             switch (key.Action)
             {
                 case "none": return "! 이 키의 동작을 지정해 주세요. F2로 편집할 수 있습니다.";
+                case "app" when QuickLauncherEntry.IsBundledKey(key.Target):
+                    if (launcher != null && OpenWidgetOnMonitor != null)
+                        return OpenWidgetOnMonitor(WidgetEntry.QuickLauncher.Id, monitor, hostMonitor);
+                    openWidget(WidgetEntry.QuickLauncher.Id);
+                    return "✓";
                 case "widget":
                     if (WidgetEntry.ById(key.Target)?.CanOpen(account) != true) return "! 이 위젯을 열려면 그뚠뎃에 로그인해 주세요.";
                     if (launcher != null && OpenWidgetOnMonitor != null) return OpenWidgetOnMonitor(key.Target, monitor, hostMonitor);

@@ -26,4 +26,11 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="Google.Cloud.Firestore.V1" Version="4.7.0" />
   </ItemGroup>
+  <!-- Two native entry points share one single-instance host and all packaged dependencies. -->
+  <Target Name="BuildQuickLauncherEntry" AfterTargets="Build" Condition="Exists('$(TargetDir)$(AssemblyName).exe')">
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).exe" DestinationFiles="$(TargetDir)ProPig.Launcher.exe" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishQuickLauncherEntry" AfterTargets="Publish" Condition="Exists('$(PublishDir)$(AssemblyName).exe')">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)ProPig.Launcher.exe" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

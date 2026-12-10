@@ -21,6 +21,7 @@ internal sealed class WindowsAccountCleanup(string root)
         yield return Path.Combine(root, "bucket-native-v1", profile + ".json");
         yield return Path.Combine(root, "market-native-v1", profile + ".json");
         yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL);
+        yield return QuickLauncherStore.PathFor(root, uid);
         // Retired N4 key data is removed only as part of this account’s authorized cleanup.
         yield return Path.Combine(root, "GeuttunDecks", profile, "n4.json");
         if (!whole) yield break;

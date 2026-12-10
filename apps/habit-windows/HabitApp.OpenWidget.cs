@@ -100,6 +100,8 @@ internal sealed partial class HabitApp
             if (!activate) return;
             if (!existing.IsVisible) existing.Show();
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            if (surface == DesktopSurface.QuickLauncher && existing is ProPigWindow launcherWindow)
+                launcherWindow.SetWidgetCollapsed(false);
             existing.Activate();
             return;
         }
@@ -118,6 +120,7 @@ internal sealed partial class HabitApp
             window.Title = $"{label} · 그뚠뎃 메모 위젯";
         }
         if (memo != null) NameMemo("");
+        if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -136,6 +139,7 @@ internal sealed partial class HabitApp
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
+            window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher));
             window.AddWidgetAction("위젯 관리", ShowManager);
         }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
@@ -241,6 +245,16 @@ internal sealed partial class HabitApp
                 };
                 body.Content = deck;
                 window.ApplyNativePresentation = deck.ApplyPresentation;
+            }
+            else if (surface == DesktopSurface.QuickLauncher)
+            {
+                bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
+                    firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed &&
+                    desktopWidgets.GetValueOrDefault(surface) == window;
+                var native = new QuickLauncherView(new QuickLauncherStore(firebase.DataDirectory, uid), Current);
+                renderer = native;
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
             }
             else if (LocalPcWidgetView.Supports(surface))
             {
