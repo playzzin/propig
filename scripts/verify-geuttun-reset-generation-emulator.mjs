@@ -221,7 +221,8 @@ function expected(strict) {
     }
     if (name === 'preset widget') continue;
     answers[`${name} create current+lock`] = 'denied';
-    if (name !== 'users/{uid} tag colours') {
+    // users/{uid} itself is never deleted from a device, so root fields have no delete cells.
+    if (!targets.some((target) => target.root && target.name === name)) {
       answers[`${name} delete`] = 'ok';
       answers[`${name} delete+lock`] = 'denied';
     }
