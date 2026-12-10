@@ -1,0 +1,140 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using Microsoft.Win32;
+
+namespace ProPig.Habits;
+
+internal sealed record GeuttunDeckTransferData(string Name, List<GeuttunDeckPage> Pages, string ActivePageId, int Unassigned);
+
+internal static class GeuttunDeckTransfer
+{
+    private const string Format = "propig.geuttun-xl.profile";
+    private const string Extension = ".geuttun-xl.json";
+    private const int Limit = 40 * 1024 * 1024;
+    private const int GroupVersion = 4;
+    private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages);
+
+    internal static GeuttunDeckTransferData Read(string path)
+    {
+        RequireLocal(path);
+        if (Path.GetFileName(path).Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+            return GeuttunDeckLegacyProfile.Read(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
+        var transfer = JsonSerializer.Deserialize<Portable>(stream);
+        if (transfer is not { Format: Format, Version: 1 or 2 or 3 or GroupVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+            transfer.Pages.Any(p => p?.Keys == null || p.Keys.Values.Any(k => k == null)) ||
+            transfer.Version < GroupVersion && (transfer.Pages.Count > GeuttunDeckStore.MaxPages || transfer.Pages.Any(p => p.IsGroup)))
+            throw new InvalidDataException("그뚠XL에서 내보낸 프로필을 선택해 주세요.");
+        return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")));
+    }
+
+    internal static void Write(string destination, GeuttunDeckStore store, Func<bool> current)
+    {
+        RequireLocal(destination);
+        if (!destination.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("파일 이름의 끝을 .geuttun-xl.json으로 지정해 주세요.");
+        var snapshot = store.Read();
+        var profile = store.Profiles(snapshot).Single(p => p.Id == store.ActiveProfile(snapshot));
+        var version = snapshot.Pages.Any(page => page.IsGroup) ? GroupVersion :
+            snapshot.Pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
+            snapshot.Pages.Any(page => page.Background != null) ? 2 : 1;
+        var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, snapshot.Pages);
+        var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, transfer);
+                if (output.Length > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
+                output.Flush(flushToDisk: true);
+            }
+            if (!current()) throw new InvalidOperationException("계정 또는 프로필이 바뀌어 내보내기를 취소했습니다.");
+            File.Move(temp, destination, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private static void RequireLocal(string path)
+    {
+        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('/' or '\\') ||
+            path.AsSpan(2).Contains(':') || new DriveInfo(path[..3]).DriveType is not
+                (DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram))
+            throw new InvalidDataException("이 PC의 드라이브에서 파일을 선택해 주세요.");
+    }
+
+    // Imported key artwork uses Windows imaging codecs. Keep all reads off the dispatcher and never run imported keys.
+    private static Task<GeuttunDeckTransferData> ReadAsync(string path)
+    {
+        var result = new TaskCompletionSource<GeuttunDeckTransferData>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { result.SetResult(Read(path)); }
+            catch (Exception e) { result.SetException(e); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return result.Task;
+    }
+
+    internal static bool TryImport(GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckTransferData transfer, Func<bool> current)
+    {
+        if (!current() || !view.FlushInspectorEdit() || !current()) return false;
+        store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId);
+        view.ReloadProfiles();
+        return true;
+    }
+
+    internal static void Attach(Window owner, GeuttunDeckView view, GeuttunDeckStore store, Func<bool> current)
+    {
+        bool busy = false;
+        view.ExportProfileRequested += () =>
+        {
+            if (busy || !current()) return;
+            busy = true;
+            try
+            {
+                var initial = store.ActiveProfile(store.Read());
+                var dialog = new SaveFileDialog { Title = "현재 XL 프로필 내보내기", FileName = "그뚠XL" + Extension,
+                    DefaultExt = Extension, Filter = "그뚠XL 프로필|*" + Extension, OverwritePrompt = true };
+                bool SameProfile() => current() && store.ActiveProfile(store.Read()) == initial;
+                if (dialog.ShowDialog(owner) != true || !SameProfile()) return;
+                Write(dialog.FileName, store, SameProfile);
+                view.ShowProfileStatus("✓ 현재 프로필의 키와 아이콘을 파일에 저장했습니다.");
+            }
+            catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }
+            finally { busy = false; }
+        };
+        view.ImportProfileRequested += async () =>
+        {
+            if (busy || !current()) return;
+            busy = true;
+            try
+            {
+                var initial = store.ActiveProfile(store.Read());
+                bool SameProfile() => current() && store.ActiveProfile(store.Read()) == initial;
+                var dialog = new OpenFileDialog { Title = "XL 프로필 또는 이전 .sdProfile 폴더의 manifest.json 선택",
+                    Filter = "그뚠XL · 이전 XL 프로필|*.geuttun-xl.json;manifest.json|그뚠XL 프로필|*.geuttun-xl.json|이전 XL 프로필|manifest.json",
+                    CheckFileExists = true, DereferenceLinks = false };
+                if (dialog.ShowDialog(owner) != true || !SameProfile()) return;
+                view.ShowProfileStatus("… 프로필을 읽는 중입니다.");
+                var transfer = await ReadAsync(dialog.FileName);
+                if (!SameProfile()) return;
+                store.InspectImport(transfer);
+                var count = transfer.Pages.Sum(p => p.Keys.Count);
+                string pending = transfer.Unassigned == 0 ? "" : $"\n동작을 다시 지정할 키 {transfer.Unassigned}개는 이름과 자리를 유지합니다.";
+                if (MessageBox.Show(owner, $"‘{transfer.Name}’ · 페이지 {transfer.Pages.Count}개 · 키 {count}개{pending}\n\n새 XL 프로필에 복사할까요? 기존 배치와 원본 파일은 유지됩니다.",
+                        "그뚠XL 프로필 가져오기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    view.ShowProfileStatus("가져오기를 취소했습니다.");
+                    return;
+                }
+                if (!TryImport(view, store, transfer, SameProfile)) return;
+                view.ShowProfileStatus($"✓ 새 프로필에 페이지 {transfer.Pages.Count}개와 키 {count}개를 가져왔습니다.");
+            }
+            catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { if (current()) view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }
+            finally { busy = false; }
+        };
+    }
+}

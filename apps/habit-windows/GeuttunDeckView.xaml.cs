@@ -12,7 +12,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView : UserControl
 {
-    private sealed record Move(string PageId, int Slot, GeuttunDeckKey Key);
+    private sealed record Move(string Profile, string PageId, int Slot, GeuttunDeckKey Key);
     private const string DragFormat = "ProPig.GeuttunDeck.Move";
     private readonly GeuttunDeckStore store;
     private readonly Func<bool> current;
@@ -24,69 +24,89 @@ internal sealed partial class GeuttunDeckView : UserControl
     private bool editing, refreshing, showLabels = true, showPageName = true;
     private double scale = 1;
     private Move? moving;
-    private Move? dragging;
     private Point? dragStart;
-    private Point? swipeStart;
 
-    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget)
+    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget, GeuttunDeckLauncher? launcher = null, Func<IDataObject?>? readClipboard = null, Action<IDataObject>? writeClipboard = null)
     {
         this.store = store;
         this.current = current;
         this.openWidget = openWidget;
+        this.readClipboard = readClipboard ?? Clipboard.GetDataObject;
+        this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
+        this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        ConfigureInspector();
+        ConfigureWidgetTab();
+        ConfigureXLNavigation();
+        ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
         PageMenu.Click += (_, _) => ShowPageMenu();
+        GroupParent.Click += (_, _) => LeaveCurrentGroup();
+        GroupExit.Click += (_, _) => LeaveCurrentGroup();
         Previous.Click += (_, _) => Step(-1);
         Next.Click += (_, _) => Step(1);
-        TouchPrevious.Click += (_, _) => Step(-1);
-        TouchNext.Click += (_, _) => Step(1);
-        TouchSurface.MouseLeftButtonDown += (_, e) =>
-        {
-            swipeStart = e.GetPosition(TouchSurface);
-            TouchSurface.CaptureMouse();
-        };
-        TouchSurface.MouseLeftButtonUp += (_, e) =>
-        {
-            var start = swipeStart;
-            if (TouchSurface.IsMouseCaptured) TouchSurface.ReleaseMouseCapture();
-            if (start is Point p && Math.Abs(e.GetPosition(TouchSurface).X - p.X) >= 26)
-                Step(e.GetPosition(TouchSurface).X < p.X ? 1 : -1);
-        };
-        TouchSurface.LostMouseCapture += (_, _) => swipeStart = null;
         Pages.SelectionChanged += (_, _) =>
         {
             if (!refreshing && Pages.SelectedItem is ComboBoxItem { Tag: string id } && id != Page?.Id)
-                Change(() => store.SelectPage(id));
+                SelectPageFromView(id);
         };
         Retry.Click += (_, _) => LoadState();
         Keys.Rows = store.Model.Rows;
         Keys.Columns = store.Model.Columns;
-        if (store.Model.Knobs > 0)
-        {
-            Knobs.Columns = store.Model.Knobs;
-            KnobHeight.Height = new GridLength(.64, GridUnitType.Star);
-            TouchBar.Visibility = Knobs.Visibility = Visibility.Visible;
-            Previous.Visibility = Next.Visibility = Visibility.Collapsed;
-        }
         for (var i = 0; i < store.Capacity; i++)
         {
             var button = CreateSlot(i);
-            (IsKnob(i) ? Knobs : Keys).Children.Add(button);
+            Keys.Children.Add(button);
             buttons.Add(button);
         }
-        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadState(); };
-        Unloaded += (_, _) => SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
-        PreviewKeyDown += (_, e) =>
+        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadXL(); LoadState(); };
+        Unloaded += (_, _) =>
         {
+            SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+            InWidgetSettings = false;
+            ReleaseWidgetPanel();
+            widgetUndo.Clear();
+            widgetRedo.Clear();
+            ResetKeySelection();
+            CloseInspector();
+            editing = false;
+            RestoreInspectorPlacement();
+            UnloadXL();
+        };
+        base.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
+            if (e.Key == Key.ImeProcessed) return;
+            if (e.Key == Key.Escape)
+            {
+                if (IsXLDropDownOpen || InWidgetSettings && WidgetChoices.IsDropDownOpen) return;
+                if (InWidgetSettings && !InspectorOwnsInput(e.OriginalSource as DependencyObject))
+                {
+                    SetWidgetMode(false);
+                    e.Handled = true;
+                    return;
+                }
+                if ((!editing || sequenceRun?.Source.Trial == true) && CancelSequence(announce: true))
+                {
+                    e.Handled = true;
+                    return;
+                }
+                if (Page?.IsGroup == true && !InspectorOwnsInput(e.OriginalSource as DependencyObject) && LeaveCurrentGroup())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key == Key.Escape && editing)
             {
                 if (moving != null) { moving = null; Display(); EditingHint(); }
-                else SetEditing(false);
+                else if (!CollapseKeySelection()) SetEditing(false);
                 e.Handled = true;
             }
             else if (e.Key == Key.F2 && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
             {
-                EditSlot(slot);
+                EditSlot(slot, focusName: true);
                 e.Handled = true;
             }
         };
@@ -94,12 +114,14 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SystemColorsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SystemParameters.HighContrast) && state != null) Display();
+        if (e.PropertyName != nameof(SystemParameters.HighContrast)) return;
+        if (state != null) Display();
+        inspector?.Form.RefreshPreview();
     }
 
-    private bool IsKnob(int slot) => slot >= store.Model.GridSlots;
-    private string SlotName(int slot) => IsKnob(slot) ? $"노브 {slot - store.Model.GridSlots + 1}" : $"{slot + 1}번 키";
+    private static string SlotName(int slot) => $"{slot + 1}번 키";
     internal void OpenEditor() => SetEditing(true);
+    internal bool IsEditing => editing;
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {
@@ -111,36 +133,41 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SetEditing(bool value)
     {
-        if (!current()) return;
+        if (!current() || editorDialogOpen || editing == value || !value && !FlushInspectorEdit()) return;
+        var interrupted = CancelSequence();
         editing = value;
         moving = null;
+        if (value) ExpandForInspector();
+        else
+        {
+            InWidgetSettings = false;
+            ReleaseWidgetPanel();
+            ResetKeySelection();
+            CloseInspector();
+            RestoreInspectorPlacement();
+        }
+        FitInspector();
         LoadState();
-        if (value && state != null) EditingHint();
+        if (interrupted) Say(SequenceCanceled, warning: true);
+        else if (value && state != null) EditingHint();
     }
 
-    private void EditingHint() => Say("키를 선택해 편집하거나 끌어서 자리를 바꾸세요.");
+    private void EditingHint() => Say("Ctrl+클릭으로 키를 고르고 Shift+클릭으로 범위를 선택하세요. Ctrl+A로 모두 선택합니다.");
 
     private Button CreateSlot(int slot)
     {
-        var button = new Button { Tag = slot, Style = (Style)FindResource("DeckSlot") };
+        var button = new SlotButton { Tag = slot, Style = (Style)FindResource("XlSlot") };
         AutomationProperties.SetAutomationId(button, $"GeuttunDeckSlot{slot + 1}");
+        WirePressLogic(button, slot);
         button.Click += (_, _) =>
         {
-            if (!current() || Page is not { } page) return;
-            var binding = page.Keys.GetValueOrDefault(slot);
-            if (moving != null) Swap(moving, slot, binding);
-            else if (editing || binding == null) EditSlot(slot);
-            else WithFeedback(() =>
-            {
-                var status = store.Run(page.Id, slot, current, openWidget, binding);
-                if (!current()) return;
-                if (status.Length > 0 || binding.Action is "next-page" or "previous-page")
-                {
-                    state = store.Read();
-                    Display();
-                }
-                Say(status);
-            });
+            if (CompleteSlotPress(slot) || !current() || RegistrationInProgress || Page == null || !FlushOtherTaps(slot)) return;
+            if (IsBackSlot(slot)) LeaveCurrentGroup();
+            else if (moving is { } source) Swap(source, slot);
+            else if (editing && Keyboard.Modifiers == ModifierKeys.Control) ToggleKeySelection(slot);
+            else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);
+            else if (PressSourceAt(slot) is { } press) ActivateTap(press);
+            else EditSlot(slot, focusSearch: Page.Keys.GetValueOrDefault(slot) == null);
         };
         var menu = new ContextMenu();
         button.ContextMenu = menu;
@@ -148,75 +175,116 @@ internal sealed partial class GeuttunDeckView : UserControl
         menu.Opened += (_, _) =>
         {
             menu.Items.Clear();
+            if (IsBackSlot(slot))
+            {
+                AddMenuItem(menu, BackCaption, () => LeaveCurrentGroup());
+                return;
+            }
+            if (CanGroupSelection) AddMenuItem(menu, "묶음으로 만들기", CreateSelectionGroup);
+            if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
+                AddMenuItem(menu, "묶음 열어 편집", () => OpenSelectedGroup(slot));
             AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
-            if (Page?.Keys.GetValueOrDefault(slot) is { } key)
-                AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot, key));
+            AddRegistrationMenu(menu, slot);
+            if (Page?.Keys.ContainsKey(slot) == true)
+            {
+                AddMenuItem(menu, "비우기 (Delete)", () => ClearSelection(slot));
+                AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot));
+            }
         };
-        button.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(this);
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (editing && e.ClickCount == 2 && Keyboard.Modifiers == ModifierKeys.None && OpenSelectedGroup(slot))
+            {
+                dragStart = null;
+                e.Handled = true;
+                return;
+            }
+            dragStart = Keyboard.Modifiers == ModifierKeys.None ? e.GetPosition(this) : null;
+        };
         button.PreviewMouseMove += (_, e) =>
         {
-            if (!editing || !current() || e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
-                Page is not { } page || !page.Keys.TryGetValue(slot, out var key)) return;
+            if (!editing || !current() || RegistrationInProgress || Keyboard.Modifiers != ModifierKeys.None ||
+                e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
+                Page is not { } page || !page.Keys.ContainsKey(slot)) return;
             var here = e.GetPosition(this);
             if (Math.Abs(here.X - p.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(here.Y - p.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             dragStart = null;
-            dragging = new(page.Id, slot, key);
-            try { DragDrop.DoDragDrop(button, new DataObject(DragFormat, "key"), DragDropEffects.Move); }
-            finally { dragging = null; }
+            DragKey(slot, data => DragDrop.DoDragDrop(button, data, DragDropEffects.Move));
             e.Handled = true;
         };
-        button.DragOver += (_, e) =>
-        {
-            e.Effects = editing && dragging is { } drag && drag.PageId == Page?.Id && e.Data.GetDataPresent(DragFormat, false)
-                ? DragDropEffects.Move : DragDropEffects.None;
-            e.Handled = true;
-        };
-        button.Drop += (_, e) =>
-        {
-            if (editing && dragging is { } drag && e.Data.GetDataPresent(DragFormat, false))
-                Swap(drag, slot, Page?.Keys.GetValueOrDefault(slot));
-            e.Handled = true;
-        };
+        BindSelectionCopy(button);
+        WireRegistration(button, slot);
         return button;
     }
 
-    private void BeginMove(int slot, GeuttunDeckKey key)
+    private void BeginMove(int slot)
     {
-        if (!current() || Page is not { } page) return;
-        editing = true;
-        moving = new(page.Id, slot, key);
+        if (!current() || Page is not { } page || !page.Keys.TryGetValue(slot, out var key)) return;
+        if (!editing) SetEditing(true);
+        if (Page?.Keys.GetValueOrDefault(slot) != key) return;
+        moving = new(store.ActiveProfile(state!), page.Id, slot, key);
         Display();
         Say($"{SlotName(slot)}와 자리를 바꿀 키를 선택하세요. Esc를 누르면 취소합니다.");
     }
 
-    private void Swap(Move source, int to, GeuttunDeckKey? target)
+    private void Swap(Move source, int to)
     {
-        if (!current() || source.PageId != Page?.Id) return;
+        bool SamePage() => IsLoaded && current() && state != null &&
+            source.Profile == store.ActiveProfile(state) && source.PageId == Page?.Id;
+        if (!SamePage() || RegistrationInProgress || IsBackSlot(to)) return;
         moving = null;
         if (source.Slot == to) { Display(); EditingHint(); return; }
-        Change(() => store.SwapKeys(source.PageId, source.Slot, to, source.Key, target), "✓ 키 자리를 바꿨습니다.");
+        if (Page!.Keys.GetValueOrDefault(source.Slot) != source.Key)
+        {
+            Display();
+            Say("! 자리를 바꿀 키가 바뀌었습니다. 다시 선택해 주세요.", warning: true);
+            return;
+        }
+        if (!FlushInspectorEdit()) { Display(); return; }
+        if (!SamePage()) return;
+        if (!Page!.Keys.TryGetValue(source.Slot, out var key))
+        {
+            Say("! 자리를 바꿀 키가 바뀌었습니다. 다시 선택해 주세요.", warning: true);
+            return;
+        }
+        var target = Page.Keys.GetValueOrDefault(to);
+        var at = RegistrationAt(to, GeuttunDeckBatchKind.Edit);
+        if (CommitSlotChanges(at, [new(source.Slot, key, target), new(to, target, key)], restoring: true))
+            ShowLayoutNotice($"{SlotName(source.Slot)}와 {SlotName(to)}의 자리를 바꿨어요");
     }
 
     private void LoadState()
     {
+        if (!current()) return;
         WithFeedback(() =>
         {
             state = store.Read();
             Display();
-            Say(editing ? "키를 선택해 편집하거나 끌어서 자리를 바꾸세요." : "");
+            if (editing) EditingHint();
+            else Say(SequenceProgress ?? "");
         });
     }
 
-    private void Change(Func<GeuttunDeckState> change, string message = "")
+    private void ChangeLayout(Func<GeuttunDeckState> change, string message)
     {
         if (!current()) return;
+        if (!FlushInspectorEdit())
+        {
+            Display();
+            return;
+        }
+        ApplyDeckChange(change, message);
+    }
+
+    private void ApplyDeckChange(Func<GeuttunDeckState> change, string message)
+    {
         WithFeedback(() =>
         {
             state = change();
             moving = null;
             Display();
-            Say(message);
+            Say(SequenceProgress ?? message);
         });
     }
 
@@ -234,114 +302,103 @@ internal sealed partial class GeuttunDeckView : UserControl
             moving = null;
             try { state = store.Read(); Display(); }
             catch (Exception readError) when (ExpectedError(readError)) { state = null; Display(); }
-            Say("! " + ErrorText(e), warning: true);
+            Say("! " + ErrorText(e), warning: true, retry: true);
         }
     }
 
-    private void Say(string message, bool warning = false)
+    private bool feedbackWarning;
+
+    private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
+        if (message.Length == 0) message = RestingStatus();
+        feedbackWarning = warning;
         Feedback.Text = message;
+        FitStatusText();
         Feedback.ToolTip = message;
-        Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
+        Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
         Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Retry.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
-        if (message.Length > 0)
-            UIElementAutomationPeer.FromElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
+        if (announce && message.Length > 0)
+            UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void Display()
     {
+        SyncSelectionPage();
         var page = Page;
+        var visible = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
+        var parentPage = state != null && page?.IsGroup == true ? GeuttunDeckStore.GroupOwner(state, page.Id)?.Page.Id : page?.Id;
+        RefreshPressContext();
+        ClearKeyResult();
+        RefreshRegistration();
         refreshing = true;
         try
         {
             Pages.Items.Clear();
-            if (state != null)
-                foreach (var item in state.Pages)
+            foreach (var item in visible)
                 {
                     var index = Pages.Items.Count + 1;
-                    var choice = new ComboBoxItem { Tag = item.Id, Content = showPageName ? item.Name : $"{index} / {state.Pages.Count}" };
+                    var choice = new ComboBoxItem { Tag = item.Id, Content = showPageName ? item.Name : $"{index} / {visible.Count}" };
                     Pages.Items.Add(choice);
-                    if (item.Id == page?.Id) Pages.SelectedItem = choice;
+                    if (item.Id == parentPage) Pages.SelectedItem = choice;
                 }
         }
         finally { refreshing = false; }
-        var turn = state?.Pages.Count > 1;
-        Previous.IsEnabled = Next.IsEnabled = TouchPrevious.IsEnabled = TouchNext.IsEnabled = turn;
-        TouchPage.Text = $"{Pages.SelectedIndex + 1} / {Pages.Items.Count}";
+        PaintXLNavigation();
+        PaintGroupLocation();
+        PaintWidgetMode();
+        var turn = visible.Count > 1;
+        Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";
         Edit.SetResourceReference(StyleProperty, editing ? "HabitPrimaryButton" : "HabitButton");
         AutomationProperties.SetName(Edit, (string)Edit.Content);
         Edit.IsEnabled = PageMenu.IsEnabled = page != null;
-        PageMenu.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
-        var visibleIcons = page?.Keys.Values.Select(key => key.Image).Where(image => image != null).ToHashSet();
+        PageMenu.Visibility = editing && page?.IsGroup != true ? Visibility.Visible : Visibility.Collapsed;
+        var visibleIcons = state?.Pages.Where(p => p.Id == page?.Id || p.IsGroup && page?.Keys.Values.Any(key => key.Target == p.Id) == true)
+            .SelectMany(p => p.Keys.Values).Select(key => key.Image).Where(image => image != null).ToHashSet();
         foreach (var image in icons.Keys.Where(image => visibleIcons?.Contains(image) != true).ToArray()) icons.Remove(image);
         for (var i = 0; i < buttons.Count; i++)
         {
             var key = page?.Keys.GetValueOrDefault(i);
             var button = buttons[i];
             button.IsEnabled = page != null;
-            var name = SlotName(i) + (key == null ? " · 빈 자리" : " · " + key.Title);
+            var back = IsBackSlot(i);
+            var empty = editing && page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가" : " · 빈 자리";
+            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + key.Title);
+            if (key?.Action == "none") name += " · 동작 없음";
             AutomationProperties.SetName(button, name);
-            button.ToolTip = name + (editing || key == null ? " · 편집" : " · 실행 (F2로 편집)");
+            var gestures = "";
+            if (!editing && key?.Hold != null)
+            {
+                gestures += " · 길게 누르기 또는 Shift+Enter";
+                // Let the deck handle touch hold instead of promoting it to a right-click.
+                Stylus.SetIsPressAndHoldEnabled(button, false);
+            }
+            else button.ClearValue(Stylus.IsPressAndHoldEnabledProperty);
+            if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
+            if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
+            var warning = key?.KeyWarning();
+            button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
+                (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
+                (warning == null ? "" : " · " + warning);
+            var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다." + gestures;
+            AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
+                ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
+                : help + " " + warning);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
-            if (color != null && !IsKnob(i)) button.Background = color;
-            else button.SetResourceReference(BackgroundProperty, key == null || IsKnob(i) ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
-            button.Content = KeyFace(key, IsKnob(i), showLabels || editing, scale, color);
+            if (color != null) button.Background = color;
+            else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
+            button.Content = XLFace(i, key, color);
         }
-    }
-
-    private UIElement KeyFace(GeuttunDeckKey? key, bool knob, bool label, double zoom, SolidColorBrush? color)
-    {
-        var grid = new Grid { ClipToBounds = true, Margin = new Thickness(2) };
-        grid.RowDefinitions.Add(new RowDefinition());
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Brush? ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
-        FrameworkElement graphic;
-        if (key == null)
-        {
-            var placeholder = new TextBlock { Text = editing ? "+" : "·", FontSize = 19 * zoom,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            placeholder.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            graphic = placeholder;
-        }
-        else graphic = GeuttunDeckEditor.Graphic(key.Icon, 24 * zoom, ink, key.Action == "previous-page");
-        if (key?.Image is { } data)
-        {
-            if (!icons.TryGetValue(data, out var bitmap) && GeuttunDeckArtwork.Preview(data) is { } decoded) icons[data] = bitmap = decoded;
-            if (bitmap != null) graphic = new Image { Source = bitmap, Width = 46 * zoom, Height = 46 * zoom, Stretch = Stretch.Uniform };
-        }
-        var face = new Grid { Width = (knob ? 46 : key?.Image == null ? 34 : 48) * zoom, Height = (knob ? 46 : key?.Image == null ? 34 : 48) * zoom };
-        if (knob)
-        {
-            var circle = new Border { CornerRadius = new CornerRadius(64), BorderThickness = new Thickness(2) };
-            if (color != null) circle.Background = color;
-            else circle.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken");
-            circle.SetResourceReference(Border.BorderBrushProperty, "GeuttunBrushBorderStrong");
-            face.Children.Add(circle);
-            graphic.Margin = new Thickness(5);
-        }
-        face.Children.Add(graphic);
-        grid.Children.Add(new Viewbox { Child = face, StretchDirection = StretchDirection.DownOnly,
-            Stretch = Stretch.Uniform, Margin = new Thickness(2,4,2,1) });
-        if (label && key != null)
-        {
-            var title = new TextBlock { Text = key.Title, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.Wrap, MaxHeight = 29 * zoom, FontSize = 11 * zoom, FontWeight = FontWeights.SemiBold, Margin = new Thickness(1,0,1,2) };
-            if (!knob && ink != null) title.Foreground = ink;
-            else title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-            Grid.SetRow(title, 1);
-            grid.Children.Add(title);
-        }
-        return grid;
+        RefreshInspector();
+        PaintSequenceProgress();
     }
 
     private void Step(int delta)
     {
-        if (state is not { Pages.Count: > 1 } saved || Page is not { } page) return;
-        var index = saved.Pages.IndexOf(page);
-        Change(() => store.SelectPage(saved.Pages[(index + delta + saved.Pages.Count) % saved.Pages.Count].Id));
+        if (state is not { } saved || GeuttunDeckStore.VisiblePages(saved).Count <= 1) return;
+        SelectPageFromView(GeuttunDeckStore.CyclePage(saved, saved.ActivePageId, delta));
     }
 
     private static void AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true)
@@ -353,16 +410,18 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void ShowPageMenu()
     {
-        if (!current() || Page is not { } page || state == null || Window.GetWindow(this) is not { } owner) return;
+        if (!current() || Page is not { IsGroup: false } page || state == null || Window.GetWindow(this) is not { } owner) return;
+        var count = GeuttunDeckStore.VisiblePages(state).Count;
         var menu = new ContextMenu { PlacementTarget = PageMenu, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null), state.Pages.Count < GeuttunDeckStore.MaxPages);
+        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null), count < GeuttunDeckStore.MaxPages);
         AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page));
         AddMenuItem(menu, "페이지 삭제…", () =>
         {
             if (current() && MessageBox.Show(owner, $"‘{page.Name}’ 페이지와 이 페이지의 키를 삭제할까요?", "페이지 삭제",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                Change(() => store.RemovePage(page.Id), "✓ 페이지를 삭제했습니다.");
-        }, state.Pages.Count > 1);
+                ChangeLayout(() => store.RemovePage(page.Id), "✓ 페이지를 삭제했습니다.");
+        }, count > 1);
+        AddPageBackgroundItems(menu, owner, page);
         menu.IsOpen = true;
     }
 
@@ -370,11 +429,11 @@ internal sealed partial class GeuttunDeckView : UserControl
     {
         if (!current()) return;
         var title = page == null ? "페이지 추가" : "페이지 이름 변경";
-        if (GeuttunDeckEditor.PageName(owner, title, page?.Name ?? "", name =>
+        if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, page?.Name ?? "", name =>
         {
             if (!current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
             state = page == null ? store.AddPage(name) : store.RenamePage(page.Id, name);
-        }))
+        })))
         {
             moving = null;
             Display();
@@ -382,18 +441,22 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void EditSlot(int slot)
+    private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false,
+        bool focusSearch = false, string? searchText = null)
     {
-        if (!current() || Page is not { } page || Window.GetWindow(this) is not { } owner) return;
-        var previous = page.Keys.GetValueOrDefault(slot);
+        if (!IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
+            Window.GetWindow(this) == null || IsBackSlot(slot)) return;
+        if ((initialAction != null || !IsInspectorSlot(slot)) && !FlushInspectorEdit()) return;
+        var enteringEdit = !editing;
+        if (enteringEdit) SetEditing(true);
+        if (!editing || Page == null) return;
         moving = null;
-        var saved = GeuttunDeckEditor.Edit(owner, SlotName(slot), previous, key =>
-        {
-            if (!current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-            state = store.SetKey(page.Id, slot, key, previous);
-        });
-        if (!current()) return;
-        if (saved) { Display(); Say("✓ 키를 저장했습니다."); }
-        buttons[slot].Focus();
+        var changed = SetKeySelection([slot], slot, slot);
+        if (!IsInspectorSlot(slot) || replaceExisting) BindInspector(slot, replaceExisting);
+        RefreshInspector();
+        if (changed && (!enteringEdit || Feedback.Text != SequenceCanceled)) AnnounceKeySelection();
+        if (initialAction != null) inspector?.Form.SelectAction(initialAction);
+        if (focusName && initialAction != "hotkey") FocusInspectorName();
+        if (focusSearch) FocusInspectorSearch(searchText);
     }
 }

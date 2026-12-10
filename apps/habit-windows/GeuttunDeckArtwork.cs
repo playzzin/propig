@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 
 namespace ProPig.Habits;
 
-internal static class GeuttunDeckArtwork
+internal static partial class GeuttunDeckArtwork
 {
     private const int Pixels = 96;
     private const int MaxInputBytes = 4 * 1024 * 1024;
@@ -15,19 +15,30 @@ internal static class GeuttunDeckArtwork
     private static ReadOnlySpan<byte> PngHeader => [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
 
     // Only the rendered thumbnail is stored. A saved deck never follows an image path or loads a remote image.
-    internal static string Import(string path)
+    internal static string Import(string path, bool legacyFormats = false)
     {
         if (path is not { Length: >= 3 and <= 2048 } || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
             path[2] is not ('\\' or '/') || path.AsSpan(2).Contains(':') ||
-            Path.GetExtension(path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg"))
-            throw new InvalidDataException("이 PC의 PNG 또는 JPEG 이미지를 선택해 주세요.");
+            !CanImportExtension(Path.GetExtension(path), legacyFormats))
+            throw new InvalidDataException("이 PC에서 지원하는 이미지 파일을 선택해 주세요.");
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length is < 8 or > MaxInputBytes) throw new InvalidDataException("이미지는 4MB까지 선택할 수 있습니다.");
-        using var input = new MemoryStream((int)file.Length);
-        file.CopyTo(input);
-        var bytes = input.GetBuffer().AsSpan(0, (int)input.Length);
+        return Import(file, legacyFormats);
+    }
+
+    // Called with an already verified local file handle or a fixed resource from this assembly.
+    // No file or URL is opened here and the caller retains ownership of the input stream.
+    internal static string Import(Stream file, bool legacyFormats = false)
+    {
+        if (!file.CanRead || !file.CanSeek || file.Length is < 8 or > MaxInputBytes)
+            throw new InvalidDataException("이미지는 4MB까지 선택할 수 있습니다.");
+        file.Position = 0;
+        byte[] data = new byte[(int)file.Length];
+        file.ReadExactly(data);
+        if (file.ReadByte() != -1) throw new InvalidDataException("읽는 동안 이미지 파일의 크기가 변경되었습니다.");
+        var bytes = data.AsSpan();
         if (!bytes.StartsWith(PngHeader) && !bytes.StartsWith((ReadOnlySpan<byte>)[0xff, 0xd8, 0xff]))
-            throw new InvalidDataException("PNG 또는 JPEG 형식의 이미지를 선택해 주세요.");
+            data = legacyFormats ? LegacyStill(data) : throw new InvalidDataException("PNG 또는 JPEG 형식의 이미지를 선택해 주세요.");
+        using var input = new MemoryStream(data, writable: false);
 
         try
         {
@@ -56,7 +67,7 @@ internal static class GeuttunDeckArtwork
         }
         catch (Exception e) when (e is FormatException or NotSupportedException or COMException or ArgumentException)
         {
-            throw new InvalidDataException("이미지를 열 수 없습니다. 다른 PNG 또는 JPEG 파일을 선택해 주세요.", e);
+            throw new InvalidDataException("이미지를 열 수 없습니다. 다른 그림을 선택해 주세요.", e);
         }
     }
 

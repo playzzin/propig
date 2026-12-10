@@ -144,13 +144,18 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4', 'market']);
-  assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'market']);
+  assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl']);
   for (const deck of contract.geuttunDecks) {
     assert.equal(contract.findGeuttunDeck(deck.legacyId)?.id, deck.id);
     assert.equal(contract.findGeuttunDeck(deck.id)?.id, deck.id);
   }
   assert.equal(contract.findGeuttunDeck('mirabox-other'), undefined);
+  for (const id of ['mirabox-n4', 'geuttun-n4']) {
+    assert.equal(contract.findGeuttunDeck(id), undefined);
+    assert.equal(contract.isRetiredDeck(id), true);
+    assert.equal(isPcPanel(id), false);
+  }
   assert.deepEqual(contract.readPcShareItems({system: true, usage: false}), {system: true, usage: false, mirabox: false});
   assert.equal(contract.readPcShareItems({system: true, usage: false, mirabox: 'yes'}), null);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
@@ -1683,6 +1688,7 @@ async function checkResponsiveWidgets() {
       window.hydratePcBoard = () => {
         const container = document.querySelector('#root');
         container.innerHTML = renderToString(<PcWidgetBoard/>);
+        window.serverWidgetLaunchers = container.querySelectorAll('a[href^="propig-widgets:"]').length;
         root = hydrateRoot(container, <PcWidgetBoard/>);
       };
       window.showWidget = (id, sample, desktop) => {
@@ -1953,7 +1959,9 @@ async function checkResponsiveWidgets() {
       }, { panel, fixture });
       await render(target, 'pc-board');
       const deck = contract.findGeuttunDeck(panel);
-      if (deck) {
+      if (contract.isRetiredDeck(panel)) {
+        await target.getByText('지원이 종료된 위젯입니다.', {exact: true}).waitFor();
+      } else if (deck) {
         await target.getByRole('region', {name: deck.label, exact: true}).waitFor();
       } else {
         const ready = await target.waitForFunction(() => window.pcReady);
@@ -2031,7 +2039,24 @@ async function checkResponsiveWidgets() {
         await page.close();
       }
     }
-    console.log('PASS Chromium independent Windows deck launch and settings, signed-in and guest legacy links, compact layout and no hardware, cloud, or authentication bridge.');
+    for (const id of ['geuttun-n4', 'mirabox-n4']) {
+      const desktop = await nativePc(id);
+      assert.deepEqual(await desktop.evaluate(() => window.nativeMessages), [],
+        'retired desktop links must not handshake, open any widget, or read private data');
+      assert.equal(await desktop.getByRole('main').getByRole('link').count(), 0);
+      assert.equal(await desktop.getByRole('main').getByRole('button').count(), 0);
+      await desktop.close();
+      const page = await open();
+      await page.evaluate(id => { history.replaceState(null, '', '/propig/pc-widgets?panel=' + id); }, id);
+      await page.evaluate(() => window.hydratePcBoard());
+      await page.getByText('지원이 종료된 위젯입니다.', {exact: true}).waitFor();
+      assert.equal(await page.evaluate(() => window.serverWidgetLaunchers), 0, 'the static shell cannot open the default widget before hydration');
+      assert.equal(await page.getByRole('main').getByRole('link').count(), 0, 'the retired URL does not redirect to XL');
+      assert.equal(await page.getByRole('main').getByRole('button').count(), 0);
+      assert.equal(await page.evaluate(() => window.pcSubscriptions ?? 0), 0, 'the retired URL cannot start another shared panel');
+      await page.close();
+    }
+    console.log('PASS Chromium XL launch and settings, retired N4 links with no window, cloud, or host bridge, and compact layouts.');
     // Forced colours (Windows high contrast): the connection status icon must follow the system text colour. Its own
     // orange (#FFAD6B) is 1.84:1 on a white Canvas, so no orange pixel may remain in the status at 390 or 1440.
     const forced = await open();

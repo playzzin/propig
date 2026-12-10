@@ -134,7 +134,10 @@ internal sealed partial class HabitApp
         IDisposable? renderer = null;
         if (market) window.AddWidgetAction("공개 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
+        {
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
+            window.AddWidgetAction("위젯 관리", ShowManager);
+        }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
@@ -185,6 +188,11 @@ internal sealed partial class HabitApp
                 manager.Refresh();
             };
         }
+        void ResumeInitialDeck()
+        {
+            if (!exiting && !ActiveCleanupPending() && firebase.Uid == uid && desktopWidgets.GetValueOrDefault(surface) == window)
+                AttachRenderer();
+        }
         void ShowLocalRecords()
         {
             if (localRecords) return;
@@ -209,13 +217,28 @@ internal sealed partial class HabitApp
             window.ApplyNativePresentation = null;
             if (GeuttunDeckRoutes.IsDeck(surface))
             {
-                var kind = surface == DesktopSurface.GeuttunXL ? GeuttunDeckKind.XL : GeuttunDeckKind.N4;
+                if (!SessionRestored)
+                {
+                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠XL 키가 표시됩니다.", 15);
+                    status.HorizontalAlignment = HorizontalAlignment.Center;
+                    status.VerticalAlignment = VerticalAlignment.Center;
+                    status.Margin = new Thickness(18);
+                    AutomationProperties.SetAutomationId(status, "GeuttunXLStartupStatus");
+                    AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+                    body.Content = status;
+                    initialDeckSessionReady -= ResumeInitialDeck;
+                    initialDeckSessionReady += ResumeInitialDeck;
+                    return;
+                }
+                const GeuttunDeckKind kind = GeuttunDeckKind.XL;
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
-                var deck = new GeuttunDeckView(new GeuttunDeckStore(firebase.DataDirectory, uid, kind), Current, id =>
+                var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
+                // Flush the active field before the user closes the XL.
+                window.Closing += (_, e) =>
                 {
-                    if (Current() && WidgetEntry.ById(id) is { } target && target.CanOpen(uid)) OpenMenuWidget(target);
-                });
+                    if (!e.Cancel && window.UnloadRequested && !deck.FlushInspectorEdit()) e.Cancel = true;
+                };
                 body.Content = deck;
                 window.ApplyNativePresentation = deck.ApplyPresentation;
             }
@@ -224,6 +247,7 @@ internal sealed partial class HabitApp
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
                 renderer = native;
                 body.Content = native.View;
+                if (native.View.Weather is { } forecast) forecast.ForecastCityChanged += ScheduleWidgetTabRefresh;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
             else if (surface == DesktopSurface.Usage && uid != null)
@@ -285,6 +309,16 @@ internal sealed partial class HabitApp
         };
         window.Closed += (_, _) =>
         {
+            if (GeuttunDeckRoutes.IsDeck(surface))
+            {
+                initialDeckSessionReady -= ResumeInitialDeck;
+                if (!SessionRestored && window.UnloadRequested && ReferenceEquals(earlyStartWindow, window))
+                {
+                    pendingStartScreen = false;
+                    earlyStartWindow = null;
+                    earlyOpenedNew = false;
+                }
+            }
             if (memo != null && window.UnloadRequested && IsCurrentMemoWindow())
             {
                 var reopen = hasAccountCopy ? memo with { Creation = false } : memo;

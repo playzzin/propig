@@ -50,6 +50,14 @@ internal sealed class Choices : WidgetSelection
     public double? Top { get; set; }
     public double? Width { get; set; }
     public double? Height { get; set; }
+    [JsonPropertyName("StartScreen")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredStartScreen { get; set; }
+    internal bool StartInManager
+    {
+        get => StoredStartScreen is { ValueKind: JsonValueKind.String } id && id.GetString() == "main";
+        set => StoredStartScreen = value ? JsonSerializer.SerializeToElement("main") : null;
+    }
     public bool DesktopShortcutCreated { get; set; }
     public Dictionary<DesktopSurface, DesktopWidgetPlacement> DesktopWidgets { get; set; } = new();
     public Dictionary<string, PcDeviceLink> PcDevices { get; set; } = new();
@@ -61,6 +69,8 @@ internal sealed class DesktopWidgetPlacement
     public ControlTheme? ControlTheme { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ControlAbsolute? ControlAbsolute { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetClockOptions? ClockOptions { get; set; }
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
@@ -86,6 +96,12 @@ internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimOnHover = false);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
+
+internal sealed record WidgetClockOptions(bool TwelveHour = false, bool HideSeconds = false)
+{
+    internal WidgetClockOptions? ForStorage() => TwelveHour || HideSeconds ? this : null;
+    internal string Format(DateTimeOffset value, CultureInfo culture) => value.ToString(TwelveHour ? "tt h:mm" : "HH:mm", culture);
+}
 
 internal sealed partial class HabitApp
 {
@@ -124,6 +140,8 @@ internal sealed partial class HabitApp
     private Button? configureMenuWidget;
     private Choices choices = new();
     private IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> records = new Dictionary<DateOnly, IReadOnlyList<Habit>>();
+    // The account whose habit book filled records. Live XL keys only show records of that owner.
+    private (bool Known, string? Uid) recordsOwner;
     private DateOnly date = FirebaseHabits.Today;
     private DateOnly? widgetDate;
     private DateOnly? widgetWeekEnd;
@@ -151,9 +169,10 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if (PcWidgetWindows.IsRetiredActivation(args)) return;
         var applicationId = DesktopShortcut.CurrentApplicationId();
         var startup = WidgetStartup.IsWidgetStartup(args, applicationId != null);
-        var panel = PcWidgetWindows.FromCommandLine(args);
+        var panel = PcWidgetWindows.LaunchTarget(args, startup);
         using var activation = new PcWidgetWindows.Activation(applicationId);
         if (!activation.Primary)
         {
@@ -188,8 +207,9 @@ internal sealed partial class HabitApp
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
         Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null,
-        FirebaseEndpoints? firebaseEndpoints = null)
+        FirebaseEndpoints? firebaseEndpoints = null, Func<Action, WidgetVisibilityHotkey>? createVisibilityHotkey = null)
     {
+        this.createVisibilityHotkey = createVisibilityHotkey ?? (toggle => new WidgetVisibilityHotkey(toggle));
         firebase = new FirebaseHabits(dataDirectory, refreshResponse, firebaseEndpoints);
         observeDeletion = firebaseEndpoints != null ||
             refreshResponse == null && openMemoFirestore == null && openTodoFirestore == null && createWidgetSession == null;
@@ -363,6 +383,7 @@ internal sealed partial class HabitApp
         if (firebase.Uid != owner) return;
         date = FirebaseHabits.Today;
         records = HabitLedger.Rows(book, days);
+        recordsOwner = (true, owner);
         loaded = true;
         status = owner == null ? "이 PC에 저장 · 게스트" : "이 PC에 저장됨 · 동기화 대기";
     }
@@ -388,6 +409,7 @@ internal sealed partial class HabitApp
         workspaceRefresh.Stop();
         lifetime.Cancel();
         widgetVisibilityHotkey?.Dispose();
+        xlSummonHotkey?.Dispose();
         tray?.Dispose();
         widgetHover.Dispose();
         widgetLayer.Dispose();

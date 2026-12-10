@@ -59,7 +59,8 @@ internal static class WidgetInteractionChecks
         for (var attempt = 0; ; attempt++)
         {
             try { profile.Delete(recursive: true); break; }
-            catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
+            // A file still being released can also report access denied until its last handle closes.
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && attempt < 50) { Thread.Sleep(100); }
         }
     }
 
@@ -152,8 +153,10 @@ internal static class WidgetInteractionChecks
                 HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                using var blocker = phase == "restore" ? new WidgetVisibilityHotkey(() => { }) : null;
-                var controller = new HabitApp(profile);
+                // WM_HOTKEY handling and collision behavior use a fixture key while the installed app owns F11.
+                WidgetVisibilityHotkey FixtureHotkey(Action toggle) => new(toggle, key: 0x87);
+                using var blocker = phase == "restore" ? FixtureHotkey(() => { }) : null;
+                var controller = new HabitApp(profile, createVisibilityHotkey: FixtureHotkey);
                 controller.Attach(app, startup: phase != "exercise");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

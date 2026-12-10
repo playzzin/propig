@@ -125,7 +125,7 @@ internal sealed partial class HabitApp
         if (!accentOptions.IsDropDownOpen && !fontOptions.IsDropDownOpen) saveAppearance.Start();
     }
 
-    private void SaveAppearance(Action<Choices>? change = null, bool refreshUi = true)
+    private void SaveAppearance(Action<Choices>? change = null, bool refreshUi = true, bool propagateError = false)
     {
         saveAppearance.Stop();
         var accentItem = accentOptions.SelectedItem as ComboBoxItem;
@@ -171,6 +171,7 @@ internal sealed partial class HabitApp
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
+            if (propagateError) throw;
             if (refreshUi)
             {
                 SelectCurrentAppearance();
@@ -194,6 +195,7 @@ internal sealed partial class HabitApp
         foreach (var (window, placement) in trackedPlacements)
             ApplyWindowControlTheme(window, savedLayout.Placement(placement.Id));
         SelectCurrentAppearance();
+        ScheduleWidgetTabRefresh();
     }
 
     private WindowsControlState? WindowsThemeState => firebase.Uid is { } uid && layoutStore.PlacementOwner == uid
@@ -204,11 +206,13 @@ internal sealed partial class HabitApp
 
     private void ApplyWindowControlTheme(ProPigWindow window, DesktopWidgetPlacement placement)
     {
-        if (WindowsThemeState is { } remote)
-        {
-            var (theme, accent) = ControlTheme.Resolve(placement.ControlTheme, remote.PendingDeviceTheme ?? remote.DeviceTheme, remote.AccountTheme);
-            window.ApplyControlTheme(theme, accent, choices.FontName);
-        }
+        var remote = WindowsThemeState;
+        if (remote == null && placement.ControlTheme == null && !window.HasControlTheme) return;
+        var device = remote == null
+            ? new ControlTheme(choices.Theme is { } local ? WidgetThemes.Id(local) : null, choices.AccentId)
+            : remote.PendingDeviceTheme ?? remote.DeviceTheme;
+        var (theme, accent) = ControlTheme.Resolve(placement.ControlTheme, device, remote?.AccountTheme);
+        window.ApplyControlTheme(theme, accent, choices.FontName);
     }
 
     private void SelectCurrentAppearance()

@@ -1,0 +1,178 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using ProPig.Habits;
+
+internal static class GeuttunDeckEditorFlowChecks
+{
+    internal static void Run(bool child)
+    {
+        if (!child) { DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child"); return; }
+        Check(DesktopLayerChecks.OnFixtureDesktop(),"Private fixture desktop required.");
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
+        _=new WidgetThemeResources(app);
+        var root=Directory.CreateTempSubdirectory("xl-editor-flow-");
+        var runs=0;
+        var store=new GeuttunDeckStore(root.FullName,null,GeuttunDeckKind.XL){SendHotkey=(_,_)=>{runs++;return "✓";}};
+        var page=store.AddPage("모아보기").ActivePageId;
+        var other=store.AddPage("회의 자료").ActivePageId;
+        store.SelectPage(page);
+        var path=Path.Combine(root.FullName,"fixture-art.png");
+        using(var asset=Application.GetResourceStream(new Uri("pack://application:,,,/ProPig.Habits;component/Assets/ProPig.png"))!.Stream)
+        using(var output=File.Create(path))asset.CopyTo(output);
+        var art=GeuttunDeckArtwork.Import(path);
+        var decorated=new GeuttunDeckKey("내 사진","web","https://example.test/kit","#40586A","globe",art);
+        store.SetKey(page,8,decorated);
+        var view=new GeuttunDeckView(store,()=>true,_=>runs++,new GeuttunDeckLauncher(start:_=>runs++));
+        var host=new Window{Title="Private XL editor",Width=560,Height=395,Content=view,ShowInTaskbar=false};
+        GeuttunDeckKey? Key(int slot)=>store.Read().Pages.Single(p=>p.Id==page).Keys.GetValueOrDefault(slot);
+        var panel = (GroupBox)view.FindName("InspectorHost");
+        Button Slot(int index) => (Button)((UniformGrid)view.FindName("Keys")).Children[index];
+        void Edit(int index)
+        {
+            var entry = Slot(index);
+            var menu = entry.ContextMenu!;
+            menu.PlacementTarget = entry;
+            menu.IsOpen = true;
+            var edit = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, $"{index + 1}번 키 편집…"));
+            menu.IsOpen = false;
+            edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, edit));
+            Pump();
+            Check(panel.IsVisible && GeuttunDeckView.GetInspectorSelected(entry) &&
+                !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible), "우클릭 편집은 기존 창의 오른쪽 패널을 엽니다.");
+        }
+        try
+        {
+            host.Show();
+            host.Activate();
+            Pump();
+            Edit(7);
+            var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
+            var action = Name<ComboBox>(panel, "키 동작");
+            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => g.Name).Distinct().Count() == 5,
+                "동작 선택기는 다섯 개의 분류를 보여 줍니다.");
+            finder.Focus();
+            finder.Text = "없는 동작 975";
+            Pump();
+            Check(GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter) && Key(7) == null,
+                "결과가 없을 때 Enter를 눌러도 빈 키는 바뀌지 않습니다.");
+            finder.Text = "시계";
+            Pump();
+            var composition = new TextComposition(InputManager.Current, finder, "시");
+            finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
+            GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter);
+            Check(finder.Text == "시계" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
+            finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.TextInputEvent });
+            finder.Text = "시계";
+            Pump();
+            GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Down);
+            var firstMatch = Id<Button>(panel, "XLActionResult-widget-clock");
+            Check(firstMatch.IsKeyboardFocused, "아래 방향키로 검색 결과에 초점을 옮깁니다.");
+            Capture(view, "xl-editor-search.png");
+            Press(firstMatch);
+            Pump();
+            Check(Key(7) is { Action: "widget", Target: "clock" } && runs == 0,
+                "대상이 포함된 검색 결과는 실행 없이 키에 바로 반영합니다.");
+            var name = Name<TextBox>(panel, "키 이름");
+            name.Text = "집중 시계";
+            Press(Name<Button>(panel, "하늘"));
+            Choose(Name<ComboBox>(panel, "기본 아이콘"), "star");
+            Pump();
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 시계" &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["clock"] &&
+                (Id<Border>(panel, "XLKeyPreviewFace").Background as SolidColorBrush)?.Color.ToString() == "#FF75BCFF" &&
+                Visuals<TextBlock>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Any(t => t.Text == "\uE734"),
+                "미리보기에 이름, 대상, 색상과 아이콘이 반영됩니다.");
+            Capture(view, "xl-editor-default.png");
+
+            Name<TextBox>(panel, "키 색상 코드").Text = "오류";
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(7) is { Title: "집중 시계", Target: "clock", Icon: "star", Color: "#75BCFF" } &&
+                GeuttunDeckView.GetInspectorSelected(Slot(8)) && Name<TextBox>(panel, "키 이름").Text == "내 사진",
+                "다음 키로 이동하면 유효한 값이 유지되고 다음 키의 이름이 표시됩니다.");
+            var image = Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source;
+            Check(image is BitmapSource, "다음 키의 사용자 이미지도 표시합니다.");
+            Name<TextBox>(panel, "동작 대상").Text = "https://example.test/new";
+            Name<TextBox>(panel, "키 이름").Text = "새 제목";
+            Check(ReferenceEquals(image, Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source) &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == "https://example.test/new",
+                "입력 중에도 사용자 이미지를 유지하면서 대상을 갱신합니다.");
+            host.Width = 420;
+            Pump();
+            foreach (var caption in new[] { "이전 키 ‹", "다음 키 ›" })
+            {
+                var button = Name<Button>(panel, caption);
+                var bounds = button.TransformToAncestor(view).TransformBounds(new(0, 0, button.ActualWidth, button.ActualHeight));
+                Check(bounds.Left >= 0 && bounds.Right <= view.ActualWidth && bounds.Top >= 0 && bounds.Bottom <= view.ActualHeight,
+                    $"좁은 창에 이동 버튼이 들어갑니다. {caption}");
+            }
+            Capture(view, "xl-editor-art-compact.png");
+            Edit(31);
+            Check(Key(8) == decorated with { Title = "새 제목", Target = "https://example.test/new" } &&
+                !Name<Button>(panel, "다음 키 ›").IsEnabled, "키 이동 시 입력을 저장하고 마지막 키에서는 다음 키가 비활성화됩니다.");
+            finder = Name<TextBox>(panel, "동작 또는 대상 검색");
+            finder.Text = "회의 자료";
+            Pump();
+            Press(Id<Button>(panel, "XLActionResult-page-" + other));
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == "회의 자료" && Key(31)?.Target == other,
+                "페이지 검색 결과는 대상 페이지 ID를 저장합니다.");
+            finder.Text = "Ctrl+Shift+K";
+            Pump();
+            Press(Id<Button>(panel, "XLActionResult-hotkey-Ctrl+Shift+K"));
+            Check(Key(31) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && runs == 0,
+                "단축키 검색은 조합을 저장하고 시험 실행 전까지 보내지 않습니다.");
+
+            Edit(10);
+            Name<TextBox>(panel, "키 이름").Text = "바뀌기 전";
+            store.SelectPage(other);
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(10) == null && store.Read().ActivePageId == other, "외부에서 페이지를 바꾸면 이전 페이지에 쓰지 않습니다.");
+            store.SelectPage(page);
+            view.ReloadProfiles();
+            Pump();
+            Edit(10);
+            var external = new GeuttunDeckKey("다른 창의 키", "widget", "clock", "#415455", "clock");
+            store.SetKey(page, 10, external);
+            Name<TextBox>(panel, "키 이름").Text = "내 이름";
+            Press(Name<Button>(panel, "다음 키 ›"));
+            Pump();
+            Check(Key(10) == external && Name<TextBox>(panel, "키 이름").Text == external.Title && runs == 0,
+                "다른 창에서 같은 키를 바꾸면 기존 입력으로 덮어쓰지 않고 최신 키를 표시합니다.");
+            Console.WriteLine("PASS XL 분류와 검색, 한글 입력, 미리보기, 키 이동, 사용자 이미지 및 외부 변경 보호");
+        }
+        finally { host.Close(); app.Shutdown(); root.Delete(true); }
+    }
+
+    private static void Choose(ComboBox box,string id)=>box.SelectedItem=box.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,id));
+    private static IEnumerable<T> Visuals<T>(DependencyObject root) where T:DependencyObject
+    {
+        if(root is T t)yield return t;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)foreach(var c in Visuals<T>(VisualTreeHelper.GetChild(root,i)))yield return c;
+    }
+    private static T Name<T>(DependencyObject root,string name) where T:DependencyObject=>Visuals<T>(root).Single(c=>AutomationProperties.GetName(c)==name);
+    private static T Id<T>(DependencyObject root,string id) where T:DependencyObject=>Visuals<T>(root).Single(c=>AutomationProperties.GetAutomationId(c)==id);
+    private static void Press(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
+    private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+    private static void Check(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+    private static void Capture(FrameworkElement visual,string name)
+    {
+        var dir=Environment.GetEnvironmentVariable("PROPIG_XL_DESKTOP_CHECK_CAPTURES");
+        if(string.IsNullOrWhiteSpace(dir))return;
+        Directory.CreateDirectory(dir);visual.UpdateLayout();
+        var image=new RenderTargetBitmap((int)Math.Ceiling(visual.ActualWidth),(int)Math.Ceiling(visual.ActualHeight),96,96,PixelFormats.Pbgra32);
+        image.Render(visual);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));using var stream=File.Create(Path.Combine(dir,name));png.Save(stream);
+    }
+}

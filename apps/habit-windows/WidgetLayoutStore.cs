@@ -238,6 +238,11 @@ internal sealed class DesktopLayout : WidgetSelection
             if (entry.Surface is DesktopSurface surface && old.DesktopWidgets?.GetValueOrDefault(surface) is { } placement)
                 layout.Placements[entry.Id] = placement;
         }
+        // Retain retired geometry when importing a pre-layout-store file. These keys are never restored.
+        if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.GeuttunN4) is {} retired)
+            layout.Placements.TryAdd("geuttun-n4", retired);
+        if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.MiraBoxN4) is {} oldRetired)
+            layout.Placements.TryAdd("mirabox-n4", oldRetired);
         if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.Calendar) is { } calendar)
             layout.Placements[WidgetEntry.LegacyCalendarId] = calendar;
         foreach (var pair in GeuttunDeckRoutes.Legacy)

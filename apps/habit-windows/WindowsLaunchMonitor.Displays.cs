@@ -1,15 +1,10 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Drawing;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Windows.Automation;
 
 namespace ProPig.Habits;
 
-internal sealed partial class PcMiraBoxMonitor
+internal partial class WindowsLaunchMonitor
 {
     internal static Display[] ReadDisplays()
     {

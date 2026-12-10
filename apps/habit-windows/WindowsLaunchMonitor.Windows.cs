@@ -9,7 +9,7 @@ using System.Windows.Automation;
 
 namespace ProPig.Habits;
 
-internal sealed partial class PcMiraBoxMonitor
+internal partial class WindowsLaunchMonitor
 {
     private static string? DefaultBrowser(string scheme)
     {

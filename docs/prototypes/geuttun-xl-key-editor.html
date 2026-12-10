@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>그뚠XL 키 편집 시안</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 "Malgun Gothic","Segoe UI",system-ui,sans-serif;--bg:#0c181b;--panel:#142529;--line:#345054;--quiet:#b4c9c9;--mint:#83ecb6;--text:#f2f7f5}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--text);margin:0}main{max-width:1220px;margin:auto;padding:clamp(14px,3vw,40px)}
+h1{font-size:clamp(25px,3vw,40px);line-height:1.2;letter-spacing:-.06em;margin:6px 0 10px}h2{font-size:18px;margin:0}p{margin:0}.muted,small{color:var(--quiet)}header>p{max-width:760px}
+button,input{font:inherit}button{cursor:pointer;border:1px solid var(--line);color:var(--text);background:#1e3336;border-radius:8px;padding:6px 11px}
+button:hover:enabled{background:#294247}button:disabled{opacity:.48;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #f7d678;outline-offset:2px}
+button.primary{font-weight:700;background:var(--mint);color:#092019;border-color:var(--mint)}button.primary:hover:enabled{background:#b6f8d1}
+.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,325px);gap:16px;margin:22px 0 12px}
+section{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:clamp(12px,1.7vw,22px);min-width:0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.mark{display:inline-block;font-weight:700;letter-spacing:.12em;color:var(--mint)}
+.toolbar{margin:13px 0 16px}.toggle,.buttons,.swatches{display:flex;gap:6px;flex-wrap:wrap}button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+.board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(3px,.6vw,8px);padding:clamp(4px,1vw,11px);background:#0a1517;border:1px solid #2a4246;border-radius:15px}
+.key{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;aspect-ratio:1.08;min-width:0;min-height:32px;background:#223639;border:1px solid #456164;border-radius:9px;padding:4px 1px;position:relative}
+.key.selected{outline:2px solid var(--mint);outline-offset:1px}.key.empty{color:#8da3a5;background:#18292c}.key .symbol{font-family:"Segoe UI Symbol",sans-serif;font-size:clamp(14px,2.4vw,34px);line-height:1}.symbol svg,.face svg{display:block;width:1em;height:1em;margin:auto}.key .caption{max-width:96%;font-size:clamp(9px,1vw,12px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{margin-top:16px;font-size:14px}.signature{margin:14px 0;display:flex;gap:12px;align-items:center}.face{width:86px;height:75px;display:grid;grid-template-rows:1fr auto;place-items:center;overflow:hidden;background:#23594d;border-radius:12px;border:1px solid #64817d;padding:5px}.face strong{font-size:27px}.face span{max-width:95%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+label{display:block;font-weight:650;margin:11px 0 4px}input{width:100%;border:1px solid var(--line);color:var(--text);background:#0f1e20;padding:8px 9px;border-radius:7px}
+.palette{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px}.palette button{text-align:left;font-size:13px}.swatches button{min-height:32px}
+footer{margin:15px 0 0}.notice{min-height:24px;color:var(--mint)}aside{border:1px solid #bd9458;padding:9px 12px;border-radius:9px;margin-top:12px}.dirty{color:#ffd790}.meta{font-size:13px;margin-top:12px}
+@media(max-width:840px){.shell{grid-template-columns:1fr}.inspector{max-width:100%}.signature{float:right;margin:0 0 8px 12px}.signature+.fields{clear:both}.palette{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}}
+@media(max-width:450px){main{padding:10px}.board{gap:3px;padding:5px}.key .symbol{font-size:17px}.key{border-radius:5px}.row{gap:6px}.toolbar button{font-size:12px;padding:4px 7px}.shell{gap:8px;margin-top:12px}.hint,.meta{font-size:12px}}
+@media(forced-colors:active){.key.selected,button[aria-pressed=true]{outline:2px solid Highlight}button:focus-visible,input:focus-visible{outline:3px solid Highlight}}
+</style>
+<main>
+<header><span class="mark">그뚠뎃  /  XL</span><h1>키 편집 시안</h1><p class="muted">32개 키를 보면서 오른쪽에서 동작과 이름을 바꿔 보세요. 좁은 화면에서는 편집기가 키 아래로 내려갑니다. 이 시안은 PC 동작을 실행하거나 설정을 저장하지 않습니다.</p></header>
+<div class="shell"><section aria-labelledby="deckheading"><div class="row"><h2 id="deckheading">작업 프로필</h2><small>8 × 4 키</small></div>
+<div class="row toolbar"><div class="toggle" id="pages" aria-label="페이지"></div><div class="buttons"><button id="undo">실행 취소</button><button id="redo">다시 실행</button></div></div>
+<div id="board" class="board" role="group" aria-label="편집할 키 선택"></div>
+<p class="hint muted">키를 선택하고 이름을 고쳐 보세요. <b>저장 후 다음 키</b>를 누르면 편집을 이어갑니다. 화살표 키로 키 사이를 이동할 수 있습니다.</p>
+<aside id="ask" hidden><p>변경한 내용을 저장하고 이동할까요?</p><div class="buttons"><button id="keep" class="primary">계속 편집</button><button id="savego">저장하고 이동</button><button id="discard">변경 취소하고 이동</button></div></aside></section>
+<section class="inspector" aria-labelledby="selected"><div class="row"><h2 id="selected"></h2><small id="dirty" class="dirty"></small></div>
+<div class="signature"><div class="face" id="art" aria-hidden="true"><strong id="glyph"></strong><span id="legend"></span></div><div><b id="actionName"></b><p class="muted" id="actionTarget"></p></div></div>
+<div class="fields"><label for="name">키 이름</label><input id="name" maxlength="36" autocomplete="off">
+<label for="find">동작 찾기</label><input id="find" type="search" placeholder="예) 폴더, 복사, 시계" autocomplete="off"><div class="palette" id="actions"></div>
+<label id="colorlabel">키 색상</label><div class="swatches" id="colors" role="group" aria-labelledby="colorlabel"></div></div>
+<footer class="buttons"><button class="primary" id="save">저장</button><button id="next">저장 후 다음 키</button><button id="cancel">변경 취소</button></footer></section></div>
+<p id="status" class="notice" role="status"></p><p class="muted meta">기획 시안 · 새로고침하면 처음 배치로 돌아갑니다. 실제 Windows 앱의 가로 고정 편집기와 여러 단계 실행 취소는 후속 기획입니다.</p></main>
+<script>
+const $=id=>document.getElementById(id);
+const commands=[['folder','▣','폴더 열기','선택한 자료 폴더','자료 파일 위치'],['web','↗','웹 열기','등록한 웹 주소','링크 브라우저'],['clock','◷','시계·날씨','그뚠뎃 위젯','시간 날씨'],['copy','⎘','선택 복사','Ctrl+C','단축키 키보드 복사'],['memo','▤','빠른 메모','그뚠뎃 위젯','메모 기록'],['page','→','다음 페이지','현재 프로필','탐색 이동']];
+const colors=[['민트','#22544a'],['파랑','#2d496a'],['자두','#624362'],['황토','#624f34']];
+const labels=['업무','회의'];const empty=()=>({name:'',action:'',color:colors[0][1]});
+const pages=labels.map(()=>Array.from({length:32},empty));[['자료','folder'],['팀 위키','web'],['시계','clock'],['복사','copy']].forEach(([name,action],i)=>pages[0][i]={name,action,color:colors[i][1]});pages[1][0]={name:'회의 메모',action:'memo',color:colors[2][1]};
+let pg=0,slot=0,draft={...pages[0][0]},history=[],future=[],pending=null;const same=(a,b)=>a.name===b.name&&a.action===b.action&&a.color===b.color;
+const say=t=>$('status').textContent=t;const changed=()=>!same(draft,pages[pg][slot]);const act=k=>commands.find(c=>c[0]===k);
+const paths={folder:'M3 6h6l2 2h10v11H3z',web:'M5 10V6h4 M14 5h5v5 M19 5l-9 9 M18 13v6H5v-6',clock:'M12 3a9 9 0 1 0 .01 0 M12 6v6l4 2',copy:'M8 8h12v13H8z M5 16H3V3h12v2',memo:'M4 3h16v12l-6 6H4z M14 21v-6h6 M7 8h10 M7 11h6',page:'M3 12h16 M13 5l7 7-7 7',empty:'M11.4 12h1.2'};
+function icon(host,id){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),line=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');line.setAttribute('d',paths[id]||paths.empty);line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width',id?'1.8':'2.5');line.setAttribute('stroke-linecap','round');line.setAttribute('stroke-linejoin','round');svg.append(line);host.replaceChildren(svg)}
+function btn(label,op){const b=document.createElement('button');b.textContent=label;b.onclick=op;return b}
+function select(p,n,focus=false){pg=p;slot=n;draft={...pages[p][n]};$('find').value='';$('name').value=draft.name;pending=null;$('ask').hidden=true;render();if(focus)$('board').children[slot].focus()}
+function request(op){if(changed()){pending=op;$('ask').hidden=false;$('keep').focus();say('저장하지 않은 변경이 있습니다.')}else op()}
+function commit(){if(!draft.action||!draft.name.trim()){say('동작을 고르고 키 이름을 입력해 주세요.');(!draft.action?$('find'):$('name')).focus();return false}draft.name=draft.name.trim();if(changed()){history.push({pg,slot,before:{...pages[pg][slot]},after:{...draft}});future=[];pages[pg][slot]={...draft}}$('name').value=draft.name;render();return true}
+function render(){const a=act(draft.action);$('selected').textContent=labels[pg]+' · '+(slot+1)+'번 키';$('dirty').textContent=changed()?'변경 중':'';icon($('glyph'),draft.action);$('legend').textContent=draft.name||'빈 키';$('art').style.background=draft.color;$('actionName').textContent=a?.[2]||'동작을 선택하세요';$('actionTarget').textContent=a?.[3]||'아래 목록에서 고를 수 있어요';$('next').disabled=slot===31;$('cancel').disabled=!changed();$('undo').disabled=!history.length||changed();$('redo').disabled=!future.length||changed();
+$('pages').replaceChildren(...labels.map((t,i)=>{const b=btn(t,()=>request(()=>select(i,0)));b.setAttribute('aria-pressed',String(i===pg));return b}));
+$('board').replaceChildren(...pages[pg].map((v,i)=>{const b=btn('',()=>request(()=>select(pg,i,true)));const selected=i===slot;b.className='key'+(selected?' selected':'')+(v.action?'':' empty');b.setAttribute('aria-pressed',String(selected));b.setAttribute('aria-label',(i+1)+'번 키 '+(v.name||'빈 자리'));if(v.action)b.style.background=v.color;
+const g=document.createElement('span');g.className='symbol';icon(g,v.action);const l=document.createElement('span');l.className='caption';l.textContent=v.name;b.append(g,l);
+b.onkeydown=e=>{const delta=({ArrowLeft:-1,ArrowRight:1,ArrowUp:-8,ArrowDown:8})[e.key];if(delta){e.preventDefault();request(()=>select(pg,Math.max(0,Math.min(31,i+delta)),true))}};return b}));
+filter();$('colors').replaceChildren(...colors.map(([t,c])=>{const b=btn(t,()=>{draft.color=c;render()});b.setAttribute('aria-pressed',String(draft.color===c));return b}))}
+function filter(){const term=$('find').value.trim().toLowerCase();const chosen=commands.filter(c=>c.join(' ').toLowerCase().includes(term));$('actions').replaceChildren(...chosen.map(c=>{const b=btn(c[2],()=>{draft.action=c[0];if(!draft.name.trim()){draft.name=c[2];$('name').value=draft.name}render()});b.setAttribute('aria-pressed',String(draft.action===c[0]));return b}));if(!chosen.length)$('actions').textContent='검색 결과가 없습니다.'}
+$('name').oninput=e=>{draft.name=e.target.value;render()};$('find').oninput=filter;$('save').onclick=()=>{if(commit())say((slot+1)+'번 키를 시안에 저장했습니다.')};$('next').onclick=()=>{if(commit()&&slot<31){select(pg,slot+1);$('name').focus();say((slot+1)+'번 키를 편집합니다.')}};
+$('cancel').onclick=()=>{select(pg,slot);say('변경을 취소했습니다.')};$('keep').onclick=()=>{pending=null;$('ask').hidden=true;$('name').focus()};$('discard').onclick=()=>{const op=pending;pending=null;op?.()};$('savego').onclick=()=>{const op=pending;if(commit()){pending=null;op?.()}};
+$('undo').onclick=()=>{const x=history.pop();if(!x)return;future.push(x);pages[x.pg][x.slot]={...x.before};select(x.pg,x.slot);say('방금 저장한 키를 되돌렸습니다.')};$('redo').onclick=()=>{const x=future.pop();if(!x)return;history.push(x);pages[x.pg][x.slot]={...x.after};select(x.pg,x.slot);say('되돌린 변경을 다시 적용했습니다.')};select(0,0);
+</script>
+</html>
