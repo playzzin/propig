@@ -63,10 +63,10 @@ internal static class DesktopLayerChecks
     internal static bool CanUseInteractiveWebViewFixture => OnGitHubHostedRunner ||
         Environment.GetEnvironmentVariable("PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW") == "1";
 
-    internal static void RunOnInteractiveFixtureDesktop(string arguments)
+    internal static void RunOnInteractiveFixtureDesktop(string arguments, uint timeout = 45000)
     {
         if (!CanUseInteractiveWebViewFixture) throw new InvalidOperationException("Interactive WebView fixture was not requested.");
-        RunFixtureProcess(arguments, null);
+        RunFixtureProcess(arguments, null, timeout);
     }
 
     internal static void RunOnFixtureDesktop(string arguments, uint timeout = 45000)

@@ -20,19 +20,37 @@ internal static class WorkspaceQuickToolsChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--widget-quick-tools"]) Run();
-        else if (args is ["--widget-quick-tools-child"]) DesktopLayerChecks.RunSta(CheckOnDesktop);
+        else if (args is ["--widget-quick-tools-child", var path]) DesktopLayerChecks.RunSta(() => CheckOnDesktop(path));
         else return false;
         return true;
     }
-    internal static void Run() => DesktopLayerChecks.RunOnFixtureDesktop("--widget-quick-tools-child",90000);
-
-    private static void CheckOnDesktop()
+    internal static void Run()
     {
-        Check(DesktopLayerChecks.OnFixtureDesktop(),"Private desktop required.");
+        // Chromium can retain Cookies/LOCK until the WPF process has fully exited.
+        // Only the parent owns cleanup, including when controller initialization fails.
+        var root = Directory.CreateTempSubdirectory("propig-quick-tools-");
+        try
+        {
+            var arguments = $"--widget-quick-tools-child \"{root.FullName}\"";
+            if (DesktopLayerChecks.CanUseInteractiveWebViewFixture)
+                DesktopLayerChecks.RunOnInteractiveFixtureDesktop(arguments, 90000);
+            else DesktopLayerChecks.RunOnFixtureDesktop(arguments, 90000);
+        }
+        finally { WidgetInteractionChecks.DeleteProfile(root); }
+    }
+
+    private static void CheckOnDesktop(string path)
+    {
+        var root = new DirectoryInfo(path);
+        Check((DesktopLayerChecks.OnFixtureDesktop() || DesktopLayerChecks.CanUseInteractiveWebViewFixture) &&
+            root.Parent is { } parent && Path.TrimEndingDirectorySeparator(parent.FullName).Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) &&
+            root.Name.StartsWith("propig-quick-tools-", StringComparison.Ordinal) &&
+            !root.Attributes.HasFlag(FileAttributes.ReparsePoint) && !root.EnumerateFileSystemInfos().Any(),
+            "Quick tools require the empty disposable browser profile.");
         var sizes = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Calculator));
         Check(sizes[0].Size == new Size(240,230) && sizes[1].Size == new Size(292,300) && sizes[2].Size.Width >= 600,
             "A new calculator should open as a small keypad while the complete calculator has a wide option.");
-        var root=Directory.CreateTempSubdirectory("propig-quick-tools-");
         using var block=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){ ExclusiveAddressUse=true };
         block.Bind(new IPEndPoint(IPAddress.Loopback,0));
         var proxy="http://"+block.LocalEndPoint;
@@ -75,14 +93,8 @@ internal static class WorkspaceQuickToolsChecks
             catch(Exception error){failure=error;}
             finally {app.Shutdown();}
         });
-        try { app.Run(); if(failure!=null) ExceptionDispatchInfo.Capture(failure).Throw(); }
-        finally
-        {
-            if(root.Parent is { } parent && Path.TrimEndingDirectorySeparator(parent.FullName).Equals(
-                Path.TrimEndingDirectorySeparator(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase) &&
-                root.Name.StartsWith("propig-quick-tools-",StringComparison.Ordinal) && !root.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                root.Delete(true);
-        }
+        app.Run();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
     private static void CheckMath()
     {

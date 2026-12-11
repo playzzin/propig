@@ -53,11 +53,19 @@ internal static class WidgetInteractionChecks
         finally { DeleteProfile(profile); }
     }
 
-    private static void DeleteProfile(DirectoryInfo profile)
+    internal static void DeleteProfile(DirectoryInfo profile)
     {
+        if (profile.Parent is not { } parent || !Path.TrimEndingDirectorySeparator(parent.FullName).Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) ||
+            !new[] { "propig-interaction-check-", "propig-webview-input-check-", "propig-quick-tools-" }
+                .Any(prefix => profile.Name.StartsWith(prefix, StringComparison.Ordinal)))
+            throw new IOException("Unexpected widget test profile.");
         // The WebView2 browser can release its profile handles after the host has exited.
         for (var attempt = 0; ; attempt++)
         {
+            profile.Refresh();
+            if (!profile.Exists) return;
+            if (profile.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Unexpected widget test profile link.");
             try { profile.Delete(recursive: true); break; }
             // A file still being released can also report access denied until its last handle closes.
             catch (Exception error) when (error is IOException or UnauthorizedAccessException && attempt < 50) { Thread.Sleep(100); }
