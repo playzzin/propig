@@ -46,6 +46,8 @@ internal static partial class QuickLauncherChecks
                 bool Shows(string id)=>Locate<FrameworkElement>(view,id)?.IsVisible==true;
                 var before=File.ReadAllBytes(store.FilePath);
                 Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherDrop"),"A full last page exposes a direct add control without another page.");
+                Check(!Shows("QuickLauncherPageLabel") && !Shows("QuickLauncherPageNext") && !Shows("QuickLauncherPagePrevious") &&
+                    !Shows("QuickLauncherProfileNext"), "A single page or profile must not spend visual space on inert navigation.");
                 var plus=B("QuickLauncherDrop");
                 var center=plus.TranslatePoint(new(plus.ActualWidth/2,plus.ActualHeight/2),view);
                 Check(ReferenceEquals(TargetButton(view,center),plus),"The direct add affordance owns its actual center.");

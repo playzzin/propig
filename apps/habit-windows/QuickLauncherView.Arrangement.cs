@@ -214,6 +214,17 @@ internal sealed partial class QuickLauncherView
             return;
         }
         RestorePanelChrome();
+        // On a single page the only footer actions are Add and Fold. Keep them adjacent,
+        // including on shaped docks where the footer has its own visible background.
+        var navigation = overflow ? Visibility.Visible : Visibility.Collapsed;
+        pagePrev!.Visibility = pageNext!.Visibility = pageLabel!.Visibility = navigation;
+        profilePrev!.Visibility = profileNext!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
+        var headerGrid = (Grid)profilePlate!.Child;
+        headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
+        var footerGrid = (Grid)pagePlate!.Child;
+        footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(overflow ? 20 : 0);
+        footerGrid.ColumnDefinitions[1].Width = overflow ? new(1, GridUnitType.Star) : new(0);
+        pagePlate.HorizontalAlignment = overflow ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         bool shaped = layout is "honeycomb" or "radial";
         // Keep the bounds of the shell alive for accessible status popups in every arrangement.
         dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
