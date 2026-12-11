@@ -12,7 +12,8 @@ internal sealed record GeuttunDeckProfile(string Id, string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<GeuttunDeckPage>? Pages = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Apps = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PinNext = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PinNext = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LauncherProfileId = null);
 
 internal sealed partial class GeuttunDeckStore
 {
@@ -131,7 +132,7 @@ internal sealed partial class GeuttunDeckStore
         bool changed = false;
         return displayed = Load(state =>
         {
-            if (id == ActiveProfile(state)) return;
+            if (id == ActiveProfile(state) || state.SwitchingBlocked) return;
             PrepareProfiles(state);
             Activate(state, ProfileIndex(state, id));
             state.AutoProfileReturnId = returnProfile;

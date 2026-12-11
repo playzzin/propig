@@ -141,6 +141,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void Leave()
     {
         StopKnob();
+        GeuttunDeckStore.RoutingChanged -= OnRoutingChanged;
+        routing = null;
         StopAppSwitch();
         rememberedPages.Clear();
         lifetime++;
@@ -193,6 +195,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         try
         {
             state = store.Read();
+            if (compact) LoadRouting();
             if (compact) ReadDockAppearance();
             RenderGroups();
         }

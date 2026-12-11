@@ -46,8 +46,12 @@ internal sealed partial class QuickLauncherStore
     private readonly GeuttunDeckSnapshots snapshots;
     internal string FilePath { get; }
 
+    private readonly Lazy<GeuttunDeckStore> linkedDeck;
+    internal GeuttunDeckStore LinkedDeck => linkedDeck.Value;
+
     internal QuickLauncherStore(string root, string? uid)
     {
+        linkedDeck = new(() => new(root, uid, GeuttunDeckKind.XL));
         FilePath = PathFor(root, uid);
         file = new(FilePath);
         snapshots = new(FilePath,TimeProvider.System);

@@ -56,6 +56,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             SystemParameters.StaticPropertyChanged += SystemColorsChanged;
             linksLoaded = false;
             QuickLauncherStore.GroupsChanged += LauncherGroupsChanged;
+            GeuttunDeckStore.RoutingChanged += RoutingChanged;
             LoadXL();
             LoadState();
         };
@@ -63,6 +64,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
+            GeuttunDeckStore.RoutingChanged -= RoutingChanged;
             InWidgetSettings = false;
             ReleaseWidgetPanel();
             widgetUndo.Clear();
@@ -328,6 +330,18 @@ internal sealed partial class GeuttunDeckView : UserControl
     private Dictionary<string, LauncherGroupChoice> linkedChoices = [];
     private string LinkedCaption(GeuttunDeckKey key, string fallback) => key.Action == "launcher-group"
         ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : fallback;
+
+    private void RoutingChanged(string path, GeuttunDeckState routing, bool switched, bool automatic)
+    {
+        if (switched || !string.Equals(store.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+            Dispatcher.HasShutdownStarted) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != store.ActiveProfile(routing)) return;
+            state = state with { AutoProfilesPaused = routing.AutoProfilesPaused, AutoProfilesLocked = routing.AutoProfilesLocked };
+            autoProfiles?.Refresh(state);
+        });
+    }
 
     private void LauncherGroupsChanged(string path)
     {

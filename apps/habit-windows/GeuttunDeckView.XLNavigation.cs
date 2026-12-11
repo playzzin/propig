@@ -325,6 +325,50 @@ internal sealed partial class GeuttunDeckView
     private void AddAutoProfileItems(ContextMenu menu, Window owner, GeuttunDeckState snapshot, string id, string name)
     {
         AddMenuItem(menu, "앱 연결…", () => EditProfileApps(owner, id, name));
+        var partners = new MenuItem { Header = "같이 바꿀 런처 프로필" };
+        AutomationProperties.SetAutomationId(partners, "XLLauncherPartner");
+        var selected = snapshot.Profiles?.FirstOrDefault(p => p.Id == id)?.LauncherProfileId;
+        void AddPartner(string? target, string title)
+        {
+            var item = new MenuItem { Header = ProfileMenuText(title), IsCheckable = true, IsChecked = selected == target };
+            AutomationProperties.SetName(item, title);
+            item.Click += (_, _) =>
+            {
+                if (!IsLoaded || !current()) return;
+                WithFeedback(() =>
+                {
+                    state = store.SetLauncherProfile(id, target);
+                    autoProfiles?.Refresh(state);
+                    Say(target == null ? "런처 연결을 해제했습니다." : $"‘{title}’ 런처 프로필을 연결했습니다.");
+                });
+            };
+            partners.Items.Add(item);
+        }
+        AddPartner(null, "연결 안 함");
+        try
+        {
+            var profilesInLauncher = store.LinkedLauncher.Read().Profiles;
+            if (selected != null && !profilesInLauncher.Any(p => p.Id == selected))
+                partners.Items.Add(new MenuItem { Header = "연결 끊김 · 다시 선택해 주세요", IsEnabled = false });
+            foreach (var profile in profilesInLauncher) AddPartner(profile.Id, profile.Name);
+        }
+        catch (Exception error) when (ExpectedError(error))
+        { partners.Items.Add(new MenuItem { Header = "런처 프로필을 읽을 수 없습니다.", IsEnabled = false }); }
+        menu.Items.Add(partners);
+        var pin = new MenuItem { Header = "지금 프로필 잠그기", IsCheckable = true, IsChecked = snapshot.AutoProfilesLocked,
+            ToolTip = "XL과 런처의 자동 전환을 함께 잠급니다. 직접 선택은 가능합니다." };
+        AutomationProperties.SetAutomationId(pin, "XLProfileLock");
+        pin.Click += (_, _) =>
+        {
+            if (!IsLoaded || !current()) return;
+            WithFeedback(() =>
+            {
+                state = store.SetAutoProfilesLocked(pin.IsChecked);
+                autoProfiles?.Refresh(state);
+                Say(pin.IsChecked ? "XL과 런처 프로필을 잠갔습니다." : "프로필 잠금을 풀었습니다.");
+            });
+        };
+        menu.Items.Add(pin);
         var toggle = new MenuItem { Header = "앱별 자동 전환", IsCheckable = true, IsChecked = snapshot.AutoProfilesPaused != true };
         AutomationProperties.SetAutomationId(toggle, "XLProfileAutoSwitch");
         toggle.Click += (_, _) =>

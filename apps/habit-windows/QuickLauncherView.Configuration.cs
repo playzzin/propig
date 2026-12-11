@@ -399,27 +399,35 @@ internal sealed partial class QuickLauncherView
             }
             Line("설정을 닫고 돌려서 선택한 뒤 7초 안에 누르세요. 버튼 위에서 휠과 가운데 클릭도 쓸 수 있어요.");
         }
-        var links=Section($"앱 자동 전환  ·  {active.Apps.Count}개 연결" + (state.AppSwitchPaused ? "  ·  일시 정지" : ""),
+        var links=Section("XL과 앱 자동 전환" + (routing?.SwitchingBlocked == true ? "  ·  정지" : ""),
             "QuickLauncherProfileLinks",linkingApps,on=>linkingApps=on);
         if (linkingApps)
         {
-            var info = Label("연결한 앱을 사용할 때 이 프로필을 열고, 다른 앱으로 돌아가면 이전 프로필로 복귀합니다.",11,"HabitMuted");
+            const string linkKey = "QuickLauncherProfileLinks";
+            var deck = store.LinkedDeck;
+            var routes = routing?.Profiles?.Where(p => p.LauncherProfileId == active.Id).Select(p => p.Name).ToArray() ?? [];
+            var info = Label(routing == null ? "XL 설정을 읽을 수 없습니다. XL 배치 파일을 확인해 주세요." :
+                (routes.Length > 0 ? $"함께 전환할 XL 프로필 · {string.Join(", ", routes)}\n" : "") +
+                "XL 프로필 메뉴에서 ‘앱 연결’과 ‘같이 바꿀 런처 프로필’을 선택하세요. 잠금과 자동 전환은 두 위젯에 함께 적용됩니다.",11,"HabitMuted");
             info.TextWrapping = TextWrapping.Wrap;
             links.Children.Add(info);
-            const string linkKey = "QuickLauncherProfileLinks";
-            var actions = new WrapPanel();
-            links.Children.Add(actions);
-            var link = Option("앱 연결…","QuickLauncherLinkApp","자동으로 전환할 프로그램 선택",() =>
+            if (routing is { } settings)
             {
-                var picker = new Microsoft.Win32.OpenFileDialog { Title="이 프로필을 사용할 앱 선택", Filter="Windows 앱|*.exe",
-                    CheckFileExists=true, Multiselect=false };
-                if (ManagerWindow is { } owner && picker.ShowDialog(owner)==true && Valid(at) && form.IsAncestorOf(links))
-                    Apply(()=>store.LinkProfileApp(at.Revision,active.Id,picker.FileName,true),"앱을 연결했습니다.",linkKey);
-            });
-            actions.Children.Add(link);
-            if(state.Profiles.Any(p=>p.Apps.Count>0))
-                actions.Children.Add(Option(state.AppSwitchPaused ? "자동 전환 재개" : "자동 전환 일시 정지","QuickLauncherPauseSwitch",
-                    "런처 전체 프로필 자동 전환",()=>Apply(()=>store.PauseAppSwitch(at.Revision,!state.AppSwitchPaused),"자동 전환 설정을 변경했습니다.",linkKey)));
+                void Update(Func<GeuttunDeckState> save) => Apply(() =>
+                {
+                    routing = GeuttunDeckStore.RoutingOnly(save());
+                    return store.Read();
+                }, "XL과 런처의 자동 전환 설정을 변경했습니다.", linkKey);
+                var actions = new WrapPanel();
+                links.Children.Add(actions);
+                actions.Children.Add(Option(settings.AutoProfilesLocked ? "프로필 잠금 풀기" : "지금 프로필 잠그기",
+                    "QuickLauncherLockSwitch", "현재 XL과 런처 프로필 유지", () =>
+                        Update(() => deck.SetAutoProfilesLocked(!settings.AutoProfilesLocked))));
+                actions.Children.Add(Option(settings.AutoProfilesPaused == true ? "자동 전환 켜기" : "자동 전환 끄기",
+                    "QuickLauncherPauseSwitch", "앱에 따른 XL과 런처 전환", () =>
+                        Update(() => deck.SetAutoProfilesPaused(settings.AutoProfilesPaused != true))));
+            }
+            if (active.Apps.Count != 0) links.Children.Add(Label("이전 런처 연결 · XL에 연결하지 않은 앱에만 적용",11,"HabitMuted"));
             foreach(var app in active.Apps)
             {
                 var row = new DockPanel();

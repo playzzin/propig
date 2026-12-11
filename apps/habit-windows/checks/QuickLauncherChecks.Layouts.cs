@@ -358,6 +358,45 @@ internal static partial class QuickLauncherChecks
             Check(!source.IsWatching, "A folded launcher releases foreground observation.");
             view.SetDockFolded(false);
             Until(()=>source.IsWatching);
+
+            var xl = new GeuttunDeckStore(root, "launch-auto-check", GeuttunDeckKind.XL);
+            var home = xl.ActiveProfile(xl.Read());
+            var focus = xl.ActiveProfile(xl.AddProfile("집중"));
+            xl.SetProfileApps(focus, ["editor.exe"]);
+            xl.SetLauncherProfile(focus, original);
+            xl.SelectProfile(home);
+            Pump();
+            Foreground("editor.exe");
+            Until(()=>store.Read().ActiveProfileId==original);
+            Check(store.Read().Profiles.Single(p=>p.Id==work.ActiveProfileId).Apps.Contains("editor.exe"),
+                "The XL route wins without deleting an older launcher association.");
+            Foreground("other.exe");
+            Until(()=>store.Read().ActiveProfileId==copy);
+            xl.SetAutoProfilesLocked(true);
+            Until(()=>!source.IsWatching);
+            Foreground("editor.exe");
+            Check(store.Read().ActiveProfileId==copy && xl.ProfileForApp(xl.Read(),"editor.exe")==null, "Lock affects both widgets.");
+            xl.SetAutoProfilesPaused(true);
+            xl.SetAutoProfilesLocked(false);
+            Pump();
+            Check(!source.IsWatching, "Unlock must not resume a disabled app switch.");
+            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            sheet = Manager(view,"QuickLauncherProfileLinks");
+            Find<Expander>(sheet,"QuickLauncherProfileLinks").IsExpanded=true;Pump();
+            Click(Find<ButtonBase>(sheet,"QuickLauncherPauseSwitch"));
+            Until(()=>source.IsWatching && !xl.Read().SwitchingBlocked);
+            sheet.Close();
+            Until(()=>store.Read().ActiveProfileId==original);
+            Foreground("other.exe");
+            Until(()=>store.Read().ActiveProfileId==copy);
+            xl.SelectProfile(focus);
+            Until(()=>store.Read().ActiveProfileId==original);
+            Check(store.Read().ManualProfileId == null, "A manual XL selection links once and becomes the new manual launcher profile.");
+            var unrelated = new GeuttunDeckStore(root, "other-account", GeuttunDeckKind.XL);
+            unrelated.SetAutoProfilesLocked(true);
+            Pump();
+            Check(source.IsWatching, "Shared routing must stay inside the current account.");
+            Console.WriteLine("PASS linked XL / launcher app association, shared lock, pause, manual selection and account boundary.");
         }
         finally { view.ManagerWindow?.Close(); window.Close(); }
         Check(!source.IsWatching && source.Stops == source.Starts,"Every app hook must be released on close.");

@@ -50,6 +50,9 @@ internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<G
     // True pauses switching profiles by the focused app. Older apps keep it as an unknown field.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? AutoProfilesPaused { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoProfilesLocked { get; set; }
+    [JsonIgnore] internal bool SwitchingBlocked => AutoProfilesLocked || AutoProfilesPaused == true;
     // The profile an app switch left, restored when an unconnected app comes to the front. Any other profile
     // change clears it, so a choice the user makes becomes the new place to return to.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -79,6 +82,7 @@ internal sealed partial class GeuttunDeckStore
     {
         this.account = account;
         LinkedLauncher = new(directory,account);
+        legacyPause = new(ReadLegacyPause);
         Model = GeuttunDeckModel.For(kind);
         FilePath = PathFor(directory, account, kind);
         file = new(FilePath);
@@ -103,7 +107,7 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false, bool forceSnapshot = false)
+        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false)
     {
         lock (history)
         {
@@ -166,8 +170,12 @@ internal sealed partial class GeuttunDeckStore
                 if (fingerprint == null || ReadHistoryRevision() != revision) history.Clear();
                 else (history.Revision, history.Fingerprint) = (revision, fingerprint);
             }
-            return file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
+            var result = file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
                 inspect: ValidateProfiles, afterWrite: Written, shouldWrite: shouldWrite);
+            if (result.AutoProfilesPaused == null && legacyPause.Value) result.AutoProfilesPaused = true;
+            if (profile != null && (notifyRouting || ActiveProfile(result) != profile))
+                RoutingChanged?.Invoke(FilePath, RoutingOnly(result), ActiveProfile(result) != profile, keepProfileHistory);
+            return result;
         }
     }
 
