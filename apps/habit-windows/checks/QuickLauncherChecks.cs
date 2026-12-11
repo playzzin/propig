@@ -40,6 +40,7 @@ internal static partial class QuickLauncherChecks
 
     internal static void Run()
     {
+        DesktopLayerChecks.RunOnFixtureDesktop("--launcher-stability-child", 90_000);
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
         RunDock();
         RunSkins();

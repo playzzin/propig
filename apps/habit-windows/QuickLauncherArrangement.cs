@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 
@@ -9,7 +11,22 @@ internal sealed class QuickLauncherArrangement
     internal sealed record Cell(Rect Bounds, Vector Advance, bool Hex, bool Round)
     {
         internal Point Center => new(Bounds.X + Bounds.Width / 2, Bounds.Y + Bounds.Height / 2);
+        // Only the standard clip, outline and selection ring are shared. Frozen geometry
+        // is safe across dispatchers; callers which transform a shape already clone it.
+        private sealed class Faces(Cell cell)
+        {
+            internal readonly Lazy<Geometry> Clip = new(() => cell.DrawFace(0));
+            internal readonly Lazy<Geometry> Outline = new(() => cell.DrawFace(.9));
+            internal readonly Lazy<Geometry> Selection = new(() => cell.DrawFace(2.5));
+        }
+        private static readonly ConditionalWeakTable<Cell, Faces> Shared = new();
         internal Geometry Face(double inset = 0)
+        {
+            var faces = Shared.GetValue(this, static cell => new(cell));
+            return inset switch { 0 => faces.Clip.Value, .9 => faces.Outline.Value, 2.5 => faces.Selection.Value, _ => DrawFace(inset) };
+        }
+
+        private Geometry DrawFace(double inset)
         {
             var r = new Rect(inset,inset, Math.Max(1, Bounds.Width - 2*inset), Math.Max(1,Bounds.Height - 2*inset));
             Geometry result;
@@ -101,10 +118,17 @@ internal sealed class QuickLauncherArrangement
         Size = new(Math.Ceiling(union.Width),Math.Ceiling(union.Height));
     }
 
+    // Normalize first: at most 5 × 12 entries; no account, item or view references.
+    private static readonly ConcurrentDictionary<(string Layout, int Count), QuickLauncherArrangement> Designs = new();
     internal static QuickLauncherArrangement Create(string? value,int count)
     {
         var layout = value is "horizontal" or "honeycomb" or "square" or "radial" ? value : "vertical";
         count = Math.Clamp(count,1,12);
+        return Designs.GetOrAdd((layout, count), static key => Build(key.Layout, key.Count));
+    }
+
+    private static QuickLauncherArrangement Build(string layout, int count)
+    {
         double side = IsStrip(layout) ? StripCell : 46;
         double gap = IsStrip(layout) ? StripGap : 6;
         var slots = new List<Cell>(count);

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (QuickLauncherChecks.TryRunStability(args)) return;
 if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
 if (WidgetChromePolishChecks.TryRun(args)) return;

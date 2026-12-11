@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -146,6 +145,7 @@ internal sealed partial class QuickLauncherView
 
     private void DockLoaded(object sender, RoutedEventArgs e)
     {
+        AttachInputMonitor();
         SystemParameters.StaticPropertyChanged -= DockSystemChanged;
         SystemParameters.StaticPropertyChanged += DockSystemChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= LauncherPreferenceChanged;
@@ -153,16 +153,18 @@ internal sealed partial class QuickLauncherView
     }
     private void DockUnloaded(object sender, RoutedEventArgs e)
     {
+        DetachInputMonitor();
         SystemParameters.StaticPropertyChanged -= DockSystemChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= LauncherPreferenceChanged;
     }
     private void LauncherPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
         if (appearance.Theme == "system" && (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color))
-            Dispatcher.BeginInvoke(new Action(() => { if (!disposed && IsLoaded) { PaintDock(); RenderDock(); } }));
+            QueueDockRefresh();
     }
     private void DetachDockEvents()
     {
+        DetachInputMonitor();
         Loaded -= DockLoaded;
         Unloaded -= DockUnloaded;
         SystemParameters.StaticPropertyChanged -= DockSystemChanged;
@@ -312,7 +314,7 @@ internal sealed partial class QuickLauncherView
         }
         run.Click += (_, _) =>
         {
-            if(!Valid(at) || !dockButtons.TryGetValue(group.Id,out var actual) || !ReferenceEquals(run,actual)) return;
+            if(DockInputBlocked || !Valid(at) || !dockButtons.TryGetValue(group.Id,out var actual) || !ReferenceEquals(run,actual)) return;
             if(editingLayout) PickMoveSource(at,group);
             else if (group.Items.Count == 0) ShowInput(at,group.Id); else _=Run(at,group.Id,null);
         };
@@ -514,9 +516,7 @@ internal sealed partial class QuickLauncherView
     private void DockNotice(string message, bool warning)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
-        dockStatus.Text = message;
-        AutomationProperties.SetName(dockStatus, message);
-        UIElementAutomationPeer.FromElement(dockStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        AnnounceStatus(dockStatus, message);
         StopNotice();
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
