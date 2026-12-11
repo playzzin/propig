@@ -296,6 +296,7 @@
 }
 @media (max-width: 860px) {
   .hero { grid-template-columns: 1fr; }
+  .heroCopy h1 { animation-name: riseIn; }
   .heroArt { order: -1; }
   .priceTag:nth-of-type(2) { left: 2%; }
   .priceTag:nth-of-type(3) { right: 2%; }

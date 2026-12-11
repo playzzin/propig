@@ -947,6 +947,19 @@ async function verifyProductShowcase(page, viewportName) {
   const filters = catalog.getByRole('group', { name: '패키지 분류' });
   const allPackages = filters.getByRole('button', { name: /^전체/ });
   assert.ok(await allPackages.evaluate(button => document.activeElement === button));
+
+  if (viewportName === 'mobile') {
+    const bounds = await catalog.locator('#product-catalog-title').evaluate(title => {
+      const animation = title.getAnimations()[0];
+      const time = animation?.currentTime;
+      if (animation?.effect) animation.currentTime = animation.effect.getTiming().delay + 40;
+      const {left, right} = title.getBoundingClientRect();
+      if (animation && typeof time === 'number') animation.currentTime = time;
+      return { left, right, viewport: window.innerWidth };
+    });
+    assert.ok(bounds.left >= -1 && bounds.right <= bounds.viewport + 1,
+      'The mobile heading must stay in frame during its entrance.');
+  }
   const cards = catalog.locator('button[data-product-id][aria-haspopup="dialog"]');
   assert.equal(await cards.count(), 9);
   const steps = catalog.getByRole('list', { name: '구매 후 진행 순서' });
