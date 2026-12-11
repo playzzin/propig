@@ -45,7 +45,7 @@ internal sealed partial class QuickLauncherView
             if (switched) SetDockAppearance(accountAppearance);
             if (switched && !keepSheet && ManagerWindow != null) ManagerWindow.Close();
             RenderGroups();
-            if (keepSheet) DrawConfiguration(draft,message,focusId);
+            if (keepSheet) DrawConfiguration(draft,store.WithBackupNotice(message),focusId);
             else Say(message);
         }
         catch (Exception error) when (Expected(error))
@@ -341,6 +341,7 @@ internal sealed partial class QuickLauncherView
             var restore = Option("가져오기…","QuickLauncherProfileImport","새 프로필로 가져오기",()=>_ = TransferProfile(at,false));
             restore.IsEnabled = state.Profiles.Count < QuickLauncherStore.MaxProfiles;
             backup.Children.Add(restore);
+            AddBackupPicker(manage,at);
             var note = Label("백업에 파일 경로와 링크가 포함됩니다. 앱 자동 전환 연결은 이 PC에만 남습니다.",11,"HabitMuted");
             note.TextWrapping = TextWrapping.Wrap;
             manage.Children.Add(note);

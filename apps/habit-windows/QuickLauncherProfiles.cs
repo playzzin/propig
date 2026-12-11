@@ -96,7 +96,7 @@ internal sealed partial class QuickLauncherStore
     }
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
-        string? readProfile = null, Action<LauncherGroupChoice>? collect = null)
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -113,6 +113,8 @@ internal sealed partial class QuickLauncherStore
             // into a file that this reader would reject on its next launch.
             if (HasExtensions(data) && JsonSerializer.SerializeToUtf8Bytes(data).Length > MaxFileBytes)
                 throw new InvalidDataException("빠른 실행 파일의 크기 제한을 넘었습니다.");
+            // The previous revision is still on disk, under the account file mutex.
+            if (!automatic) snapshots.BeforeWrite(whileEditing:true,force:forceBackup);
         }
         try
         {
@@ -237,7 +239,7 @@ internal sealed partial class QuickLauncherStore
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    });
+    }, automatic:automatic);
 
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {
@@ -253,7 +255,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
-    });
+    }, forceBackup:true);
 
     internal LauncherState SetProfileMascot(long revision, string mascot) => ProfilesAccess(revision, data =>
     {

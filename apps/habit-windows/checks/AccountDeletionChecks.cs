@@ -468,9 +468,14 @@ internal static class AccountDeletionChecks
         Directory.CreateDirectory(Path.GetDirectoryName(habit)!);
         File.WriteAllText(habit, "{}");
         File.WriteAllText(mira, "{}");
+        string LauncherSnapshots(string uid) => GeuttunDeckSnapshots.FolderFor(QuickLauncherStore.PathFor(root,uid));
+        Directory.CreateDirectory(LauncherSnapshots("backup-only"));
+        Check(cleanup.HasCopies("backup-only"), "Launcher snapshots count as copies of that account.");
         string Snapshots(string uid) => GeuttunDeckSnapshots.FolderFor(GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL));
         foreach (var uid in new[] { a, b })
         {
+            Directory.CreateDirectory(LauncherSnapshots(uid));
+            File.WriteAllText(Path.Combine(LauncherSnapshots(uid),"20261209T000000000Z.json"),"{}");
             Directory.CreateDirectory(Snapshots(uid));
             File.WriteAllText(Path.Combine(Snapshots(uid), "20261209T000000000Z.json"), "{}");
         }
@@ -486,6 +491,7 @@ internal static class AccountDeletionChecks
         Check(cleanup.Run(first, anotherKnownOwner: true).Failed.Length == 0 && resumed.Complete(first) &&
             !File.Exists(habit) && File.Exists(mira) && resumed.Read(a).Cleanup.SequenceEqual([second]) &&
             !Directory.Exists(Snapshots(a)) && Directory.Exists(Snapshots(b)) &&
+            !Directory.Exists(LauncherSnapshots(a)) && Directory.Exists(LauncherSnapshots(b)) &&
             resumed.Read(b).Cleanup.Single().Keep,
             "Resuming one scope must preserve the wider consent, another owner's choice, and excluded files.");
         Check(cleanup.Run(second, anotherKnownOwner: true).Failed.Length == 0 && resumed.Complete(second) &&

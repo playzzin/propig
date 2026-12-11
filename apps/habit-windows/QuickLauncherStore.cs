@@ -41,20 +41,22 @@ internal sealed partial class QuickLauncherStore
     private const int MaxFileBytes = 32 * 1024 * 1024;
     private const string Stale = "빠른 실행 목록이 바뀌었습니다. 다시 선택해 주세요.";
     private readonly WidgetSettingsFile<ProfilesFile> file;
+    private readonly GeuttunDeckSnapshots snapshots;
     internal string FilePath { get; }
 
     internal QuickLauncherStore(string root, string? uid)
     {
         FilePath = PathFor(root, uid);
         file = new(FilePath);
+        snapshots = new(FilePath,TimeProvider.System);
     }
 
     internal static string PathFor(string root, string? uid) => Path.Combine(Path.GetFullPath(root), "QuickLauncher",
         PublicWidgetView.AccountProfileName(uid), "groups.json");
 
     internal LauncherState Read() => ProfilesAccess();
-    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit) =>
-        ProfilesAccess(revision, doc => edit(Active(doc).Groups));
+    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false) =>
+        ProfilesAccess(revision, doc => edit(Active(doc).Groups), forceBackup:destructive);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
@@ -253,7 +255,7 @@ internal sealed partial class QuickLauncherStore
             group.Items.RemoveAt(index);
         }
         return true;
-    });
+    }, destructive:true);
 
     internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
     {

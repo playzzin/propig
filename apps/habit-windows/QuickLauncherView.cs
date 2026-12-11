@@ -344,6 +344,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Say(string message, bool warning = false)
     {
+        message = store.WithBackupNotice(message);
         status.Text = message;
         status.Visibility = Visibility.Visible;
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");

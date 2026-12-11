@@ -348,7 +348,7 @@ internal sealed partial class GeuttunDeckStore
             if (profiles.Count == 1) throw new InvalidOperationException("그뚠XL에 프로필이 하나 이상 필요합니다.");
             if (state.ActiveProfileId == id) Activate(state, index + 1 < profiles.Count ? index + 1 : index - 1);
             profiles.RemoveAt(index);
-        });
+        }, forceSnapshot:true);
     }
 
     // Validate both versions before any mutation, including inactive pages. Unknown versions,

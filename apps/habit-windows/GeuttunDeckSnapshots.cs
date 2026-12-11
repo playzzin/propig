@@ -54,13 +54,13 @@ internal sealed class GeuttunDeckSnapshots
     }
 
     // Called under the deck file mutex, before replacing the live file.
-    internal void BeforeWrite(bool whileEditing)
+    internal void BeforeWrite(bool whileEditing, bool force = false)
     {
         if (!File.Exists(filePath)) return;
         lock (session)
         {
             var now = clock.GetTimestamp();
-            if (session.LastAttempt is { } previous &&
+            if (!force && session.LastAttempt is { } previous &&
                 (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return;
             session.LastAttempt = now;
             try
@@ -152,7 +152,7 @@ internal sealed class GeuttunDeckSnapshots
     {
         var root = Path.GetPathRoot(filePath)!;
         if (root.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(root).DriveType == DriveType.Network)
-            throw new IOException("XL 배치 백업은 로컬 디스크에서만 사용할 수 있습니다.");
+            throw new IOException("자동 백업은 로컬 디스크에서만 사용할 수 있습니다.");
         var accountDirectory = Path.GetDirectoryName(filePath)!;
         RejectRedirect(Path.GetDirectoryName(accountDirectory)!);
         RejectRedirect(accountDirectory);
@@ -164,7 +164,7 @@ internal sealed class GeuttunDeckSnapshots
         try
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("XL 배치 백업 경로가 다른 위치로 연결되어 있습니다.");
+                throw new IOException("자동 백업 경로가 다른 위치로 연결되어 있습니다.");
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
     }

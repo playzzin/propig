@@ -14,6 +14,7 @@ internal static partial class QuickLauncherChecks
 
     private static void CheckProfiles(string root)
     {
+        CheckBackupProfiles(root);
         var store = new QuickLauncherStore(root, "layout-profiles");
         var guest = new QuickLauncherStore(root, null);
         var old = SeedDock(store, 7);
@@ -122,6 +123,31 @@ internal static partial class QuickLauncherChecks
         var cap = File.ReadAllBytes(store.FilePath);
         Reject(() => store.AddProfile(growing.Revision, "Overflow"));
         Check(File.ReadAllBytes(store.FilePath).SequenceEqual(cap), "The profile cap leaves all twelve profiles intact.");
+    }
+
+    private static void CheckBackupProfiles(string root)
+    {
+        var store = new QuickLauncherStore(root,"launcher-backup");
+        var data = store.Add(0,null,"도구",[Web(FirstUrl)]);
+        var id = data.Groups.Single().Id;
+        data = store.AddProfile(data.Revision,"다른 프로필");
+        var secondary = data.ActiveProfileId;
+        var stamps = store.BackupDates();
+        Check(stamps.Length == 1,"The first edit backs up the previous revision.");
+        data = store.SelectProfile(data.Revision,QuickLauncherStore.DefaultProfileId,automatic:true);
+        Check(stamps.SequenceEqual(store.BackupDates()),"Foreground changes do not rotate backups.");
+        data = store.Rename(data.Revision,id,"변경한 이름");
+        data = store.RemoveProfile(data.Revision,QuickLauncherStore.DefaultProfileId);
+        var recent = store.BackupDates().First();
+        Check(recent!=stamps[0] && store.BackupProfiles(recent).Length==2 &&
+            !new QuickLauncherStore(root,"unrelated").BackupDates().Any(),"Deletion captures both profiles only for the owner.");
+        var copy = store.RestoreBackup(data.Revision,recent,QuickLauncherStore.DefaultProfileId);
+        Check(copy.Profiles.Any(p=>p.Id==secondary) && copy.ActiveProfileId!=QuickLauncherStore.DefaultProfileId &&
+            copy.Groups.Single().Id!=id && copy.Groups.Single().Name=="변경한 이름" &&
+            copy.Groups.Single().Items.Single().Target==FirstUrl, "Restore is a copy with fresh identities and latest content.");
+        Reject(()=>store.RestoreBackup(data.Revision,recent,QuickLauncherStore.DefaultProfileId));
+        Check(store.Read().Revision==copy.Revision,"Stale recovery dialogs never replace newer work.");
+        Console.WriteLine("PASS launcher backups, automatic switching, immediate pre-delete copy, restore isolation and stale guards.");
     }
 
     private static void CheckLayoutWindows(string root)

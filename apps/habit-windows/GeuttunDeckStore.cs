@@ -103,7 +103,7 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false)
+        bool keepProfileHistory = false, bool forceSnapshot = false)
     {
         lock (history)
         {
@@ -144,7 +144,7 @@ internal sealed partial class GeuttunDeckStore
                 if (shouldWrite?.Invoke() == false) return;
                 // Refuse before replacing the file: a layout over the limit could not be opened again.
                 using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
-                snapshots.BeforeWrite(snapshotWhileEditing);
+                snapshots.BeforeWrite(snapshotWhileEditing,forceSnapshot);
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.
                 if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
