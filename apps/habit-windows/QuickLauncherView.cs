@@ -120,6 +120,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (disposed || !IsLoaded) return;
+        if (compact)
+        {
+            if (IsVisible) AttachInputMonitor();
+            else DetachInputMonitor();
+        }
         if (!IsVisible) Leave();
         else QueueRefresh();
     }
@@ -182,7 +187,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private At? Position()
     {
         if (!readAttempted) RefreshSession();
-        return !busy && Live && state != null ? new(lifetime, state.Revision) : null;
+        return !busy && !DockInputBlocked && Live && state != null ? new(lifetime, state.Revision) : null;
     }
     private bool Valid(At at) => Live && lifetime == at.Lifetime && state?.Revision == at.Revision;
 
@@ -339,7 +344,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
         AutomationProperties.SetName(status, message);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        if (compact && ManagerWindow == null) DockNotice(message, warning);
+        if (compact && ManagerWindow == null && !TryRefreshNotice(message, warning)) DockNotice(message, warning);
     }
 
     private static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
