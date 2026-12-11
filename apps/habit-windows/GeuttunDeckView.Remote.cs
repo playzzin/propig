@@ -30,7 +30,7 @@ internal sealed partial class GeuttunDeckView
             if (item == "back" || slot == GeuttunDeckStore.GroupBackSlot && page.IsGroup)
                 return LeaveCurrentGroup() ? "✓" : "";
             if (slot >= 0 && slot < buttons.Count && OpenSelectedGroup(slot)) return "✓";
-            const string missingGroup = "! 이 자리에 열 키 묶음이 없어요.";
+            const string missingGroup = "! 이 자리에 열 키 폴더가 없어요.";
             Say(missingGroup, warning: true);
             return missingGroup;
         }

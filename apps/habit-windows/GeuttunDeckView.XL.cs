@@ -41,7 +41,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -85,9 +85,8 @@ internal sealed partial class GeuttunDeckView
         Keys.SizeChanged += (_, _) =>
         {
             RefreshBackgroundAspect();
-            var side = Math.Min(Keys.ActualWidth / 8, Keys.ActualHeight / 4);
             if (InWidgetSettings) return;
-            var band = side < 40 ? 0 : side < 60 ? 1 : 2;
+            var band = MeasureKeyBand();
             if (band == keySize) return;
             keySize = band;
             if (Page is { } page)
@@ -188,7 +187,9 @@ internal sealed partial class GeuttunDeckView
     private string RestingStatus()
     {
         if (Page is not { } page) return "";
-        return page.Keys.Count == store.Capacity ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
+        var hidden = page.Keys.Keys.Count(i => i >= buttons.Count);
+        if (hidden > 0) return $"키 {hidden}개 보관 중 · 왼쪽 위 배열을 키우면 다시 보여요.";
+        return page.Keys.Count == buttons.Count ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
     }
 
     private void ExtinguishKey()
@@ -289,7 +290,7 @@ internal sealed partial class GeuttunDeckView
     private void PaintSequenceProgress()
     {
         if (sequenceRun is not { } run || SequenceProgress is not { } message) return;
-        if (Page?.Id == run.Source.Page) Light(buttons[run.Source.Slot], "busy");
+        if (Page?.Id == run.Source.Page && run.Source.Slot < buttons.Count) Light(buttons[run.Source.Slot], "busy");
         Say(message);
     }
 
@@ -344,7 +345,7 @@ internal sealed partial class GeuttunDeckView
         {
             sequenceRun = null;
             launching = false;
-            if (litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
+            if (source.Slot < buttons.Count && litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
             SequenceFinished?.Invoke(this, EventArgs.Empty);
         }
 
@@ -368,7 +369,7 @@ internal sealed partial class GeuttunDeckView
             }
             var status = sameKey ? result : SequenceCanceled;
             var warning = status.StartsWith('!');
-            if (sameKey && Page?.Id == source.Page) Light(buttons[source.Slot], warning ? "warning" : "ok");
+            if (sameKey && Page?.Id == source.Page && source.Slot < buttons.Count) Light(buttons[source.Slot], warning ? "warning" : "ok");
             if (Feedback.Text != status) Say(status, warning);
         });
     }
@@ -389,7 +390,7 @@ internal sealed partial class GeuttunDeckView
         return key.Target switch
         {
             "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
+            "bookmarks" => "북마크", "market" => "증시", "habit-daily" => "습관", _ => key.Title
         };
     }
 
@@ -415,7 +416,8 @@ internal sealed partial class GeuttunDeckView
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;
-        var showCaption = key != null && (showLabels || editing);
+        var disconnected = key?.Action == "launcher-group" && !linkedChoices.ContainsKey(key.Target);
+        var showCaption = key != null && (showLabels || editing || disconnected);
         grid.RowDefinitions.Add(new RowDefinition());
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         if (key == null)
@@ -457,7 +459,7 @@ internal sealed partial class GeuttunDeckView
                 liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
-                var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                var caption = new TextBlock { Text = LinkedCaption(key, small ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
                     TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
@@ -472,7 +474,19 @@ internal sealed partial class GeuttunDeckView
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
         }
-        bool missingTarget = key?.KeyWarning() != null;
+        if (editing && slot >= GeuttunDeckGrid.Default.Capacity)
+        {
+            if (!SystemParameters.HighContrast)
+                foreach (UIElement child in grid.Children) child.Opacity *= .64;
+            var dot = new Border { Width = 5, Height = 5, CornerRadius = new(3), Margin = new(3,0,0,3),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false };
+            if (ink != null) dot.Background = ink;
+            else dot.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccent");
+            AutomationProperties.SetAutomationId(dot, "XLScreenOnly");
+            grid.Children.Add(dot);
+        }
+        bool missingTarget = disconnected || key?.KeyWarning() != null;
         bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);
         if (missingTarget || missingArt)
         {

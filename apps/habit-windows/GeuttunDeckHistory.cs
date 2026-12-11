@@ -24,7 +24,7 @@ internal sealed class GeuttunDeckHistory
 
     internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup);
 
-    internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages)
+    internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid, bool PinNext)
     {
         internal static Layout Capture(GeuttunDeckState state, Layout? previous)
         {
@@ -41,10 +41,11 @@ internal sealed class GeuttunDeckHistory
                     Background = old?.Background is { } kept && kept == page.Background ? kept : page.Background
                 };
             }).ToArray();
-            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages);
+            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages, GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
         }
 
         internal bool Matches(GeuttunDeckState state) =>
+            Grid == GeuttunDeckGrid.For(state) && PinNext == GeuttunDeckGrid.Pinned(state) &&
             Pages.Length == state.Pages.Count && Pages.Zip(state.Pages, SamePage).All(equal => equal);
 
         private static bool SamePage(GeuttunDeckPage left, GeuttunDeckPage right) =>
@@ -188,8 +189,8 @@ internal sealed partial class GeuttunDeckStore
     {
         if (target.Version >= 2) PrepareProfiles(state);
         else if (expected.Version >= 2 && state.SelectedMonitorId == target.SelectedMonitorId &&
-            state.Profiles is [{ Id: OriginalProfile, Name: DefaultProfileName, Apps: null }] &&
-            state.AutoProfilesPaused == null && state.AutoProfileReturnId == null)
+            state.Profiles is [{ Id: OriginalProfile, Name: DefaultProfileName, Apps: null, LauncherProfileId: null }] &&
+            !state.AutoProfilesLocked && state.AutoProfilesPaused == null && state.AutoProfileReturnId == null)
         {
             // Undo a schema promotion only if the newer schema contains no unrelated settings.
             state.Version = 1;
@@ -199,6 +200,7 @@ internal sealed partial class GeuttunDeckStore
         if ((state.ActivePageId == expected.ActivePageId && expected.ActivePageId != target.ActivePageId) ||
             target.Pages.All(page => page.Id != state.ActivePageId))
             state.ActivePageId = target.ActivePageId;
+        AssignGrid(state, target.Grid, target.PinNext);
         state.Pages = target.CopyPages();
     }
 

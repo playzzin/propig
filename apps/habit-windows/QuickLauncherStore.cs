@@ -6,13 +6,16 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral", bool Folded = false);
+internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral",
+    bool Folded = false, bool KnobEnabled = false, bool ReuseApps = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LauncherKnobKeys? KnobKeys = null);
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }
     // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target;
-    public override int GetHashCode() => HashCode.Combine(Title, Action, Target);
+    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target && Icon == other.Icon;
+    public override int GetHashCode() => HashCode.Combine(Title, Action, Target, Icon);
 }
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
 {
@@ -40,20 +43,26 @@ internal sealed partial class QuickLauncherStore
     private const int MaxFileBytes = 32 * 1024 * 1024;
     private const string Stale = "빠른 실행 목록이 바뀌었습니다. 다시 선택해 주세요.";
     private readonly WidgetSettingsFile<ProfilesFile> file;
+    private readonly GeuttunDeckSnapshots snapshots;
     internal string FilePath { get; }
+
+    private readonly Lazy<GeuttunDeckStore> linkedDeck;
+    internal GeuttunDeckStore LinkedDeck => linkedDeck.Value;
 
     internal QuickLauncherStore(string root, string? uid)
     {
+        linkedDeck = new(() => new(root, uid, GeuttunDeckKind.XL));
         FilePath = PathFor(root, uid);
         file = new(FilePath);
+        snapshots = new(FilePath,TimeProvider.System);
     }
 
     internal static string PathFor(string root, string? uid) => Path.Combine(Path.GetFullPath(root), "QuickLauncher",
         PublicWidgetView.AccountProfileName(uid), "groups.json");
 
     internal LauncherState Read() => ProfilesAccess();
-    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit) =>
-        ProfilesAccess(revision, doc => edit(Active(doc).Groups));
+    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false) =>
+        ProfilesAccess(revision, doc => edit(Active(doc).Groups), forceBackup:destructive);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
@@ -73,6 +82,7 @@ internal sealed partial class QuickLauncherStore
     private static bool ValidShape(LauncherItem? item)
     {
         if (item == null || !GeuttunDeckTargets.ValidLabel(item.Title) || item.Target == null) return false;
+        if (item.Icon != null && (item.Action != "web" || !GeuttunDeckStore.IconIds.Contains(item.Icon))) return false;
         if (item.Action == "web") return GeuttunDeckDropTargets.Web(item.Target) != null;
         if (!GeuttunDeckDropTargets.IsLocalShape(item.Target)) return false;
         var ext = Path.GetExtension(item.Target);
@@ -252,7 +262,7 @@ internal sealed partial class QuickLauncherStore
             group.Items.RemoveAt(index);
         }
         return true;
-    });
+    }, destructive:true);
 
     internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
     {
@@ -328,6 +338,7 @@ internal sealed partial class QuickLauncherStore
     {
         public int Version { get; set; } = 1;
         public LauncherAppearance? Value { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? ConfirmedGroups { get; set; }
     }
 
     internal LauncherAppearance ReadAppearance() => Appearance(null);

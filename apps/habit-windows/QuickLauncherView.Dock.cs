@@ -60,7 +60,7 @@ internal sealed partial class QuickLauncherView
             CloseForm();
             SetBusy(false);
             dockFolded = folded;
-            if (folded) StopAppSwitch();
+            if (folded) { StopAppSwitch(); StopKnob(); }
         }
         expandedDock.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
         foldedDock!.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
@@ -298,7 +298,9 @@ internal sealed partial class QuickLauncherView
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
         run.MouseLeave += (_, _) => surface.Fill = DockTile;
         AttachSlotKeys(run,absoluteSlot);
-        run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 그룹" : $" · {group.Items.Count}개 열기");
+        run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
+            $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
+            "\n" + LauncherGroupChoice.ReuseHint);
         AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
@@ -332,7 +334,7 @@ internal sealed partial class QuickLauncherView
         };
         tile.PreviewMouseRightButtonUp += (_, e) => { if (Valid(at) && !busy) { e.Handled = true; EditGroup(at, group); } };
         var equivalent = MakeMenu(at, group);
-        var editMenu = new MenuItem { Header = "그룹 편집…" };
+        var editMenu = new MenuItem { Header = "실행 그룹 편집…" };
         editMenu.Click += (_, _) => EditGroup(at, group);
         equivalent.Items.Insert(0, editMenu);
         DecorateLauncherMenu(equivalent);
@@ -425,6 +427,9 @@ internal sealed partial class QuickLauncherView
         var tile = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(small ? 4 : 6),
             Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : fill, Child = glyph,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (item.Action == "web" && item.Icon != null)
+            tile.Child = GeuttunDeckEditor.Graphic(item.Icon, size * .65,
+                SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.White);
         if ((item.Action is "app" or "folder" or "file") && !SystemParameters.HighContrast)
         {
             async void LoadIcon(object sender, RoutedEventArgs args)
@@ -486,6 +491,26 @@ internal sealed partial class QuickLauncherView
         };
     }
 
+    private Image? hubPortrait, stripPortrait;
+    private Action? restorePose;
+    private void ShowPose(string id)
+    {
+        if (!QuickLauncherCompanion.Supports(appearance.Mascot) || SystemParameters.HighContrast) return;
+        var source = readSkinImage == null ? QuickLauncherCompanion.Portrait(id) : readSkinImage(id,"portrait");
+        if (source == null) return;
+        void Pose(Image? image)
+        {
+            if (image?.IsVisible != true) return;
+            var original = image.Source;
+            image.Source = source;
+            restorePose += () => image.Source = original;
+        }
+        Pose(hubPortrait);
+        Pose(stripPortrait);
+        if (openArt != null)
+            foreach (var image in openArt.Back.Children.OfType<Image>().Concat(openArt.Front.Children.OfType<Image>())) Pose(image);
+    }
+
     private void DockNotice(string message, bool warning)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
@@ -493,21 +518,48 @@ internal sealed partial class QuickLauncherView
         AutomationProperties.SetName(dockStatus, message);
         UIElementAutomationPeer.FromElement(dockStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         StopNotice();
+        if (knobGroup != null) ShowPose("geuttun-think");
+        else if (warning) ShowPose("geuttun-rest");
+        else if (busy) ShowPose("geuttun-cheer");
         var text = Label(message, 12);
         text.TextWrapping = TextWrapping.Wrap;
         text.MaxWidth = 240;
         text.Foreground = DockInk;
+        var content = new StackPanel();
+        content.Children.Add(text);
+        if (knobGroup != null)
+        {
+            var amount = new ScaleTransform(1,1);
+            content.Children.Add(new Border { Background = Accent, Height = 2, Margin = new(0,5,0,0),
+                RenderTransform = amount, IsHitTestVisible = false });
+            if (SystemParameters.ClientAreaAnimation)
+                amount.BeginAnimation(ScaleTransform.ScaleXProperty,
+                    new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
+        }
+        bool interactive = busy && warning && retryGroup != null;
+        if (interactive && retryGroup is {} retry)
+        {
+            var again = Command($"실패한 {retry.Failed.Length}개만 다시 열기","LauncherRetryFailed","실패한 항목만 재시도",() =>
+            {
+                StopNotice();
+                _ = Run(retry.At,retry.Group,null,retry);
+            });
+            again.Margin = new(0,6,0,3);
+            content.Children.Add(again);
+        }
         notification = new Popup { PlacementTarget = dockShell, Placement = PlacementMode.Right, AllowsTransparency = true,
-            IsHitTestVisible = false, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
-                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = text } };
+            IsHitTestVisible = interactive, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
+                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
         notification.IsOpen = true;
-        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(warning ? 4 : 2) };
+        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(interactive ? 8 : knobGroup != null ? 7 : warning ? 4 : 2) };
         noticeTimer.Tick += (_, _) => StopNotice();
         noticeTimer.Start();
     }
 
     private void StopNotice()
     {
+        restorePose?.Invoke();
+        restorePose = null;
         noticeTimer?.Stop();
         noticeTimer = null;
         if (notification != null) notification.IsOpen = false;

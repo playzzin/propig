@@ -69,7 +69,7 @@ internal sealed partial class GeuttunDeckView
             new Guid(stream.ToArray()) != copy.Token)
             throw new ArgumentException("이 창의 현재 프로필에서 키를 다시 복사하세요.");
         if (copy.Groups.Length > 0 && Page?.IsGroup == true)
-            throw new InvalidOperationException("키 묶음 안에는 또 다른 키 묶음을 넣을 수 없어요.");
+            throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
         var currentPages = state!.Pages.Where(page => !page.IsGroup).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
         var links = copy.Keys.Where(entry => entry.Key.Action != "group").Select(entry => entry.Key)
             .Concat(copy.Groups.SelectMany(page => page.Keys.Values)).SelectMany(key => key.PageLinks());

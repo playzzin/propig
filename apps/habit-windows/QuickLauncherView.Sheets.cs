@@ -21,6 +21,7 @@ internal sealed partial class QuickLauncherView
 
     private void EnsureSheet()
     {
+        ClearKnobSelection();
         if (!compact || dockFolded || !Live) return;
         if (ManagerWindow is { } existing) { existing.Activate(); return; }
         if (Window.GetWindow(this) is not { } owner) return;
@@ -168,12 +169,12 @@ internal sealed partial class QuickLauncherView
         menuButton.Click += (_, _) => { if (!busy && Valid(at)) { popup.PlacementTarget = menuButton; popup.Placement = PlacementMode.Bottom; popup.IsOpen = true; } };
         DockPanel.SetDock(menuButton, Dock.Right); header.Children.Add(menuButton);
         var name = Identify(new TextBox { Text = group.Name, MaxLength = GeuttunDeckTargets.LabelLimit,
-            FontWeight = FontWeights.SemiBold, FontSize = 12, ToolTip = "그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "그룹 이름 편집");
+            FontWeight = FontWeights.SemiBold, FontSize = 12, ToolTip = "실행 그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "실행 그룹 이름 편집");
         name.SetResourceReference(StyleProperty, "QuickSheetField");
         void Rename()
         {
             if (!Valid(at) || busy || name.Text.Trim() == group.Name) return;
-            Save(at, () => store.Rename(at.Revision, group.Id, name.Text), "그룹 이름을 변경했습니다.", group.Id);
+            Save(at, () => store.Rename(at.Revision, group.Id, name.Text), "실행 그룹 이름을 변경했습니다.", group.Id);
         }
         name.PreviewKeyDown += (_, e) =>
         {
@@ -181,13 +182,18 @@ internal sealed partial class QuickLauncherView
             else if (e.Key == Key.Escape && name.Text != group.Name) { e.Handled = true; name.Text = group.Name; }
         };
         // Keep a deliberate save control for touch and keyboard users; changing focus alone saves nothing.
-        var saveName = Command("✓", "QuickLauncherGroupNameSave-" + group.Id, "그룹 이름 저장", Rename);
+        var saveName = Command("✓", "QuickLauncherGroupNameSave-" + group.Id, "실행 그룹 이름 저장", Rename);
         saveName.MinWidth = 23; saveName.Visibility = Visibility.Collapsed;
         name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
         var caption = Label($"바로가기 {group.Items.Count}개", 10.5, "HabitMuted");
         caption.Margin = new Thickness(3, 0, 0, 3); list.Children.Add(caption);
+        var reuse = Label(LauncherGroupChoice.ReuseHint, 11, "HabitMuted");
+        reuse.TextWrapping = TextWrapping.Wrap;
+        reuse.TextTrimming = TextTrimming.None;
+        reuse.Margin = new(3, 0, 0, 6);
+        list.Children.Add(reuse);
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };
@@ -203,10 +209,10 @@ internal sealed partial class QuickLauncherView
         return card;
     }
 
-    private static DockPanel PickerFace(LauncherItem item)
+    private DockPanel PickerFace(LauncherItem item)
     {
         var row = new DockPanel { LastChildFill = true, Margin = new Thickness(5, 1, 1, 1) };
-        var icon = Icon(Glyph(item), true); icon.Width = icon.Height = 19; icon.Margin = new Thickness(0, 0, 7, 0);
+        var icon = ItemPicture(item, 19); icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon); row.Children.Add(Label(item.Title, 12));
         return row;
     }
@@ -308,6 +314,35 @@ internal sealed partial class QuickLauncherView
 
     private const string LauncherSheetXaml = """
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Style x:Key="LauncherReuseSwitch" TargetType="ToggleButton">
+  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/>
+  <Setter Property="FontSize" Value="12"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
+   <Border x:Name="Frame" BorderThickness="1" BorderBrush="Transparent" CornerRadius="6" Background="Transparent" Padding="2,4">
+    <DockPanel>
+     <Border x:Name="Track" DockPanel.Dock="Right" Width="36" Height="20" CornerRadius="10"
+             Background="{DynamicResource QrSlot}" BorderBrush="{DynamicResource QrDim}" BorderThickness="1">
+      <Ellipse x:Name="Thumb" Width="12" Height="12" Margin="3,0" Fill="{DynamicResource QrInk}" HorizontalAlignment="Left"/>
+     </Border>
+     <TextBlock DockPanel.Dock="Right" x:Name="State" Text="꺼짐" Foreground="{DynamicResource QrDim}" Margin="6,0,8,0" VerticalAlignment="Center"/>
+     <ContentPresenter VerticalAlignment="Center"/>
+    </DockPanel>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsChecked" Value="True">
+     <Setter TargetName="Track" Property="Background" Value="{DynamicResource QrAccent}"/>
+     <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource QrAccent}"/>
+     <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+     <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource QrOnAccent}"/>
+     <Setter TargetName="State" Property="Text" Value="켜짐"/>
+     <Setter TargetName="State" Property="Foreground" Value="{DynamicResource QrInk}"/>
+    </Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource QrHover}"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource QrAccent}"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style x:Key="WidgetManagerButton" TargetType="Button">
   <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="Background" Value="{DynamicResource QrSlot}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource QrEdge}"/><Setter Property="BorderThickness" Value="1"/>

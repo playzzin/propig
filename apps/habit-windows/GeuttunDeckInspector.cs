@@ -174,7 +174,7 @@ internal sealed partial class GeuttunDeckView
             advancedExpanded, expanded => advancedExpanded = expanded, shortcut =>
                 GeuttunDeckHotkey.MatchingKeys(state?.Pages ?? snapshot.Pages, pageId, index, shortcut),
             GroupOptions(profile, page, index, expected),
-            widgetSettings == null ? null : id => SetWidgetMode(true, id));
+            widgetSettings == null ? null : id => SetWidgetMode(true, id), store.LinkedLauncher.GroupChoices);
         CloseInspector();
         inspector = new(profile, pageId, index, expected,
             GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);
@@ -217,7 +217,7 @@ internal sealed partial class GeuttunDeckView
             RefreshWidgetTab();
             return;
         }
-        InspectorEmpty.Text = "편집할 키를 선택하세요.";
+        RefreshFirstFree();
         if (editing && !HasMultiSelection && selectionLead is { } lead && state != null && Page is { } page)
         {
             var currentForm = inspector;

@@ -140,6 +140,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Leave()
     {
+        StopKnob();
+        GeuttunDeckStore.RoutingChanged -= OnRoutingChanged;
+        routing = null;
         StopAppSwitch();
         rememberedPages.Clear();
         lifetime++;
@@ -192,6 +195,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         try
         {
             state = store.Read();
+            if (compact) LoadRouting();
             if (compact) ReadDockAppearance();
             RenderGroups();
         }
@@ -286,21 +290,29 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         finally { if (lifetime == at.Lifetime) SetBusy(false); }
     }
 
-    private async Task Run(At at, string groupId, int? index)
+    private sealed record RetryGroup(At At, string Group, int[] Failed);
+    private RetryGroup? retryGroup;
+
+    private async Task Run(At at, string groupId, int? index, RetryGroup? retry = null)
     {
-        if (busy || !Valid(at)) return;
+        if (busy || !Valid(at) || retry != null &&
+            (!ReferenceEquals(retryGroup,retry) || retry.At != at || retry.Group != groupId)) return;
         if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
         var identity = (groupId, index);
         var now = Stopwatch.GetTimestamp();
-        if (lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
+        if (retry == null && lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
             System.Windows.Forms.SystemInformation.DoubleClickTime) return;
         lastRun = identity;
         lastRunAt = now;
+        retryGroup = null;
         SetBusy(true);
         try
         {
-            var result = await QuickLauncherRunner.RunAsync(store, state!, groupId, index, () => Valid(at), start, activate);
-            if (Live && lifetime == at.Lifetime) Say(result.Message, result.Failed > 0 || result.Canceled);
+            var result = await QuickLauncherRunner.RunAsync(store, state!, groupId, index, () => Valid(at), start, activate,
+                reuseApps:appearance.ReuseApps, retry:retry?.Failed);
+            if (!Valid(at)) return;
+            if (!result.Canceled && result.FailedIndices.Length != 0) retryGroup = new(at,groupId,result.FailedIndices);
+            Say(result.Message, result.Failed > 0 || result.Canceled);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
         finally { if (lifetime == at.Lifetime) SetBusy(false); }
@@ -308,6 +320,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void SetBusy(bool value)
     {
+        if(value) ClearKnobSelection();
         busy = value;
         body.IsEnabled = !value;
         if (dockList != null) dockList.IsEnabled = !value;
@@ -334,6 +347,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Say(string message, bool warning = false)
     {
+        message = store.WithBackupNotice(message);
         status.Text = message;
         status.Visibility = Visibility.Visible;
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");

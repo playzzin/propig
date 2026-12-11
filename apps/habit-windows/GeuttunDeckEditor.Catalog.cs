@@ -15,6 +15,7 @@ internal static partial class GeuttunDeckEditor
     private static readonly ActionKind[] Catalog =
     [
         new("widget","그뚠뎃 위젯 열기","그뚠뎃","시계 날씨 메모 할 일 달력 시스템","아래에서 열 위젯을 선택하세요."),
+        new("launcher-group","실행 그룹 연결","그뚠뎃","그뚠런처 그룹 바로가기 한 번에 실행","런처에서 그룹을 편집하면 이 키에도 반영됩니다."),
         new("layouts","저장한 위젯 배치 열기","그뚠뎃","레이아웃 작업 환경","저장한 위젯 배치 목록을 엽니다."),
         new("web","웹 열기","파일·앱·웹","주소 링크 브라우저 사이트 URL HTTP HTTPS","https://로 시작하는 웹 주소를 입력하세요."),
         new("app","앱 열기","파일·앱·웹","Windows 프로그램 실행 바로가기 exe lnk","이 PC의 앱 또는 Windows 바로가기를 선택하세요."),
@@ -22,7 +23,7 @@ internal static partial class GeuttunDeckEditor
         new("folder","폴더 열기","파일·앱·웹","디렉터리 탐색기","파일 탐색기에서 열 폴더를 선택하세요."),
         new("reveal","파일 위치 열기","파일·앱·웹","디렉터리 탐색기 경로","위치를 볼 파일을 선택하세요."),
         new("hotkey","단축키","키보드","기록 키 조합 Windows 브라우저 OBS Ctrl Alt Shift Win","키보드로 조합을 입력하거나 목록에서 고르세요."),
-        new("group","키 묶음","페이지","묶기 모음 페이지","키를 한곳에 모아요."),
+        new("group","키 폴더","페이지","묶기 모음 페이지","누르면 안쪽 키 화면을 엽니다."),
         new("page","지정한 페이지로 이동","페이지","특정 페이지 전환 이동","이 프로필에서 이동할 페이지를 선택하세요."),
         new("next-page","다음 페이지","페이지","다음으로 넘기기 전환","이 프로필의 다음 페이지로 이동합니다."),
         new("previous-page","이전 페이지","페이지","뒤로 이동 전환","이 프로필의 이전 페이지로 이동합니다."),
@@ -44,6 +45,7 @@ internal static partial class GeuttunDeckEditor
         var target = step.Action switch
         {
             "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(step.Target),
+            "launcher-group" => "실행 그룹",
             "page" => pages.FirstOrDefault(page => page.Id == step.Target)?.Name,
             "audio" => AudioTargets.FirstOrDefault(choice => choice.Id == step.Target).Name,
             "app" or "file" or "folder" or "reveal" => Path.GetFileName(step.Target.TrimEnd('\\', '/')),
@@ -53,7 +55,7 @@ internal static partial class GeuttunDeckEditor
     }
     private sealed record Pick(string Action, string? Target, string Name, string Group, string Words, bool Quick = false);
 
-    private static readonly (string Id, string Label, string Glyph)[] QuickActions =
+    internal static readonly (string Id, string Label, string Glyph)[] QuickActions =
     [
         ("app","앱","\uE71D"), ("folder","폴더","\uE8B7"), ("file","파일","\uE7C3"),
         ("web","링크","\uE71B"), ("hotkey","단축키","\uE765"), ("widget","위젯","\uECA5")

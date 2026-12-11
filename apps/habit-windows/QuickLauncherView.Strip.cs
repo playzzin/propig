@@ -197,6 +197,7 @@ internal sealed partial class QuickLauncherView
             {
                 var art=Identify(new Image { Source=source,Stretch=Stretch.Uniform,IsHitTestVisible=false },
                     folded?"QuickLauncherFoldedStripPortrait":"QuickLauncherStripPortrait","현재 프로필 캐릭터");
+                if (!folded) stripPortrait=art;
                 RenderOptions.SetBitmapScalingMode(art,BitmapScalingMode.HighQuality);box.Children.Add(art);
             }
             else
@@ -235,7 +236,8 @@ internal sealed partial class QuickLauncherView
         {
             stripActive=false;
             var header=(Grid)profilePlate!.Child;var footer=(Grid)pagePlate!.Child;
-            foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockMenu!}) ParentIn(child,header);
+            foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!}) ParentIn(child,header);
+            ParentIn(dockMenu!, footer);
             ParentIn(dockAdd!,footer);dockAdd!.Width=22;dockAdd.Height=23;dockAdd.Visibility=Visibility.Visible;PaintDockAdd();
             ParentIn(pagePrev!,footer);ParentIn(pageNext!,footer);ParentIn(dockList!,dockBody!);
             stripLane!.Visibility=Visibility.Collapsed;

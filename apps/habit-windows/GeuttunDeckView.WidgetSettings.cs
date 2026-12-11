@@ -110,7 +110,7 @@ internal sealed partial class GeuttunDeckView
         EditorModes.Visibility = editing && widgetSettings != null ? Visibility.Visible : Visibility.Collapsed;
         XlPager.Visibility = DeckBody.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         WidgetCatalog.Visibility = InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
-        XlProfiles.Visibility = ProfileMenu.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
+        ModelPitch.Visibility = XlProfiles.Visibility = ProfileMenu.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         ProfileLabel.Visibility = !InWidgetSettings && ActualWidth >= 450 ? Visibility.Visible : Visibility.Collapsed;
         if (InWidgetSettings) GroupLocation.Visibility = Visibility.Collapsed;
         KeyMode.SetResourceReference(StyleProperty, InWidgetSettings ? "XlChip" : "HabitPrimaryButton");
@@ -186,6 +186,7 @@ internal sealed partial class GeuttunDeckView
         }
         InspectorEmpty.Visibility = InspectorContent.Content == null ? Visibility.Visible : Visibility.Collapsed;
         InspectorEmpty.Text = "설정할 위젯을 선택하세요.";
+        EmptyKeyActions.Visibility = Visibility.Collapsed;
         InspectorClear.Visibility = Visibility.Collapsed;
         SyncHistoryButtons();
         FitInspector();

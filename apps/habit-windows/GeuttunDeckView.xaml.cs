@@ -49,18 +49,22 @@ internal sealed partial class GeuttunDeckView : UserControl
                 SelectPageFromView(id);
         };
         Retry.Click += (_, _) => LoadState();
-        Keys.Rows = store.Model.Rows;
-        Keys.Columns = store.Model.Columns;
-        for (var i = 0; i < store.Capacity; i++)
+        ConfigureGridPicker();
+        FitKeyGrid();
+        Loaded += (_, _) =>
         {
-            var button = CreateSlot(i);
-            Keys.Children.Add(button);
-            buttons.Add(button);
-        }
-        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadXL(); LoadState(); };
+            SystemParameters.StaticPropertyChanged += SystemColorsChanged;
+            linksLoaded = false;
+            QuickLauncherStore.GroupsChanged += LauncherGroupsChanged;
+            GeuttunDeckStore.RoutingChanged += RoutingChanged;
+            LoadXL();
+            LoadState();
+        };
         Unloaded += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+            QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
+            GeuttunDeckStore.RoutingChanged -= RoutingChanged;
             InWidgetSettings = false;
             ReleaseWidgetPanel();
             widgetUndo.Clear();
@@ -181,9 +185,9 @@ internal sealed partial class GeuttunDeckView : UserControl
             var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
-            if (CanGroupSelection) AddMenuItem(menu, "묶음으로 만들기", CreateSelectionGroup);
+            if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup);
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
-                AddMenuItem(menu, "묶음 열어 편집", () => OpenSelectedGroup(slot));
+                AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot));
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
@@ -322,8 +326,43 @@ internal sealed partial class GeuttunDeckView : UserControl
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
+    private bool linksLoaded;
+    private Dictionary<string, LauncherGroupChoice> linkedChoices = [];
+    private string LinkedCaption(GeuttunDeckKey key, string fallback) => key.Action == "launcher-group"
+        ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : fallback;
+
+    private void RoutingChanged(string path, GeuttunDeckState routing, bool switched, bool automatic)
+    {
+        if (switched || !string.Equals(store.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+            Dispatcher.HasShutdownStarted) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != store.ActiveProfile(routing)) return;
+            state = state with { AutoProfilesPaused = routing.AutoProfilesPaused, AutoProfilesLocked = routing.AutoProfilesLocked };
+            autoProfiles?.Refresh(state);
+        });
+    }
+
+    private void LauncherGroupsChanged(string path)
+    {
+        if (!string.Equals(store.LinkedLauncher.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+            Dispatcher.HasShutdownStarted) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !current()) return;
+            linksLoaded = false;
+            if (Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true) Display();
+        });
+    }
+
     private void Display()
     {
+        if (!linksLoaded && Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true)
+        {
+            try { linkedChoices = store.LinkedLauncher.GroupChoices().ToDictionary(c => c.Target); linksLoaded = true; }
+            catch (Exception e) when (ExpectedError(e)) { linkedChoices.Clear(); }
+        }
+        FitKeyGrid();
         SyncSelectionPage();
         var page = Page;
         var visible = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
@@ -347,6 +386,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         PaintXLNavigation();
         PaintGroupLocation();
         PaintWidgetMode();
+        ScreenOnlyLegend.Visibility = editing && !InWidgetSettings && buttons.Count > GeuttunDeckGrid.Default.Capacity
+            ? Visibility.Visible : Visibility.Collapsed;
         var turn = visible.Count > 1;
         Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";
@@ -361,8 +402,9 @@ internal sealed partial class GeuttunDeckView : UserControl
             button.IsEnabled = page != null;
             var back = IsBackSlot(i);
             var empty = editing && page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가" : " · 빈 자리";
-            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + key.Title);
+            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
+            if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);
             var gestures = "";
             if (!editing && key?.Hold != null)
@@ -375,6 +417,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
             if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
             var warning = key?.KeyWarning();
+            if (key?.Action == "launcher-group")
+                warning = linkedChoices.GetValueOrDefault(key.Target)?.Details ?? "연결 끊김 · F2로 다른 그룹에 다시 연결";
             if (key?.Image is { } data && !GeuttunDeckArtwork.IsThumbnail(data))
                 warning = warning == null ? GeuttunDeckArtwork.MissingArtworkHint : warning + " · " + GeuttunDeckArtwork.MissingArtworkHint;
             button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
@@ -384,7 +428,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
                 : help + " " + warning);
-            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" : "HabitControlLine");
+            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" :
+                key == null && !back && !SystemParameters.HighContrast ? "GeuttunBrushBorderSubtle" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
@@ -445,7 +490,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false,
         bool focusSearch = false, string? searchText = null)
     {
-        if (!IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
+        if ((uint)slot >= (uint)buttons.Count || !IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
             Window.GetWindow(this) == null || IsBackSlot(slot)) return;
         if ((initialAction != null || !IsInspectorSlot(slot)) && !FlushInspectorEdit()) return;
         var enteringEdit = !editing;

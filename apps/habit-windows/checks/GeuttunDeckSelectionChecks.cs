@@ -199,7 +199,20 @@ internal static class GeuttunDeckSelectionChecks
                 "Applying the same colour again leaves the layout and history alone.");
             Check(GeuttunDeckInspectorChecks.SendKey(applyColor, Key.Z, ModifierKeys.Control) &&
                 Bytes().SequenceEqual(before) && store.HistoryLabel(store.Read()) == priorLabel, "One undo restores the colour batch.");
-            Console.WriteLine("PASS XL 여러 키 비우기와 색상 변경, 한글 입력란 보호, 일괄 실행 취소");
+            var icons = (Expander)Find<ContentControl>("MultiIconPicker").Content;
+            icons.IsExpanded=true; Pump();
+            var content=(StackPanel)icons.Content;
+            var search=content.Children.OfType<TextBox>().Single();
+            search.Text="시계"; Pump();
+            var clockIcon=content.Children.OfType<WrapPanel>().Single().Children.OfType<Button>()
+                .Single(b=>b.Visibility==Visibility.Visible);
+            Press(clockIcon);
+            var withIcons=Saved(first);
+            Check(withIcons[1]==shortcut with {Icon="clock"} && withIcons[10]==link with {Icon="clock"} &&
+                withIcons[4]==unchanged && KeyAt(10,Key.Z,ModifierKeys.Control) && Bytes().SequenceEqual(before),
+                "Filtered icon changes and undo preserve the shortcut, double press and unrelated keys.");
+            icons.IsExpanded=false;
+            Console.WriteLine("PASS XL multiple key editing, icon search, IME protection and single-step undo.");
 
             Slot(18).Focus();
             Check(KeyAt(18, Key.C, ModifierKeys.Control, imeProcessed: true) && clipboard != null &&

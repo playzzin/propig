@@ -115,7 +115,7 @@ internal sealed partial class QuickLauncherView
         options.IsOpen = true;
     }
 
-    private void SetAppearance(LauncherAppearance value)
+    private void SetAppearance(LauncherAppearance value, string? returnTo = null)
     {
         try
         {
@@ -128,7 +128,7 @@ internal sealed partial class QuickLauncherView
             SetDockAppearance(accountAppearance);
             RenderDock();
             if (ManagerWindow != null) ApplySheetPalette();
-            if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,"QuickLauncherConfigMascot-"+appearance.Mascot);
+            if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,returnTo ?? "QuickLauncherConfigMascot-"+appearance.Mascot);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
@@ -155,6 +155,25 @@ internal sealed partial class QuickLauncherView
         var target = Field("항목 대상", original.Target);
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
+        string? iconId = original.Icon;
+        if (original.Action == "web")
+        {
+            var row = new DockPanel { Margin = new(0,5,0,4) };
+            var preview = new ContentControl { Content = ItemPicture(original, 24), Margin = new(3) };
+            DockPanel.SetDock(preview, Dock.Left);
+            row.Children.Add(preview);
+            void Preview(string? id)
+            {
+                if (!Valid(at) || !form.IsAncestorOf(row)) return;
+                iconId = id;
+                preview.Content = ItemPicture(original with { Icon = id, Title = name.Text }, 24);
+            }
+            row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
+            form.Children.Add(row);
+            var gallery = GeuttunDeckEditor.IconGallery((Style)FindResource("WidgetManagerButton"), id => Preview(id));
+            gallery.Header = "XL 아이콘 선택";
+            form.Children.Add(gallery);
+        }
         var actions = FormActions();
         async Task Submit()
         {
@@ -169,7 +188,7 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with { Title = title });
+                state = store.EditItem(at.Revision, group.Id, index, next with { Title = title, Icon = next.Action == "web" ? iconId : null });
                 CloseForm();
                 RenderGroups();
                 Say("항목을 변경했습니다.");
@@ -222,8 +241,8 @@ internal sealed partial class QuickLauncherView
             viewer.SetResourceReference(StyleProperty, "HabitScrollViewer");
             form.Children.Add(viewer);
             var modes = new UniformGrid { Columns = 2, Margin = new Thickness(0, 7, 0, 3) };
-            var together = Identify(new RadioButton { Content = "한 그룹", IsChecked = true, GroupName = "LauncherImportMode", ToolTip = "한 번에 여는 그룹 한 개로 추가" },
-                "QuickLauncherImportGroup", "한 그룹으로 추가");
+            var together = Identify(new RadioButton { Content = "실행 그룹 하나", IsChecked = true, GroupName = "LauncherImportMode", ToolTip = "한 번에 여는 그룹 한 개로 추가" },
+                "QuickLauncherImportGroup", "실행 그룹 하나로 추가");
             var separate = Identify(new RadioButton { Content = "각각 추가", GroupName = "LauncherImportMode", ToolTip = "선택마다 도크에 바로가기 한 개를 추가" },
                 "QuickLauncherImportSeparate", "각각 바로가기로 추가");
             foreach (var mode in new[] { separate, together })
@@ -237,7 +256,7 @@ internal sealed partial class QuickLauncherView
             tally.Margin = new Thickness(2, 3, 0, 0);
             form.Children.Add(tally);
             Button? submit = null;
-            submit = Command("선택 항목 등록", "QuickLauncherImportSubmit", "선택한 열린 항목으로 그룹 만들기", () => _ = Confirm(), true);
+            submit = Command("선택 항목 등록", "QuickLauncherImportSubmit", "선택한 열린 항목으로 실행 그룹 만들기", () => _ = Confirm(), true);
             submit.IsEnabled = false;
             for (var i = 0; i < candidates.Count; i++)
             {
@@ -254,7 +273,7 @@ internal sealed partial class QuickLauncherView
                 var n = choices.Count(pair => pair.Pick.IsChecked == true);
                 tally.Text = n == 0 ? "선택한 항목 없음" : $"{n}개 선택";
                 submit.IsEnabled = n is > 0 and <= QuickLauncherStore.MaxItems;
-                if (n > QuickLauncherStore.MaxItems) Say($"한 그룹에는 {QuickLauncherStore.MaxItems}개까지 담을 수 있습니다.", true);
+                if (n > QuickLauncherStore.MaxItems) Say($"실행 그룹 하나에는 {QuickLauncherStore.MaxItems}개까지 담을 수 있습니다.", true);
             }
             actions.Children.Clear();
             AddCancel(actions);

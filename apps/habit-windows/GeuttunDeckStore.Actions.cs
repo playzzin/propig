@@ -21,7 +21,7 @@ internal sealed partial class GeuttunDeckStore
         Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor, step, followActivePage);
 
     internal bool SourceKeyMatches(GeuttunDeckState state, string profile, string pageId, int slot, GeuttunDeckKey key) =>
-        ActiveProfile(state) == profile &&
+        ActiveProfile(state) == profile && slot >= 0 && slot < GeuttunDeckGrid.For(state).Capacity &&
         state.Pages.FirstOrDefault(page => page.Id == pageId)?.Keys.GetValueOrDefault(slot) == key;
 
     internal Func<bool> WatchSourceKey(string profile, string pageId, int slot, GeuttunDeckKey key, Func<bool> current) =>
@@ -74,6 +74,10 @@ internal sealed partial class GeuttunDeckStore
             if (!Current()) return "! " + Changed;
             switch (key.Action)
             {
+                case "launcher-group":
+                    if (launcher == null) return "! 실행 그룹은 열린 XL 창에서 실행하세요.";
+                    var result = await LinkedLauncher.RunLinkAsync(key.Target,Current);
+                    return (result.Canceled || result.Failed > 0 ? "! " : "✓ ") + result.Message;
                 case "none": return "! 이 키의 동작을 지정해 주세요. F2로 편집할 수 있습니다.";
                 case "app" when QuickLauncherEntry.IsBundledKey(key.Target):
                     if (launcher != null && OpenWidgetOnMonitor != null)

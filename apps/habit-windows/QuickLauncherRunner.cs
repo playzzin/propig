@@ -7,10 +7,31 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherRunResult(int Requested, int Failed, bool Canceled, string Message);
+internal sealed record LauncherRunResult(int Requested, int Failed, bool Canceled, string Message)
+{
+    internal int[] FailedIndices { get; init; } = [];
+}
 
 internal static class QuickLauncherRunner
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> Running =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+
+    private static bool BringForward(WindowsLaunchTarget app, Func<bool> current)
+    {
+        if (app.Packaged || app.DeckAction != "app" || app.Arguments != null) return false;
+        var window = WindowsLaunchMonitor.QuickLauncherWindows(CancellationToken.None).FirstOrDefault(w =>
+            string.Equals(w.Executable,app.Executable,StringComparison.OrdinalIgnoreCase) &&
+            QuickLauncherOpenWindows.WindowKind(w.Executable,w.ClassName,w.Title) == "app");
+        if (window == null) return false;
+        if (!current() || WindowsLaunchTarget.ReadFileIdentity(app.Executable) != app.Identity ||
+            !WindowsLaunchMonitor.QuickVisible(window.Handle,window.Pid) || !SetForegroundWindow(window.Handle))
+            throw new InvalidDataException("열린 앱을 앞으로 가져오지 못했습니다.");
+        return true;
+    }
+
     internal static WindowsLaunchTarget? Resolve(LauncherItem item)
     {
         var target = WindowsLaunchTarget.ResolveDeckPath(item.Target);
@@ -18,7 +39,9 @@ internal static class QuickLauncherRunner
     }
 
     internal static Task<LauncherRunResult> RunAsync(QuickLauncherStore store, LauncherState displayed, string groupId,
-        int? itemIndex, Func<bool> current, Action<ProcessStartInfo>? start = null, Func<string, uint>? activate = null)
+        int? itemIndex, Func<bool> current, Action<ProcessStartInfo>? start = null, Func<string, uint>? activate = null,
+        bool linked = false, bool reuseApps = false, IReadOnlyList<int>? retry = null,
+        Func<LauncherGroup, GroupApproval>? confirm = null)
     {
         var ui = Application.Current?.Dispatcher;
         bool Current()
@@ -38,32 +61,41 @@ internal static class QuickLauncherRunner
             return Task.FromResult(Stopped(0, 0));
         var revision = displayed.Revision;
         var expected = group.Items.ToArray();
-        LauncherItem[] selected = itemIndex is int index ? [expected[index]] : expected;
+        int[] selected = retry?.Distinct().Order().ToArray() ??
+            (itemIndex is int index ? [index] : Enumerable.Range(0,expected.Length).ToArray());
+        if (retry != null && (itemIndex != null || selected.Length == 0 || selected.Any(i => (uint)i >= expected.Length)))
+            return Task.FromResult(Stopped(0,0));
         bool Matches()
         {
             try
             {
-                var saved = store.Read();
+                var saved = linked ? store.LinkedProfile(displayed.ActiveProfileId) : store.Read();
                 var row = saved.Groups.FirstOrDefault(entry => entry.Id == groupId);
-                return saved.Revision == revision && row != null && row.Name == group.Name && row.Items.SequenceEqual(expected);
+                return saved.ActiveProfileId == displayed.ActiveProfileId && saved.Revision == revision &&
+                    row != null && row.Name == group.Name && row.Items.SequenceEqual(expected);
             }
             catch (Exception error) when (Recoverable(error)) { return false; }
         }
+        if (start == null) confirm ??= QuickLauncherStore.AskGroup;
+        bool reuse = reuseApps && start == null;
         start ??= request => Process.Start(request)?.Dispose();
         activate ??= WindowsLaunchTarget.ActivatePackage;
 
         // Shortcut resolution, document association checks and Windows shell activation can block. Keep
         // COM on one STA and marshal only the view/account guard to its UI dispatcher.
+        string operation = $"{store.FilePath}|{displayed.ActiveProfileId}|{groupId}";
         var result = new TaskCompletionSource<LauncherRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var worker = new Thread(() =>
         {
-            int requested = 0, failed = 0;
+            int requested = 0, failed = 0, brought = 0;
+            var failures = new List<int>();
             string? firstProblem = null;
             try
             {
                 if (!Current() || !Matches()) { result.SetResult(Stopped(requested, failed)); return; }
-                foreach (var item in selected)
+                foreach (var position in selected)
                 {
+                    var item = expected[position];
                     if (!Current() || !Matches()) { result.SetResult(Stopped(requested, failed)); return; }
                     try
                     {
@@ -87,20 +119,24 @@ internal static class QuickLauncherRunner
                         using var pinned = local?.PinDocument();
                         if (local?.Document != null && pinned == null) throw new FileNotFoundException();
                         if (!Current() || !Matches()) { result.SetResult(Stopped(requested, failed)); return; }
-                        if (local is { Packaged: true, AppId: {} appId }) activate(appId);
+                        if (reuse && local != null && BringForward(local, () => Current() && Matches())) brought++;
+                        else if (local is { Packaged: true, AppId: {} appId }) activate(appId);
                         else start(request);
                         requested++;
                     }
                     catch (Exception error) when (Recoverable(error))
                     {
                         failed++;
+                        failures.Add(position);
                         firstProblem ??= error is InvalidDataException ? $"‘{item.Title}’ · {error.Message}" :
                             $"‘{item.Title}’ · 원본 위치나 기본 앱을 확인해 주세요.";
                     }
                 }
                 var message = selected.Length == 0 ? "그룹에 실행할 항목을 추가해 주세요." :
-                    $"{requested}개 실행을 요청했습니다." + (failed == 0 ? "" : $" {failed}개를 열지 못했습니다. {firstProblem}");
-                result.SetResult(new(requested, failed, false, message));
+                    (brought > 0 ? $"열린 앱 {brought}개를 앞으로 가져왔습니다. " : "") +
+                    (requested > brought ? $"{requested-brought}개 실행을 요청했습니다." : "") +
+                    (failed == 0 ? "" : $" {failed}개를 열지 못했습니다. {firstProblem}");
+                result.SetResult(new(requested, failed, false, message) { FailedIndices = failures.ToArray() });
             }
             catch (Exception error) when (Recoverable(error))
             {
@@ -109,8 +145,20 @@ internal static class QuickLauncherRunner
             catch (Exception error) { result.SetException(error); }
         }) { IsBackground = true, Name = "그뚠XL 빠른 실행" };
         worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-        return result.Task;
+        if (!Running.TryAdd(operation,0)) return Task.FromResult(new LauncherRunResult(0,0,true,"이미 실행 중인 그룹입니다."));
+        return Observe();
+        async Task<LauncherRunResult> Observe()
+        {
+            try
+            {
+                if (selected.Length > 1 && retry == null && confirm != null &&
+                    !store.ConfirmRun(displayed.ActiveProfileId, group, () => Current() && Matches(), confirm))
+                    return new(0, 0, true, "실행 그룹을 열지 않았습니다.");
+                worker.Start();
+                return await result.Task.ConfigureAwait(false);
+            }
+            finally { Running.TryRemove(operation,out _); }
+        }
     }
 
     private static LauncherRunResult Stopped(int requested, int failed) =>

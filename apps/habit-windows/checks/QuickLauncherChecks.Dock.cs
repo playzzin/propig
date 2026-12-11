@@ -213,12 +213,12 @@ internal static partial class QuickLauncherChecks
         Find<FrameworkElement>(dock, "QuickLauncherGuide" + (after ? "After-" : "Before-") + id);
 
     // Use the element that WPF actually hit, including slot buttons and overlays, then bubble to the routed handlers.
-    private static DragDropEffects Hit(FrameworkElement slot, IDataObject payload, RoutedEvent route, double height, DragDropEffects allowed)
+    private static DragDropEffects Hit(FrameworkElement slot, IDataObject payload, RoutedEvent route, double height, DragDropEffects allowed, double width = .5)
     {
         slot.BringIntoView();
         slot.UpdateLayout();
         Pump();
-        var point = new Point(slot.ActualWidth * .5, slot.ActualHeight * height);
+        var point = new Point(slot.ActualWidth * width, slot.ActualHeight * height);
         var hit = slot.InputHitTest(point) as DependencyObject;
         while (hit != null && hit is not UIElement) hit = VisualTreeHelper.GetParent(hit);
         if (hit is not UIElement surface) throw new InvalidOperationException($"No WPF hit target at {height:P0} of the dock slot.");
@@ -302,7 +302,10 @@ internal static partial class QuickLauncherChecks
         var member = $"QuickLauncherItemEdit-{target}-1";
         manager = Manager(dock, member);
         Click(Find<ButtonBase>(manager, member));
-        var changed = Web("https://edited.invalid/new") with { Title = "Changed member" };
+        var changed = Web("https://edited.invalid/new") with { Title = "Changed member", Icon = "music" };
+        Find<Expander>(manager, "XLIconGallery").IsExpanded = true;
+        Pump();
+        Click(Find<ButtonBase>(manager, "XLIcon-music"));
         Find<TextBox>(manager, "QuickLauncherItemName").Text = changed.Title;
         Find<TextBox>(manager, "QuickLauncherItemTarget").Text = changed.Target;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));

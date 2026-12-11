@@ -119,7 +119,7 @@ internal static partial class WidgetSessionChecks
         Check(xl.Title == "그뚠뎃 그뚠xl 위젯" && xl.SurfaceName == "그뚠xl", "장치용 XL 제목을 유지합니다.");
         view.OpenEditor();
         await Press((Button)slots.Children[16]);
-        await Press(Named<Button>(panel, "묶음 열어 편집"));
+        await Press(Named<Button>(panel, "키 폴더 열어 편집"));
         await Press(slot);
         var nameField = Named<TextBox>(panel, "키 이름");
         nameField.Text = "시계 검사 편집";

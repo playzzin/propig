@@ -50,7 +50,7 @@ internal static class GeuttunDeckKeyLogic
         "hotkey" or "layouts" or "page" or "next-page" or "previous-page" or "audio";
 
     internal static bool RequiresTarget(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
-        "hotkey" or "page" or "group" or "audio";
+        "hotkey" or "page" or "group" or "audio" or "launcher-group";
 
     internal static string? TargetHint(string action, string target)
     {
@@ -62,6 +62,7 @@ internal static class GeuttunDeckKeyLogic
                 : "올바른 동작 대상을 지정하면 실행할 수 있어요.";
         return action switch
         {
+            "launcher-group" => "런처에서 항목을 등록한 그룹을 선택하세요.",
             "web" => "주소를 입력하면 실행할 수 있어요.",
             "hotkey" => "단축키를 지정하면 실행할 수 있어요.",
             "app" => "앱 또는 바로가기를 선택하면 실행할 수 있어요.",

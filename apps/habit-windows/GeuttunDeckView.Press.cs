@@ -36,7 +36,7 @@ internal sealed partial class GeuttunDeckView
     private bool CanLaunchKey => XLVisible && current() && !editorDialogOpen && !RegistrationInProgress;
     private bool CanPressKeys => CanLaunchKey && !editing;
 
-    private PressSource? PressSourceAt(int slot, bool trial = false) => CanLaunchKey && trial == editing &&
+    private PressSource? PressSourceAt(int slot, bool trial = false) => (uint)slot < (uint)buttons.Count && CanLaunchKey && trial == editing &&
         state is { } layout && Page is { } page && page.Keys.TryGetValue(slot, out var key)
             ? new(store.ActiveProfile(layout), page.Id, slot, key, trial) : null;
 
