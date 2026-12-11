@@ -40,13 +40,13 @@ const pageSpecs = [
   {
     slug: 'product-introduction',
     path: '/corp/company/product-introduction',
-    requiredTexts: ['제품구매', '구매 후 진행 5단계', '데스크테리어 IoT 구축', '웹·앱 개발', '크리에디터'],
+    requiredTexts: ['제품구매', '바로 고를 수 있는 패키지 9종', '데스크테리어 IoT 스타터', '웹·앱 개발', '크리에이터 판매 패키지'],
     screenshotProbe: { label: 'business panorama', selector: '#product-business-panorama', minWidth: 280, minHeight: 180 },
     visualReadySelector: '#product-film-title',
     targets: [
       { label: 'product heading', selector: '#product-catalog-title', text: '제품구매', minWidth: 90, minHeight: 18 },
-      { label: 'product catalog', selector: '#purchase-flow-title', text: '구매 후 진행 5단계', minWidth: 120, minHeight: 18 },
-      { label: 'purchase consultation', selector: 'a', text: '구매 상담 신청', minWidth: 110, minHeight: 36 },
+      { label: 'purchase steps', selector: '#product-catalog ol[aria-label="구매 후 진행 순서"]', text: '견적·계약', minWidth: 120, minHeight: 18 },
+      { label: 'custom consultation', selector: '#product-catalog a', text: '맞춤 견적 문의', minWidth: 110, minHeight: 36 },
     ],
   },
   {
@@ -943,33 +943,69 @@ async function verifyProductShowcase(page, viewportName) {
   else await catalogLink.press('Enter');
   await page.waitForFunction(() => location.hash === '#product-catalog' && document.activeElement?.id === 'product-catalog');
   await page.keyboard.press('Tab');
-  assert.ok(await page.locator('#product-category-tab-iot').evaluate(tab => document.activeElement === tab));
-
   const catalog = page.locator('#product-catalog');
-  let stages = catalog.getByRole('tablist', { name: /실행 단계 선택/ }).getByRole('tab');
-  assert.equal(await stages.count(), 5);
-  await stages.last().press('Enter');
-  let stage = catalog.locator('#purchase-stage-detail');
-  assert.ok((await stage.innerText()).includes('설치 후에도 스스로 바꾸고 고칠 수 있게'));
-  await catalog.locator('#product-category-tab-automation').click();
-  stages = catalog.getByRole('tablist', { name: /실행 단계 선택/ }).getByRole('tab');
-  assert.equal(await stages.count(), 5);
-  assert.match(await stages.first().innerText(), /업무 흐름 측정/);
-  assert.match(await stages.last().innerText(), /안정화와 확장/);
+  const filters = catalog.getByRole('group', { name: '패키지 분류' });
+  const allPackages = filters.getByRole('button', { name: /^전체/ });
+  assert.ok(await allPackages.evaluate(button => document.activeElement === button));
 
-  await catalog.locator('#product-category-tab-web-app').click();
-  const cyProduct = catalog.locator('button[data-product-id="cy-field-report"]');
-  await cyProduct.click();
-  const detail = catalog.locator('#product-purchase-detail');
-  assert.equal(await detail.getAttribute('aria-labelledby'), 'product-tab-cy-field-report');
-  assert.ok(await detail.getByText('CY 실제 구동', { exact: true }).isVisible());
-  const quote = detail.getByRole('link', { name: 'CY 상품 견적 요청', exact: true });
-  assert.match(await quote.getAttribute('href'), /^mailto:support@propig\.com\?/);
-  const primaryImage = detail.locator('figure img').first();
-  await primaryImage.scrollIntoViewIfNeeded();
-  await primaryImage.evaluate(image => image.decode());
-  assert.equal(await primaryImage.getAttribute('loading'), 'lazy');
-  assert.equal(await catalog.locator('#product-purchase-detail').count(), 1);
+  if (viewportName === 'mobile') {
+    const bounds = await catalog.locator('#product-catalog-title').evaluate(title => {
+      const animation = title.getAnimations()[0];
+      const time = animation?.currentTime;
+      if (animation?.effect) animation.currentTime = animation.effect.getTiming().delay + 40;
+      const {left, right} = title.getBoundingClientRect();
+      if (animation && typeof time === 'number') animation.currentTime = time;
+      return { left, right, viewport: window.innerWidth };
+    });
+    assert.ok(bounds.left >= -1 && bounds.right <= bounds.viewport + 1,
+      'The mobile heading must stay in frame during its entrance.');
+  }
+  const cards = catalog.locator('button[data-product-id][aria-haspopup="dialog"]');
+  assert.equal(await cards.count(), 9);
+  const steps = catalog.getByRole('list', { name: '구매 후 진행 순서' });
+  assert.equal(await steps.getByRole('listitem').count(), 5);
+
+  const webPackages = filters.getByRole('button', { name: /^웹·앱 개발/ });
+  await webPackages.click();
+  assert.equal(await webPackages.getAttribute('aria-pressed'), 'true');
+  assert.equal(await cards.count(), 3);
+  const cyCard = catalog.locator('button[data-product-id="pkg-cy-erp"]');
+  const items = cyCard.locator('img[src$="/pkg-cy-erp-items.webp"]');
+  await items.scrollIntoViewIfNeeded();
+  await items.evaluate(image => image.decode());
+  assert.equal(await items.getAttribute('loading'), 'lazy');
+
+  if (viewportName === 'desktop') {
+    await cyCard.hover();
+    assert.match(await items.evaluate(image => getComputedStyle(image).animationName), /itemsPop/);
+    const smoke = cyCard.locator('[data-package-smoke] i').first();
+    assert.match(await smoke.evaluate(puff => getComputedStyle(puff).animationName), /puff/);
+    assert.ok(await cyCard.getByText('자동화 실행 중…', { exact: true }).evaluate(status =>
+      Number(getComputedStyle(status).opacity) > 0.9));
+    await page.waitForFunction(() => {
+      const cy = document.querySelector('#product-catalog [data-product-id="pkg-cy-erp"]');
+      const status = cy && [...cy.querySelectorAll('[data-kind] span')].find(node => node.textContent === '자동 완료');
+      return status && Number(getComputedStyle(status).opacity) > 0.95;
+    }, null, { timeout: 8_000 });
+  }
+
+  if (viewportName === 'mobile') await cyCard.tap();
+  else await cyCard.press('Enter');
+  const detail = page.getByRole('dialog', { name: 'CY 현장관리 ERP', exact: true });
+  await detail.waitFor();
+  assert.equal(await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href'),
+    '/corp/partnership/business?product=pkg-cy-erp');
+  const tax = detail.getByRole('button', { name: /세금계산서·미수금 연동/ });
+  await tax.click();
+  assert.equal(await tax.getAttribute('aria-pressed'), 'true');
+  const total = detail.locator('[aria-live="polite"]');
+  await total.getByText('710만원', { exact: true }).waitFor();
+  const care = detail.getByRole('button', { name: /월 유지보수/ });
+  await care.click();
+  await total.getByText('월 30만원', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await detail.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-product-id') === 'pkg-cy-erp');
 }
 
 async function verifyCompanyRouteNavigation(context, viewport) {
