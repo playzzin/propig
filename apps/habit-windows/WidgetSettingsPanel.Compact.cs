@@ -33,7 +33,7 @@ internal sealed partial class WidgetSettingsPanel
     [
         ("기본", WidgetBackdrop.Solid, 100), ("Mica", WidgetBackdrop.Mica, 100),
         ("Acrylic", WidgetBackdrop.Acrylic, 100), ("반투명 85%", WidgetBackdrop.Solid, 85),
-        ("반투명 70%", WidgetBackdrop.Solid, 70)
+        ("반투명 70%", WidgetBackdrop.Solid, 70), ("반투명 55%", WidgetBackdrop.Solid, 55)
     ];
     internal static readonly (WidgetTheme? Theme, string Label)[] Themes =
     [

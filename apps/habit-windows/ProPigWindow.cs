@@ -242,6 +242,7 @@ internal sealed partial class ProPigWindow : Window
     internal void ApplyPresentation(DesktopWidgetPlacement current)
     {
         presentation = current;
+        SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
         if (IsLayoutLocked != current.Window.LockPosition)
         {
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);

@@ -145,7 +145,7 @@ internal sealed partial class ProPigWindow
         if(double.IsFinite(Top)) Top=Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-Height));
     }
 
-    internal void DragLauncher()
+    internal void DragWidgetFromHandle()
     {
         if (IsLayoutLocked || !IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return;
         try { DragMove(); }

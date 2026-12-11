@@ -181,7 +181,9 @@ internal sealed partial class HabitApp
             OpacityPercent = Restore(placement.Window.OpacityPercent, expected.OpacityPercent, restored.OpacityPercent),
             Backdrop = Restore(placement.Window.Backdrop, expected.Backdrop, restored.Backdrop),
             ClickThrough = Restore(placement.Window.ClickThrough, expected.ClickThrough, restored.ClickThrough),
-            DimOnHover = Restore(placement.Window.DimOnHover, expected.DimOnHover, restored.DimOnHover)
+            DimOnHover = Restore(placement.Window.DimOnHover, expected.DimOnHover, restored.DimOnHover),
+            ClearWhenActive = Restore(placement.Window.ClearWhenActive, expected.ClearWhenActive, restored.ClearWhenActive),
+            HideHeaderCharacter = Restore(placement.Window.HideHeaderCharacter, expected.HideHeaderCharacter, restored.HideHeaderCharacter)
         };
         static bool SameParts(HashSet<string>? left, HashSet<string>? right) =>
             left == null ? right == null : right != null && left.SetEquals(right);
@@ -191,6 +193,7 @@ internal sealed partial class HabitApp
         placement.UsesCustomSystemView = Restore(placement.UsesCustomSystemView, before.UsesCustomSystemView, after.UsesCustomSystemView);
         placement.ControlTheme = Restore(placement.ControlTheme, before.ControlTheme, after.ControlTheme);
         placement.ClockOptions = Restore(placement.ClockOptions, before.ClockOptions, after.ClockOptions);
+        placement.SystemHardwareAlwaysExpanded = Restore(placement.SystemHardwareAlwaysExpanded, before.SystemHardwareAlwaysExpanded, after.SystemHardwareAlwaysExpanded);
     }
 
     private static string SnapshotPlacement(DesktopWidgetPlacement placement) => JsonSerializer.Serialize(placement);

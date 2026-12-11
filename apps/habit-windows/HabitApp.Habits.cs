@@ -129,7 +129,7 @@ internal sealed partial class HabitApp
             if (onlyRemaining && rows.Count > 0 && completed == rows.Count)
                 stack.Children.Add(HabitLabel("표시 중인 습관을 모두 완료했습니다.", 13, "HabitMint"));
             foreach (var row in onlyRemaining ? rows.Where(row => !row.Checked) : rows)
-                stack.Children.Add(WidgetHabitRow(row, RecordCheck(null, day, row, "HabitWidgetCheck", true)));
+                stack.Children.Add(WidgetHabitRow(row, RecordCheck(null, day, row, "HabitOption", true)));
         }
         scroller.ScrollToVerticalOffset(oldOffset);
     }
@@ -320,7 +320,7 @@ internal sealed partial class HabitApp
         }
     };
 
-    private static DockPanel DailyHeading(DateOnly day, int? completed, int total)
+    internal static DockPanel DailyHeading(DateOnly day, int? completed, int total)
     {
         var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         if (completed is int count)
@@ -337,11 +337,15 @@ internal sealed partial class HabitApp
             DockPanel.SetDock(badge, Dock.Right);
             heading.Children.Add(badge);
         }
-        heading.Children.Add(new TextBlock
+        var period = day == FirebaseHabits.Today ? "오늘" : $"{day:M/d}";
+        var remaining = new TextBlock
         {
-            Text = day == FirebaseHabits.Today ? "오늘의 습관" : $"{day:M월 d일} 습관",
-            FontSize = 21, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis
-        });
+            Text = completed is int done ? $"{period} 남은 {Math.Max(0,total-done)}개" : $"{period} 습관",
+            FontSize = 17, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAutomationId(remaining, "HabitRemaining");
+        heading.Children.Add(remaining);
         return heading;
     }
 
@@ -355,7 +359,7 @@ internal sealed partial class HabitApp
         return label;
     }
 
-    private static Border WidgetHabitRow(Habit habit, CheckBox check)
+    internal static Border WidgetHabitRow(Habit habit, CheckBox check)
     {
         var category = HabitLabel(habit.Category, 11, "HabitMuted");
         category.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -369,15 +373,14 @@ internal sealed partial class HabitApp
                 category
             }
         };
-        var row = new DockPanel { Margin = new Thickness(9, 6, 8, 6) };
-        check.Margin = new Thickness(6, 0, 0, 0);
-        DockPanel.SetDock(check, Dock.Right);
-        row.Children.Add(check);
-        row.Children.Add(details);
+        check.Content = details;
+        check.Padding = new Thickness(7, 3, 6, 3);
+        check.HorizontalAlignment = HorizontalAlignment.Stretch;
+        AutomationProperties.SetAutomationId(check, "HabitComplete-" + habit.Id);
         var frame = new Border
         {
             BorderBrush = HabitAccent(habit), BorderThickness = new Thickness(2, 0, 0, 0),
-            CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 4, 6), Child = row
+            CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 4, 4), Child = check
         };
         frame.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
         return frame;

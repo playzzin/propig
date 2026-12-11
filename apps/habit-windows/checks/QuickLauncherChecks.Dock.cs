@@ -296,6 +296,8 @@ internal static partial class QuickLauncherChecks
         CloseManager(dock);
         Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The compact menu opens the add editor and saves one new slot.");
 
+        dock.RevealDockGroup(target);
+        ChooseMenu(dock,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
         Click(Find<ButtonBase>(dock, "QuickLauncherEdit-" + target));
         var member = $"QuickLauncherItemEdit-{target}-1";
         manager = Manager(dock, member);
@@ -319,6 +321,7 @@ internal static partial class QuickLauncherChecks
         foreach (bool confirm in new[] { false, true })
         {
             var before = store.Read();
+            dock.RevealDockGroup(removed);
             Click(Find<ButtonBase>(dock, "QuickLauncherDelete-" + removed));
             manager = Manager(dock, "QuickLauncherConfirm");
             Check(store.Read().Revision == before.Revision, "The dock delete affordance prompts without changing data.");

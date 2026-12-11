@@ -245,6 +245,7 @@ internal static partial class QuickLauncherChecks
                 squares.Select(i => i.TranslatePoint(new Point(i.ActualWidth / 2, i.ActualHeight / 2), mosaic))
                     .Select(point => (point.X > mosaic.ActualWidth / 2, point.Y > mosaic.ActualHeight / 2)).Distinct().Count() == 4 &&
                 store.Read().Groups.Single().Items.Count == 5, "Four distinct quadrants represent a five-item group without losing its fifth member.");
+            ChooseMenu(restored,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(restored, "QuickLauncherEdit-" + group.Id));
             var manager = Manager(restored, $"QuickLauncherItemEdit-{group.Id}-4");
             Check(Find<ButtonBase>(manager, $"QuickLauncherMemberRun-{group.Id}-4").IsEnabled,

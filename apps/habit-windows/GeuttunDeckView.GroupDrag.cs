@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
@@ -7,6 +8,10 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
+    public static readonly DependencyProperty KeyDragSourceProperty = DependencyProperty.RegisterAttached(
+        "KeyDragSource", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
+    public static bool GetKeyDragSource(DependencyObject element) => (bool)element.GetValue(KeyDragSourceProperty);
+
     private sealed record DragTarget(RegisterAt At, GeuttunDeckKey? Key, bool MakeGroup);
     private sealed record KeyDrag(Move Origin, Guid Token)
     {
@@ -27,6 +32,7 @@ internal sealed partial class GeuttunDeckView
         var data = new DataObject();
         data.SetData(DragFormat, new MemoryStream(session.Token.ToByteArray(), writable: false), autoConvert: false);
         dragging = session;
+        RefreshDragSource();
         try
         {
             if (drag(data) == DragDropEffects.Move && session.Drop is { } drop)
@@ -36,9 +42,22 @@ internal sealed partial class GeuttunDeckView
         finally
         {
             dragging = null;
+            RefreshDragSource();
             CancelKeyHover();
             ClearDropHint();
         }
+    }
+
+    private void RefreshDragSource()
+    {
+        var slot = dragging is { } drag && state != null && Page?.Id == drag.Origin.PageId &&
+            store.ActiveProfile(state) == drag.Origin.Profile ? drag.Origin.Slot : -1;
+        for (var i = 0; i < buttons.Count; i++)
+            if (GetKeyDragSource(buttons[i]) != (i == slot))
+            {
+                buttons[i].SetValue(KeyDragSourceProperty, i == slot);
+                buttons[i].CoerceValue(AutomationProperties.ItemStatusProperty);
+            }
     }
 
     private bool CanDropKey(IDataObject data, int slot)

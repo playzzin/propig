@@ -135,7 +135,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void Leave()
     {
         lifetime++;
-        CloseDockWindows();
+        ClearLayoutEditing(); CloseDockWindows();
         if (menu != null) menu.IsOpen = false;
         menu = null;
         drag = null;
@@ -193,12 +193,15 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }
     }
 
-    private void Save(At at, Func<LauncherState> write, string message, string? focus = null)
+    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false)
     {
         if (busy || !Valid(at)) return;
         try
         {
+            var previous=state!;
             state = write();
+            if(showCreated && compact && state.Groups.FirstOrDefault(g=>previous.Groups.All(old=>old.Id!=g.Id)) is {} created)
+            { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
             CloseForm();
             RenderGroups();
             Say(message);
@@ -218,6 +221,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
                 CloseForm();
                 if (state?.ActiveProfileId != latest.ActiveProfileId)
                 {
+                    ClearLayoutEditing();
                     StopImport(); drag=null; ClearHighlight(); expanded.Clear(); lastRun=null; sheetGroup=null;
                     if (menu != null) menu.IsOpen=false;
                 }
@@ -260,6 +264,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
                 state.Groups.First(g => g.Id == groupId);
+            if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
             CloseForm();
             RenderGroups();
             if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
@@ -274,6 +279,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private async Task Run(At at, string groupId, int? index)
     {
         if (busy || !Valid(at)) return;
+        if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
         var identity = (groupId, index);
         var now = Stopwatch.GetTimestamp();
         if (lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
@@ -336,6 +342,12 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
             Keyboard.FocusedElement is not TextBox)
         { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }
+        if(compact && editingLayout && e.Key==Key.Escape && ManagerWindow==null && menu?.IsOpen!=true)
+        {
+            if(moveSource!=null) { moveSource=null;RenderDock();dockMenu?.Focus();Say("이동 선택을 해제했습니다."); }
+            else SetLayoutEditing(false);
+            e.Handled=true;return;
+        }
         if (e.Key == Key.Escape && compact && ManagerWindow != null && !formFrame.IsVisible)
         { ManagerWindow.Close(); e.Handled = true; return; }
         if (e.Key == Key.Escape && formFrame.IsVisible)
@@ -347,14 +359,14 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }
         if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control && Position() is { } at)
         {
-            ShowInput(at, null);
+            if(compact) OpenFirstEmpty(at); else ShowInput(at,null);
             e.Handled = true;
         }
         if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
             Position() is not { } position) return;
         string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
         var slot = groupId == null ? SlotUnder(e.OriginalSource as DependencyObject) : -1;
-        Paste(position, groupId, slot >= 0 ? slot : null);
+        Paste(position, groupId, slot >= 0 ? slot : compact && groupId==null ? FirstFreeInView() : null);
         e.Handled = true;
     }
 

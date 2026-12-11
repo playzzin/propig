@@ -466,7 +466,7 @@ internal sealed partial class QuickLauncherView
         field.SelectAll();
         void Submit()
         {
-            if (group == null) Save(at, () => emptySlot is {} slot ? store.AddAt(at.Revision, slot, field.Text, []) : store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.");
+            if (group == null) Save(at, () => emptySlot is {} slot ? store.AddAt(at.Revision, slot, field.Text, []) : store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.",showCreated:true);
             else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "그룹 이름을 변경했습니다.", group.Id);
         }
         var actions = FormActions();

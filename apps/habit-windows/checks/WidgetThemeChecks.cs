@@ -485,8 +485,8 @@ internal static partial class WidgetThemeChecks
 
     private static void CheckWeatherIconContrast(Window clock, Color windowBackground, string theme)
     {
-        var icons = Visuals<Border>(clock).Where(border => border.Child is Image { Source: BitmapSource })
-            .Where(border => ((Image)border.Child).Width is 21 or 32).ToArray();
+        var forecast = Visuals<NativeWeatherPanel>(clock).Single();
+        var icons = Visuals<Border>(forecast).Where(border => border.Child is Image { Source: BitmapSource }).ToArray();
         Check(icons.Length == 8, "The forecast fixture must display the current conditions and seven days.");
         var artwork = icons.Select(plate => ((BitmapImage)((Image)plate.Child).Source).UriSource.Segments[^1]).ToHashSet();
         Check(artwork.SetEquals(["partly-cloudy-day.png", "rain.png"]), "The forecast must use the cloudy and rainy fixture icons.");

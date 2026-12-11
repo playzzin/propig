@@ -34,7 +34,8 @@ internal sealed partial class ProPigWindow
     private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
     private bool hoverDimmed;
     internal bool TracksHover => presentation?.Window.DimOnHover == true && IsVisible &&
-        WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast;
+        WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast && !ClearForInteraction;
+    private bool ClearForInteraction => IsActive && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
     internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
     internal event Action<ProPigWindow>? HoverTrackingChanged;
 
@@ -78,7 +79,7 @@ internal sealed partial class ProPigWindow
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         var highContrast = HighContrast;
-        var baseOpacity = highContrast ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
+        var baseOpacity = highContrast || ClearForInteraction ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
         var opacity = hoverDimmed ? baseOpacity * 65 / 100 : baseOpacity;
         var clickThrough = PassesPointerInput;
         var layered = clickThrough || opacity < 100;

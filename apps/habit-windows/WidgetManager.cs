@@ -59,6 +59,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
     internal bool HasOfflineRecords => Surface is DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner;
+    internal bool OpensCompactRecords(DesktopWidgetPlacement placement, string? account) =>
+        HasOfflineRecords && (account == null || (placement.Window.CompactRecords ?? placement.Width is > 0 and <= 480));
     internal bool IsFullScreenTool => UsesMenuPage;
     internal string Category => IsFullScreenTool ? "앱 창 · 메모장, 할 일, 습관 같은 큰 화면"
         : "바탕화면 위젯 · PC와 생활 정보";

@@ -71,6 +71,8 @@ internal sealed class DesktopWidgetPlacement
     public ControlAbsolute? ControlAbsolute { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WidgetClockOptions? ClockOptions { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SystemHardwareAlwaysExpanded { get; set; }
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
@@ -93,7 +95,10 @@ internal sealed class DesktopWidgetPlacement
 internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFromTaskbar = false,
     bool LockPosition = false, int OpacityPercent = 100, WidgetBackdrop Backdrop = WidgetBackdrop.Solid,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClickThrough = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimOnHover = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimOnHover = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClearWhenActive = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideHeaderCharacter = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CompactRecords = null);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
 

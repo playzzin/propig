@@ -92,7 +92,6 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        var localRecords = entry.HasOfflineRecords && uid == null;
         if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
@@ -108,6 +107,9 @@ internal sealed partial class HabitApp
 
         var notePlacement = memo?.PlacementId(uid);
         var placement = savedLayout.Placement(notePlacement ?? entry.Id);
+        // Small saved workspaces open directly into the existing account-local editor.
+        // An explicit choice survives resizing; the full calendar and memo workspace remain available.
+        var localRecords = entry.OpensCompactRecords(placement, uid);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
@@ -211,23 +213,21 @@ internal sealed partial class HabitApp
             if (!exiting && !ActiveCleanupPending() && firebase.Uid == uid && desktopWidgets.GetValueOrDefault(surface) == window)
                 AttachRenderer();
         }
-        void ShowLocalRecords()
+        void ChangeRecordView(bool compact, bool remember)
         {
-            if (localRecords) return;
-            localRecords = true;
-            AttachRenderer();
-        }
-
-        void ShowConnectedRecords()
-        {
+            if (localRecords == compact || memoTransition || exiting || uid != firebase.Uid ||
+                desktopWidgets.GetValueOrDefault(surface) != window) return;
             if (renderer is NativeMemo list && !list.SaveBeforeTransition() ||
                 renderer is NativeTodo todo && !todo.SaveBeforeClose()) return;
-            localRecords = false;
+            localRecords = compact;
+            if (remember && uid != null) SetWindowOptions(new(entry), options => options with { CompactRecords = compact });
             AttachRenderer();
         }
+        void ShowLocalRecords() => ChangeRecordView(true, false);
+        void ShowConnectedRecords() => ChangeRecordView(false, true);
 
         if (entry.HasOfflineRecords && uid != null)
-            window.AddWidgetAction("이 PC에 저장된 기록 보기", ShowLocalRecords);
+            window.RecordViewSwitch = (() => localRecords, () => ChangeRecordView(!localRecords, true));
 
         void AttachRenderer()
         {
@@ -271,7 +271,7 @@ internal sealed partial class HabitApp
                 renderer = native;
                 body.Content = native;
                 native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },
-                    () => { if (SameWindow()) window.DragLauncher(); },
+                    () => { if (SameWindow()) window.DragWidgetFromHandle(); },
                     () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
                     () => { if (SameWindow()) window.RequestClose(); },
                     () => { if (SameWindow()) window.CenterLauncher(); }, _ => { }, extent: window.SetLauncherExtent);

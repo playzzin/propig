@@ -880,7 +880,7 @@ internal static partial class WidgetSessionChecks
     private static void OpenLocalRecords(ProPigWindow window)
     {
         if (window.Content is not ContentControl { Content: DesktopWorkspace }) return;
-        var choice = window.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC에 저장된 기록 보기"));
+        var choice = window.ContextMenu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == "WidgetSwitchRecordView");
         choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choice));
         window.UpdateLayout();
     }
@@ -2110,7 +2110,7 @@ internal static partial class WidgetSessionChecks
                 Press(Visuals<RadioButton>(noteSettings).Single(option => AutomationProperties.GetName(option) == "창 불투명도 85%"));
                 SettingsTab(noteSettings, "창 동작");
                 Display(noteSettings, "항상 위", true);
-                Display(noteSettings, "위치 잠금", true);
+                Display(noteSettings, "이동·크기 잠금", true);
                 Display(noteSettings, "위젯 도구 모음", false);
                 SettingsTab(noteSettings, "표시 항목");
                 Display(noteSettings, "저장 상태", false);
@@ -2286,7 +2286,7 @@ internal static partial class WidgetSessionChecks
             var captionAction = (Button)clockWindow.Template.FindName("WidgetActionButton", clockWindow);
             Check(clockWindow.IsDesktopWidget && titleBar.ActualHeight <= 36 && Equals(titleBar.Background, Brushes.Transparent) && !captionAction.IsVisible,
                 "The widget needs an integrated glass caption and must honor the optional toolbar setting.");
-            Check(caption is { IsVisible: true, IsEnabled: true, Content: Geometry } && AutomationProperties.GetName(caption) == "위젯 설정" &&
+            Check(caption is WidgetCharacterButton { IsVisible: true, IsEnabled: true } && AutomationProperties.GetName(caption) == "위젯 설정" &&
                 caption.ActualWidth >= 26 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
                 "The compact caption needs an accessible, clickable settings button even at minimum width.");
             var pin = (Button)clockWindow.Template.FindName("PinButton", clockWindow);
@@ -2298,7 +2298,7 @@ internal static partial class WidgetSessionChecks
             var wideSize = clockWindow.WidgetBounds.Size;
             Check(wideSize == WidgetPresentation.Sizes(WidgetEntry.ById("clock")!)[2].Size,
                 "The window menu uses the same per-widget presets as settings.");
-            Click(Command("위치 잠금"));
+            Click(Command("이동·크기 잠금"));
             Click(wide);
             Click(sizeMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "작게")));
             Click(Command("창 동작 설정"));

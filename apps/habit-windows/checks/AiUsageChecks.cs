@@ -170,7 +170,7 @@ internal static class AiUsageChecks
             NativeUsageModel.Reset(ms + 26 * Hour + 5 * Minute, now) == "26시간 5분 후 초기화" &&
             NativeUsageModel.Reset(ms + 9 * Minute, now) == "9분 후 초기화",
             "Resets are relative: whole days from two days, otherwise hours and minutes.");
-        Check(NativeUsageModel.Label("claude", windows[1]) == "7일 잔여" && NativeUsageModel.Label("codex", windows[1]) == "주간 잔여" &&
+        Check(NativeUsageModel.Label("claude", windows[1]) == "7일 잔여" && NativeUsageModel.Label("codex", windows[1]) == "7일 잔여" &&
             NativeUsageModel.Label("claude", windows[2]) == "Opus 주간 잔여",
             "Model windows are labelled with their model.");
         Check(NativeUsageModel.Spend(provider.Today) == "오늘 $1.23 · 가중 토큰 123,456 (API 정가 환산)" &&

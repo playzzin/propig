@@ -17,7 +17,7 @@ internal sealed partial class GeuttunDeckView
         // announced; afterwards the selection status comes back.
         static SlotButton() => AutomationProperties.ItemStatusProperty.OverrideMetadata(typeof(SlotButton),
             new FrameworkPropertyMetadata("", null, (element, value) =>
-                GetDropHint(element) != null ? value : ((SlotButton)element).selectionStatus ?? value));
+                GetDropHint(element) != null ? value : GetKeyDragSource(element) ? "이동 중" : ((SlotButton)element).selectionStatus ?? value));
 
         private string? selectionStatus;
 

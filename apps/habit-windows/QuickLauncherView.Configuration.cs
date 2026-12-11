@@ -11,7 +11,7 @@ internal sealed partial class QuickLauncherView
 {
     private static readonly (string Id, string Label)[] Arrangements =
         [("vertical","세로형"), ("horizontal","가로형"), ("honeycomb","벌집형"), ("square","정사각형"), ("radial","원형")];
-    private bool showingConfiguration;
+    private bool showingConfiguration, creatingProfile, managingProfile, choosingPose;
     private TextBox? profileDraftField;
 
     private void StepLauncherProfile(int delta)
@@ -34,7 +34,8 @@ internal sealed partial class QuickLauncherView
             bool switched = previous != next.ActiveProfileId;
             if (switched)
             {
-                StopImport(); drag = null; ClearHighlight(); expanded.Clear(); lastRun = null; sheetGroup = null;
+                creatingProfile=managingProfile=choosingPose=false;
+                ClearLayoutEditing(); StopImport(); drag = null; ClearHighlight(); expanded.Clear(); lastRun = null; sheetGroup = null;
                 if (menu != null) menu.IsOpen=false;
                 lifetime++; // A delayed editor or drop from the old profile must never act on the new one.
             }
@@ -52,7 +53,11 @@ internal sealed partial class QuickLauncherView
         }
     }
 
-    private void ShowLauncherConfiguration() => DrawConfiguration("",null,null);
+    private void ShowLauncherConfiguration()
+    {
+        creatingProfile=managingProfile=choosingPose=false;
+        DrawConfiguration("",null,null);
+    }
 
     private void DrawConfiguration(string draft, string? message, string? focusId, bool confirmDelete = false)
     {
@@ -77,7 +82,8 @@ internal sealed partial class QuickLauncherView
         }
         Button Option(string caption,string id,string detail,Action click,bool selected=false)
         {
-            var b = Command(caption,id,detail,click);
+            Button? b=null;
+            b=Command(caption,id,detail,()=>{if(Valid(at)&&showingConfiguration&&form.IsAncestorOf(b!))click();});
             b.Margin = new Thickness(2); b.Padding = new Thickness(5,3,5,3);
             if (selected)
             {
@@ -93,16 +99,52 @@ internal sealed partial class QuickLauncherView
         void Apply(Func<LauncherState> update,string note,string focus,bool clear = false) =>
             ChangeConfiguration(at,update,note,true,clear ? "" : Draft(),focus);
 
-        Heading("프로필");
-        var choices = new WrapPanel { Margin = new Thickness(-2,0,0,0) }; form.Children.Add(choices);
-        foreach (var other in state.Profiles)
+        var profileBar=new Grid { Margin=new Thickness(0,6,0,1) };
+        profileBar.ColumnDefinitions.Add(new());profileBar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        var profiles=Identify(new ComboBox { MinHeight=28,Padding=new Thickness(5,1,3,1),Margin=new Thickness(0,0,4,0),
+            MaxDropDownHeight=225,VerticalContentAlignment=VerticalAlignment.Center },
+            "QuickLauncherConfigProfile","현재 프로필 선택");
+        profiles.SetResourceReference(StyleProperty,"WidgetAppearancePicker");
+        foreach(var other in state.Profiles)
         {
-            var key = "QuickLauncherProfileSelect-"+other.Id;
-            var select = Option(other.Name,key,other.Name+" 프로필 선택",
-                () => Apply(() => store.SelectProfile(at.Revision,other.Id), $"‘{other.Name}’ 프로필을 열었습니다.",key,true),other.Id==active.Id);
-            select.MaxWidth = 142;
-            select.Content = new TextBlock { Text = (other.Id == active.Id ? "✓ " : "") + other.Name, TextTrimming = TextTrimming.CharacterEllipsis };
-            choices.Children.Add(select);
+            var item=Identify(new ComboBoxItem { Content=other.Name,Tag=other.Id },
+                "QuickLauncherProfileSelect-"+other.Id,other.Name+" 프로필");
+            profiles.Items.Add(item);
+            if(other.Id==active.Id) profiles.SelectedItem=item;
+        }
+        profiles.ToolTip="현재 프로필 · "+active.Name;
+        profiles.SelectionChanged+=(_,_)=>{
+            if(Valid(at) && form.IsAncestorOf(profiles) && profiles.SelectedItem is ComboBoxItem {Tag:string id} && id!=active.Id)
+                Apply(()=>store.SelectProfile(at.Revision,id),"프로필을 전환했습니다.","QuickLauncherConfigProfile",true);
+        };
+        ids["QuickLauncherConfigProfile"]=profiles;
+        profileBar.Children.Add(profiles);
+        var start=Option("+ 새 프로필","QuickLauncherProfileCreateStart","새 프로필 이름 입력",()=>{
+            if(!Valid(at)) return;creatingProfile=true;managingProfile=false;
+            DrawConfiguration("",null,"QuickLauncherProfileNameInput");
+        });
+        start.IsEnabled=state.Profiles.Count<QuickLauncherStore.MaxProfiles;
+        if(!start.IsEnabled) start.ToolTip=$"프로필을 {QuickLauncherStore.MaxProfiles}개까지 만들 수 있습니다.";
+        Grid.SetColumn(start,1);profileBar.Children.Add(start);form.Children.Add(profileBar);
+        TextBox Input(string value,string detail,StackPanel area)
+        {
+            var field=Field(detail,value);
+            if(!ReferenceEquals(area,form)) {form.Children.Remove(field);area.Children.Add(field);}
+            Identify(field,"QuickLauncherProfileNameInput",detail);field.ToolTip=detail;field.MaxLength=GeuttunDeckTargets.LabelLimit;
+            ids["QuickLauncherProfileNameInput"]=field;profileDraftField=field;return field;
+        }
+        if(creatingProfile)
+        {
+            name=Input(draft,"새 프로필 이름",form);
+            var row=new WrapPanel();form.Children.Add(row);
+            var create=Option("만들기","QuickLauncherProfileCreate","이름을 입력한 새 프로필 만들기",
+                ()=>Apply(()=>store.AddProfile(at.Revision,Draft()),"새 프로필을 열었습니다.","QuickLauncherProfileCreateStart",true));
+            void Ready() => create.IsEnabled=!string.IsNullOrWhiteSpace(name.Text)&&state.Profiles.Count<QuickLauncherStore.MaxProfiles;
+            name.TextChanged+=(_,_)=>Ready();Ready();
+            name.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Enter && create.IsEnabled){e.Handled=true;create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}};
+            row.Children.Add(create);row.Children.Add(Option("취소","QuickLauncherProfileCreateCancel","새 프로필 만들기 취소",()=>{
+                creatingProfile=false;DrawConfiguration("",null,"QuickLauncherProfileCreateStart");
+            }));
         }
         Heading("위젯 모양");
         var formats = new UniformGrid { Columns = Arrangements.Length, Margin = new Thickness(-2,0,-2,0) };
@@ -112,13 +154,12 @@ internal sealed partial class QuickLauncherView
             var key = "QuickLauncherConfigLayout-"+id;
             var choose = Option(label,key,label + " 배치", () => Apply(() => store.SetLayout(at.Revision,id),
                 $"‘{active.Name}’에 {label} 배치를 적용했습니다.",key),state.Layout == id);
-            choose.MinHeight = 56; choose.Padding = new Thickness(1,3,1,3);
+            choose.MinHeight = 46; choose.Padding = new Thickness(1,3,1,3);
             var stack = new StackPanel();
             stack.Children.Add(LayoutPreview(id,state.Layout == id ? Colors.Accent : Colors.SheetDim));
             var text = Label(label,11); text.HorizontalAlignment = HorizontalAlignment.Center; text.Margin = new Thickness(0,3,0,0);
             stack.Children.Add(text); choose.Content = stack; formats.Children.Add(choose);
         }
-        if (Window.GetWindow(this) is ProPigWindow host) AddLauncherSizePicker(host,Draft,text => { Heading(text); },ids);
         Heading("한 화면의 버튼 수");
         var number = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-2,0,0,3) };
         form.Children.Add(number);
@@ -135,55 +176,65 @@ internal sealed partial class QuickLauncherView
                 () => Apply(() => store.SetButtonCount(at.Revision,n), $"한 화면에 버튼 {n}개를 표시합니다.",key));
             button.MinWidth=37; button.IsEnabled=n is >= QuickLauncherStore.MinButtonCount and <= QuickLauncherStore.MaxButtonCount; number.Children.Add(button);
         }
-        Hint("1~12개를 표시합니다. 줄인 칸의 바로가기는 다음 페이지에 남습니다.");
-        Heading("이 프로필의 그뚠이");
-        var poses = new UniformGrid { Columns=6, Margin=new Thickness(-2,0,-2,0) }; form.Children.Add(poses);
-        foreach (var (id,label) in QuickLauncherSkins.Mascots)
+        if (Window.GetWindow(this) is ProPigWindow host) AddLauncherSizePicker(host,Draft,text => { Heading(text); },ids);
+
+        StackPanel Section(string title,string id,bool expanded,Action<bool> set)
         {
-            var key = "QuickLauncherConfigMascot-"+id;
-            var pick = Option(label,key,label+" 캐릭터 선택",() => { if (Valid(at)) SetAppearance(appearance with { Mascot=id }); },appearance.Mascot==id);
-            pick.MinHeight=53; pick.Padding=new Thickness(0,2,0,2);
-            var face=new StackPanel();
-            if(QuickLauncherCompanion.Portrait(id) is {} portrait)
-                face.Children.Add(new Image {Source=portrait,Width=31,Height=27,Stretch=Stretch.Uniform});
-            else face.Children.Add(new TextBlock {Text="—",Height=27,FontSize=17,TextAlignment=TextAlignment.Center});
-            var caption=Label(label,10);caption.HorizontalAlignment=HorizontalAlignment.Center;face.Children.Add(caption);
-            pick.Content=face; poses.Children.Add(pick);
+            var content=new StackPanel { Margin=new Thickness(2,2,2,4) };
+            var toggle=Identify(new Expander { Header=title,Content=content, IsExpanded=expanded,
+                Foreground=Colors.SheetInk,Background=Brushes.Transparent,BorderThickness=new Thickness(0),
+                Padding=new Thickness(0),Margin=new Thickness(0,6,0,0),Focusable=true },id,title);
+            ids[id]=toggle;form.Children.Add(toggle);
+            void Change(bool next)
+            {
+                if(next==expanded || !Valid(at)||!form.IsAncestorOf(toggle)) return;
+                set(next);DrawConfiguration(Draft(),null,id);
+            }
+            toggle.Expanded+=(_,e)=>{if(ReferenceEquals(e.OriginalSource,toggle))Change(true);};
+            toggle.Collapsed+=(_,e)=>{if(ReferenceEquals(e.OriginalSource,toggle))Change(false);};
+            return content;
         }
-        Heading("프로필 관리");
-        name = profileDraftField = Field("프로필 이름",draft);
-        Identify(name,"QuickLauncherProfileNameInput","새 프로필 또는 변경할 이름");
-        name.MaxLength = GeuttunDeckTargets.LabelLimit;
-        name.ToolTip = "새 프로필을 만들거나 현재 프로필의 이름을 바꿉니다.";
-        var actions = new WrapPanel { Margin = new Thickness(-2,1,0,2) }; form.Children.Add(actions);
-        var create = Option("+ 새 프로필","QuickLauncherProfileCreate","입력한 이름으로 빈 프로필 만들기",
-            () => Apply(() => store.AddProfile(at.Revision,Draft()),"새 프로필을 열었습니다.","QuickLauncherProfileNameInput",true));
-        var rename = Option("이름 변경","QuickLauncherProfileRename","현재 프로필 이름 변경",
-            () => Apply(() => store.RenameProfile(at.Revision,active.Id,Draft()),"프로필 이름을 변경했습니다.","QuickLauncherProfileNameInput",true));
-        var remove = Option("삭제…","QuickLauncherProfileDelete","현재 프로필 삭제 확인",
-            () => DrawConfiguration(Draft(),null,"QuickLauncherProfileCancelDelete",true));
-        remove.IsEnabled = state.Profiles.Count>1;
-        if (!remove.IsEnabled) remove.ToolTip="프로필을 하나 이상 남겨 두세요.";
-        void NameChanged()
+        var posesArea=Section("이 프로필의 그뚠이","QuickLauncherConfigPoses",choosingPose,on=>choosingPose=on);
+        if(choosingPose)
         {
-            create.IsEnabled = !string.IsNullOrWhiteSpace(name.Text) && state?.Profiles.Count < QuickLauncherStore.MaxProfiles;
-            rename.IsEnabled = !string.IsNullOrWhiteSpace(name.Text) && name.Text.Trim() != active.Name;
+            var poses=new UniformGrid {Columns=6,Margin=new Thickness(-2,0,-2,0)};posesArea.Children.Add(poses);
+            foreach(var(id,label) in QuickLauncherSkins.Mascots)
+            {
+                var key="QuickLauncherConfigMascot-"+id;
+                var pick=Option(label,key,label+" 캐릭터 선택",()=>{if(Valid(at))SetAppearance(appearance with {Mascot=id});},appearance.Mascot==id);
+                pick.MinHeight=47;pick.Padding=new Thickness(0,2,0,2);
+                var face=new StackPanel();
+                if(QuickLauncherCompanion.Portrait(id) is {} portrait)
+                    face.Children.Add(new Image {Source=portrait,Width=31,Height=26,Stretch=Stretch.Uniform});
+                else face.Children.Add(new TextBlock {Text="—",Height=26,FontSize=17,TextAlignment=TextAlignment.Center});
+                var caption=Label(label,10);caption.HorizontalAlignment=HorizontalAlignment.Center;face.Children.Add(caption);
+                pick.Content=face;poses.Children.Add(pick);
+            }
         }
-        name.TextChanged += (_,_) => NameChanged();
-        name.PreviewKeyDown += (_,e) =>
+        var manage=Section("프로필 이름 변경 · 삭제","QuickLauncherConfigManagement",managingProfile,on=>{
+            managingProfile=on;if(on)creatingProfile=false;
+        });
+        if(managingProfile)
         {
-            if(e.Key == Key.Enter && create.IsEnabled) { e.Handled=true; create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
-        };
-        NameChanged();
-        actions.Children.Add(create); actions.Children.Add(rename); actions.Children.Add(remove);
-        if (confirmDelete && remove.IsEnabled)
-        {
-            var warning=Hint($"‘{active.Name}’ 프로필과 바로가기 {state.Groups.Count}개를 목록에서 지울까요? 원본 파일과 앱은 그대로 남습니다.");
-            warning.Margin = new Thickness(0,6,0,2);
-            var confirm = new WrapPanel(); form.Children.Add(confirm);
-            confirm.Children.Add(Option("취소","QuickLauncherProfileCancelDelete","프로필 삭제 취소",() => DrawConfiguration(Draft(),null,"QuickLauncherProfileDelete")));
-            confirm.Children.Add(Option("프로필 삭제","QuickLauncherProfileConfirmDelete","프로필 삭제 확인",
-                () => Apply(() => store.RemoveProfile(at.Revision,active.Id),$"‘{active.Name}’ 프로필을 삭제했습니다.","QuickLauncherProfileNameInput",true)));
+            name=Input(string.IsNullOrWhiteSpace(draft)?active.Name:draft,"현재 프로필 이름 변경",manage);
+            var actions=new WrapPanel();manage.Children.Add(actions);
+            var rename=Option("이름 변경","QuickLauncherProfileRename","현재 프로필 이름 변경",
+                ()=>Apply(()=>store.RenameProfile(at.Revision,active.Id,Draft()),"프로필 이름을 변경했습니다.","QuickLauncherProfileNameInput",true));
+            void Ready() => rename.IsEnabled=!string.IsNullOrWhiteSpace(name.Text)&&name.Text.Trim()!=active.Name;
+            name.TextChanged+=(_,_)=>Ready();Ready();
+            name.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Enter&&rename.IsEnabled){e.Handled=true;rename.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}};
+            var remove=Option("삭제…","QuickLauncherProfileDelete","현재 프로필 삭제 확인",()=>DrawConfiguration(Draft(),null,"QuickLauncherProfileCancelDelete",true));
+            remove.IsEnabled=state.Profiles.Count>1;if(!remove.IsEnabled)remove.ToolTip="프로필을 하나 이상 남겨 두세요.";
+            actions.Children.Add(rename);actions.Children.Add(remove);
+            if(confirmDelete&&remove.IsEnabled)
+            {
+                var warning=Label($"‘{active.Name}’ 프로필과 바로가기 {state.Groups.Count}개를 지울까요? 원본 파일과 앱은 그대로 남습니다.",11,"HabitMuted");
+                warning.TextWrapping=TextWrapping.Wrap;warning.TextTrimming=TextTrimming.None;manage.Children.Add(warning);
+                var confirm=new WrapPanel();manage.Children.Add(confirm);
+                confirm.Children.Add(Option("취소","QuickLauncherProfileCancelDelete","프로필 삭제 취소",()=>DrawConfiguration(Draft(),null,"QuickLauncherProfileDelete")));
+                confirm.Children.Add(Option("프로필 삭제","QuickLauncherProfileConfirmDelete","프로필 삭제 확인",
+                    ()=>Apply(()=>store.RemoveProfile(at.Revision,active.Id),"프로필을 삭제했습니다.","QuickLauncherConfigProfile",true)));
+            }
         }
         if (message != null)
         {
@@ -192,8 +243,7 @@ internal sealed partial class QuickLauncherView
             AutomationProperties.SetLiveSetting(note,System.Windows.Automation.AutomationLiveSetting.Polite);
         }
         if(focusId != null && ids.TryGetValue(focusId,out var control) && control.IsEnabled) control.Focus();
-        else if(focusId == "QuickLauncherProfileNameInput") name.Focus();
-        else choices.Children.OfType<Button>().FirstOrDefault(b=>AutomationProperties.GetItemStatus(b)=="선택됨")?.Focus();
+        else profiles.Focus();
     }
 
     private static FrameworkElement LayoutPreview(string layout, Brush color)

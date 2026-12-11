@@ -200,7 +200,7 @@ internal static partial class WidgetSessionChecks
         Expander Section(NativeUsage view, string label) => Visuals<Expander>(view).Single(part => AutomationProperties.GetName(part) == label);
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 326) < 2 &&
             ((FrameworkElement)usage.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } &&
-            !Visuals<WebView2>(window).Any() && Text(usage, "주간 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
+            !Visuals<WebView2>(window).Any() && Text(usage, "7일 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
             Text(usage, "Claude Code 상태줄에서 수집") && Text(usage, "ChatGPT Pro") && Text(usage, "Claude Max") &&
             !Section(usage, "Codex 초기화권").IsVisible && !Text(usage, "주간 잔여 98%"),
             "Narrow account usage must render native quotas, history, scope and saved presentation settings.");
@@ -251,7 +251,7 @@ internal static partial class WidgetSessionChecks
         {
             controller.ThemeResources.Apply(theme, theme == WidgetTheme.Paper ? "plum" : "sky", WidgetThemeChecks.FixtureFont);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Check(Text(usage, "주간 잔여 42%") && shortInput.IsKeyboardFocused && HasOutline(shortInput) &&
+            Check(Text(usage, "7일 잔여 42%") && shortInput.IsKeyboardFocused && HasOutline(shortInput) &&
                 shortInput.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont, StringComparison.OrdinalIgnoreCase) &&
                 shortInput.Text == "18.5", "Theme and Korean font changes retain focus and typed notes.");
             if (theme == WidgetTheme.Paper)
@@ -288,7 +288,7 @@ internal static partial class WidgetSessionChecks
         fixture.Automatic = false;
         fixture.Stale = true;
         await Paused(window.Hide, window.Show, "hidden");
-        Check(Text(usage, "이전 측정") && !Text(usage, "주간 잔여 42%") && Text(usage, "주간 잔여 72%"),
+        Check(Text(usage, "이전 측정") && !Text(usage, "7일 잔여 42%") && Text(usage, "주간 잔여 72%"),
             "Old automatic quotas must not look current; the account's manual record survives.");
         fixture.Stale = false;
         fixture.ShortExpired = true;
@@ -359,7 +359,7 @@ internal static partial class WidgetSessionChecks
         var next = Visuals<NativeUsage>(Window()!).Single();
         fixture.HeldTransfer.TrySetResult();
         fixture.HeldTransfer = null;
-        await WaitFor(() => Text(next, "주간 잔여 19%"), "The current view must display only its own sample.");
+        await WaitFor(() => Text(next, "7일 잔여 19%"), "The current view must display only its own sample.");
         Section(next, "사용량 직접 기록").IsExpanded = true;
         Window()!.UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

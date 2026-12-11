@@ -446,7 +446,11 @@ internal sealed partial class HabitApp
             {
                 changedScales[id] = 100;
                 if (entry.Id == "system")
-                    changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, WidgetPresentation.FullSystemView);
+                    changeSystemView += placement =>
+                    {
+                        WidgetPresentation.ApplySystemView(placement, WidgetPresentation.FullSystemView);
+                        placement.SystemHardwareAlwaysExpanded = false;
+                    };
                 else
                     foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(id, part.Key)] = true;
                 Apply();
@@ -458,7 +462,14 @@ internal sealed partial class HabitApp
                 if (remember != null) ToggleWidgetFromXL(entry, remember);
                 else if (target.Memo == null) OpenManagedWidget(entry, activate: true);
                 else OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: true, memo: target.Memo);
-            });
+            })
+        {
+            SetSystemHardwareExpanded = entry.Id == "system" ? expanded => Edit("하드웨어 상세 표시를 바꿨어요", () =>
+            {
+                changeSystemView += placement => placement.SystemHardwareAlwaysExpanded = expanded;
+                Apply();
+            }) : null
+        };
     }
 
     private void ResizeWidget(WidgetSettingsTarget target, Size requested)
@@ -711,7 +722,8 @@ internal sealed partial class HabitApp
             () => SetWindowOptions(target, options => options with { LockPosition = !options.LockPosition }),
             size => ResizeWidget(target, size),
             () => WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState == WindowState.Normal),
-            () => { SummonMovedOrResized(window); RememberBounds(window); FlushPlacement(); });
+            () => { SummonMovedOrResized(window); RememberBounds(window); FlushPlacement(); },
+            change => SetWindowOptions(target, change));
         window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
         ApplyWindowControlTheme(window, initial);

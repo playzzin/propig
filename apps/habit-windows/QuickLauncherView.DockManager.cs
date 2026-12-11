@@ -48,11 +48,20 @@ internal sealed partial class QuickLauncherView
             item.Click += (_, _) => { if (Live && !busy && !dockFolded) action(); };
             return item;
         }
-        var add=Entry("QuickLauncherMenuAdd", "빈칸에 바로가기 추가…", () => { if(Position() is {} at) OpenFirstEmpty(at); });
+        var add=Entry("QuickLauncherMenuAdd", "+ 바로가기 추가…", () => { if(Position() is {} at) OpenFirstEmpty(at); });
         add.IsEnabled=FirstFreeInView()!=null;
         options.Items.Add(add);
+        var arrange=Entry("QuickLauncherLayoutEdit",editingLayout?"배치 편집 완료":"배치 편집",()=>SetLayoutEditing(!editingLayout));
+        arrange.IsCheckable=true;arrange.IsChecked=editingLayout;
+        arrange.ToolTip="이동할 칸을 선택하고 바로가기를 편집하거나 삭제합니다.";
+        options.Items.Add(arrange);
         options.Items.Add(Entry("QuickLauncherConfigure", "배치 · 프로필…", ShowLauncherConfiguration));
         AddLauncherSizeMenu(options);
+        if (Window.GetWindow(this) is ProPigWindow host)
+        {
+            options.Items.Add(host.BuildWidgetTransparencyMenu());
+            host.AddDockPlacementActions(options);
+        }
         if(QuickLauncherArrangement.IsStrip(arrangement.Layout) && PageCount()>1)
         {
             var pages=new MenuItem { Header=$"버튼 페이지 {dockPage+1} / {PageCount()}" };
@@ -257,7 +266,7 @@ internal sealed partial class QuickLauncherView
                     if (!Here()) return;
                     if (!stillOpen) { Say("선택한 창이 바뀌었습니다. 현재 열린 항목을 다시 가져오세요.", true); return; }
                     Save(at, () => asSeparate ? store.AddSeparately(at.Revision, selected) : store.Add(at.Revision, null, null, selected),
-                        asSeparate ? "선택한 항목을 각각 추가했습니다." : "선택한 열린 항목으로 그룹을 만들었습니다.");
+                        asSeparate ? "선택한 항목을 각각 추가했습니다." : "선택한 열린 항목으로 그룹을 만들었습니다.",showCreated:true);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception error) when (Expected(error)) { if (Here()) Report(at, error); }

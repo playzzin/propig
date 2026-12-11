@@ -52,7 +52,7 @@ internal sealed partial class QuickLauncherView
         Add(header,profilePrev,0); Add(header,profileName,1); Add(header,profileNext,2);
         dockMenu=DockButton("QuickLauncherDockMenu","런처 메뉴",23,24);
         dockMenu.Click+=(_,_)=>ShowDockMenu();
-        WireMove(dockMenu);
+        WireMove(dockMenu); WireDrop(dockMenu,null);
         Add(header,dockMenu,3);
 
         pagePrev=DockButton("QuickLauncherPagePrevious","이전 버튼 페이지 (Page Up)",20,23);
@@ -102,10 +102,15 @@ internal sealed partial class QuickLauncherView
     {
         if(state==null) return null;
         int start=dockPage*CountPerPage;
-        int available=Enumerable.Range(0,QuickLauncherStore.MaxGroups)
-            .Select(delta=>(start+delta)%QuickLauncherStore.MaxGroups)
-            .FirstOrDefault(slot=>state.Groups.All(g=>g.Slot!=slot),-1);
-        return available<0 ? null : available;
+        int visible=Math.Min(QuickLauncherStore.MaxGroups,PageCount()*CountPerPage);
+        var used=state.Groups.Select(g=>g.Slot).ToHashSet();
+        // Prefer gaps on existing pages. Moving to a new page waits for the first successful write.
+        for(int i=0;i<visible;i++)
+        {
+            int slot=(start+i)%visible;
+            if(!used.Contains(slot)) return slot;
+        }
+        return visible<QuickLauncherStore.MaxGroups?visible:null;
     }
 
     private void OpenFirstEmpty(At at)
@@ -113,7 +118,6 @@ internal sealed partial class QuickLauncherView
         if (state==null || !Valid(at)) return;
         int available=FirstFreeInView() ?? -1;
         if(available<0) { Say("24칸을 모두 사용하고 있습니다. 그룹에 추가하거나 빈칸을 만든 뒤 다시 시도하세요.",true); return; }
-        RevealAbsolute(available);
         BeginEmptySlot(at,available);
     }
 
@@ -284,7 +288,7 @@ internal sealed partial class QuickLauncherView
             else {var empty=EmptySlot(at,slot,cell);host.Children.Add(empty);slotFocus[slot]=empty;}
             dockList.Children.Add(host);
         }
-        ArrangeDockArt(); ReportRows();
+        ArrangeDockArt(); PaintLayoutMode(); ReportRows();
     }
 
     private void DrawArrangementSurface()
@@ -352,7 +356,12 @@ internal sealed partial class QuickLauncherView
         var plus=Mark("plus",Colors.Dim);content.Children.Add(plus);
         AddFaceFocus(button,content,cell); button.Content=content;
         AutomationProperties.SetHelpText(button,"이 칸에 바로가기를 등록합니다. Enter 또는 Ctrl+V도 사용할 수 있습니다.");
-        button.Click+=(_,_)=>BeginEmptySlot(at,absolute);
+        if(editingLayout && moveSource!=null)
+        {
+            AutomationProperties.SetName(button,$"{absolute+1}번 빈칸에 선택한 바로가기 놓기");
+            button.ToolTip=$"선택한 바로가기를 {absolute+1}번 칸에 놓기";
+        }
+        button.Click+=(_,_)=>{if(!PlaceSelectionInVacancy(at,absolute)) BeginEmptySlot(at,absolute);};
         void Paint() => face.Fill=button.IsMouseOver||button.IsKeyboardFocused?Colors.Hover:Brushes.Transparent;
         button.MouseEnter+=(_,_)=>Paint();button.MouseLeave+=(_,_)=>Paint();
         button.GotKeyboardFocus+=(_,_)=>Paint();button.LostKeyboardFocus+=(_,_)=>Paint();

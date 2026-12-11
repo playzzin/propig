@@ -55,7 +55,7 @@ internal sealed class QuickLauncherArrangement
     {
         int per = Math.Clamp(state?.ButtonCount ?? 4,1,12);
         int last = state?.Groups.Select(g=>g.Slot ?? -1).DefaultIfEmpty(-1).Max() ?? -1;
-        return Math.Clamp((Math.Max(0,last+1)/per)+1,1,(QuickLauncherStore.MaxGroups+per-1)/per);
+        return Math.Clamp(Math.Max(0,last)/per+1,1,(QuickLauncherStore.MaxGroups+per-1)/per);
     }
     internal static bool HasOverflow(LauncherState? state) => PagesFor(state)>1;
 

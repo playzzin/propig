@@ -5,6 +5,9 @@ using ProPig.Habits;
 
 if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
+if (WidgetChromePolishChecks.TryRun(args)) return;
+if (NativeInformationChecks.TryRun(args)) return;
+if (ProductivityWidgetChecks.TryRun(args)) return;
 if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckInspectorChecks.TryRun(args)) return;
 if (GeuttunDeckGroupChecks.TryRun(args)) return;
@@ -787,6 +790,9 @@ try
         XLStartScreenChecks.Run();
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
+        WidgetChromePolishChecks.Run();
+        NativeInformationChecks.Run();
+        ProductivityWidgetChecks.Run();
     }
     await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);

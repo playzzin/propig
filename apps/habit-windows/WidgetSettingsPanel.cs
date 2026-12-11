@@ -22,7 +22,8 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
     private readonly Dictionary<string, RadioButton> systemViews = new();
     private readonly Dictionary<int, RadioButton> opacities = new();
     private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
-    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover;
+    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover, clearWhenActive;
+    private readonly CheckBox? headerCharacter, hardwareDetails;
 
     internal WidgetSettingsPanel(WidgetEntry entry, WidgetSettingsActions actions, bool embedded = false, Action? close = null, Style? chip = null)
     {
@@ -81,9 +82,15 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             memoryHelp.Margin = new Thickness(24, 0, 0, 6);
         }
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
+        if (actions.SetSystemHardwareExpanded is { } pinHardware)
+        {
+            hardwareDetails = Check("하드웨어 상세 항상 펼치기", pinHardware);
+            AutomationProperties.SetAutomationId(hardwareDetails, "WidgetHardwareAlwaysExpanded");
+            display.Children.Add(hardwareDetails);
+        }
 
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
-        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
+        lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
         lockPosition.ToolTip = "창 이동과 크기 조절을 잠급니다.";
         hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
         clickThrough = Check("클릭 통과", value => setWindow(options => options with { ClickThrough = value }));
@@ -136,13 +143,9 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             effects.Children.Add(appearanceSummary);
             effects.Children.Add(Section("불투명도"));
             var opacityOptions = new WrapPanel();
-            foreach (var percent in new[] { 100, 85, 70 })
+            foreach (var percent in ProPigWindow.OpacityStops)
             {
-                var option = Choice($"{percent}%", "WidgetOpacity", () => setWindow(options => options with
-                {
-                    OpacityPercent = percent,
-                    Backdrop = percent == 100 ? options.Backdrop : WidgetBackdrop.Solid
-                }));
+                var option = Choice($"{percent}%", "WidgetOpacity", () => setWindow(options => ProPigWindow.WithOpacity(options, percent)));
                 AutomationProperties.SetName(option, $"창 불투명도 {percent}%");
                 if (percent < 100) option.ToolTip = "선택하면 단색 배경으로 적용됩니다.";
                 opacities.Add(percent, option);
@@ -172,6 +175,17 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = effects });
         }
 
+        clearWhenActive = Check("사용 중에는 불투명하게", enabled => setWindow(o => o with { ClearWhenActive = enabled }));
+        AutomationProperties.SetAutomationId(clearWhenActive, "WidgetClearWhenActive");
+        clearWhenActive.ToolTip = "클릭하거나 키보드로 조작하는 동안 글자를 선명하게 표시합니다. 다른 창을 선택하면 원래 농도로 돌아갑니다.";
+        appearance.Children.Add(clearWhenActive);
+        if (entry.Surface != DesktopSurface.QuickLauncher && !PcMiraBoxModel.IsDeck(entry.Surface))
+        {
+            headerCharacter = Check("제목줄에 그뚠이 표시", enabled => setWindow(o => o with { HideHeaderCharacter = !enabled }));
+            AutomationProperties.SetAutomationId(headerCharacter, "WidgetHeaderCharacter");
+            headerCharacter.ToolTip = "끄면 같은 위치의 설정 버튼을 톱니바퀴로 표시합니다.";
+            appearance.Children.Add(headerCharacter);
+        }
         var reset = new Button { Content = "글자 크기·표시 항목 초기화", Style = (Style)Application.Current.FindResource("HabitButton") };
         reset.Click += (_, _) => Change(resetDisplay);
         if (embedded)
@@ -254,6 +268,9 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
         lockPosition.IsChecked = options.LockPosition;
         clickThrough.IsChecked = options.ClickThrough;
         dimOnHover.IsChecked = options.DimOnHover;
+        clearWhenActive.IsChecked = options.ClearWhenActive;
+        if (headerCharacter != null) headerCharacter.IsChecked = !options.HideHeaderCharacter;
+        if (hardwareDetails != null) hardwareDetails.IsChecked = placement.SystemHardwareAlwaysExpanded;
         if (embedded) RefreshCompactAppearance(placement);
         else
         {

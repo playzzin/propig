@@ -178,10 +178,12 @@ internal sealed partial class GeuttunDeckView : UserControl
                 AddMenuItem(menu, BackCaption, () => LeaveCurrentGroup());
                 return;
             }
+            var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
+            editItem.InputGestureText = "F2";
+            AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
             if (CanGroupSelection) AddMenuItem(menu, "묶음으로 만들기", CreateSelectionGroup);
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
                 AddMenuItem(menu, "묶음 열어 편집", () => OpenSelectedGroup(slot));
-            AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
@@ -378,16 +380,17 @@ internal sealed partial class GeuttunDeckView : UserControl
             button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
                 (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
                 (warning == null ? "" : " · " + warning);
-            var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다." + gestures;
+            var help = "우클릭 또는 F2로 키를 편집합니다. 파일·폴더·링크 또는 단축키를 놓아 등록하고 Ctrl+C로 복사, Ctrl+V로 붙여넣습니다." + gestures;
             AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
                 : help + " " + warning);
-            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
+            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
             button.Content = XLFace(i, key, color);
         }
+        RefreshDragSource();
         RefreshInspector();
         PaintSequenceProgress();
     }
@@ -398,11 +401,12 @@ internal sealed partial class GeuttunDeckView : UserControl
         SelectPageFromView(GeuttunDeckStore.CyclePage(saved, saved.ActivePageId, delta));
     }
 
-    private static void AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true)
+    private static MenuItem AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true)
     {
         var item = new MenuItem { Header = name, IsEnabled = enabled };
         item.Click += (_, _) => click();
         menu.Items.Add(item);
+        return item;
     }
 
     private void ShowPageMenu()

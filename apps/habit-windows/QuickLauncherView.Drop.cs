@@ -56,6 +56,7 @@ internal sealed partial class QuickLauncherView
     private void WireDrop(FrameworkElement target, string? groupId, GroupCard? dockSlot = null, bool? fixedEdge = null, QuickLauncherArrangement.Cell? cell = null, int? emptySlot = null, At? observed = null)
     {
         target.AllowDrop = true;
+        bool firstVacancy=ReferenceEquals(target,dockAdd)||ReferenceEquals(target,dockMenu);
         bool StaleCell() => observed is {} before && (!Valid(before) || dockFolded || dockList?.IsAncestorOf(target)!=true);
         bool? Edge(DragEventArgs e)
         {
@@ -73,8 +74,8 @@ internal sealed partial class QuickLauncherView
             e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot);
             if (e.Effects == DragDropEffects.None) { ClearHighlight(); return; }
             bool managerArea = ReferenceEquals(target, managerRoot) || ReferenceEquals(target, drop);
-            var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard || emptySlot.HasValue ? target : compact && !managerArea ? dockAdd! : drop);
-            var hint = emptySlot is {} number ? $"{number+1}번 빈칸에 놓기" : edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
+            var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard || emptySlot.HasValue || firstVacancy ? target : compact && !managerArea ? dockAdd! : drop);
+            var hint = (emptySlot ?? (firstVacancy ? FirstFreeInView() : null)) is {} number ? $"{number+1}번 빈칸에 놓기" : edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
                 e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
             Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null);
@@ -96,7 +97,7 @@ internal sealed partial class QuickLauncherView
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
             if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
-            else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (ReferenceEquals(target,dockAdd) ? FirstFreeInView() : null));
+            else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (firstVacancy ? FirstFreeInView() : null));
         };
     }
 
@@ -133,7 +134,7 @@ internal sealed partial class QuickLauncherView
         if (guide != null) guide.Visibility = Visibility.Visible;
         var border = target is GroupCard ? Border.BorderBrushProperty : Control.BorderBrushProperty;
         var fill = target is GroupCard ? Border.BackgroundProperty : Control.BackgroundProperty;
-        if (compact && (target is GroupCard { IsDock: true } || ReferenceEquals(target,dockAdd) || SlotUnder(target)>=0))
+        if (compact && (target is GroupCard { IsDock: true } || ReferenceEquals(target,dockAdd) || ReferenceEquals(target,dockMenu) || SlotUnder(target)>=0))
         {
             target.SetValue(border, Accent);
             if (guide == null) target.SetValue(fill, Colors.Hover);
@@ -156,9 +157,11 @@ internal sealed partial class QuickLauncherView
         {
             tile.Background = tile.BorderBrush = Brushes.Transparent;
         }
+        else if (compact && ReferenceEquals(target,dockMenu)) PaintLayoutMode();
         else if (compact && ReferenceEquals(target, dockAdd))
         {
-            PaintDockAdd();
+            if(stripActive && dockAdd?.IsVisible==true) { dockAdd.Background=Brushes.Transparent; dockAdd.Content=Mark("plus",Colors.Accent); }
+            else PaintDockAdd();
         }
         else if (compact && SlotUnder(target)>=0 && target is Control empty)
         { empty.Background = empty.BorderBrush = Brushes.Transparent; }
@@ -172,7 +175,7 @@ internal sealed partial class QuickLauncherView
             target.SetResourceReference(Control.BorderBrushProperty, "GeuttunBrushAccentBorder");
             target.SetResourceReference(Control.BackgroundProperty, "GeuttunBrushAccentSoft");
         }
-        AutomationProperties.SetItemStatus(target, "");
+        if(!ReferenceEquals(target,dockMenu)) AutomationProperties.SetItemStatus(target, "");
     }
 
     private void WireDrag(Button origin, string id)

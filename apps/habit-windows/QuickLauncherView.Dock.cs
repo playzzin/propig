@@ -53,7 +53,7 @@ internal sealed partial class QuickLauncherView
         if (dockFolded != folded)
         {
             lifetime++; // An in-flight read, drag or launch belongs to the previous surface.
-            readAttempted = false;
+            ClearLayoutEditing(); readAttempted = false;
             drag = null;
             ClearHighlight();
             CloseDockWindows();
@@ -93,9 +93,9 @@ internal sealed partial class QuickLauncherView
         dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.FooterHeight) });
         expandedDock.Children.Add(dockBody);
 
-        dockMascot = DockButton("QuickLauncherMascot", "런처 메뉴 · 캐릭터를 끌어 이동", 64, 38);
+        dockMascot = DockButton("QuickLauncherMascot", "프로필 및 배치 설정 · 캐릭터를 끌어 이동", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
-        dockMascot.Click += (_, _) => ShowDockMenu();
+        dockMascot.Click += (_, _) => { if(Position()!=null) ShowLauncherConfiguration(); };
         WireMove(dockMascot);
         expandedDock.Children.Add(dockMascot);
 
@@ -291,6 +291,7 @@ internal sealed partial class QuickLauncherView
         var pictureSize = QuickLauncherArrangement.IsStrip(arrangement.Layout) ? 27 : Math.Min(33,cell.Bounds.Width-12);
         art.Children.Add(new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
             HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
+        if(editingLayout) { surface.Stroke=moveSource==group.Id?Accent:Colors.Edge; AddMoveMark(art,moveSource==group.Id); }
         AddFaceFocus(run,art,cell);
         run.Content = art;
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
@@ -298,7 +299,20 @@ internal sealed partial class QuickLauncherView
         AttachSlotKeys(run,absoluteSlot);
         run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 그룹" : $" · {group.Items.Count}개 열기");
         AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
-        run.Click += (_, _) => { if (group.Items.Count == 0) ShowInput(at, group.Id); else _ = Run(at, group.Id, null); };
+        if(editingLayout)
+        {
+            run.Cursor=Cursors.SizeAll;
+            run.ToolTip=moveSource==null?group.Name+" · 끌거나 클릭하여 이동 선택":"선택한 바로가기를 이 버튼 앞에 놓기";
+            AutomationProperties.SetName(run,group.Name+" · 배치 편집");
+            AutomationProperties.SetHelpText(run,"끌어서 이동하거나 Enter로 선택하고 놓을 칸을 누르세요. F2 편집, Delete 삭제 확인.");
+            if(moveSource==group.Id) AutomationProperties.SetItemStatus(run,"이동할 바로가기");
+        }
+        run.Click += (_, _) =>
+        {
+            if(!Valid(at) || !dockButtons.TryGetValue(group.Id,out var actual) || !ReferenceEquals(run,actual)) return;
+            if(editingLayout) PickMoveSource(at,group);
+            else if (group.Items.Count == 0) ShowInput(at,group.Id); else _=Run(at,group.Id,null);
+        };
         run.PreviewKeyDown += (_, e) =>
         {
             if (busy || !Valid(at)) return;
@@ -325,8 +339,11 @@ internal sealed partial class QuickLauncherView
         dockButtons[group.Id] = run;
         WireDrag(run, group.Id);
         grid.Children.Add(run);
-        var edit = Side("QuickLauncherEdit-", "편집", "\uE70F", HorizontalAlignment.Left, () => EditGroup(at, group));
-        var delete = Side("QuickLauncherDelete-", "삭제", "\uE711", HorizontalAlignment.Right, () => ShowRemove(at, group, null));
+        if(editingLayout)
+        {
+            Side("QuickLauncherEdit-", "편집", "\uE70F", HorizontalAlignment.Left, () => EditGroup(at, group));
+            Side("QuickLauncherDelete-", "삭제", "\uE711", HorizontalAlignment.Right, () => ShowRemove(at, group, null));
+        }
         Button Side(string id, string name, string symbol, HorizontalAlignment side, Action click)
         {
             double buttonSize = QuickLauncherArrangement.IsStrip(arrangement.Layout) ? 14 : 18;
@@ -338,24 +355,10 @@ internal sealed partial class QuickLauncherView
             mark.Foreground = Colors.SheetInk;
             action.Content = new Border { Width = buttonSize, Height = buttonSize, Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(9), Background = Colors.Sheet, BorderBrush = Colors.SheetEdge, BorderThickness = new Thickness(1), Child = mark };
-            action.Click += (_, _) => { if (!busy && Valid(at)) click(); };
+            action.Click += (_, _) => { if (editingLayout && !busy && Valid(at) && dockList?.IsAncestorOf(action)==true) click(); };
             grid.Children.Add(action);
             return action;
         }
-        void Reveal()
-        {
-            var visible = tile.IsMouseOver || tile.IsKeyboardFocusWithin;
-            foreach (var side in new[] { edit, delete })
-            {
-                side.Opacity = visible ? 1 : 0;
-                side.IsHitTestVisible = visible;
-                side.IsTabStop = visible;
-            }
-        }
-        tile.MouseEnter += (_, _) => Reveal();
-        tile.MouseLeave += (_, _) => Reveal();
-        tile.IsKeyboardFocusWithinChanged += (_, _) => Reveal();
-        Reveal();
         tile.BeforeGuide = EdgeLayer(false);
         tile.AfterGuide = EdgeLayer(true);
         Border EdgeLayer(bool after)

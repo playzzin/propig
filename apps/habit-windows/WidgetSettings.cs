@@ -7,7 +7,10 @@ internal enum WidgetSettingsTab { Display, Behavior }
 
 internal sealed record WidgetSettingsActions(Action<Size> Resize, Action<int> Scale, Action<string, bool> SetPart,
     Action<string>? SelectSystemView, Action ResetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> SetWindow,
-    Action Show);
+    Action Show)
+{
+    internal Action<bool>? SetSystemHardwareExpanded { get; init; }
+}
 
 internal sealed class WidgetSettings
 {

@@ -55,7 +55,7 @@ internal static class NativeUsageModel
         var span = limit.Minutes switch
         {
             300 => "5시간",
-            10080 => limit.Model == null && providerId == "claude" ? "7일" : "주간",
+            10080 => limit.Model == null && providerId is "codex" or "claude" ? "7일" : "주간",
             int m and > 0 when m % 1440 == 0 => $"{m / 1440}일",
             int m and > 0 => $"{Math.Max(1, m / 60)}시간",
             _ => limit.Id
@@ -167,6 +167,22 @@ internal static class NativeUsageModel
         var until = remaining >= 2880 ? $"{remaining / 1440}일"
             : remaining >= 60 ? $"{remaining / 60}시간 {remaining % 60}분" : $"{remaining}분";
         return $"{until} 후 초기화";
+    }
+
+    internal static string ResetClock(long? value, DateTimeOffset now, bool expired = false)
+    {
+        var relative = Reset(value, now, expired);
+        return Time(value) is { } reset ? "초기화 " + LocalTime(reset) + "  ·  " + relative
+            : relative.Length > 0 ? relative : "초기화 시각 미제공";
+    }
+
+    internal static string SampleStamp(PcProvider? provider, DateTimeOffset now)
+    {
+        if (Time(provider?.MeasuredAt) is not { } observed || observed > now.AddMinutes(1) || provider?.AuthStatus == "signed-out")
+            return "마지막 측정 없음";
+        var stamp = Stamp(provider?.MeasuredAt, now);
+        return now - observed > MaxAge ? stamp : "마지막 측정 " + LocalTime(observed) +
+            (now - observed > DimAfter ? "  ·  " + Ago(observed, now) : "");
     }
 
     internal static string Pace(PcProvider provider, long? updated, DateTimeOffset now)

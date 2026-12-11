@@ -101,7 +101,7 @@ internal static partial class QuickLauncherChecks
                         Math.Abs((left.Left+right.Right)/2-(face.Left+face.Width/2)) <= 1,
                         "The vertical dock centers the portrait first, then left/right arrows in one row, then its first launch button.");
                 }
-                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherDockMenu", "QuickLauncherProfilePrevious",
+                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherDockMenu", "QuickLauncherDrop", "QuickLauncherProfilePrevious",
                     "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
                     .Concat(Enumerable.Range(0,n).Select(i => pages ? "QuickLauncherRun-"+state.Groups[i].Id : "QuickLauncherEmpty-"+(i+1)))
                     .Select(id=>Locate<ButtonBase>(view,id)).Where(b=>b?.IsVisible==true)

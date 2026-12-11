@@ -274,7 +274,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         if (!Expanded || surface != DesktopSurface.System) return;
         system ??= new();
         var (pc, sensor) = system.Read();
-        systemMonitor!.Update(pc, sensor);
+        systemMonitor!.Update(pc, sensor, system.HardwareReady);
         measured.Text = $"이 PC 측정 · {DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime():HH:mm:ss}";
     }
 

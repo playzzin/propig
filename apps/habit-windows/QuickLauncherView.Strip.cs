@@ -57,7 +57,7 @@ internal sealed partial class QuickLauncherView
         profilePlate!.Visibility=pagePlate!.Visibility=Visibility.Collapsed;
         dockBody!.RowDefinitions[0].Height=new(1,GridUnitType.Star);
         dockBody.RowDefinitions[1].Height=dockBody.RowDefinitions[2].Height=new(0);
-        foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockList!,pagePrev!,pageNext!,dockMenu!})
+        foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockList!,pagePrev!,pageNext!,dockMenu!,dockAdd!})
             ParentIn(child,stripLane);
     }
 
@@ -155,7 +155,28 @@ internal sealed partial class QuickLauncherView
         var cellSpan=slotSide*CountPerPage+QuickLauncherArrangement.StripGap*(CountPerPage-1);
         Place(dockList!,cellSpan,slotSide);
         Divider(stripEndLine!,portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
-        EndCap(dockMenu!,pagePrev,pageNext,overflow,QuickLauncherArrangement.StripMenu);
+        int first=dockPage*CountPerPage;
+        bool full=state!=null && state.Groups.Count<QuickLauncherStore.MaxGroups &&
+            Enumerable.Range(first,Math.Min(CountPerPage,QuickLauncherStore.MaxGroups-first)).All(n=>state.Groups.Any(g=>g.Slot==n));
+        dockAdd!.Visibility=full?Visibility.Visible:Visibility.Collapsed;
+        if(full)
+        {
+            // A direct + shares the existing end cap. No empty page or bigger window is needed to add a shortcut.
+            var plus=Mark("plus",Colors.Accent);
+            dockAdd.Content=plus;dockAdd.ToolTip="빈칸에 바로가기 추가 · 또는 여기에 파일이나 링크 놓기";
+            if(overflow)
+            {
+                double cap=QuickLauncherArrangement.StripSplit,half=cap/2;
+                At(dockMenu!,cursor,half,.5,25);At(dockAdd,cursor+half,half,.5,25);
+                At(pagePrev,cursor,half,26.5,17);At(pageNext,cursor+half,half,26.5,17);cursor+=cap;
+            }
+            else
+            {
+                double cap=QuickLauncherArrangement.StripMenu;
+                At(dockMenu!,cursor,cap,3,18);At(dockAdd,cursor,cap,23,18);cursor+=cap;
+            }
+        }
+        else EndCap(dockMenu!,pagePrev,pageNext,overflow,QuickLauncherArrangement.StripMenu);
     }
 
     private void EnsureStripPortrait()
@@ -215,6 +236,7 @@ internal sealed partial class QuickLauncherView
             stripActive=false;
             var header=(Grid)profilePlate!.Child;var footer=(Grid)pagePlate!.Child;
             foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockMenu!}) ParentIn(child,header);
+            ParentIn(dockAdd!,footer);dockAdd!.Width=22;dockAdd.Height=23;dockAdd.Visibility=Visibility.Visible;PaintDockAdd();
             ParentIn(pagePrev!,footer);ParentIn(pageNext!,footer);ParentIn(dockList!,dockBody!);
             stripLane!.Visibility=Visibility.Collapsed;
             profilePlate.Visibility=pagePlate.Visibility=Visibility.Visible;

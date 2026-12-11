@@ -179,6 +179,7 @@ internal static partial class QuickLauncherChecks
             finally { window.Close(); }
         }
         CheckSparsePage(root);
+        CheckLauncherInteraction(root);
         CheckLayoutConfig(root);
         CheckCompactStrips(root);
     }
@@ -253,6 +254,10 @@ internal static partial class QuickLauncherChecks
             Until(() => store.Read().ButtonCount == 5);
             Click(Find<ButtonBase>(sheet, "QuickLauncherSlotsLess"));
             Until(() => store.Read().ButtonCount == 4);
+            Check(!Find<Expander>(sheet,"QuickLauncherConfigPoses").IsExpanded && !Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded &&
+                Locate<FrameworkElement>(sheet,"QuickLauncherProfileDelete")==null && Locate<FrameworkElement>(sheet,"QuickLauncherConfigMascot-geuttun-basic")==null,
+                "Opening settings keeps appearance and destructive actions folded.");
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCreateStart"));
             Find<TextBox>(sheet, "QuickLauncherProfileNameInput").Text = "Alternate";
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileCreate"));
             Until(() => store.Read().Profiles.Count == 2);
@@ -260,16 +265,18 @@ internal static partial class QuickLauncherChecks
             string second = active.ActiveProfileId;
             Check(second != original && active.Groups.Count == 0 && active.Layout == "vertical" && active.ButtonCount == 4,
                 "Creating a profile from settings activates an independent, empty default dock.");
+            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             Find<TextBox>(sheet, "QuickLauncherProfileNameInput").Text = "Conference";
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileRename"));
             Until(() => store.Read().Profiles.Any(p => p.Id == second && p.Name == "Conference"));
             Click(Find<ButtonBase>(sheet, "QuickLauncherConfigLayout-radial"));
             Until(() => store.Read().Layout == "radial");
+            Find<Expander>(sheet,"QuickLauncherConfigPoses").IsExpanded=true;Pump();
             Click(Find<ButtonBase>(sheet, "QuickLauncherConfigMascot-geuttun-wave"));
             Until(() => store.Read().ProfileMascot == "geuttun-wave");
-            Click(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + original));
+            SelectConfigProfile(sheet,original);
             Until(() => store.Read().ActiveProfileId == original && store.Read().Layout == "square");
-            Click(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second));
+            SelectConfigProfile(sheet,second);
             Until(() => store.Read().ActiveProfileId == second && store.Read().Layout == "radial");
             Click(Find<ButtonBase>(sheet, "QuickLauncherSheetClose"));
             Until(() => view.ManagerWindow?.IsVisible != true);
@@ -284,12 +291,20 @@ internal static partial class QuickLauncherChecks
             Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
             Until(() => store.Read().ActiveProfileId == second && store.Read().ProfileMascot == "geuttun-wave" &&
                 Locate<FrameworkElement>(view, "QuickLauncherSkinFront-geuttun-wave")?.IsVisible == true);
-            ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherConfigure");
-            sheet = Manager(view, "QuickLauncherProfileDelete");
+            Click(Find<ButtonBase>(view,"QuickLauncherMascot"));
+            sheet=Manager(view,"QuickLauncherConfigManagement");
+            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileDelete"));
             Check(store.Read().Profiles.Count == 2, "Opening delete confirmation leaves both profiles in place.");
+            Until(()=>Locate<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete")?.IsVisible==true);
+            var staleConfirm=Find<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete");
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCancelDelete"));Pump();Click(staleConfirm);Pump();
+            Check(store.Read().Profiles.Count==2,"A canceled destructive control cannot be invoked after the form changes.");
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileDelete"));
+            Until(()=>Locate<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete")?.IsVisible==true);
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete"));
             Until(() => store.Read().Profiles.Count == 1);
+            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             Check(store.Read().ActiveProfileId == original && !Find<ButtonBase>(sheet, "QuickLauncherProfileDelete").IsEnabled,
                 "The last profile is protected in the settings sheet.");
         }
