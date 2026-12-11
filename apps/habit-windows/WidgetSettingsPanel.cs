@@ -20,10 +20,9 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
     private readonly Dictionary<string, RadioButton> systemViews = new();
-    private readonly Dictionary<WidgetDisplayMode, RadioButton> displayModes = new();
     private readonly Dictionary<int, RadioButton> opacities = new();
     private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
-    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover, dimWhenIdle, clearWhenActive;
+    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover, clearWhenActive;
     private readonly CheckBox? headerCharacter, hardwareDetails;
 
     internal WidgetSettingsPanel(WidgetEntry entry, WidgetSettingsActions actions, bool embedded = false, Action? close = null, Style? chip = null)
@@ -82,20 +81,6 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             memoryHelp = Hint("메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다.");
             memoryHelp.Margin = new Thickness(24, 0, 0, 6);
         }
-        if (actions.SetDisplayMode is {} setMode && WidgetDisplayMode.For(entry.Id) is { Length: > 0 } modes)
-        {
-            if (!embedded) display.Children.Add(Section("빠른 보기"));
-            var row = new WrapPanel { Margin = new(0,0,0,6) };
-            foreach (var mode in modes)
-            {
-                var option = Choice(mode.Label,"ContentMode",()=>setMode(mode));
-                option.ToolTip = mode.Summary(entry.Id);
-                AutomationProperties.SetHelpText(option,(string)option.ToolTip);
-                displayModes[mode]=option;
-                row.Children.Add(option);
-            }
-            display.Children.Add(row);
-        }
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
         if (actions.SetSystemHardwareExpanded is { } pinHardware)
         {
@@ -109,8 +94,7 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
         lockPosition.ToolTip = "창 이동과 크기 조절을 잠급니다.";
         hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
         clickThrough = Check("클릭 통과", value => setWindow(options => options with { ClickThrough = value }));
-        dimOnHover = Check("마우스를 올리면 흐리게 표시", value => setWindow(options =>
-            options with { DimOnHover = value, DimWhenIdle = !value && options.DimWhenIdle }));
+        dimOnHover = Check("마우스를 올리면 흐리게 표시", value => setWindow(options => options with { DimOnHover = value }));
         behavior.Children.Add(alwaysOnTop);
         behavior.Children.Add(lockPosition);
         behavior.Children.Add(hideTaskbar);
@@ -195,10 +179,6 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
         AutomationProperties.SetAutomationId(clearWhenActive, "WidgetClearWhenActive");
         clearWhenActive.ToolTip = "클릭하거나 키보드로 조작하는 동안 글자를 선명하게 표시합니다. 다른 창을 선택하면 원래 농도로 돌아갑니다.";
         appearance.Children.Add(clearWhenActive);
-        dimWhenIdle = Check("사용하지 않을 때 흐리게", enabled => setWindow(o => ProPigWindow.WithIdleDim(o,enabled)));
-        AutomationProperties.SetAutomationId(dimWhenIdle,"WidgetDimWhenIdle");
-        dimWhenIdle.ToolTip = "다른 창에서 작업할 때 흐려지고, 마우스를 올리거나 노브로 선택하면 돌아옵니다. 마우스를 올리면 흐리게 표시는 꺼집니다.";
-        appearance.Children.Add(dimWhenIdle);
         if (entry.Surface != DesktopSurface.QuickLauncher && !PcMiraBoxModel.IsDeck(entry.Surface))
         {
             headerCharacter = Check("제목줄에 그뚠이 표시", enabled => setWindow(o => o with { HideHeaderCharacter = !enabled }));
@@ -289,7 +269,6 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
         lockPosition.IsChecked = options.LockPosition;
         clickThrough.IsChecked = options.ClickThrough;
         dimOnHover.IsChecked = options.DimOnHover;
-        dimWhenIdle.IsChecked = options.DimWhenIdle;
         clearWhenActive.IsChecked = options.ClearWhenActive;
         if (headerCharacter != null) headerCharacter.IsChecked = !options.HideHeaderCharacter;
         if (hardwareDetails != null) hardwareDetails.IsChecked = placement.SystemHardwareAlwaysExpanded;
@@ -320,7 +299,6 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             foreach (var (label, option) in systemViews) option.IsChecked = label == selected;
             memoryHelp!.Visibility = placement.IsVisible("memory") ? Visibility.Collapsed : Visibility.Visible;
         }
-        foreach (var (mode, option) in displayModes) option.IsChecked = mode.Matches(Entry.Id,placement);
         foreach (var (key, option) in parts)
         {
             option.IsChecked = placement.IsVisible(key);

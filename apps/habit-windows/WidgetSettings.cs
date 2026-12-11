@@ -10,7 +10,6 @@ internal sealed record WidgetSettingsActions(Action<Size> Resize, Action<int> Sc
     Action Show)
 {
     internal Action<bool>? SetSystemHardwareExpanded { get; init; }
-    internal Action<WidgetDisplayMode>? SetDisplayMode { get; init; }
     internal WidgetAppearanceTransfer? AppearanceTransfer { get; init; }
 }
 

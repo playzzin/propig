@@ -7,7 +7,6 @@ internal static partial class QuickLauncherChecks
 {
     private static void CheckLinkedGroups(string root)
     {
-        AccountDeletionChecks.CheckCleanupDurability(Path.Combine(root,"launcher-cleanup-fixture"));
         var deck = new GeuttunDeckStore(root,"linked-runner",GeuttunDeckKind.XL);
         var store = deck.LinkedLauncher;
         var state = store.Add(0,null,"개발",[Web(FirstUrl)]);

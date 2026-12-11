@@ -444,7 +444,7 @@ internal static class AccountDeletionChecks
         Console.WriteLine("PASS relocated AppData, protected nested junction, and cleanup retry.");
     }
 
-    internal static void CheckCleanupDurability(string root)
+    private static void CheckCleanupDurability(string root)
     {
         const string a = "fixture-cleanup-a";
         const string b = "fixture-cleanup-b";

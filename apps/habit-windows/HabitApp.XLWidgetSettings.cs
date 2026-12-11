@@ -182,7 +182,6 @@ internal sealed partial class HabitApp
             Backdrop = Restore(placement.Window.Backdrop, expected.Backdrop, restored.Backdrop),
             ClickThrough = Restore(placement.Window.ClickThrough, expected.ClickThrough, restored.ClickThrough),
             DimOnHover = Restore(placement.Window.DimOnHover, expected.DimOnHover, restored.DimOnHover),
-            DimWhenIdle = Restore(placement.Window.DimWhenIdle, expected.DimWhenIdle, restored.DimWhenIdle),
             ClearWhenActive = Restore(placement.Window.ClearWhenActive, expected.ClearWhenActive, restored.ClearWhenActive),
             HideHeaderCharacter = Restore(placement.Window.HideHeaderCharacter, expected.HideHeaderCharacter, restored.HideHeaderCharacter)
         };

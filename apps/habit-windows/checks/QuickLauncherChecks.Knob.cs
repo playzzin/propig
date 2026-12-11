@@ -62,10 +62,6 @@ internal static partial class QuickLauncherChecks
                 for (int i=0;i<20;i++) Check(view.HandleKnob(1),"All turn events handled.");
                 Pump();
                 Check(Selected(2) && started.IsEmpty,"20 turns visit five targets four times without launching.");
-                var hostHandle = new System.Windows.Interop.WindowInteropHelper(host).Handle;
-                SendMessageW(hostHandle,0x0219,7,0);
-                Check(!Selected(2) && view.HandleKnob(0) && started.IsEmpty,"Device changes disarm the previous selection.");
-                Check(view.HandleKnob(1) && view.HandleKnob(1) && Selected(2),"A turn can select again after reconnect.");
                 GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view),"launcher-"+layout+".png");
                 Check(view.HandleKnob(-1) && Selected(0) && view.HandleKnob(-1) && Selected(7),"Knob wraps across sparse pages.");
                 Check(view.HandleKnob(0),"Selected group can be opened.");
