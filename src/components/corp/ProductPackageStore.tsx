@@ -1,0 +1,452 @@
+'use client';
+
+import Link from 'next/link';
+import {
+  ArrowRight,
+  Check,
+  CircleCheck,
+  Clapperboard,
+  Clock3,
+  Code2,
+  FileText,
+  Film,
+  House,
+  MousePointer2,
+  Power,
+  Rocket,
+  LayoutGrid,
+  Mail,
+  ShoppingBag,
+  ShoppingCart,
+  Sparkles,
+  Target,
+  Workflow,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import styles from './ProductPackageStore.module.css';
+import { PRODUCT_CATEGORIES, type ProductCategoryId } from './productCatalogData';
+import {
+  PACKAGE_STEPS,
+  PRODUCT_PACKAGES,
+  STORE_LAYERS,
+  formatManwon,
+  packageInquiryHref,
+  type PackageFx,
+  type PackageLayers,
+  type ProductPackage,
+} from './productPackages';
+
+type Style = CSSProperties & Record<`--${string}`, string | number>;
+export type PackageFilter = 'all' | ProductCategoryId;
+
+const CATEGORY_ICONS: Record<ProductCategoryId, LucideIcon> = {
+  iot: House,
+  automation: Workflow,
+  'web-app': Code2,
+  media: Film,
+  partner: ShoppingBag,
+};
+
+const MIN_PRICE = Math.min(...PRODUCT_PACKAGES.filter((p) => !p.monthly).map((p) => p.price));
+const MONTHLY_COUNT = PRODUCT_PACKAGES.filter((p) => p.monthly).length;
+const HERO_TAGS = PRODUCT_PACKAGES.filter((p) => p.badge).slice(0, 3);
+
+const FX_ICONS: Record<PackageFx['kind'], LucideIcon> = {
+  docs: FileText,
+  devices: Power,
+  deploy: Rocket,
+  render: Clapperboard,
+  sales: ShoppingBag,
+};
+
+/** 카드 롤오버 · 상세 창에서 돌아가는 "자동화 진행" 연출 */
+function AutoFx({ fx, accent, inline = false }: { fx: PackageFx; accent: string; inline?: boolean }) {
+  const Icon = FX_ICONS[fx.kind];
+  return (
+    <span className={inline ? `${styles.fx} ${styles.fxInline}` : styles.fx} data-kind={fx.kind} style={{ '--c': accent } as Style} aria-hidden="true">
+      <span className={styles.fxHead}>
+        <i className={styles.fxDot} />
+        <span className={styles.fxRun}>자동화 실행 중…</span>
+        <span className={styles.fxOk}>자동 완료</span>
+      </span>
+      <span className={styles.fxSteps}>
+        {fx.steps.map((step, i) => (
+          <span key={step} className={styles.fxStep} style={{ '--i': i } as Style}>
+            <i className={styles.fxIcon}><Icon /></i>
+            <em>{step}</em>
+            <b className={styles.fxCheck}><Check /></b>
+          </span>
+        ))}
+      </span>
+      <span className={styles.fxBar}><i /></span>
+      <span className={styles.fxDone}><CircleCheck />{fx.done}</span>
+    </span>
+  );
+}
+
+const SPARKS = [
+  { x: 18, y: 22, d: 0 },
+  { x: 78, y: 16, d: 0.35 },
+  { x: 30, y: 46, d: 0.7 },
+  { x: 86, y: 44, d: 0.2 },
+  { x: 54, y: 12, d: 0.9 },
+  { x: 12, y: 60, d: 0.55 },
+];
+
+/**
+ * 레이어 장면: 배경 · 떠 있는 제품 · 그뚠이를 따로 겹쳐서
+ * 그뚠이는 숨 쉬고 담배 연기를 뿜고, 제품은 둥둥 떠다니다 롤오버 때 켜지듯 떠오른다.
+ */
+function LayeredScene({ layers, alt, wide = false }: { layers: PackageLayers; alt: string; wide?: boolean }) {
+  return (
+    <span
+      className={styles.scene}
+      data-wide={wide ? '' : undefined}
+      role="img"
+      aria-label={alt}
+      style={{ '--sx': `${layers.smoke.x}%`, '--sy': `${layers.smoke.y}%` } as Style}
+    >
+      <img className={styles.lBg} src={layers.bg} alt="" loading="lazy" decoding="async" />
+      {layers.items ? (
+        <span className={styles.lItemsWrap}><img className={styles.lItems} src={layers.items} alt="" loading="lazy" decoding="async" /></span>
+      ) : null}
+      <span className={styles.lCharWrap}>
+        <span className={styles.lChar}>
+          <img src={layers.char} alt="" loading="lazy" decoding="async" />
+          <span className={styles.ember} aria-hidden="true" />
+          <span className={styles.smoke} data-package-smoke aria-hidden="true"><i /><i /><i /><i /><b /></span>
+        </span>
+      </span>
+      {layers.items ? (
+        <span className={styles.sparks} aria-hidden="true">
+          {SPARKS.map((sp) => <i key={`${sp.x}-${sp.y}`} style={{ '--x': `${sp.x}%`, '--y': `${sp.y}%`, '--d': `${sp.d}s` } as Style} />)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function tilt(event: ReactPointerEvent<HTMLButtonElement>) {
+  if (event.pointerType !== 'mouse') return;
+  const el = event.currentTarget;
+  const rect = el.getBoundingClientRect();
+  el.style.setProperty('--rx', `${((event.clientY - rect.top) / rect.height - 0.5) * -6}deg`);
+  const mx = (event.clientX - rect.left) / rect.width - 0.5;
+  const my = (event.clientY - rect.top) / rect.height - 0.5;
+  el.style.setProperty('--ry', `${mx * 8}deg`);
+  el.style.setProperty('--mx', mx.toFixed(3));
+  el.style.setProperty('--my', my.toFixed(3));
+}
+
+function untilt(event: ReactPointerEvent<HTMLButtonElement>) {
+  event.currentTarget.style.removeProperty('--rx');
+  event.currentTarget.style.removeProperty('--ry');
+  event.currentTarget.style.removeProperty('--mx');
+  event.currentTarget.style.removeProperty('--my');
+}
+
+function priceLabel(pkg: Pick<ProductPackage, 'price' | 'monthly'>) {
+  return `${formatManwon(pkg.price)}${pkg.monthly ? ' / 월' : ''}`;
+}
+
+function totals(pkg: ProductPackage, picked: ReadonlySet<string>) {
+  let once = pkg.monthly ? 0 : pkg.price;
+  let monthly = pkg.monthly ? pkg.price : 0;
+  for (const option of pkg.options) {
+    if (!picked.has(option.id)) continue;
+    if (option.monthly || pkg.monthly) monthly += option.price;
+    else once += option.price;
+  }
+  return { once, monthly };
+}
+
+function quoteMailto(pkg: ProductPackage, picked: ReadonlySet<string>) {
+  const { once, monthly } = totals(pkg, picked);
+  const chosen = pkg.options.filter((o) => picked.has(o.id));
+  const subject = `[PRO PIG 패키지 구매 상담] ${pkg.name}`;
+  const body = [
+    '안녕하세요. 제품구매 페이지에서 아래 패키지 견적을 요청합니다.',
+    '',
+    `패키지: ${pkg.name} (${priceLabel(pkg)}부터, VAT 별도)`,
+    `진행 기간: ${pkg.period}`,
+    `선택 옵션: ${chosen.length ? chosen.map((o) => `${o.label} +${formatManwon(o.price)}${o.monthly || pkg.monthly ? '/월' : ''}`).join(', ') : '없음'}`,
+    `예상 금액: ${once ? `일시 ${formatManwon(once)}` : ''}${once && monthly ? ' + ' : ''}${monthly ? `월 ${formatManwon(monthly)}` : ''} (VAT 별도, 상담 후 확정)`,
+    '',
+    '회사명 / 업종:',
+    '설치·적용 장소 또는 사용 인원:',
+    '희망 시작 시점:',
+    '담당자 이름 / 연락처:',
+  ].join('\n');
+  return `mailto:support@propig.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function useAnimatedNumber(target: number) {
+  const [value, setValue] = useState(target);
+  const from = useRef(target);
+  useEffect(() => {
+    const start = performance.now();
+    const begin = from.current;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let frame = 0;
+    const tick = (now: number) => {
+      const p = reduced ? 1 : Math.min(1, (now - start) / 420);
+      const next = Math.round(begin + (target - begin) * (1 - Math.pow(1 - p, 3)));
+      setValue(next);
+      if (p < 1) frame = window.requestAnimationFrame(tick);
+      else from.current = target;
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => { window.cancelAnimationFrame(frame); from.current = target; };
+  }, [target]);
+  return value;
+}
+
+/* ───────── 상세 서랍 ───────── */
+
+function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => void }) {
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const { once, monthly } = totals(pkg, picked);
+  const onceShown = useAnimatedNumber(once);
+  const monthlyShown = useAnimatedNumber(monthly);
+  const category = PRODUCT_CATEGORIES.find((c) => c.id === pkg.category);
+  const CategoryIcon = CATEGORY_ICONS[pkg.category];
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const toggle = (id: string) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  return (
+    <div className={styles.drawerRoot}>
+      <button type="button" className={styles.backdrop} aria-label="패키지 상세 닫기" onClick={onClose} />
+      <section className={styles.drawer} role="dialog" aria-modal="true" aria-labelledby="package-drawer-title" style={{ '--c': pkg.accent } as Style}>
+        <button ref={closeRef} type="button" className={styles.close} onClick={onClose} aria-label="닫기"><X aria-hidden="true" /></button>
+
+        <header className={styles.dHero}>
+          <figure className={styles.dFigure}>
+            <LayeredScene layers={pkg.layers} alt={`${pkg.name} 패키지 구성 이미지`} />
+            {pkg.badge ? <span className={styles.ribbon}>{pkg.badge}</span> : null}
+          </figure>
+          <div className={styles.dTitle}>
+            <span className={styles.dCat}><CategoryIcon aria-hidden="true" />{category?.label}</span>
+            <h2 id="package-drawer-title">{pkg.name}</h2>
+            <p>{pkg.tagline}</p>
+            <dl className={styles.dMeta}>
+              <div><dt><Target aria-hidden="true" />추천</dt><dd>{pkg.target}</dd></div>
+              <div><dt><Clock3 aria-hidden="true" />기간</dt><dd>{pkg.period}</dd></div>
+              <div><dt><ShoppingCart aria-hidden="true" />시작가</dt><dd><b>{priceLabel(pkg)}</b> <small>VAT 별도</small></dd></div>
+            </dl>
+          </div>
+        </header>
+
+        <h3 className={styles.dHeading}>이렇게 알아서 돌아가요</h3>
+        <AutoFx key={`fx-${pkg.id}`} fx={pkg.fx} accent={pkg.accent} inline />
+
+        <h3 className={styles.dHeading}>패키지 구성 <small>{pkg.includes.length}가지</small></h3>
+        <ul className={styles.includes}>
+          {pkg.includes.map(({ Icon, title, desc }, i) => (
+            <li key={title} style={{ '--i': i } as Style}>
+              <span className={styles.incIcon}><Icon aria-hidden="true" /></span>
+              <b>{title}</b>
+              <small>{desc}</small>
+            </li>
+          ))}
+        </ul>
+
+        <h3 className={styles.dHeading}>옵션 추가 <small>필요한 것만 골라 담기</small></h3>
+        <ul className={styles.options}>
+          {pkg.options.map((option) => {
+            const on = picked.has(option.id);
+            return (
+              <li key={option.id}>
+                <button type="button" className={styles.option} aria-pressed={on} onClick={() => toggle(option.id)}>
+                  <span className={styles.optCheck}>{on ? <Check aria-hidden="true" /> : null}</span>
+                  <span className={styles.optLabel}>{option.label}</span>
+                  <b>+{formatManwon(option.price)}{option.monthly || pkg.monthly ? '/월' : ''}</b>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+
+        <h3 className={styles.dHeading}>구매 후 진행</h3>
+        <ol className={styles.miniSteps}>
+          {PACKAGE_STEPS.map(({ Icon, title }, i) => (
+            <li key={title} style={{ '--i': i } as Style}><span><Icon aria-hidden="true" /></span><b>{title}</b></li>
+          ))}
+        </ol>
+
+        <footer className={styles.checkout}>
+          <div className={styles.total} aria-live="polite">
+            <small>예상 금액 (VAT 별도 · 상담 후 확정)</small>
+            <strong>
+              {once ? <span>{formatManwon(onceShown)}</span> : null}
+              {once && monthly ? <i>+</i> : null}
+              {monthly ? <span>월 {formatManwon(monthlyShown)}</span> : null}
+              <em>부터</em>
+            </strong>
+          </div>
+          <div className={styles.ctaRow}>
+            <a className={styles.ghostCta} href={quoteMailto(pkg, picked)}><Mail aria-hidden="true" />견적서 메일로 받기</a>
+            <Link className={styles.mainCta} href={packageInquiryHref(pkg.id)} prefetch={false}>구매 상담 신청<ArrowRight aria-hidden="true" /></Link>
+          </div>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
+/* ───────── 스토어 ───────── */
+
+export default function ProductPackageStore({ filter, onFilter }: { filter: PackageFilter; onFilter: (next: PackageFilter) => void }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const visible = useMemo(() => (filter === 'all' ? PRODUCT_PACKAGES : PRODUCT_PACKAGES.filter((p) => p.category === filter)), [filter]);
+  const openPkg = PRODUCT_PACKAGES.find((p) => p.id === openId) ?? null;
+  const gridRef = useRef<HTMLUListElement>(null);
+
+  // 마우스가 없는 기기(휴대폰·태블릿)는 카드가 화면 가운데쯤 오면 자동화 연출을 대신 재생한다.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid || typeof IntersectionObserver === 'undefined') return undefined;
+    if (!window.matchMedia('(hover: none)').matches) return undefined;
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement;
+        if (entry.isIntersecting) el.dataset.live = '';
+        else delete el.dataset.live;
+      }
+    }, { root: grid.closest('main'), threshold: 0.65 });
+    grid.querySelectorAll('li').forEach((li) => io.observe(li));
+    return () => io.disconnect();
+  }, [filter]);
+
+  const close = useCallback(() => {
+    setOpenId(null);
+    window.requestAnimationFrame(() => lastTrigger.current?.focus());
+  }, []);
+
+  const filters: { id: PackageFilter; label: string; Icon: LucideIcon; count: number }[] = [
+    { id: 'all' as PackageFilter, label: '전체', Icon: LayoutGrid, count: PRODUCT_PACKAGES.length },
+    ...PRODUCT_CATEGORIES.map((c) => ({ id: c.id as PackageFilter, label: c.label, Icon: CATEGORY_ICONS[c.id], count: PRODUCT_PACKAGES.filter((p) => p.category === c.id).length })),
+  ].filter((f) => f.count > 0);
+
+  return (
+    <section id="product-catalog" className={styles.store} aria-labelledby="product-catalog-title" tabIndex={-1}>
+      <header className={styles.hero}>
+        <div className={styles.heroCopy}>
+          <span className={styles.kicker}><ShoppingCart aria-hidden="true" />PACKAGE STORE</span>
+          <h1 id="product-catalog-title">제품구매</h1>
+          <p>바로 고를 수 있는 패키지 {PRODUCT_PACKAGES.length}종. 구성 · 기간 · 시작가를 보고, 옵션을 담아 견적을 받아 보세요.</p>
+          <ul className={styles.stats}>
+            <li><b>{PRODUCT_PACKAGES.length}</b><span>판매 패키지</span></li>
+            <li><b>{formatManwon(MIN_PRICE)}</b><span>시작가부터</span></li>
+            <li><b>{MONTHLY_COUNT}</b><span>월 구독형</span></li>
+          </ul>
+          <ul className={styles.trust}>
+            <li><Check aria-hidden="true" />가격은 VAT 별도 시작가</li>
+            <li><Check aria-hidden="true" />옵션은 필요한 것만</li>
+            <li><Check aria-hidden="true" />상담 후 최종 견적 확정</li>
+          </ul>
+        </div>
+        <figure className={styles.heroArt}>
+          <span className={styles.heroScene}>
+            <LayeredScene layers={STORE_LAYERS} alt="그뚠이가 가게 카운터에서 담배를 물고 귀찮은 듯 손님을 맞는 장면" wide />
+          </span>
+          <span className={styles.shrug}>살 거면 사고… 아님 말고. 후~</span>
+          {HERO_TAGS.map((pkg, i) => (
+            <span key={pkg.id} className={styles.priceTag} style={{ '--i': i, '--c': pkg.accent } as Style}>
+              <small>{pkg.name}</small>
+              <b>{priceLabel(pkg)}~</b>
+            </span>
+          ))}
+        </figure>
+      </header>
+
+      <div className={styles.filters} role="group" aria-label="패키지 분류">
+        {filters.map(({ id, label, Icon, count }) => (
+          <button key={id} type="button" aria-pressed={filter === id} onClick={() => onFilter(id)}>
+            <Icon aria-hidden="true" />
+            <span>{label}</span>
+            <small>{count}</small>
+          </button>
+        ))}
+      </div>
+
+      <p className={styles.hoverHint}><MousePointer2 aria-hidden="true" />카드에 마우스를 올리면 자동화가 돌아갑니다 (휴대폰은 화면에 보이면 자동 재생)</p>
+
+      <ul key={filter} ref={gridRef} className={styles.grid}>
+        {visible.map((pkg, i) => {
+          const category = PRODUCT_CATEGORIES.find((c) => c.id === pkg.category);
+          return (
+            <li key={pkg.id} style={{ '--i': i, '--c': pkg.accent } as Style}>
+              <button
+                type="button"
+                className={styles.card}
+                aria-haspopup="dialog"
+                data-product-id={pkg.id}
+                onPointerMove={tilt}
+                onPointerLeave={untilt}
+                onClick={(event) => { lastTrigger.current = event.currentTarget; setOpenId(pkg.id); }}
+              >
+                <span className={styles.cardArt}>
+                  <LayeredScene layers={pkg.layers} alt={`${pkg.name} 패키지 장면`} />
+                  {pkg.badge ? <span className={styles.ribbon}>{pkg.badge}</span> : null}
+                  <span className={styles.period}><Clock3 aria-hidden="true" />{pkg.period}</span>
+                  <AutoFx fx={pkg.fx} accent={pkg.accent} />
+                </span>
+                <span className={styles.cardBody}>
+                  <span className={styles.cardCat}>{category?.label}</span>
+                  <span className={styles.cardName}>{pkg.name}</span>
+                  <span className={styles.cardLine}>{pkg.tagline}</span>
+                  <span className={styles.cardIncludes}>
+                    {pkg.includes.slice(0, 3).map(({ Icon, title }) => (
+                      <span key={title}><Icon aria-hidden="true" />{title}</span>
+                    ))}
+                    <span className={styles.more}>+ {pkg.includes.length - 3}가지 더</span>
+                  </span>
+                  <span className={styles.cardFoot}>
+                    <span className={styles.price}><small>시작가</small><b>{priceLabel(pkg)}~</b></span>
+                    <span className={styles.cardCta}>구성 보기<ArrowRight aria-hidden="true" /></span>
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <ol className={styles.steps} aria-label="구매 후 진행 순서">
+        {PACKAGE_STEPS.map(({ Icon, title, desc }, i) => (
+          <li key={title} style={{ '--i': i } as Style}>
+            <span className={styles.stepIcon}><Icon aria-hidden="true" /></span>
+            <b><i>{i + 1}</i>{title}</b>
+            <small>{desc}</small>
+          </li>
+        ))}
+      </ol>
+
+      <aside className={styles.custom}>
+        <Sparkles aria-hidden="true" />
+        <div>
+          <b>딱 맞는 패키지가 없나요?</b>
+          <span>IoT · 자동화 · 웹·앱 · 영상 · 크리에이터 제품을 골라 맞춤 구성으로 견적을 드려요.</span>
+        </div>
+        <Link href="/corp/partnership/business" prefetch={false}>맞춤 견적 문의<ArrowRight aria-hidden="true" /></Link>
+      </aside>
+
+      {openPkg ? <PackageDrawer key={openPkg.id} pkg={openPkg} onClose={close} /> : null}
+    </section>
+  );
+}

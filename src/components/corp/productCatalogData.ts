@@ -1,3 +1,5 @@
+import { findPackageById, formatManwon } from './productPackages';
+
 type ProductScreen = {
   src: string;
   alt: string;
@@ -549,8 +551,22 @@ export function findProductCategory(id: string) {
   return PRODUCT_CATEGORIES.find(category => category.id === id);
 }
 
-export function findProductById(id: string) {
-  return PRODUCTS_BY_ID.get(id);
+export function findProductById(id: string): CatalogItem | undefined {
+  const product = PRODUCTS_BY_ID.get(id);
+  if (product) return product;
+  // 제품구매 패키지(pkg-*)로 들어온 상담도 상품명·구성이 제휴 문의에 실리도록 같은 모양으로 돌려준다.
+  const pkg = findPackageById(id);
+  if (!pkg) return undefined;
+  return {
+    id: pkg.id,
+    name: pkg.name,
+    summary: pkg.tagline,
+    description: pkg.tagline,
+    includes: pkg.includes.map((item) => item.title),
+    delivery: `${pkg.period} · ${formatManwon(pkg.price)}${pkg.monthly ? '/월' : ''}부터 (VAT 별도)`,
+    image: pkg.image,
+    imageAlt: pkg.name,
+  };
 }
 
 export function productInquiryHref(id: ProductId) {
