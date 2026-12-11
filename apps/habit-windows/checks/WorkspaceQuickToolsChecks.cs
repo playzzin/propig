@@ -29,6 +29,9 @@ internal static class WorkspaceQuickToolsChecks
     private static void CheckOnDesktop()
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(),"Private desktop required.");
+        var sizes = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Calculator));
+        Check(sizes[0].Size == new Size(240,230) && sizes[1].Size == new Size(292,300) && sizes[2].Size.Width >= 600,
+            "A new calculator should open as a small keypad while the complete calculator has a wide option.");
         var root=Directory.CreateTempSubdirectory("propig-quick-tools-");
         using var block=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){ ExclusiveAddressUse=true };
         block.Bind(new IPEndPoint(IPAddress.Loopback,0));

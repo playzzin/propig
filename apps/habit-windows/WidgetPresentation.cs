@@ -37,6 +37,7 @@ internal static class WidgetPresentation
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
         "clock" => new(414, 623),
+        "calculator" => new(292, 300),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
         "quick-launcher" => ProPigWindow.LauncherBaseSize(),
@@ -50,6 +51,7 @@ internal static class WidgetPresentation
         Size small = entry.Id switch
         {
             "clock" => new(340, 490),
+            "calculator" => new(240, 230),
             "geuttun-xl" => new(578, 374),
             "quick-launcher" => ProPigWindow.LauncherBaseSize(.85),
             _ => new(288, 324)
@@ -74,6 +76,7 @@ internal static class WidgetPresentation
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
+        "calculator" => new(690, 565),
         "clock" => new(560, 632),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),

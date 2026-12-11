@@ -14,7 +14,7 @@ internal sealed class CalculatorWidget : Grid, IDisposable
     private readonly Func<bool> current;
     private readonly Func<Action, FrameworkElement>? fullFactory;
     private readonly Action<string> copy;
-    private readonly Grid quick = new() { Margin = new Thickness(6,3,6,4) };
+    private readonly Grid quick = new() { Margin = new Thickness(6,3,6,4), MaxWidth = 400, MaxHeight = 340 };
     private readonly DockPanel full = new() { Visibility = Visibility.Collapsed };
     private readonly Grid webArea = new();
     private readonly TextBox field = new() { MaxLength=QuickCalculation.Limit, FontSize=16, VerticalContentAlignment=VerticalAlignment.Center,
