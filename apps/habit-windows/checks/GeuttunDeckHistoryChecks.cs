@@ -25,6 +25,7 @@ internal static class GeuttunDeckHistoryChecks
             CheckIsolation(root.FullName);
             CheckForgottenSessions(root.FullName);
             CheckRotation(root.FullName);
+            CheckVersionCopies(root.FullName);
             CheckRestore(root.FullName);
             CheckProfileRestore(root.FullName);
             CheckSnapshotFailure(root.FullName);
@@ -210,6 +211,50 @@ internal static class GeuttunDeckHistoryChecks
         Console.WriteLine("PASS XL history forgets undo and redo, hides deleted or recreated files, and resets first-write snapshots per account.");
     }
 
+    // Frozen profile shape from develop 52b70e1, before Grid and PinNext existed.
+    private sealed record OldProfile(string Id, string Name, string? ActivePageId = null,
+        List<GeuttunDeckPage>? Pages = null, string[]? Apps = null);
+    private sealed record OldDeck(int Version, string ActivePageId, List<GeuttunDeckPage> Pages,
+        string? ActiveProfileId, List<OldProfile>? Profiles);
+
+    private static void CheckVersionCopies(string root)
+    {
+        var store = Store(root, "version-copy");
+        var seed = Seed(store);
+        var id = store.ActiveProfile(seed);
+        var before = File.ReadAllBytes(store.FilePath);
+        var grid = store.SetGrid(id, new(8, 5));
+        var folder = GeuttunDeckSnapshots.FolderFor(store.FilePath);
+        var old = new WidgetSettingsFile<OldDeck>(store.FilePath).ReadOrUpdate(() => throw new Exception("Expected saved deck"));
+        Need(old.Version < 8 && old.Profiles!.Single().Id == id && old.Pages.All(p => p.Keys.Keys.All(i => i < 32)) &&
+            GeuttunDeckGrid.For(store.Read()) == new GeuttunDeckGrid(8,5), "Old reader ignores optional grid metadata.");
+        if (grid.Version > seed.Version)
+            Need(File.ReadAllBytes(Path.Combine(folder, $"xl.json.v{seed.Version}.bak")).SequenceEqual(before), "Preserve original file.");
+        var v = File.ReadAllBytes(store.FilePath);
+        var first = store.SetKey(grid.ActivePageId, 32, Web("화면 전용"));
+        string copy = Path.Combine(folder, $"xl.json.v{grid.Version}.bak");
+        Need(first.Version == 8 && File.ReadAllBytes(copy).SequenceEqual(v), "Slot 33 requires v8 and an exact pre-write backup.");
+        store.ApplyHistory(false, first);
+        store.SetGrid(id, new(10, 5));
+        store.SetKey(grid.ActivePageId, 45, Web("두 번째"));
+        Need(File.ReadAllBytes(copy).SequenceEqual(v), "A repeated promotion never overwrites the first backup.");
+        var linked = store.LinkedLauncher;
+        linked.Add(0, null, "테스트", [QuickLauncherStore.FromEntry(new(false, "https://example.test/"))]);
+        var prior = File.ReadAllBytes(store.FilePath);
+        var next = store.SetKey(grid.ActivePageId, 10, new("실행 그룹", "launcher-group",
+            linked.GroupChoices().Single().Target, "#223344", "globe"));
+        Need(next.Version == 9 && File.ReadAllBytes(Path.Combine(folder, "xl.json.v8.bak")).SequenceEqual(prior),
+            "Linking a group takes a v8 recovery copy.");
+        var blocked = Store(root, "blocked-promotion");
+        var original = Seed(blocked);
+        var bytes = File.ReadAllBytes(blocked.FilePath);
+        File.WriteAllText(GeuttunDeckSnapshots.FolderFor(blocked.FilePath), "unwritable fixture");
+        try { blocked.SetKey(original.ActivePageId, 15, next.Pages.Single(p => p.Id == grid.ActivePageId).Keys[10]); }
+        catch (IOException) { }
+        SameFile(blocked, bytes, "A required version backup cannot silently fail.");
+        Console.WriteLine("PASS XL previous reader compatibility, v8/v9 pre-write copies, repeat promotion and failure protection.");
+    }
+
     private static void CheckRotation(string root)
     {
         var clock = new TestClock();
@@ -237,15 +282,15 @@ internal static class GeuttunDeckHistoryChecks
             clock.Advance(TimeSpan.FromHours(1));
             store.SetKey("home", 10, Web($"저장 {i}"));
         }
-        Need(Directory.GetFiles(folder).Length == 20 && store.ListSnapshots().Select(snapshot => snapshot.SavedAt)
-            .SequenceEqual(Enumerable.Range(6, 20).Reverse().Select(hour => firstTime.AddHours(hour))),
-            "Rotation keeps exactly the twenty newest UTC snapshots.");
+        Need(Directory.GetFiles(folder, "*.json").Length == 5 && store.ListSnapshots().Select(snapshot => snapshot.SavedAt)
+            .SequenceEqual(Enumerable.Range(21, 5).Reverse().Select(hour => firstTime.AddHours(hour))),
+            "Rotation keeps exactly the five newest UTC snapshots.");
         var other = Store(root, "snapshot-other", clock);
         Seed(other);
         Need(other.ListSnapshots().Count == 0, "Another account cannot list these snapshots.");
         other.SelectPage("tools");
         Need(other.ListSnapshots().Count == 1, "Even a page turn backs up a preexisting file before the session's first write.");
-        Console.WriteLine("PASS XL automatic snapshots copy before writing, throttle hourly, isolate accounts and retain the latest 20.");
+        Console.WriteLine("PASS XL automatic snapshots copy before writing, throttle hourly, isolate accounts and retain the latest 5.");
 
         var copies = new GeuttunDeckSnapshots(store.FilePath, clock);
         var ordered = copies.Dates();
@@ -258,7 +303,7 @@ internal static class GeuttunDeckHistoryChecks
         {
             store.SetKey("home", 10, Web("시계 변경 뒤 저장"));
             var afterRollback = copies.Dates();
-            Need(afterRollback.Length == 21 && afterRollback[0] == rollbackTime && afterRollback[^1] == oldest &&
+            Need(afterRollback.Length == 6 && afterRollback[0] == rollbackTime && afterRollback[^1] == oldest &&
                 !store.TakeSnapshotWarning(), "A backwards clock preserves the newest write and a locked old snapshot without a warning.");
         }
 
@@ -277,7 +322,7 @@ internal static class GeuttunDeckHistoryChecks
         {
             store.SetKey("home", 10, Web("회전 재시도"));
             var afterRetry = copies.Dates();
-            Need(afterRetry.Length == 21 && afterRetry[0] == clock.GetUtcNow() && afterRetry[1] == rollbackTime &&
+            Need(afterRetry.Length == 6 && afterRetry[0] == clock.GetUtcNow() && afterRetry[1] == rollbackTime &&
                 afterRetry.Contains(nextOldest) && !afterRetry.Contains(oldest),
                 "Rotation continues deleting older snapshots after a locked file and preserves both post-rollback copies.");
             Need(!File.Exists(oldTemp) && File.Exists(freshTemp) && File.Exists(busyTemp) && !store.TakeSnapshotWarning(),
@@ -287,9 +332,9 @@ internal static class GeuttunDeckHistoryChecks
         clock.Advance(TimeSpan.FromHours(1));
         store.SetKey("home", 10, Web("잠금 해제 뒤 저장"));
         var final = copies.Dates();
-        Need(final.Length == 20 && final[0] == clock.GetUtcNow() && final.Contains(rollbackTime) &&
+        Need(final.Length == 5 && final[0] == clock.GetUtcNow() && final.Contains(rollbackTime) &&
             !final.Contains(nextOldest) && !File.Exists(busyTemp) && !File.Exists(freshTemp),
-            "A later rotation retries deferred deletes and returns to the twenty newest backups.");
+            "A later rotation retries deferred deletes and returns to the five newest backups.");
         Console.WriteLine("PASS XL rotation survives a backwards clock, retries locked deletions, and removes only aged temporary copies.");
     }
 

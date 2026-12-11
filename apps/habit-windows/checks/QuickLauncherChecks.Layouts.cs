@@ -31,6 +31,8 @@ internal static partial class QuickLauncherChecks
             "Reading or re-selecting initial v1 settings never rewrites a user's file.");
         var created = store.AddProfile(first.Revision, "Work");
         string work = created.ActiveProfileId;
+        Check(File.ReadAllBytes(Path.Combine(GeuttunDeckSnapshots.FolderFor(store.FilePath), "groups.json.v1.bak")).SequenceEqual(bytes),
+            "First launcher promotion backs up the exact old file.");
         Check(work != original && created.Version == 2 && created.Revision == first.Revision + 1 &&
             created.Groups.Count == 0 && created.ProfileMascot == "geuttun-basic" && created.Layout == "vertical" &&
             created.ButtonCount == 4 && created.Profiles.Count == 2,

@@ -31,7 +31,7 @@ internal static class GeuttunDeckTransfer
             throw new InvalidDataException("그뚠XL 프로필과 키 그림의 형식을 확인해 주세요.");
         DisconnectGroups(transfer.Pages);
         GeuttunDeckGrid.Validate(transfer.Grid);
-        if (transfer.Version < GridVersion && (transfer.Grid != null || GeuttunDeckGrid.Expanded(transfer.Pages)) ||
+        if (transfer.Version < GridVersion && GeuttunDeckGrid.Expanded(transfer.Pages) ||
             transfer.Pages.Any(page => page.Keys.Keys.Any(k => k is < 0 or >= GeuttunDeckGrid.Maximum)))
             throw new InvalidDataException("가져올 키 배열과 키 번호를 확인해 주세요.");
         var groups = transfer.Pages.Any(page => page.IsGroup);
@@ -69,7 +69,7 @@ internal static class GeuttunDeckTransfer
             pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
             pages.Any(page => page.Background != null) ? 2 : 1;
         var grid = GeuttunDeckGrid.For(snapshot);
-        if (grid != GeuttunDeckGrid.Default || GeuttunDeckGrid.Expanded(pages)) version = GridVersion;
+        if (GeuttunDeckGrid.Expanded(pages)) version = GridVersion;
         var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages, grid == GeuttunDeckGrid.Default ? null : grid);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try

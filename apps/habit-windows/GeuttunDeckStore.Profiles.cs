@@ -79,7 +79,8 @@ internal sealed partial class GeuttunDeckStore
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
         var version = PageKeys(pages).Any(k => k.Action == "launcher-group") ? LinkedGroupVersion :
-            state.Profiles?.Any(p => p.Grid != null || p.PinNext) == true || GeuttunDeckGrid.Expanded(pages) ? GridVersion :
+            // Older readers ignore Grid and PinNext. Only stored slots outside 8×4 require v8.
+            GeuttunDeckGrid.Expanded(pages) ? GridVersion :
             PageKeys(pages).Any(HasNativeLauncherKey) ? NativeLauncherVersion :
             groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
             keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
@@ -249,7 +250,7 @@ internal sealed partial class GeuttunDeckStore
                 var grid = row.TryGetProperty(nameof(GeuttunDeckProfile.Grid), out var cell) ? cell.Deserialize<GeuttunDeckGrid?>() : null;
                 GeuttunDeckGrid.Validate(grid);
                 var pin = row.TryGetProperty(nameof(GeuttunDeckProfile.PinNext),out var flag) && flag.ValueKind == JsonValueKind.True;
-                if (version < GridVersion && (pin || grid != null || GeuttunDeckGrid.Expanded(pages))) continue;
+                if (version < GridVersion && GeuttunDeckGrid.Expanded(pages)) continue;
                 if (version < LinkedGroupVersion && PageKeys(pages).Any(k => k.Action == "launcher-group")) continue;
                 layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected) with { Grid = grid, PinNext = pin });
             }
@@ -358,8 +359,7 @@ internal sealed partial class GeuttunDeckStore
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
         if (state.Version < LinkedGroupVersion && PageKeys(LayoutPages(state)).Any(k => k.Action == "launcher-group"))
             throw InvalidProfiles();
-        if (state.Version < GridVersion && (state.Profiles?.Any(p => p?.Grid != null || p?.PinNext == true) == true ||
-            GeuttunDeckGrid.Expanded(LayoutPages(state)))) throw InvalidProfiles();
+        if (state.Version < GridVersion && GeuttunDeckGrid.Expanded(LayoutPages(state))) throw InvalidProfiles();
         if (state.Version < NativeLauncherVersion && PageKeys(LayoutPages(state)).Any(HasNativeLauncherKey))
             throw InvalidProfiles();
         var pageIds = new HashSet<string>(StringComparer.Ordinal);

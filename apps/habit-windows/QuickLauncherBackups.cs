@@ -11,6 +11,7 @@ internal sealed partial class QuickLauncherStore
         ? message + " 자동 백업에 실패했어요. 저장 공간과 권한을 확인하세요." : message;
 
     internal DateTimeOffset[] BackupDates() => snapshots.Dates();
+    internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private ProfilesFile ReadBackup(DateTimeOffset stamp)
     {
@@ -60,6 +61,13 @@ internal sealed partial class QuickLauncherView
         hint.TextWrapping = TextWrapping.Wrap;
         hint.TextTrimming = TextTrimming.None;
         panel.Children.Add(hint);
+        panel.Children.Add(Command("백업 폴더 열기", "LauncherBackupsOpen", "이 계정의 런처 백업 폴더 열기", () =>
+        {
+            if (!Current()) return;
+            try { store.OpenBackupFolder(); }
+            catch (Exception e) when (Expected(e) || e is System.ComponentModel.Win32Exception)
+            { hint.Text = "백업 폴더를 열 수 없어요. 저장 위치와 권한을 확인해 주세요."; }
+        }));
         var restore = Command("새 프로필로 복원","LauncherBackupRestore","기존 프로필을 그대로 두고 복원",() =>
         {
             if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag: DateTimeOffset stamp } ||

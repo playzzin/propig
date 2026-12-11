@@ -104,6 +104,9 @@ internal sealed partial class QuickLauncherStore
         void Apply(ProfilesFile data)
         {
             if (revision != data.Revision) throw new InvalidOperationException(Stale);
+            int previous = data.Version;
+            var before = Active(data);
+            var layout = (before.Id, before.Layout, before.ButtonCount);
             if (!(changed = edit!(data))) return;
             if (data.Revision == long.MaxValue) throw new InvalidDataException("빠른 실행의 저장 버전을 갱신할 수 없습니다.");
             data.Version = 2;
@@ -114,7 +117,10 @@ internal sealed partial class QuickLauncherStore
             if (HasExtensions(data) && JsonSerializer.SerializeToUtf8Bytes(data).Length > MaxFileBytes)
                 throw new InvalidDataException("빠른 실행 파일의 크기 제한을 넘었습니다.");
             // The previous revision is still on disk, under the account file mutex.
-            if (!automatic) snapshots.BeforeWrite(whileEditing:true,force:forceBackup);
+            snapshots.ProtectUpgrade(previous, data.Version);
+            var after = Active(data);
+            if (!automatic) snapshots.BeforeWrite(whileEditing: true,
+                force: forceBackup || layout != (after.Id, after.Layout, after.ButtonCount));
         }
         try
         {

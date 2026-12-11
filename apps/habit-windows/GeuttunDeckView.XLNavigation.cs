@@ -300,6 +300,13 @@ internal sealed partial class GeuttunDeckView
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });
         if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); });
         AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner));
+        AddMenuItem(menu, "백업 폴더 열기", () =>
+        {
+            if (!current()) return;
+            try { store.OpenBackupFolder(); }
+            catch (Exception e) when (ExpectedError(e) || e is System.ComponentModel.Win32Exception)
+            { Say("백업 폴더를 열 수 없어요. 저장 위치와 권한을 확인해 주세요."); }
+        });
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "프로필 삭제…", () =>
         {

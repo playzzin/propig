@@ -16,7 +16,7 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
 
 internal sealed class GeuttunDeckSnapshots
 {
-    private const int Limit = 20;
+    private const int Limit = 5;
     private static readonly TimeSpan TemporaryLifetime = TimeSpan.FromMinutes(5);
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'.'fffffff'Z'";
     private static readonly ConcurrentDictionary<string, Session> Sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +53,49 @@ internal sealed class GeuttunDeckSnapshots
         }
     }
 
-    // Called under the deck file mutex, before replacing the live file.
+    internal void OpenFolder()
+    {
+        CheckDirectory();
+        Directory.CreateDirectory(directory);
+        CheckDirectory();
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose();
+    }
+
+    // Called under the live file's mutex. Version copies are permanent, separate
+    // from the rolling restore list. Never promote a file if its copy fails.
+    internal void ProtectUpgrade(int previous, int next)
+    {
+        if (next <= previous || !File.Exists(filePath)) return;
+        CheckDirectory();
+        RejectRedirect(filePath);
+        Directory.CreateDirectory(directory);
+        var copy = Path.Combine(directory, $"{Path.GetFileName(filePath)}.v{previous}.bak");
+        RejectRedirect(copy);
+        if (File.Exists(copy))
+        {
+            using var existing = File.OpenRead(copy);
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(existing);
+                if (doc.RootElement.TryGetProperty("Version", out var value) && value.TryGetInt32(out var v) && v == previous) return;
+            }
+            catch (System.Text.Json.JsonException) { }
+            throw new IOException("이전 버전 백업을 확인할 수 없어 저장을 중단했습니다. 백업 폴더를 확인해 주세요.");
+        }
+        var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var input = File.OpenRead(filePath))
+            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, copy);
+        }
+        finally { TryDelete(temporary); }
+    }
+
     internal void BeforeWrite(bool whileEditing, bool force = false)
     {
         if (!File.Exists(filePath)) return;

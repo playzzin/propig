@@ -115,6 +115,9 @@ internal sealed partial class GeuttunDeckStore
             void Update(GeuttunDeckState state)
             {
                 profile = ActiveProfile(state);
+                var oldVersion = state.Version;
+                var oldGrid = GeuttunDeckGrid.For(state);
+                var oldPin = GeuttunDeckGrid.Pinned(state);
                 // Use the file ID and Windows change time to reuse the last verified fingerprint.
                 // Fall back to hashing when the file system cannot report a change time.
                 // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
@@ -144,7 +147,10 @@ internal sealed partial class GeuttunDeckStore
                 if (shouldWrite?.Invoke() == false) return;
                 // Refuse before replacing the file: a layout over the limit could not be opened again.
                 using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
-                snapshots.BeforeWrite(snapshotWhileEditing,forceSnapshot);
+                snapshots.ProtectUpgrade(oldVersion, state.Version);
+                bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
+                    oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
+                snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.
                 if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
@@ -166,6 +172,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
+    internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
     private static InvalidDataException InvalidKeyArtwork() => new("키 그림을 읽을 수 없습니다. 지원하는 PNG 또는 GIF를 선택해 주세요.");
