@@ -427,6 +427,9 @@ internal sealed partial class QuickLauncherView
         var tile = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(small ? 4 : 6),
             Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : fill, Child = glyph,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (item.Action == "web" && item.Icon != null)
+            tile.Child = GeuttunDeckEditor.Graphic(item.Icon, size * .65,
+                SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.White);
         if ((item.Action is "app" or "folder" or "file") && !SystemParameters.HighContrast)
         {
             async void LoadIcon(object sender, RoutedEventArgs args)

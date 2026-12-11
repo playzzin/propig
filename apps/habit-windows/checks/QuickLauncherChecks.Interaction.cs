@@ -12,8 +12,7 @@ internal static partial class QuickLauncherChecks
 {
     private static void SelectConfigProfile(Window sheet,string id)
     {
-        var picker=Find<ComboBox>(sheet,"QuickLauncherConfigProfile");
-        picker.SelectedItem=picker.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,id));Pump();
+        Click(Find<ButtonBase>(sheet,"QuickLauncherProfileSelect-" + id)); Pump();
     }
     private static bool PressDock(UIElement target,Key key)
     {
@@ -63,7 +62,19 @@ internal static partial class QuickLauncherChecks
                 var newGroup=store.Read().Groups.Single(g=>g.Slot==4);
                 Check(Shows("QuickLauncherRun-"+newGroup.Id)&&store.Read().Revision==state.Revision+1&&newGroup.Items.Count==2&&sent.IsEmpty,
                     "The first real addition makes the next page, selects it, and makes one write without opening either link.");
-                Click(B("QuickLauncherPagePrevious"));Pump();
+                if (layout == "square")
+                {
+                    var dots = Find<TextBlock>(view, "QuickLauncherPageLabel");
+                    Check(dots.Text == "○●" && dots.IsVisible && !Shows("QuickLauncherPageNext") &&
+                        !Shows("QuickLauncherDockFold") && Shows("QuickLauncherDockMenu") && Shows("QuickLauncherDrop"),
+                        "Panel footer uses page dots, add and menu.");
+                    Check(QuickLauncherView.PageGesture(4, 26, 32, 2, 1) == -1 &&
+                        QuickLauncherView.PageGesture(29, 4, 32, 2, 0) == 1 &&
+                        QuickLauncherView.PageGesture(25, 25, 32, 2, 0) == 1, "Drag either way or select a dot.");
+                    PressDock(B("QuickLauncherDrop"), Key.PageUp);
+                }
+                else Click(B("QuickLauncherPagePrevious"));
+                Pump();
                 var launch=B("QuickLauncherRun-"+ids[0]);launch.Focus();Pump();
                 Check(!Shows("QuickLauncherEdit-"+ids[0])&&!Shows("QuickLauncherDelete-"+ids[0]),"Keyboard focus reveals no destructive overlays in normal use.");
                 Check(PressDock(launch,Key.F2),"F2 opens the ordinary editor");
@@ -76,7 +87,9 @@ internal static partial class QuickLauncherChecks
                 var revision=store.Read().Revision;
                 Click(B("QuickLauncherRun-"+ids[0]));Pump();
                 Check(sent.IsEmpty&&store.Read().Revision==revision,"Selecting an item to move never runs or changes it.");
-                Click(B("QuickLauncherPageNext"));Pump();Click(B("QuickLauncherEmpty-7"));
+                if (layout == "square") PressDock(B("QuickLauncherDrop"), Key.PageDown);
+                else Click(B("QuickLauncherPageNext"));
+                Pump();Click(B("QuickLauncherEmpty-7"));
                 Until(()=>store.Read().Groups.Single(g=>g.Id==ids[0]).Slot==6);
                 Check(sent.IsEmpty&&view.ManagerWindow==null,"Choosing a destination moves the original group to its exact slot.");
                 Click(B("QuickLauncherDelete-"+ids[0]));form=Manager(view,"QuickLauncherConfirm");

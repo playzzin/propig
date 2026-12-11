@@ -11,10 +11,11 @@ internal sealed record LauncherAppearance(string Theme = "system", string Mascot
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LauncherKnobKeys? KnobKeys = null);
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }
     // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target;
-    public override int GetHashCode() => HashCode.Combine(Title, Action, Target);
+    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target && Icon == other.Icon;
+    public override int GetHashCode() => HashCode.Combine(Title, Action, Target, Icon);
 }
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
 {
@@ -77,6 +78,7 @@ internal sealed partial class QuickLauncherStore
     private static bool ValidShape(LauncherItem? item)
     {
         if (item == null || !GeuttunDeckTargets.ValidLabel(item.Title) || item.Target == null) return false;
+        if (item.Icon != null && (item.Action != "web" || !GeuttunDeckStore.IconIds.Contains(item.Icon))) return false;
         if (item.Action == "web") return GeuttunDeckDropTargets.Web(item.Target) != null;
         if (!GeuttunDeckDropTargets.IsLocalShape(item.Target)) return false;
         var ext = Path.GetExtension(item.Target);

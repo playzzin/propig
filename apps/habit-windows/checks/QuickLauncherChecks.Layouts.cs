@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using ProPig.Habits;
 
@@ -397,7 +398,9 @@ internal static partial class QuickLauncherChecks
             string second = active.ActiveProfileId;
             Check(second != original && active.Groups.Count == 0 && active.Layout == "vertical" && active.ButtonCount == 4,
                 "Creating a profile from settings activates an independent, empty default dock.");
-            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
+            var chip = Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second);
+            Check(chip.ToolTip?.ToString()?.Contains("Alternate") == true && PressDock(chip, Key.F2),
+                "Each chip exposes its full name and keyboard rename.");
             Find<TextBox>(sheet, "QuickLauncherProfileNameInput").Text = "Conference";
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileRename"));
             Until(() => store.Read().Profiles.Any(p => p.Id == second && p.Name == "Conference"));
@@ -426,18 +429,19 @@ internal static partial class QuickLauncherChecks
             Click(Find<ButtonBase>(view,"QuickLauncherMascot"));
             sheet=Manager(view,"QuickLauncherConfigManagement");
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
-            Click(Find<ButtonBase>(sheet, "QuickLauncherProfileDelete"));
+            PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second), Key.Delete);
             Check(store.Read().Profiles.Count == 2, "Opening delete confirmation leaves both profiles in place.");
             Until(()=>Locate<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete")?.IsVisible==true);
             var staleConfirm=Find<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete");
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCancelDelete"));Pump();Click(staleConfirm);Pump();
             Check(store.Read().Profiles.Count==2,"A canceled destructive control cannot be invoked after the form changes.");
-            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileDelete"));
+            PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second), Key.Delete);
             Until(()=>Locate<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete")?.IsVisible==true);
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete"));
             Until(() => store.Read().Profiles.Count == 1);
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
-            Check(store.Read().ActiveProfileId == original && !Find<ButtonBase>(sheet, "QuickLauncherProfileDelete").IsEnabled,
+            PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + original), Key.Delete);
+            Check(store.Read().ActiveProfileId == original && Locate<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete") == null,
                 "The last profile is protected in the settings sheet.");
         }
         finally { view.ManagerWindow?.Close(); window.Close(); }

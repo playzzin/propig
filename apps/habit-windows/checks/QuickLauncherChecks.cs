@@ -88,6 +88,14 @@ internal static partial class QuickLauncherChecks
             var files = MakeFiles(fixture.FullName);
             if (dockOnly)
             {
+                var branded = Path.Combine(fixture.FullName, "branded.exe");
+                var alias = Path.Combine(fixture.FullName, "branded.lnk");
+                File.Copy(Path.Combine(AppContext.BaseDirectory, "ProPig.Habits.exe"), branded);
+                SaveLink(alias, branded);
+                var image = Complete(QuickLauncherIcons.LoadAsync(At(branded)));
+                Check(image != null && ReferenceEquals(image, Complete(QuickLauncherIcons.LoadAsync(At(alias)))) &&
+                    Complete(QuickLauncherIcons.LoadAsync(Web(FirstUrl))) == null,
+                    "Local EXE and shortcut icons resolve without fetching web imagery.");
                 CheckDockStore(fixture.FullName);
                 CheckDockWindow(fixture.FullName, files);
                 Console.WriteLine("PASS Quick Launcher dock: legacy lists, slot hit targets, group editing, open-window selection and fold.");

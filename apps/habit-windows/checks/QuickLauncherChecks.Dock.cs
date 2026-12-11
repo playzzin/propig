@@ -302,7 +302,10 @@ internal static partial class QuickLauncherChecks
         var member = $"QuickLauncherItemEdit-{target}-1";
         manager = Manager(dock, member);
         Click(Find<ButtonBase>(manager, member));
-        var changed = Web("https://edited.invalid/new") with { Title = "Changed member" };
+        var changed = Web("https://edited.invalid/new") with { Title = "Changed member", Icon = "music" };
+        Find<Expander>(manager, "XLIconGallery").IsExpanded = true;
+        Pump();
+        Click(Find<ButtonBase>(manager, "XLIcon-music"));
         Find<TextBox>(manager, "QuickLauncherItemName").Text = changed.Title;
         Find<TextBox>(manager, "QuickLauncherItemTarget").Text = changed.Target;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));

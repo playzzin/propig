@@ -32,7 +32,7 @@ internal sealed partial class QuickLauncherView
         // Kept in separate rows so a wide horizontal strip, hexagon or ring never intercepts menu/slot input.
         var header = new Grid { Margin = new(5,5,5,4), MaxWidth = 244, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach(var w in new[]{22d,-1,22,23}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
-        var footer = new Grid { Margin = new(5,3,5,5), MaxWidth = 184, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var footer = new Grid { Margin = new(4,1,4,2), MaxWidth = 130, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach(var w in new[]{20d,-1,20,23,22}) footer.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
         void Add(Grid row, UIElement item,int col) { Grid.SetColumn(item,col); row.Children.Add(item); }
         Border Section(Grid section,int row,double cap)
@@ -61,7 +61,25 @@ internal sealed partial class QuickLauncherView
         pagePrev.Click+=(_,_)=>ChangePage(-1,false); pageNext.Click+=(_,_)=>ChangePage(1,false);
         Add(footer,pagePrev,0); Add(footer,pageNext,2);
         pageLabel=Identify(new TextBlock { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Center,
-            FontFamily=new("Segoe UI"),FontSize=10, FontWeight=FontWeights.SemiBold, IsHitTestVisible=false },"QuickLauncherPageLabel","버튼 페이지");
+            FontFamily=new("Segoe UI Symbol"), FontSize=11, Cursor=Cursors.Hand, Background=Brushes.Transparent,
+            Padding = new(3,4,3,4) },"QuickLauncherPageLabel","버튼 페이지");
+        Point? start = null;
+        pageLabel.MouseLeftButtonDown += (_, e) =>
+        {
+            if (PageCount() < 2 || busy || !Live || dockFolded) return;
+            e.Handled = true;
+            if (pageLabel.CaptureMouse()) start = e.GetPosition(pageLabel);
+        };
+        pageLabel.MouseLeftButtonUp += (_, e) =>
+        {
+            if (start is not { } origin) return;
+            e.Handled = true;
+            var end = e.GetPosition(pageLabel);
+            pageLabel.ReleaseMouseCapture();
+            int delta = PageGesture(origin.X, end.X, pageLabel.ActualWidth, PageCount(), dockPage);
+            if (delta != 0) ChangePage(delta, false);
+        };
+        pageLabel.LostMouseCapture += (_, _) => start = null;
         Add(footer,pageLabel,1);
         dockAdd=DockButton("QuickLauncherDrop","첫 빈칸에 바로가기 추가",22,23);
         dockAdd.Click+=(_,_)=>{ if(Position() is {} at) OpenFirstEmpty(at); };
@@ -135,11 +153,21 @@ internal sealed partial class QuickLauncherView
 
     private int PageCount() => QuickLauncherArrangement.PagesFor(state);
 
+    // A bounded strip of dots keeps even a 24-page, one-button profile compact.
+    private static int DotStart(int pages, int current) => Math.Clamp(current - 2, 0, Math.Max(0, pages - 5));
+    internal static int PageGesture(double start, double end, double width, int pages, int current)
+    {
+        if (Math.Abs(end - start) >= 10) return end < start ? 1 : -1;
+        if (end < 0 || end >= width || width <= 0 || pages < 2) return 0;
+        return DotStart(pages, current) + (int)(end / width * Math.Min(pages, 5)) - current;
+    }
+
     private bool ChangePage(int delta,bool refocus)
     {
         if(busy || dockFolded || !Live) return false;
         int page=Math.Clamp(dockPage+delta,0,PageCount()-1);
         if(page==dockPage) return false;
+        ClearKnobSelection();
         int old=SlotUnder(Keyboard.FocusedElement as DependencyObject);
         int relative=old>=0 ? old%CountPerPage : 0;
         dockPage=page; RenderDock();
@@ -233,17 +261,19 @@ internal sealed partial class QuickLauncherView
             return;
         }
         RestorePanelChrome();
-        // On a single page the only footer actions are Add and Fold. Keep them adjacent,
-        // including on shaped docks where the footer has its own visible background.
-        var navigation = overflow ? Visibility.Visible : Visibility.Collapsed;
-        pagePrev!.Visibility = pageNext!.Visibility = pageLabel!.Visibility = navigation;
+        pagePrev!.Visibility = pageNext!.Visibility = dockFold!.Visibility = Visibility.Collapsed;
+        pageLabel!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         profilePrev!.Visibility = profileNext!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
         var headerGrid = (Grid)profilePlate!.Child;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
         var footerGrid = (Grid)pagePlate!.Child;
-        footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(overflow ? 20 : 0);
-        footerGrid.ColumnDefinitions[1].Width = overflow ? new(1, GridUnitType.Star) : new(0);
-        pagePlate.HorizontalAlignment = overflow ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        headerGrid.ColumnDefinitions[3].Width = new(0);
+        ParentIn(dockMenu!, footerGrid);
+        Grid.SetColumn(dockMenu!, 4);
+        footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(0);
+        footerGrid.ColumnDefinitions[1].Width = GridLength.Auto;
+        footerGrid.ColumnDefinitions[4].Width = new(24);
+        pagePlate.HorizontalAlignment = HorizontalAlignment.Center;
         // Keep the bounds of the shell alive for accessible status popups in every arrangement.
         dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
         ((Border)dockShell.Child).BorderBrush=shaped?Brushes.Transparent:Colors.Ring;
@@ -357,7 +387,9 @@ internal sealed partial class QuickLauncherView
         AutomationProperties.SetHelpText(profileName,QuickLauncherArrangement.IsStrip(arrangement.Layout)?"클릭하면 프로필과 배치 설정을 엽니다. 끌어서 런처를 이동합니다.":"현재 프로필의 버튼 수, 모양과 배치를 변경합니다.");
         RefreshNavigationAvailability();
         int pages=PageCount();
-        pageLabel!.Text=$"{dockPage+1} / {pages}";
+        pageLabel!.Text = string.Concat(Enumerable.Range(DotStart(pages, dockPage), Math.Min(pages, 5))
+            .Select(p => p == dockPage ? "●" : "○"));
+        pageLabel.ToolTip = $"{dockPage+1} / {pages} · 점을 누르거나 좌우로 끌어 넘기세요. 휠과 Page Up·Down도 쓸 수 있어요.";
         AutomationProperties.SetName(pageLabel,$"버튼 페이지 {dockPage+1}/{pages}");
         AutomationProperties.SetHelpText(dockList,$"{arrangement.Layout} 배치, {per}칸. 방향키로 이동하고 Page Up·Down으로 페이지를 전환합니다.");
         DrawArrangementSurface();

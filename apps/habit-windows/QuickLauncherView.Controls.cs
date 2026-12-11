@@ -63,11 +63,6 @@ internal sealed partial class QuickLauncherView
         return tile;
     }
 
-    private static string Glyph(LauncherItem item) => item.Action switch
-    {
-        "web" => "\uE774", "folder" => "\uE8B7", "app" => "\uECAA", _ => "\uE8A5"
-    };
-
     private Button MakeDropZone()
     {
         var button = Command("", "QuickLauncherDrop", "파일이나 링크를 놓아 새 바로가기 만들기", () =>
@@ -179,14 +174,14 @@ internal sealed partial class QuickLauncherView
         run.Height = 49;
         run.BorderThickness = new Thickness(0);
         run.Background = Brushes.Transparent;
-        run.ToolTip = group.Items.Count == 0 ? summary : $"{group.Name} · {group.Items.Count}개 열기\n{summary}";
+        run.ToolTip = group.Items.Count == 0 ? summary : $"{group.Name} · {group.Items.Count}개 열기\n{summary}\n" + LauncherGroupChoice.ReuseHint;
         AutomationProperties.SetHelpText(run, group.Items.Count == 0 ? summary : $"{group.Items.Count}개 열기. 다른 그룹 위로 끌어 합칠 수 있습니다.");
         row.Children.Add(run);
         groupButtons[group.Id] = run;
         WireDrag(run, group.Id);
 
         var face = new DockPanel { Margin = new Thickness(4, 0, 4, 0), IsHitTestVisible = false };
-        var icon = Icon(group.Items.Count == 1 ? Glyph(group.Items[0]) : "\uE8FD");
+        var icon = group.Items.Count == 1 ? ItemPicture(group.Items[0], 26) : Icon("\uE8FD");
         icon.Margin = new Thickness(2, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
         face.Children.Add(icon);
@@ -252,7 +247,7 @@ internal sealed partial class QuickLauncherView
         AutomationProperties.SetHelpText(run, item.Target);
         row.Children.Add(run);
         var face = new DockPanel { IsHitTestVisible = false, Margin = new Thickness(3, 0, 4, 0) };
-        var icon = Icon(Glyph(item), small: true);
+        var icon = ItemPicture(item, 19);
         icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
         face.Children.Add(icon);

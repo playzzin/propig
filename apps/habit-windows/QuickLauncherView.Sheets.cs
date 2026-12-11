@@ -209,10 +209,10 @@ internal sealed partial class QuickLauncherView
         return card;
     }
 
-    private static DockPanel PickerFace(LauncherItem item)
+    private DockPanel PickerFace(LauncherItem item)
     {
         var row = new DockPanel { LastChildFill = true, Margin = new Thickness(5, 1, 1, 1) };
-        var icon = Icon(Glyph(item), true); icon.Width = icon.Height = 19; icon.Margin = new Thickness(0, 0, 7, 0);
+        var icon = ItemPicture(item, 19); icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon); row.Children.Add(Label(item.Title, 12));
         return row;
     }

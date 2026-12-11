@@ -155,6 +155,25 @@ internal sealed partial class QuickLauncherView
         var target = Field("항목 대상", original.Target);
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
+        string? iconId = original.Icon;
+        if (original.Action == "web")
+        {
+            var row = new DockPanel { Margin = new(0,5,0,4) };
+            var preview = new ContentControl { Content = ItemPicture(original, 24), Margin = new(3) };
+            DockPanel.SetDock(preview, Dock.Left);
+            row.Children.Add(preview);
+            void Preview(string? id)
+            {
+                if (!Valid(at) || !form.IsAncestorOf(row)) return;
+                iconId = id;
+                preview.Content = ItemPicture(original with { Icon = id, Title = name.Text }, 24);
+            }
+            row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
+            form.Children.Add(row);
+            var gallery = GeuttunDeckEditor.IconGallery((Style)FindResource("WidgetManagerButton"), id => Preview(id));
+            gallery.Header = "XL 아이콘 선택";
+            form.Children.Add(gallery);
+        }
         var actions = FormActions();
         async Task Submit()
         {
@@ -169,7 +188,7 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with { Title = title });
+                state = store.EditItem(at.Revision, group.Id, index, next with { Title = title, Icon = next.Action == "web" ? iconId : null });
                 CloseForm();
                 RenderGroups();
                 Say("항목을 변경했습니다.");
