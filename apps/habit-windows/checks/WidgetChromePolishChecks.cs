@@ -40,6 +40,20 @@ internal static class WidgetChromePolishChecks
             Check(entry.OpensCompactRecords(saved, "fixture"), "Explicit compact view survives a larger window.");
         }
         int settingsCalls = 0;
+        foreach (var entry in WidgetEntry.Listed.Append(WidgetEntry.DetachedMemo))
+        {
+            var options = WidgetDisplayMode.For(entry.Id);
+            foreach (var mode in options)
+            {
+                var sample = new DesktopWidgetPlacement();
+                sample.SetVisible("future-part",false);
+                sample.SetVisible("memo-editor-status",false);
+                foreach (var part in mode.Managed(entry.Id)) sample.SetVisible(part.Key,!mode.Hidden.Contains(part.Key));
+                Check(mode.Hidden.All(k=>WidgetPresentation.Parts(entry.Id).Any(p=>p.Key==k)) &&
+                    options.Single(x=>x.Matches(entry.Id,sample))==mode && !sample.IsVisible("future-part") &&
+                    !sample.IsVisible("memo-editor-status"),"View modes only affect the intended registered parts.");
+            }
+        }
         try
         {
             host.UseWidgetFrame();
@@ -76,6 +90,18 @@ internal static class WidgetChromePolishChecks
             Check(Alpha(handle) == 140 && !host.IsActive, "Unfocused widget must keep its chosen transparency.");
             host.Activate(); Pump();
             Check(host.IsActive && Alpha(handle) == 255 && placement.Window.OpacityPercent == 55, "Focused widget must clear without overwriting the saved transparency.");
+            var idle = items.Single(x => AutomationProperties.GetAutomationId(x) == "WidgetDimWhenIdle");
+            idle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump();
+            second.Activate(); Pump();
+            Check(host.IsWidgetIdle && Alpha(handle) == 61 && placement.Window.OpacityPercent == 55 &&
+                ((Button)host.Template.FindName("WidgetActionButton",host)).Opacity==0,"Idle mode only dims the inactive window.");
+            host.SetHoverDim(true); Pump();
+            Check(!host.IsWidgetIdle && Alpha(handle)==140,"Hovering restores the original opacity.");
+            host.SetHoverDim(false); host.SetWidgetMenuActive(true); Pump();
+            Check(!host.IsWidgetIdle && Alpha(handle)==255,"A widget menu temporarily restores contrast without activation.");
+            host.SetWidgetMenuActive(false); Pump();
+            Check(host.IsWidgetIdle && !host.IsActive && Alpha(handle)==61,"The selected opacity returns after closing the menu.");
+            Check(!ProPigWindow.WithIdleDim(new(DimOnHover:true),true).DimOnHover,"Opposite hover behaviours cannot both be enabled.");
             var roundTrip = JsonSerializer.Deserialize<DesktopWidgetPlacement>(JsonSerializer.Serialize(placement))!;
             Check(roundTrip.Window == placement.Window, "New options must survive a round trip.");
             second.Activate(); Pump();

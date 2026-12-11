@@ -32,23 +32,32 @@ internal sealed partial class ProPigWindow
     private Color WidgetCanvasColor => HasMiraSkinFrame ? ChromeAppearance.DeviceCanvas :
         SystemParameters.HighContrast && !ChromeAppearance.HighContrast ? SystemColors.WindowColor : ChromeAppearance.Canvas;
     private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
-    private bool hoverDimmed;
-    internal bool TracksHover => presentation?.Window.DimOnHover == true && IsVisible &&
+    private bool pointerOverWidget, menuActive;
+    public static readonly DependencyProperty IsWidgetIdleProperty = DependencyProperty.Register(nameof(IsWidgetIdle),
+        typeof(bool),typeof(ProPigWindow),new PropertyMetadata(false));
+    public bool IsWidgetIdle => (bool)GetValue(IsWidgetIdleProperty);
+    internal void SetWidgetMenuActive(bool active)
+    {
+        if (menuActive == active) return;
+        menuActive=active;
+        if (presentation?.Window is { DimWhenIdle:true } or { ClearWhenActive:true }) ApplyWindowOptions();
+    }
+    internal bool TracksHover => presentation?.Window is { DimOnHover:true } or { DimWhenIdle:true } && IsVisible &&
         WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast && !ClearForInteraction;
-    private bool ClearForInteraction => IsActive && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
+    private bool ClearForInteraction => (IsActive || menuActive) && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
     internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
     internal event Action<ProPigWindow>? HoverTrackingChanged;
 
     internal void SetHoverDim(bool value)
     {
-        if (hoverDimmed == value) return;
-        hoverDimmed = value;
+        if (pointerOverWidget == value) return;
+        pointerOverWidget = value;
         ApplyWindowOptions();
     }
 
     private void ResetHoverEffect()
     {
-        hoverDimmed = false;
+        pointerOverWidget = false;
         ApplyWindowOptions();
     }
 
@@ -74,13 +83,17 @@ internal sealed partial class ProPigWindow
         if (presentation?.Window is not { } options) { if (summonTopmost) Topmost = true; return; }
         Topmost = options.AlwaysOnTop || summonTopmost;
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
-        if (!TracksHover) hoverDimmed = false;
+        if (!TracksHover) pointerOverWidget = false;
+        bool idle = options.DimWhenIdle && !pointerOverWidget && !IsMouseOver && !IsActive && !menuActive &&
+            !IsEditingLayout && !HighContrast && IsVisible && WindowState != WindowState.Minimized;
+        if (IsWidgetIdle != idle) SetValue(IsWidgetIdleProperty,idle);
         HoverTrackingChanged?.Invoke(this);
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         var highContrast = HighContrast;
         var baseOpacity = highContrast || ClearForInteraction ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
-        var opacity = hoverDimmed ? baseOpacity * 65 / 100 : baseOpacity;
+        var opacity = idle ? Math.Min(baseOpacity,Math.Max(20,baseOpacity * 45 / 100)) :
+            pointerOverWidget && options.DimOnHover ? baseOpacity * 65 / 100 : baseOpacity;
         var clickThrough = PassesPointerInput;
         var layered = clickThrough || opacity < 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);

@@ -604,6 +604,12 @@
                         </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsWidgetIdle" Value="True">
+                            <Setter TargetName="WidgetActionButton" Property="Opacity" Value="0" />
+                            <Setter TargetName="MinimizeButton" Property="Opacity" Value="0" />
+                            <Setter TargetName="ResizeButton" Property="Opacity" Value="0" />
+                            <Setter TargetName="PinButton" Property="Opacity" Value="0" />
+                        </Trigger>
                         <Trigger Property="HasWidgetSettings" Value="True">
                             <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
                             <Setter TargetName="PinButton" Property="Visibility" Value="Visible" />

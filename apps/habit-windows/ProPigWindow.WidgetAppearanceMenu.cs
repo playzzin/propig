@@ -15,6 +15,8 @@ internal sealed partial class ProPigWindow
     public bool ShowHeaderCharacter => (bool)GetValue(ShowHeaderCharacterProperty);
 
     internal static readonly int[] OpacityStops = [100, 85, 70, 55];
+    internal static WidgetWindowOptions WithIdleDim(WidgetWindowOptions options, bool enabled) =>
+        options with { DimWhenIdle = enabled, DimOnHover = !enabled && options.DimOnHover };
     internal static WidgetWindowOptions WithOpacity(WidgetWindowOptions options, int opacity) =>
         options with { OpacityPercent = opacity, Backdrop = opacity == 100 ? options.Backdrop : WidgetBackdrop.Solid };
 
@@ -24,6 +26,7 @@ internal sealed partial class ProPigWindow
         AutomationProperties.SetAutomationId(menu, "WidgetTransparencyMenu");
         var choices = new List<(MenuItem Item, int Opacity)>();
         var clear = new MenuItem { Header = "사용 중에는 불투명하게", IsCheckable = true };
+        var idle = new MenuItem { Header = "사용하지 않을 때 흐리게", IsCheckable = true };
         foreach (var opacity in OpacityStops)
         {
             var item = new MenuItem { Header = opacity == 100 ? "0% · 불투명" : $"{100 - opacity}%", IsCheckable = true };
@@ -37,6 +40,9 @@ internal sealed partial class ProPigWindow
         AutomationProperties.SetAutomationId(clear, "WidgetOpaqueWhileActive");
         clear.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => o with { ClearWhenActive = !o.ClearWhenActive }); Refresh(); };
         menu.Items.Add(clear);
+        AutomationProperties.SetAutomationId(idle,"WidgetDimWhenIdle");
+        idle.Click += (_,e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => WithIdleDim(o,!o.DimWhenIdle)); Refresh(); };
+        menu.Items.Add(idle);
         if (openAppearanceSettings != null)
         {
             menu.Items.Add(new Separator());
@@ -54,6 +60,7 @@ internal sealed partial class ProPigWindow
             var options = presentation?.Window ?? new WidgetWindowOptions();
             foreach (var (item, opacity) in choices) item.IsChecked = opacity == options.OpacityPercent;
             clear.IsChecked = options.ClearWhenActive;
+            idle.IsChecked = options.DimWhenIdle;
         }
     }
 
