@@ -137,6 +137,17 @@ internal static partial class WidgetSessionChecks
         await Paint();
         var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
         var renderPanel = Visuals<WidgetSettingsPanel>(panel).Single();
+        var compactView = Named<RadioButton>(renderPanel,"간편형");
+        compactView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,compactView));
+        await Paint();
+        Check(!ClockPlacement().IsVisible("date") && ClockPlacement().IsVisible("forecast") &&
+            ClockPlacement().IsVisible("weather") && Named<RadioButton>(gear,"간편형").IsChecked==true,
+            "시계 간편형은 7일 예보를 유지하고 XL과 설정창을 함께 갱신합니다.");
+        var detailView = Named<RadioButton>(gear,"상세형");
+        detailView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,detailView));
+        await Paint();
+        Check(WidgetPresentation.Parts("clock").All(p=>ClockPlacement().IsVisible(p.Key)) &&
+            Named<RadioButton>(renderPanel,"상세형").IsChecked==true,"상세형은 같은 저장 경로로 적용합니다.");
         var part = WidgetPresentation.Parts("clock").First();
         var xlPart = Named<CheckBox>(renderPanel, part.Label);
         var gearPart = Named<CheckBox>(gear, part.Label);
@@ -162,6 +173,42 @@ internal static partial class WidgetSessionChecks
         await Pick(Named<ComboBox>(renderPanel, "배경"), "반투명 85%");
         Check(ClockPlacement().Window is { OpacityPercent: 85, Backdrop: WidgetBackdrop.Solid } && LayeredOpacity(clock) == 217,
             "불투명도와 배경 적용을 한 선택으로 요청합니다.");
+        // Use both actual settings entry points and re-read the account file after each click.
+        var recipient = "system";
+        var beforeCopy = layoutStore.ReadOrUpdate().Placement(recipient).Window;
+        Check(beforeCopy.OpacityPercent != 85, "복사 대상과 원본의 불투명도를 구분합니다.");
+        async Task CopyAndUndo(WidgetSettingsPanel settings)
+        {
+            var copy = Visuals<WidgetAppearanceCopyPanel>(settings).Single();
+            Check(copy.IsVisible && copy.Header.ToString()!.Contains("85%"), "같은 모양 설정에서 원본의 불투명도를 표시합니다.");
+            copy.IsExpanded = true;
+            await Paint();
+            T ActionById<T>(string id) where T : FrameworkElement =>
+                Visuals<T>(copy).Single(c => AutomationProperties.GetAutomationId(c) == id);
+            ActionById<CheckBox>("WidgetCopyTarget-" + recipient).IsChecked = true;
+            await Press(ActionById<Button>("WidgetCopyApply"));
+            var changed = layoutStore.ReadOrUpdate().Placement(recipient).Window;
+            Check(changed.OpacityPercent == 85 && changed.ClickThrough == beforeCopy.ClickThrough &&
+                changed.LockPosition == beforeCopy.LockPosition && ClockPlacement().Window.OpacityPercent == 85,
+                "두 경로 모두 저장된 대상 위젯의 투명도를 변경하고 원본과 조작 설정을 보호합니다.");
+            var undo = ActionById<Button>("WidgetCopyUndo");
+            Check(undo.IsVisible, "저장 후에도 같은 패널에서 되돌리기를 찾을 수 있습니다.");
+            await Press(undo);
+            Check(layoutStore.ReadOrUpdate().Placement(recipient).Window == beforeCopy, "저장된 원래 모양으로 복원합니다.");
+            copy.IsExpanded = false;
+        }
+        await CopyAndUndo(renderPanel);
+        settingsMethod.Invoke(controller, [WidgetEntry.ById("clock"), clock]);
+        await Paint();
+        var otherGear = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
+        var otherPanel = Visuals<WidgetSettingsPanel>(otherGear).Single();
+        otherPanel.SelectTab(WidgetSettingsTab.Appearance);
+        await Paint();
+        await CopyAndUndo(otherPanel);
+        otherGear.Close();
+        xl.Activate();
+        await Paint();
+        Console.WriteLine("PASS XL and standalone WidgetSettingsPanel share opacity copy, durable undo and original window titles.");
         renderPanel.RefreshCompactAppearance(ClockPlacement(), highContrast: true);
         Check(!Named<ComboBox>(renderPanel, "배경").IsEnabled &&
             Visuals<TextBlock>(renderPanel).Any(text => text.Text.Contains("고대비 모드", StringComparison.Ordinal)),
