@@ -336,8 +336,8 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "market", "system", "geuttun-xl", "quick-launcher", "memo-workspace", "todo-planner", "habit-daily"]),
-            "Private menu windows must stay out of guest restore.");
+            .SetEquals(["clock", "market", "system", "geuttun-xl", "quick-launcher", "memo-workspace", "todo-planner", "habit-daily", "calculator"]),
+            "Guests restore the offline calculator while private web pages including bookmarks and sticky notes stay out.");
         Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock"]) == null &&
