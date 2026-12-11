@@ -25,6 +25,10 @@ internal sealed record LauncherState(int Version, long Revision, List<LauncherGr
     [JsonIgnore] internal string? SourcePath { get; set; }
     [JsonIgnore] internal string ActiveProfileId { get; init; } = QuickLauncherStore.DefaultProfileId;
     [JsonIgnore] internal IReadOnlyList<LauncherProfile> Profiles { get; init; } = [];
+    [JsonIgnore] internal bool AppSwitchPaused { get; init; }
+    [JsonIgnore] internal string? ManualProfileId { get; init; }
+    internal string? ProfileFor(string exe) => AppSwitchPaused ? null :
+        Profiles.FirstOrDefault(p => p.Apps.Contains(exe, StringComparer.OrdinalIgnoreCase))?.Id ?? ManualProfileId;
     [JsonIgnore] internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
     [JsonIgnore] internal string? ProfileMascot { get; init; }
     [JsonIgnore] internal int ButtonCount { get; init; } = QuickLauncherStore.DefaultButtonCount;

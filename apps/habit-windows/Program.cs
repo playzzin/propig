@@ -73,6 +73,8 @@ internal sealed class DesktopWidgetPlacement
     public WidgetClockOptions? ClockOptions { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SystemHardwareAlwaysExpanded { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CalendarExpanded { get; set; }
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
@@ -110,7 +112,10 @@ internal sealed record WidgetClockOptions(bool TwelveHour = false, bool HideSeco
 
 internal sealed partial class HabitApp
 {
-    private sealed record WidgetLayout(FrameworkElement Root, ContentControl Summary, ScrollViewer List, HabitWidgetMotion Motion);
+    private sealed record WidgetLayout(FrameworkElement Root, ContentControl Summary, ScrollViewer List, HabitWidgetMotion Motion, CompletionUndoBar Undo)
+    {
+        internal Dictionary<(DateOnly Day, string Id), CheckBox> Checks { get; } = [];
+    }
 
     private static Brush Foreground => (Brush)Application.Current.FindResource("HabitText");
     private static Brush Muted => (Brush)Application.Current.FindResource("HabitMuted");

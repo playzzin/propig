@@ -19,6 +19,8 @@ internal sealed class NativeTodo : Grid, IDisposable
     private readonly AccountTodoSync? account;
     private readonly CancellationTokenSource lifetime = new();
     private readonly StackPanel root = new(), rows = new(), editor = new();
+    private readonly CompletionUndoBar undo = new();
+    private readonly Dictionary<(string Id, string Day), CheckBox> rowChecks = new();
     private readonly TextBlock message = Label("이 PC의 할 일을 여는 중이에요."), connection = Label(""), counts = Label("");
     private readonly TextBox title = Input("할 일 제목"), search = Input("할 일 검색"), time = Input("시간 (HH:mm)"), categoryName = Input("분류 이름");
     private readonly ComboBox category = new() { DisplayMemberPath = nameof(QuickTodoCategory.Label), SelectedValuePath = nameof(QuickTodoCategory.Id) };
@@ -91,7 +93,11 @@ internal sealed class NativeTodo : Grid, IDisposable
         root.Children.Add(connection);
         var scroll = new ScrollViewer { Content = root };
         scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        RowDefinitions.Add(new RowDefinition());
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Children.Add(scroll);
+        SetRow(undo, 1);
+        Children.Add(undo);
 
         var quick = new DockPanel();
         var add = Button("추가", CreateTask, true);
@@ -145,7 +151,7 @@ internal sealed class NativeTodo : Grid, IDisposable
         editor.Children.Add(counts);
 
         search.TextChanged += (_, _) => RenderRows();
-        date.SelectedDateChanged += (_, _) => RenderRows();
+        date.SelectedDateChanged += (_, _) => { undo.Dismiss(); RenderRows(); };
         time.TextChanged += (_, _) => UpdateFilterSummary();
         anytime.Checked += (_, _) => UpdateFilterSummary();
         anytime.Unchecked += (_, _) => UpdateFilterSummary();
@@ -221,6 +227,7 @@ internal sealed class NativeTodo : Grid, IDisposable
             var journal = store.Read();
             data = journal.WithPending();
             var unavailable = journal.Revoked || account?.Denied == true;
+            if (unavailable) undo.Dismiss();
             editor.IsEnabled = !unavailable;
             editor.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
             connection.Text = account?.Status ?? "이 PC의 게스트 할 일";
@@ -268,6 +275,7 @@ internal sealed class NativeTodo : Grid, IDisposable
         hidden = placement.HiddenParts ?? [];
         var scale = placement.ScalePercent / 100d;
         root.LayoutTransform = new ScaleTransform(scale, scale);
+        undo.LayoutTransform = new ScaleTransform(scale, scale);
         dateRow.Visibility = VisibilityFor("todo-date");
         RenderRows();
     }
@@ -295,6 +303,7 @@ internal sealed class NativeTodo : Grid, IDisposable
     {
         UpdateFilterSummary();
         rows.Children.Clear();
+        rowChecks.Clear();
         if (data == null || data.Revoked || account?.Denied == true) return;
         var key = Key(Selected);
         var query = search.Text.Trim();
@@ -391,12 +400,46 @@ internal sealed class NativeTodo : Grid, IDisposable
         var checkbox = new CheckBox { Content = content, IsChecked = item.Done, Margin = new Thickness(0, 1, 0, 1) };
         checkbox.SetResourceReference(StyleProperty, "HabitOption");
         AutomationProperties.SetName(checkbox, item.Task.Title);
+        rowChecks[(item.Task.Id, item.Key)] = checkbox;
         checkbox.Click += (_, _) =>
         {
             checkbox.IsChecked = item.Done;
-            Save(TodoChange.Complete(item.Task, item.Key, !item.Done));
+            var day = Selected;
+            Save(TodoChange.Complete(item.Task, item.Key, !item.Done), () =>
+            {
+                undo.Dismiss();
+                if (!item.Done && !disposed && day == Selected && data?.Revoked == false && account?.Denied != true)
+                    undo.Offer(item.Task.Title, () => UndoTodo(item, day));
+            });
         };
         return checkbox;
+    }
+
+    private Task UndoTodo(Occurrence item, DateTime day)
+    {
+        if (disposed || Selected != day || data?.Revoked != false || account?.Denied == true ||
+            failedWrite != null || failedConflict != null) return Task.CompletedTask;
+        try
+        {
+            if (!store.UndoCompletion(item.Task, item.Key)) ShowMessage("해당 할 일이 변경되어 되돌리지 않았어요.");
+            else
+            {
+                ShowMessage("");
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (disposed || !rowChecks.TryGetValue((item.Task.Id, item.Key), out var row) || row.IsChecked != false) return;
+                    row.BringIntoView();
+                    row.Focus();
+                }));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (AccountTodoSync.StorageError(error) || error is InvalidOperationException)
+        {
+            ShowMessage("완료 취소를 저장하지 못했어요. 다시 시도해 주세요.");
+            undo.Offer(item.Task.Title, () => UndoTodo(item, day));
+        }
+        return Task.CompletedTask;
     }
 
     private void CreateTask()
@@ -523,6 +566,7 @@ internal sealed class NativeTodo : Grid, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        undo.Dismiss();
         clock.Stop();
         lifetime.Cancel();
         lifetime.Dispose();

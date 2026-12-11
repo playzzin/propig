@@ -90,7 +90,34 @@ internal static partial class QuickLauncherChecks
         var last = File.ReadAllBytes(store.FilePath);
         Reject(() => store.RemoveProfile(final.Revision, original));
         Check(File.ReadAllBytes(store.FilePath).SequenceEqual(last), "The last profile cannot be removed.");
-        var growing = final;
+        var linked = store.LinkProfileApp(final.Revision, original, "Code.EXE", true);
+        var clone = store.CopyProfile(linked.Revision, original, "원본 복제", "geuttun-wave");
+        var cloneId = clone.ActiveProfileId;
+        Check(cloneId != original && clone.ProfileMascot == "geuttun-wave" && clone.Groups.Count == final.Groups.Count &&
+            clone.Groups.Zip(final.Groups).All(pair => pair.First.Id != pair.Second.Id && pair.First.Slot == pair.Second.Slot &&
+                pair.First.Items.SequenceEqual(pair.Second.Items)) && clone.ProfileFor("code.exe") == original &&
+            clone.Profiles.Last().Apps.Count == 0, "Clones keep sparse slots and effective art but never steal app links or identities.");
+        Reject(() => store.LinkProfileApp(clone.Revision, cloneId, "code.exe", true));
+        Reject(() => store.MoveProfile(linked.Revision, original, 1));
+        var ordered = store.MoveProfile(clone.Revision, cloneId, -1);
+        Check(store.Read().Profiles.First().Id == cloneId && ordered.ActiveProfileId == cloneId, "Profile order persists independently of selection.");
+        var automatic = store.SelectProfile(ordered.Revision, original, automatic: true);
+        Check(automatic.ProfileFor("other.exe") == cloneId && automatic.Groups[0].Id == final.Groups[0].Id,
+            "An unlinked foreground app returns to the last manually chosen layout.");
+        var manual = store.SelectProfile(automatic.Revision, cloneId);
+        var paused = store.PauseAppSwitch(manual.Revision, true);
+        Check(paused.ProfileFor("code.exe") == null && paused.ManualProfileId == null, "Pausing keeps the manual choice.");
+        var path = Path.Combine(root, "fixture" + QuickLauncherStore.ProfileExtension);
+        store.ExportProfile(path, paused.Revision, "geuttun-wave", () => true);
+        var portable = QuickLauncherStore.InspectProfile(path);
+        Reject(() => store.ImportProfile(paused.Revision, portable with { Layout = "invalid" }));
+        Reject(() => store.ImportProfile(paused.Revision, portable with { Version = 2 }));
+        var imported = store.ImportProfile(paused.Revision, portable);
+        Check(imported.ActiveProfileId != cloneId && imported.Profiles.Last().Name != portable.Name &&
+              imported.Groups.Count == paused.Groups.Count && imported.Profiles.Last().Apps.Count == 0 &&
+              imported.Groups.Zip(paused.Groups).All(pair=>pair.First.Id!=pair.Second.Id && pair.First.Slot==pair.Second.Slot &&
+                  pair.First.Items.SequenceEqual(pair.Second.Items)), "Backup restore creates an independent profile without foreground hooks.");
+        var growing = imported;
         for (int i = growing.Profiles.Count; i < 12; i++) growing = store.AddProfile(growing.Revision, "Fixture " + i);
         var cap = File.ReadAllBytes(store.FilePath);
         Reject(() => store.AddProfile(growing.Revision, "Overflow"));
@@ -181,6 +208,7 @@ internal static partial class QuickLauncherChecks
         CheckSparsePage(root);
         CheckLauncherInteraction(root);
         CheckLayoutConfig(root);
+        CheckAppSwitching(root);
         CheckCompactStrips(root);
     }
 
@@ -232,6 +260,56 @@ internal static partial class QuickLauncherChecks
         throw new InvalidOperationException("The physical slot center does not hit a button.");
     }
 
+    private static void CheckAppSwitching(string root)
+    {
+        var store = new QuickLauncherStore(root,"launch-auto-check");
+        var original = store.Read().ActiveProfileId;
+        var work = store.AddProfile(0,"업무");
+        var linked = store.LinkProfileApp(work.Revision,work.ActiveProfileId,"editor.exe",true);
+        store.SelectProfile(linked.Revision,original);
+        var source = new GeuttunDeckAutoProfilesChecks.FakeForeground();
+        using var view = new QuickLauncherView(store,()=>true,profileSource:source);
+        var window = new Window { Content = view, ShowInTaskbar = false, Width = 440, Height = 490 };
+        try
+        {
+            window.Show();
+            Until(()=>source.IsWatching);
+            void Foreground(string exe) => source.Show(new(uint.MaxValue,"FixtureApp",Path.Combine(root,exe)));
+            Foreground("editor.exe");
+            Until(()=>store.Read().ActiveProfileId == work.ActiveProfileId);
+            Foreground("other.exe");
+            Until(()=>store.Read().ActiveProfileId == original);
+            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            var sheet = Manager(view,"QuickLauncherProfileCopyStart");
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCopyStart"));
+            Find<TextBox>(sheet,"QuickLauncherProfileNameInput").Text = "디자인";
+            Foreground("editor.exe");
+            var clock = Stopwatch.StartNew();
+            Until(()=>clock.ElapsedMilliseconds>430);
+            Check(store.Read().ActiveProfileId==original, "An app change must not dismiss profile editing.");
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCreate"));
+            Until(()=>store.Read().Profiles.Count==3);
+            var copy = store.Read().ActiveProfileId;
+            Click(Find<ButtonBase>(sheet,"QuickLauncherProfileEarlier"));
+            Until(()=>store.Read().Profiles.First().Id==copy);
+            Check(store.Read().Profiles.First().Apps.Count==0, "A manually selected copy never inherits a link.");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-multiple-profiles.png");
+            sheet.Close();Pump();
+            Foreground("other.exe");
+            Foreground("editor.exe");
+            Until(()=>store.Read().ActiveProfileId==work.ActiveProfileId);
+            Foreground("other.exe");
+            Until(()=>store.Read().ActiveProfileId==copy);
+            view.SetDockFolded(true);
+            Check(!source.IsWatching, "A folded launcher releases foreground observation.");
+            view.SetDockFolded(false);
+            Until(()=>source.IsWatching);
+        }
+        finally { view.ManagerWindow?.Close(); window.Close(); }
+        Check(!source.IsWatching && source.Stops == source.Starts,"Every app hook must be released on close.");
+        Console.WriteLine("PASS launcher foreground switching, manual return, editor protection, copy, order and hook lifetime.");
+    }
+
     private static void CheckLayoutConfig(string root)
     {
         var store = new QuickLauncherStore(root, "layout-config");
@@ -248,6 +326,7 @@ internal static partial class QuickLauncherChecks
             var oldButton = Find<ButtonBase>(view, "QuickLauncherRun-" + group);
             ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherConfigLayout-square");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-profiles.png");
             Click(Find<ButtonBase>(sheet, "QuickLauncherConfigLayout-square"));
             Until(() => store.Read().Layout == "square");
             Click(Find<ButtonBase>(sheet, "QuickLauncherSlotsMore"));

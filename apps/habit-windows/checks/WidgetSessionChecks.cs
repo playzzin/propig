@@ -386,15 +386,16 @@ internal static partial class WidgetSessionChecks
             "Quick Todo snapshots must use a separate persistent Windows account profile.");
         var wide = new Dictionary<string, Size>
         {
-            ["clock"] = new(560, 632), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
+            ["clock"] = new(560, 320), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
             ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
                 "The wide preset must fit the surface: " + id);
         var clockSizes = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock)).Select(preset => preset.Size).ToArray();
-        Check(clockSizes.All(size => size.Height >= 490) && clockSizes[0].Width < clockSizes[1].Width &&
-            clockSizes[1].Width < clockSizes[2].Width, "Every clock preset must make room for the forecast and calendar.");
+        Check(clockSizes.All(size => size.Height <= 320 && WidgetPresentation.ClockDisclosureSize(size,true) is { } large &&
+            large.Height > size.Height && WidgetPresentation.ClockDisclosureSize(large,false) == size) &&
+            WidgetPresentation.ClockDisclosureSize(new Size(388,333),true) == null, "Calendar height toggles only on known presets.");
         Check(DesktopWorkspace.EntryPath(DesktopSurface.Memo) == "/propig/desktop/memo?launcher=1" &&
             quickMemoStorage.Profile != null && quickMemoStorage != memoStorage &&
             quickMemoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Memo, "other"),
@@ -437,7 +438,7 @@ internal static partial class WidgetSessionChecks
             !upgrade.OpenWidgets["first"].Contains("dock") && upgrade.FindPlacement("first", "dock") == null,
             "Retiring the shortcut dock removes saved windows and placements from local and account layouts.");
         Check(upgrade.GuestWidgets.SetEquals(["clock"]) &&
-            upgrade.Placement("clock") is { Width: 560, Height: 623 } combined && !combined.IsVisible("weekends"),
+            upgrade.Placement("clock") is { Width: 560, Height: 623, CalendarExpanded: true } combined && !combined.IsVisible("weekends"),
             "An old clock preset gains room for the calendar and keeps the saved calendar options.");
 
         File.WriteAllText(legacy, "{}"); // An older running build saves its own preferences.
@@ -498,6 +499,10 @@ internal static partial class WidgetSessionChecks
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
         var calendarFixture = phase is "calendar-open" or "calendar-restore" or "calendar-revoked";
         if (calendarFixture) PrepareCalendarFixture(phase, directory, account);
+        if (phase == "habit-undo")
+            Check(!account && DesktopLayerChecks.OnFixtureDesktop() && !File.Exists(Path.Combine(directory, "session.bin")) &&
+                new DirectoryInfo(directory).Name.StartsWith("propig-widget-productivity-", StringComparison.Ordinal),
+                "The habit undo check requires the disposable guest desktop.");
         var marketFixture = phase is "market-open" or "market-restore";
         if (marketFixture) PrepareMarketFixture(phase, directory, account);
         var usageFixture = phase is "usage-guest" or "usage-open" or "usage-restore" or "usage-signout" or "usage-return";
@@ -617,7 +622,12 @@ internal static partial class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (usageData != null)
+                        if (phase == "habit-undo")
+                        {
+                            await CheckHabitUndo(app, controller, directory);
+                            app.Shutdown();
+                        }
+                        else if (usageData != null)
                         {
                             await CheckUsagePhase(app, controller, phase, directory, usageData);
                             app.Shutdown();
@@ -1544,6 +1554,11 @@ internal static partial class WidgetSessionChecks
             window.UseWidgetFrame();
             window.Show();
             var local = native.View;
+            await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(b => AutomationProperties.GetAutomationId(b) == "ClockCalendarToggle"),
+                "A new clock opens with its month picker accessible.");
+            Check(!Visuals<NativeCalendar>(local).Any(c => c.IsVisible), "Compact mode initially omits the month grid.");
+            Visuals<Button>(local).Single(b => AutomationProperties.GetAutomationId(b) == "ClockCalendarToggle")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitFor(() => local.IsVisible && Visuals<NativeCalendar>(local).SingleOrDefault()?.IsVisible == true,
                 "The combined clock must render its native calendar.");
             Check(!Visuals<WebView2>(window).Any(), "A resident clock must never create a browser or message bridge.");
@@ -1747,6 +1762,30 @@ internal static partial class WidgetSessionChecks
         Console.WriteLine("PASS native clock resize edges and grip, scale, selected city, and live forecast settings.");
     }
 
+    private static async Task CheckHabitUndo(Application app, HabitApp controller, string directory)
+    {
+        controller.ActivatePanel("habit");
+        var window = app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == WidgetEntry.HabitTracker.Label);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.Activate();
+        window.UpdateLayout();
+        var day = FirebaseHabits.Today;
+        bool Saved() => HabitLedger.Rows(new HabitLedger(directory, null).Read(), [day])[day].Single().Checked;
+        CheckBox? Row() => Visuals<CheckBox>(window).SingleOrDefault(box => AutomationProperties.GetName(box).Contains("물 한 잔"));
+        await WaitFor(() => Row() is { IsEnabled: true, IsChecked: false }, "The guest habit must be ready.");
+        var row = Row()!;
+        row.IsChecked = true;
+        row.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, row));
+        await WaitFor(() => Visuals<CompletionUndoBar>(window).Any(bar => bar.IsVisible), "Completing a habit must offer undo.");
+        var undo = NamedButton(window, "물 한 잔 완료 되돌리기");
+        Check(Saved() && Row() == null && undo.IsVisible, "The hidden completed row must remain reversible.");
+        undo.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, undo));
+        await WaitFor(() => Row() is { IsChecked: false, IsKeyboardFocused: true }, "Undo must focus the restored habit.");
+        Check(!Saved() && !undo.IsVisible, "Undo must survive reading the guest journal again.");
+        Console.WriteLine("PASS guest habit undo: hidden completion, minimum size, journal round trip and focus.");
+    }
+
     private static async Task CheckGuestPersonalWindows(Application app, HabitApp controller)
     {
         const string habitsTitle = "그뚠뎃 습관 트래커 위젯";
@@ -1760,7 +1799,8 @@ internal static partial class WidgetSessionChecks
                 Check(window.IsVisible && new WindowInteropHelper(window).Handle != 0, "A guest must be able to open " + entry);
                 if (entry == "habit")
                 {
-                    Check(!Visuals<WebView2>(window).Any() && window.Content is ScrollViewer, "Guest habits remain a local WPF view.");
+                    Check(!Visuals<WebView2>(window).Any() && Visuals<ScrollViewer>(window).Any() &&
+                        Visuals<CompletionUndoBar>(window).Count() == 1, "Guest habits remain a local WPF view with undo.");
                     continue;
                 }
                 if (entry == "memo-workspace")

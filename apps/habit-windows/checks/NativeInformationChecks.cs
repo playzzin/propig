@@ -94,11 +94,12 @@ internal static class NativeInformationChecks
         var detail = ById<Border>(weather, "WeatherForecastDetail");
         var text = ById<TextBlock>(weather, "WeatherForecastDetailText");
         Require(!detail.IsVisible, "Weather details start collapsed.");
+        GeuttunDeckEditorFlowChecks.Capture(weather, "weekly-strip.png");
         Click(day);
-        Require(detail.IsVisible && text.Text.Contains("최고 15°") && text.Text.Contains("최저 7°") && text.Text.Contains("42%") && text.Text.Contains("비"),
-            "The chosen date uses its own condition, extrema and rain.");
+        Require(detail.IsVisible && text.Text.Contains("오후 12시") && text.Text.Contains("15°") && text.Text.Contains("42%") &&
+            AutomationProperties.GetHelpText(day).Contains("최저 7°"), "The chosen date shows its own peak hour, temperature and rain.");
         var changed = hours.Select(h => h.Time == noon.AddDays(2) ? h with { Rain = 80, Temperature = 19 } : h).ToArray();
-        Require(weather.AcceptReading(reading with { FetchedAt = now, Hours = changed }) && text.Text.Contains("80%") && text.Text.Contains("최고 19°") &&
+        Require(weather.AcceptReading(reading with { FetchedAt = now, Hours = changed }) && text.Text.Contains("80%") && text.Text.Contains("19°") &&
             ReferenceEquals(day, ById<Button>(weather, id)) && !weather.AcceptReading(reading), "Newer receipts update the open day without replacing the button; older ones are ignored.");
         Require(!weather.AcceptReading(reading with { Station = "other", FetchedAt = now.AddSeconds(1) }) &&
             ById<TextBlock>(weather, "WeatherLastReceipt").Text.Contains("마지막 갱신"), "Only the selected station contributes its receipt.");
@@ -154,6 +155,9 @@ internal static class NativeInformationChecks
                 Read("5h-reset").Contains(TimeText(now.AddHours(3))) && Read("7d-reset").Contains(TimeText(now.AddDays(3))) &&
                 Read("sample").Contains(TimeText(now.AddMinutes(-18))) && Read("sample").Contains("18분 전"),
                 "Both providers retain amounts, their individual reset clocks and the stale sample time.");
+            card.Show(sample with { ShortReset = now.ToUnixTimeMilliseconds() }, null, now);
+            Require(Read("5h-remaining").Contains("갱신 대기") && Read("5h-reset").Contains("직전 측정 29%") &&
+                Read("7d-remaining") == "7일 잔여 76%", "A reset is not a new reading and cannot change the other window.");
             card.Show(sample with { Short = 25, MeasuredAt = now.ToUnixTimeMilliseconds() }, null, now);
             Require(Read("5h-remaining").Contains("25%") && !Read("sample").Contains("18분 전"), "A fresh sample replaces the previous card values.");
             card.Show(sample with { Short = null, Weekly = null, Limits = [new("model", 6, now.AddHours(5).ToUnixTimeMilliseconds(), 10080, "Model X")] }, null, now);

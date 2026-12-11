@@ -422,13 +422,15 @@ internal sealed partial class GeuttunDeckView
         {
             var empty = new TextBlock { Text = editing ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
                 FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            if (editing && Page?.IsGroup == true)
+            if (editing && Page is { } page && !small &&
+                slot == Enumerable.Range(0, buttons.Count).FirstOrDefault(i => !IsBackSlot(i) && !page.Keys.ContainsKey(i), -1))
             {
-                empty.Text = "+ 키를 끌어 놓거나 눌러서 추가";
-                empty.FontSize = 10;
+                empty.Text = "＋\n파일·링크 놓기";
+                empty.FontSize = 11;
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.TextAlignment = TextAlignment.Center;
             }
+            else if (editing && !SystemParameters.HighContrast) empty.Opacity = .52;
             empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(empty);
         }

@@ -56,6 +56,20 @@ internal sealed partial class QuickLauncherView
         arrange.ToolTip="이동할 칸을 선택하고 바로가기를 편집하거나 삭제합니다.";
         options.Items.Add(arrange);
         options.Items.Add(Entry("QuickLauncherConfigure", "배치 · 프로필…", ShowLauncherConfiguration));
+        if (state is { Profiles.Count: > 1 } visible && Position() is { } profilePosition)
+        {
+            var chooser = new MenuItem { Header = "프로필 전환" };
+            foreach (var profile in visible.Profiles)
+            {
+                string label = $"{profile.Name}  ·  {Arrangements.First(x => x.Id == profile.Layout).Label}  ·  {profile.GroupCount}개";
+                var choice = Entry("QuickLauncherChoose-" + profile.Id, label, () =>
+                    ChangeConfiguration(profilePosition, () => store.SelectProfile(profilePosition.Revision, profile.Id),
+                        $"‘{profile.Name}’ 프로필을 열었습니다.", false));
+                choice.IsChecked = profile.Id == visible.ActiveProfileId;
+                chooser.Items.Add(choice);
+            }
+            options.Items.Add(chooser);
+        }
         AddLauncherSizeMenu(options);
         if (Window.GetWindow(this) is ProPigWindow host)
         {

@@ -38,14 +38,44 @@ export async function saveHabitRecordPatch(
   ]);
 
   assertHabitAccount(uid);
+  const updatedAt = new Date().toISOString();
   await updateDoc(
     ref,
     new FieldPath('records', dateKey, habitId, 'updatedAt'),
-    new Date().toISOString(),
+    updatedAt,
     ...fields,
     'updatedAt',
     serverTimestamp(),
   );
+  return updatedAt;
+}
+
+// Undo only the acknowledged checkbox write. A later edit, deletion or mode change wins,
+// including one arriving between the UI check and a transaction retry.
+export async function undoHabitCheck(
+  uid: string,
+  dateKey: string,
+  habitId: string,
+  checkedAt: string,
+  previous: false | undefined,
+) {
+  const ref = await habitWriteRef(uid);
+  return runTransaction(db, async (transaction) => {
+    assertHabitAccount(uid);
+    const snapshot = await transaction.get(ref);
+    assertHabitAccount(uid);
+    const habits = snapshot.get('habits');
+    const record = snapshot.get(new FieldPath('records', dateKey, habitId));
+    if (!Array.isArray(habits) || !habits.some(item => item?.id === habitId && item.mode === 'check') ||
+        record?.checked !== true || record.updatedAt !== checkedAt) return false;
+    transaction.update(
+      ref,
+      new FieldPath('records', dateKey, habitId, 'checked'), previous === false ? false : deleteField(),
+      new FieldPath('records', dateKey, habitId, 'updatedAt'), new Date().toISOString(),
+      'updatedAt', serverTimestamp(),
+    );
+    return true;
+  });
 }
 
 export async function deleteHabitRecord(uid: string, dateKey: string, habitId: string) {

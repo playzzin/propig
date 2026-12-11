@@ -211,13 +211,14 @@ internal static partial class GeuttunDeckEditor
         var form = new StackPanel { Margin = new Thickness(0, 0, 4, 6) };
         var scroll = new KeyFieldsScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        scroll.SetResourceReference(FrameworkElement.StyleProperty, "HabitScrollViewer");
         body.Children.Add(scroll);
         var run = FormCommand("▶ 실행해 보기", runKey);
         ToolTipService.SetShowOnDisabled(run, true);
         var preview = new KeyPreview(slot, run);
-        form.Children.Add(preview);
         var search = new StackPanel();
         form.Children.Add(search);
+        form.Children.Add(preview);
         var nameLabel = Label(form, "키 이름");
         var title = Field("키 이름", original?.Title ?? "", GeuttunDeckTargets.LabelLimit, autoSave: true);
         AutomationProperties.SetLabeledBy(title, nameLabel);
@@ -233,11 +234,13 @@ internal static partial class GeuttunDeckEditor
         form.Children.Add(configureWidget);
         var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip, shortcutReferences);
         sequence.Show(main.KindId == "sequence");
+        bool quickReplacement = false;
         var searchField = AddSearch(search, pages, pick =>
         {
+            quickReplacement = pick.Quick;
             if (pick.Action == "group") groupEditor?.Create?.Invoke();
             else main.ApplyPick(pick);
-        }, chip, includeGroups: groupEditor?.Create != null);
+        }, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
         if (groupEditor?.Open is { } openGroup)
             form.Children.Add(FormCommand("묶음 열어 편집", openGroup));
 
@@ -307,6 +310,7 @@ internal static partial class GeuttunDeckEditor
         {
             var draft = Draft();
             preview.Update(draft, main.TargetName);
+            refreshTiles();
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
             var hint = draft.MissingTarget();
@@ -328,6 +332,11 @@ internal static partial class GeuttunDeckEditor
             if (stopped || updating) return true;
             var draft = Draft();
             if (draft == baseline) return true;
+            if (quickReplacement && baseline.Action != "none" && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            {
+                error.Text = "대상을 정하면 기존 동작이 바뀝니다.";
+                return true;
+            }
 
             GeuttunDeckStep Clean(GeuttunDeckStep step) =>
                 GeuttunDeckKeyLogic.TargetHint(step.Action, step.Target) == null ? step : step with { Target = "" };
@@ -350,6 +359,7 @@ internal static partial class GeuttunDeckEditor
             }).ForStorage();
             if (!TrySave(() => save(value, editGroup), error)) return false;
             savedColor = value.Color;
+            quickReplacement = false;
             baseline = draft;
             error.Text = "";
             return true;

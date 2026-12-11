@@ -60,6 +60,7 @@ internal sealed partial class QuickLauncherView
             CloseForm();
             SetBusy(false);
             dockFolded = folded;
+            if (folded) StopAppSwitch();
         }
         expandedDock.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
         foldedDock!.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;

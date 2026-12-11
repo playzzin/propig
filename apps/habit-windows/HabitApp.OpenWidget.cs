@@ -310,7 +310,27 @@ internal sealed partial class HabitApp
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
                 renderer = native;
                 body.Content = native.View;
-                if (native.View.Weather is { } forecast) forecast.ForecastCityChanged += ScheduleWidgetTabRefresh;
+                if (native.View.Weather is { } forecast)
+                {
+                    forecast.ForecastCityChanged += ScheduleWidgetTabRefresh;
+                    native.View.SaveCalendarExpanded = expanded =>
+                    {
+                        if (firebase.Uid != uid || !ReferenceEquals(renderer, native) || WidgetWindow(entry) != window) return false;
+                        var target = new WidgetSettingsTarget(entry);
+                        var preset = WidgetPresentation.ClockDisclosureSize(new Size(window.ActualWidth, window.ActualHeight), expanded);
+                        try
+                        {
+                            if (!ChangeWidgetPlacement(target, item => item.CalendarExpanded = expanded)) return false;
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                        {
+                            AutomationProperties.SetItemStatus(window, "달력 표시 상태를 이 PC에 저장하지 못했습니다.");
+                            return false;
+                        }
+                        if (preset is { } size && !editingLayout) ResizeWidget(target, size);
+                        return true;
+                    };
+                }
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
             else if (surface == DesktopSurface.Usage && uid != null)

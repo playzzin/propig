@@ -2,8 +2,10 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace ProPig.Habits;
 
@@ -49,7 +51,13 @@ internal static partial class GeuttunDeckEditor
         };
         return string.IsNullOrEmpty(target) ? Kind(step.Action).Name : target;
     }
-    private sealed record Pick(string Action, string? Target, string Name, string Group, string Words);
+    private sealed record Pick(string Action, string? Target, string Name, string Group, string Words, bool Quick = false);
+
+    private static readonly (string Id, string Label, string Glyph)[] QuickActions =
+    [
+        ("app","앱","\uE71D"), ("folder","폴더","\uE8B7"), ("file","파일","\uE7C3"),
+        ("web","링크","\uE71B"), ("hotkey","단축키","\uE765"), ("widget","위젯","\uECA5")
+    ];
 
     internal sealed record CatalogPlacement(GeuttunDeckKey? Key);
 
@@ -111,7 +119,7 @@ internal static partial class GeuttunDeckEditor
         field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
 
     private static TextBox AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip,
-        bool includeGroups)
+        bool includeGroups, Func<string> currentAction, out Action refreshTiles)
     {
         var actions = Catalog.Where(kind => kind.Id != "group" || includeGroups).Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
@@ -134,12 +142,32 @@ internal static partial class GeuttunDeckEditor
         box.Children.Add(example); parent.Children.Add(box);
         var buttons = new StackPanel();
         var results = new List<Button>();
-        var scroll = new ScrollViewer { Content=buttons, MaxHeight=108, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+        var scroll = new ScrollViewer { Content=buttons, MaxHeight=122, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled, Focusable=false, Visibility=Visibility.Collapsed };
+        scroll.SetResourceReference(FrameworkElement.StyleProperty, "HabitScrollViewer");
         var note = new TextBlock { FontSize=11, Margin=new Thickness(2,0,0,3),Visibility=Visibility.Collapsed };
         note.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
         AutomationProperties.SetLiveSetting(note,AutomationLiveSetting.Polite);
         parent.Children.Add(note); parent.Children.Add(scroll);
+        bool browsing = false;
+        var browse = Command("모든 동작 보기", null, secondaryStyle: chip);
+        browse.HorizontalAlignment = HorizontalAlignment.Stretch;
+        browse.Padding = new Thickness(4, 2, 4, 2);
+        browse.Margin = new Thickness(2, 2, 2, 4);
+        AutomationProperties.SetAutomationId(browse, "XLBrowseActions");
+        parent.Children.Add(browse);
+        var tiles = new Dictionary<string, Button>();
+        void RefreshTiles()
+        {
+            foreach (var (id, button) in tiles)
+            {
+                bool current = currentAction() == id;
+                button.SetResourceReference(Control.BackgroundProperty, current ? "GeuttunBrushAccentSoft" : "GeuttunBrushSurfaceRaised");
+                button.SetResourceReference(Control.BorderBrushProperty, current ? "HabitMint" : "HabitControlLine");
+                AutomationProperties.SetItemStatus(button, current ? "현재 동작" : "");
+            }
+        }
+        refreshTiles = RefreshTiles;
         bool composing = false;
         field.AddHandler(TextCompositionManager.PreviewTextInputStartEvent,
             new TextCompositionEventHandler((_, _) => composing=true), true);
@@ -150,10 +178,11 @@ internal static partial class GeuttunDeckEditor
         field.LostKeyboardFocus += (_,_)=>composing=false;
         void UseResult(Pick value)
         {
+            if (browsing) { browsing = false; Update(); }
             field.Clear();
             select(value);
         }
-        void AddResult(Pick row, bool showGroup)
+        void AddResult(Pick row, bool showGroup, UniformGrid? grid = null)
         {
             var button = Command(row.Name + " · " + row.Group, () => UseResult(row), secondaryStyle: chip);
             button.Padding = new Thickness(7, 3, 7, 3);
@@ -173,7 +202,24 @@ internal static partial class GeuttunDeckEditor
             AutomationProperties.SetAcceleratorKey(button, "Ctrl+Enter");
             AutomationProperties.SetHelpText(button, "키에 끌어다 놓거나 Ctrl+Enter로 선택한 키에 적용합니다.");
             GeuttunDeckCatalogDrag.Wire(button, new(row.Action, row.Target));
-            buttons.Children.Add(button);
+            if (grid == null) buttons.Children.Add(button);
+            else
+            {
+                var item = QuickActions.First(a => a.Id == row.Action);
+                var face = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                var icon = new TextBlock { Text = item.Glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                    FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0,0,0,3) };
+                icon.SetResourceReference(TextBlock.ForegroundProperty, "HabitMint");
+                face.Children.Add(icon);
+                face.Children.Add(new TextBlock { Text = item.Label, FontSize = 11, TextAlignment = TextAlignment.Center });
+                button.Content = face;
+                button.Padding = new Thickness(1,2,1,2);
+                button.Margin = new Thickness(2,1,2,1);
+                button.ToolTip = Kind(item.Id).Example + "  ·  다른 키로 끌어 놓기";
+                AutomationProperties.SetName(button, item.Label + " 빠른 등록");
+                tiles.Add(item.Id, button);
+                grid.Children.Add(button);
+            }
             results.Add(button);
         }
 
@@ -182,12 +228,30 @@ internal static partial class GeuttunDeckEditor
             var query = field.Text.Trim();
             example.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             buttons.Children.Clear();
+            tiles.Clear();
             results.Clear();
             scroll.ScrollToTop();
+            bool quick = query.Length == 0 && !browsing;
+            browse.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            browse.Content = browsing ? "‹  빠른 등록으로" : "모든 동작 보기  ›";
+            AutomationProperties.SetName(browse, browsing ? "빠른 등록으로" : "모든 동작 보기");
+            scroll.VerticalScrollBarVisibility = quick ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            scroll.MaxHeight = quick ? double.PositiveInfinity : 122;
             if (query.Length == 0)
             {
                 note.Visibility = Visibility.Collapsed;
                 scroll.Visibility = Visibility.Visible;
+                if (quick)
+                {
+                    var grid = new UniformGrid { Columns = 3 };
+                    AutomationProperties.SetAutomationId(grid, "XLQuickActions");
+                    AutomationProperties.SetName(grid, "빠른 등록");
+                    buttons.Children.Add(grid);
+                    foreach (var item in QuickActions)
+                        AddResult(actions.Single(a => a.Action == item.Id) with { Quick = true }, false, grid);
+                    RefreshTiles();
+                    return;
+                }
                 foreach (var group in browseRows.GroupBy(row => row.Group))
                 {
                     var heading = Label(buttons, group.Key);
@@ -209,7 +273,13 @@ internal static partial class GeuttunDeckEditor
             note.Text = matches.Count == 0 ? "검색 결과가 없습니다. 아래에서 동작을 직접 고를 수 있습니다." : $"검색 결과 {matches.Count}개";
         }
 
-        field.TextChanged += (_, _) => Update();
+        browse.Click += (_, _) =>
+        {
+            browsing = !browsing;
+            Update();
+            if (results.Count > 0) results[0].Focus();
+        };
+        field.TextChanged += (_, _) => { browsing = false; Update(); };
         field.PreviewKeyDown += (_, e) =>
         {
             if (composing || e.Key == Key.ImeProcessed || Keyboard.Modifiers != ModifierKeys.None) return;
@@ -223,7 +293,16 @@ internal static partial class GeuttunDeckEditor
         };
         buttons.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key is Key.Up or Key.Down && Keyboard.FocusedElement is Button focused)
+            if (Keyboard.FocusedElement is not Button focused) return;
+            if (tiles.ContainsValue(focused) && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+            {
+                int next = results.IndexOf(focused) + (e.Key switch { Key.Left => -1, Key.Right => 1, Key.Up => -3, _ => 3 });
+                if (next < 0) field.Focus();
+                else if (next < results.Count) results[next].Focus();
+                else if (e.Key == Key.Down) browse.Focus();
+                e.Handled = true;
+            }
+            else if (e.Key is Key.Up or Key.Down)
             {
                 var at = results.IndexOf(focused) + (e.Key == Key.Up ? -1 : 1);
                 if (at < 0) field.Focus();

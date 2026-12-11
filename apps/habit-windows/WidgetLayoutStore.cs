@@ -180,19 +180,26 @@ internal sealed class DesktopLayout : WidgetSelection
         var calendar = items.GetValueOrDefault(WidgetEntry.LegacyCalendarId);
         if (items.GetValueOrDefault("clock") is not { } clock)
         {
-            if (calendar != null) items["clock"] = JsonSerializer.SerializeToElement(calendar).Deserialize<DesktopWidgetPlacement>()!;
+            if (calendar != null)
+            {
+                items["clock"] = JsonSerializer.SerializeToElement(calendar).Deserialize<DesktopWidgetPlacement>()!;
+                items["clock"].CalendarExpanded = true;
+            }
             return;
         }
         if (calendar != null)
+        {
+            clock.CalendarExpanded = true;
             foreach (var part in new[] { "weekends", "adjacent-dates" })
                 if (!calendar.IsVisible(part)) clock.SetVisible(part, false);
+        }
 
         if (clock.Window?.LockPosition == true || clock.ControlAbsolute != null ||
             clock.Width is not double width || clock.Height is not double height) return;
         // The old size buttons made windows just tall enough for the forecast. Keep custom bounds.
         (double Width, double Height)[] previousSizes = [(400, 282), (560, 292), (712, 304)];
         var preset = Array.FindIndex(previousSizes, size => Math.Abs(size.Width - width) <= 1 && Math.Abs(size.Height - height) <= 1);
-        if (preset >= 0) clock.Height = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock))[preset].Size.Height;
+        if (preset >= 0 && calendar != null) clock.Height = WidgetPresentation.CalendarHeights[preset];
     }
 
     internal DesktopWidgetPlacement Placement(string id)

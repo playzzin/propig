@@ -27,6 +27,7 @@ internal static partial class GeuttunDeckEditor
         private readonly DockPanel targetPanel = new();
         private readonly TextBox address = Field("동작 대상", "", 2048, autoSave: true);
         private readonly Button browse;
+        private readonly Action<string> browseTarget;
         private readonly Dictionary<string, string> addresses = [];
         private readonly GeuttunDeckStep initial;
         private readonly Func<string, string?> shortcutReferences;
@@ -83,9 +84,8 @@ internal static partial class GeuttunDeckEditor
                     AutomationProperties.SetLabeledBy(control, targetLabel);
             addresses[initial.Action] = initial.Target;
 
-            browse = Command("찾아보기…", () =>
+            browseTarget = kind =>
             {
-                var kind = KindId;
                 string path;
                 if (kind == "folder")
                 {
@@ -119,7 +119,8 @@ internal static partial class GeuttunDeckEditor
                     finally { updating = false; }
                     NotifyChanged();
                 }, error);
-            }, secondaryStyle: chip);
+            };
+            browse = Command("찾아보기…", () => browseTarget(KindId), secondaryStyle: chip);
             DockPanel.SetDock(browse, Dock.Right);
             ShowTarget();
             UpdateHint();
@@ -205,6 +206,8 @@ internal static partial class GeuttunDeckEditor
 
         internal void ApplyPick(Pick pick)
         {
+            // A canceled picker must never replace the selected key with an empty action.
+            if (pick.Quick && pick.Action is "app" or "file" or "folder") { browseTarget(pick.Action); return; }
             updating = true;
             try
             {
@@ -222,7 +225,8 @@ internal static partial class GeuttunDeckEditor
             finally { updating = false; }
             NotifyChanged();
 
-            if (KindId == "hotkey" && pick.Target == null) shortcut.BeginRecording(deferFocus: true);
+            if (KindId == "widget" && pick.Quick) { widget.Focus(); widget.IsDropDownOpen = true; }
+            else if (KindId == "hotkey" && pick.Target == null) shortcut.BeginRecording(deferFocus: true);
             else if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
             else if (targetPanel.Children.OfType<FrameworkElement>().LastOrDefault() is { } target) target.Focus();
             else Choice.Focus();

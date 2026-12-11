@@ -32,6 +32,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly TextBlock? clock, seconds, date;
     private readonly NativeWeatherPanel? weatherPanel;
     private readonly Border? calendarCard;
+    private readonly Button? calendarToggle;
+    internal Func<bool, bool>? SaveCalendarExpanded { get; set; }
     private NativeCalendar? calendar;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
@@ -103,10 +105,21 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             var clockHeader = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { timeLine, date } };
             weatherPanel = new NativeWeatherPanel(dataDirectory ?? FirebaseHabits.AppDirectory, account, weatherAccount, canRun, clockHeader);
             content.Children.Add(weatherPanel);
+            calendarToggle = new Button { Padding = new Thickness(8, 2, 8, 2), MinHeight = 25, FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4, 2, 0, 0) };
+            calendarToggle.SetResourceReference(StyleProperty, "HabitButton");
+            AutomationProperties.SetAutomationId(calendarToggle, "ClockCalendarToggle");
+            weatherPanel.AttachCalendarButton(calendarToggle);
+            calendarToggle.Click += (_, _) =>
+            {
+                bool next = calendarCard?.Visibility != Visibility.Visible;
+                if (SaveCalendarExpanded?.Invoke(next) != false) ShowCalendar(next);
+            };
             calendarCard = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Margin = new Thickness(0, 9, 0, 0) };
             calendarCard.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
             calendarCard.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
             content.Children.Add(calendarCard);
+            ShowCalendar(false);
             settings = Settings("이 PC 연결 설정", connection);
         }
         else if (surface == DesktopSurface.System)
@@ -209,6 +222,20 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         settings.Focus();
     }
 
+    private void ShowCalendar(bool expanded)
+    {
+        if (calendarCard == null || calendarToggle == null) return;
+        calendarCard.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        var month = NativeWeatherForecast.InKorea(DateTimeOffset.UtcNow).Month;
+        string label = expanded ? "달력 접기" : $"{month}월 달력 열기";
+        if (!Equals(calendarToggle.Content, label))
+        {
+            calendarToggle.Content = label;
+            AutomationProperties.SetName(calendarToggle, label);
+            AutomationProperties.SetItemStatus(calendarToggle, expanded ? "펼침" : "접힘");
+        }
+    }
+
     private DesktopWidgetPlacement? placement;
     internal void ApplyPresentation(DesktopWidgetPlacement value)
     {
@@ -221,6 +248,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         if (clock != null) PaintClock(NativeWeatherForecast.InKorea(DateTimeOffset.UtcNow));
         weatherPanel?.ApplyPresentation(value);
         calendar?.ApplyPresentation(value);
+        ShowCalendar(value.CalendarExpanded);
         systemMonitor?.ApplyPresentation(value);
     }
 
@@ -249,6 +277,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             case DesktopSurface.Clock:
                 var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9));
                 PaintClock(now);
+                ShowCalendar(calendarCard?.Visibility == Visibility.Visible);
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
                 weatherPanel!.Refresh(now);
                 break;

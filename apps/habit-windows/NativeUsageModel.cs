@@ -28,15 +28,14 @@ internal static class NativeUsageModel
             return provider with { Status = "STALE", MeasuredAt = measured > now.AddMinutes(1) ? null : provider.MeasuredAt,
                 Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null, Plan = null };
         if (provider.Status == "NONE") return provider;
-        // A window whose reset passed has reset: it is shown as unused (and marked) until the next reading.
+        // Legacy values are only for the live period. Keep the measured value and deadline on each detailed row.
         var shortExpired = Time(provider.ShortReset) <= now;
         var weeklyExpired = Time(provider.WeeklyReset) <= now;
         return provider with
         {
-            Short = shortExpired ? 100 : provider.Short, ShortReset = shortExpired ? null : provider.ShortReset,
-            Weekly = weeklyExpired ? 100 : provider.Weekly, WeeklyReset = weeklyExpired ? null : provider.WeeklyReset,
-            Limits = Windows(provider).Select(limit => Time(limit.ResetsAt) <= now
-                ? limit with { Remaining = 100, ResetsAt = null, Eta = null, Expired = true } : limit).ToArray()
+            Short = shortExpired ? null : provider.Short, Weekly = weeklyExpired ? null : provider.Weekly,
+            Limits = Windows(provider).Select(limit => limit.Expired || Time(limit.ResetsAt) <= now
+                ? limit with { Eta = null, Expired = true } : limit).ToArray()
         };
     }
 
@@ -160,10 +159,10 @@ internal static class NativeUsageModel
     // Time left until a reset: whole days from two days on, otherwise hours and minutes.
     internal static string Reset(long? value, DateTimeOffset now, bool expired = false)
     {
-        if (expired) return "초기화됨 · 다음 측정 대기";
+        if (expired) return "갱신 대기";
         if (Time(value) is not { } reset) return "";
         var remaining = (long)Math.Ceiling((reset - now).TotalMinutes);
-        if (remaining <= 0) return "초기화됨 · 다음 측정 대기";
+        if (remaining <= 0) return "갱신 대기";
         var until = remaining >= 2880 ? $"{remaining / 1440}일"
             : remaining >= 60 ? $"{remaining / 60}시간 {remaining % 60}분" : $"{remaining}분";
         return $"{until} 후 초기화";

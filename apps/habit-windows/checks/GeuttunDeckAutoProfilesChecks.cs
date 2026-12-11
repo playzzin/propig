@@ -409,7 +409,7 @@ internal static class GeuttunDeckAutoProfilesChecks
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    private sealed class FakeForeground : IGeuttunDeckForegroundSource
+    internal sealed class FakeForeground : IGeuttunDeckForegroundSource
     {
         private readonly int dispatcherThread = Environment.CurrentManagedThreadId;
         private Action<GeuttunDeckForegroundWindow>? listener;

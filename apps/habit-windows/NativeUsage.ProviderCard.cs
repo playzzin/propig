@@ -63,6 +63,7 @@ internal sealed partial class NativeUsage
             var rawWindows = raw == null ? [] : NativeUsageModel.Windows(raw);
             var shown = new HashSet<string>(StringComparer.Ordinal);
             string status = NativeUsageModel.State(Id, provider);
+            if (windows.Any(limit => limit.Expired)) status = windows.All(limit => limit.Expired) ? "갱신 대기" : "일부 갱신 대기";
             if (available && NativeUsageModel.Dimmed(provider, now)) status = "갱신 대기 · 마지막 측정값";
             Text(state, status);
             primary.Opacity = extra.Opacity = available && NativeUsageModel.Dimmed(provider, now) ? .85 : 1;
@@ -133,6 +134,15 @@ internal sealed partial class NativeUsage
                     bar.Visibility = Visibility.Collapsed;
                     return;
                 }
+                if (limit.Expired)
+                {
+                    text.Text = name + " · 갱신 대기";
+                    var deadline = NativeUsageModel.Time(limit.ResetsAt ?? priorReset);
+                    reset.Text = $"직전 측정 {NativeUsageModel.Format(limit.Remaining)}%" +
+                        (deadline.HasValue ? $"  ·  초기화 예정 시각 {deadline.Value.ToLocalTime():MM-dd HH:mm} 경과" : "");
+                    bar.Visibility = Visibility.Collapsed;
+                    return;
+                }
                 var level = NativeUsageModel.Severity(limit, now);
                 text.Text = name + " " + NativeUsageModel.Format(limit.Remaining) + "%" + level switch
                 {
@@ -145,7 +155,7 @@ internal sealed partial class NativeUsage
                     NativeUsageModel.Level.Danger => "GeuttunBrushStatusError", NativeUsageModel.Level.Warning => "GeuttunBrushStatusAttention", _ => "HabitMint"
                 });
                 AutomationProperties.SetName(bar, text.Text);
-                string when = NativeUsageModel.ResetClock(limit.ResetsAt ?? (limit.Expired ? priorReset : null), now, limit.Expired);
+                string when = NativeUsageModel.ResetClock(limit.ResetsAt, now);
                 string exhaustion = NativeUsageModel.Exhaustion(limit, now);
                 reset.Text = exhaustion.Length == 0 ? when : when + " · " + exhaustion;
             }

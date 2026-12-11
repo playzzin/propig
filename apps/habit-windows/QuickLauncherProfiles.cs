@@ -4,7 +4,12 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherProfile(string Id, string Name);
+internal sealed record LauncherProfile(string Id, string Name)
+{
+    internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
+    internal int GroupCount { get; init; }
+    internal IReadOnlyList<string> Apps { get; init; } = [];
+}
 
 internal sealed partial class QuickLauncherStore
 {
@@ -20,6 +25,8 @@ internal sealed partial class QuickLauncherStore
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<LauncherGroup>? Groups { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ActiveProfileId { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ProfileData>? Profiles { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool AppSwitchPaused { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ManualProfileId { get; set; }
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
     }
     private sealed class ProfileData
@@ -30,6 +37,7 @@ internal sealed partial class QuickLauncherStore
         [JsonRequired] public int ButtonCount { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Mascot { get; set; }
         [JsonRequired] public List<LauncherGroup> Groups { get; set; } = null!;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? LinkedApps { get; set; }
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
     }
 
@@ -72,6 +80,7 @@ internal sealed partial class QuickLauncherStore
             throw BadProfiles();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var apps = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in data.Profiles)
         {
             if (p == null || p.Id != DefaultProfileId && !Guid.TryParseExact(p.Id, "N", out _) || !ids.Add(p.Id) ||
@@ -79,8 +88,11 @@ internal sealed partial class QuickLauncherStore
                 !KnownLayout(p.Layout) || p.ButtonCount is < MinButtonCount or > MaxButtonCount ||
                 p.Mascot != null && (p.Id == DefaultProfileId || !KnownMascot(p.Mascot))) throw BadProfiles();
             ValidateGroups(p.Groups, true);
+            if (p.LinkedApps != null && (p.LinkedApps.Count > GeuttunDeckStore.MaxProfileApps ||
+                p.LinkedApps.Any(app => app == null || GeuttunDeckStore.AppName(app) != app || !apps.Add(app)))) throw BadProfiles();
         }
         if (!data.Profiles.Any(p => p.Id == data.ActiveProfileId)) throw BadProfiles();
+        if (data.ManualProfileId != null && !data.Profiles.Any(p => p.Id == data.ManualProfileId)) data.ManualProfileId = null;
     }
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null)
@@ -110,7 +122,9 @@ internal sealed partial class QuickLauncherStore
             return new(saved.Version, saved.Revision, active.Groups)
             {
                 SourcePath = FilePath, ActiveProfileId = active.Id,
-                Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)).ToArray(),
+                Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)
+                    { Layout = p.Layout, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
+                AppSwitchPaused = saved.AppSwitchPaused, ManualProfileId = saved.ManualProfileId,
                 Layout = active.Layout, ButtonCount = active.ButtonCount, ProfileMascot = active.Mascot
             };
         }
@@ -137,7 +151,7 @@ internal sealed partial class QuickLauncherStore
         UniqueName(data, title);
         if (data.Profiles!.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
         var profile = NewProfile(Guid.NewGuid().ToString("N"), title);
-        data.Profiles.Add(profile); data.ActiveProfileId = profile.Id;
+        data.Profiles.Add(profile); data.ActiveProfileId = profile.Id; data.ManualProfileId = null;
         return true;
     });
 
@@ -151,10 +165,71 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState SelectProfile(long revision, string id) => ProfilesAccess(revision, data =>
+    internal LauncherState CopyProfile(long revision, string id, string name, string effectiveMascot) => ProfilesAccess(revision, data =>
+    {
+        var source = Profile(data, id);
+        var title = ProfileName(name);
+        UniqueName(data, title);
+        if (data.Profiles!.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
+        // Preserve extension fields and sparse slots, but never steal a foreground app binding.
+        var copy = NewProfile(Guid.NewGuid().ToString("N"), title, source.Groups.Select(group =>
+            group with { Id = Guid.NewGuid().ToString("N"), Items = [.. group.Items] }).ToList());
+        copy.Layout = source.Layout;
+        copy.ButtonCount = source.ButtonCount;
+        copy.Mascot = source.Mascot ?? effectiveMascot;
+        copy.Extra = source.Extra;
+        data.Profiles.Insert(data.Profiles.IndexOf(source) + 1, copy);
+        data.ActiveProfileId = copy.Id;
+        data.ManualProfileId = null;
+        return true;
+    });
+
+    internal LauncherState MoveProfile(long revision, string id, int delta) => ProfilesAccess(revision, data =>
+    {
+        var profile = Profile(data, id);
+        var profiles = data.Profiles!;
+        int from = profiles.IndexOf(profile), to = from + Math.Sign(delta);
+        if (from == to || to < 0 || to >= profiles.Count) return false;
+        (profiles[from], profiles[to]) = (profiles[to], profiles[from]);
+        return true;
+    });
+
+    internal LauncherState LinkProfileApp(long revision, string id, string path, bool link) => ProfilesAccess(revision, data =>
+    {
+        string app = GeuttunDeckStore.AppName(path) ?? throw new ArgumentException("실행 파일(.exe)을 선택해 주세요.");
+        var profile = Profile(data, id);
+        if (!link)
+        {
+            if (profile.LinkedApps?.Remove(app) != true) return false;
+            if (profile.LinkedApps.Count == 0) profile.LinkedApps = null;
+        }
+        else
+        {
+            var other = data.Profiles!.FirstOrDefault(p => p.LinkedApps?.Contains(app) == true);
+            if (other == profile) return false;
+            if (other != null) throw new ArgumentException($"‘{other.Name}’에 이미 연결된 앱입니다. 먼저 연결을 해제하세요.");
+            profile.LinkedApps ??= [];
+            if (profile.LinkedApps.Count >= GeuttunDeckStore.MaxProfileApps)
+                throw new ArgumentException($"프로필당 앱은 {GeuttunDeckStore.MaxProfileApps}개까지 연결할 수 있습니다.");
+            profile.LinkedApps.Add(app);
+        }
+        data.ManualProfileId = null;
+        return true;
+    });
+
+    internal LauncherState PauseAppSwitch(long revision, bool pause) => ProfilesAccess(revision, data =>
+    {
+        if (data.AppSwitchPaused == pause) return false;
+        data.AppSwitchPaused = pause;
+        data.ManualProfileId = null;
+        return true;
+    });
+
+    internal LauncherState SelectProfile(long revision, string id, bool automatic = false) => ProfilesAccess(revision, data =>
     {
         var p = Profile(data, id);
-        if (data.ActiveProfileId == p.Id) return false;
+        if (data.ActiveProfileId == p.Id && (automatic || data.ManualProfileId == null)) return false;
+        data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
     });
@@ -166,7 +241,12 @@ internal sealed partial class QuickLauncherStore
         if (profiles.Count < 2) throw new InvalidOperationException("마지막 프로필은 삭제할 수 없습니다.");
         var at = profiles.IndexOf(target);
         profiles.RemoveAt(at);
-        if (data.ActiveProfileId == id) data.ActiveProfileId = profiles[Math.Min(at, profiles.Count - 1)].Id;
+        if (data.ActiveProfileId == id)
+        {
+            data.ActiveProfileId = profiles[Math.Min(at, profiles.Count - 1)].Id;
+            data.ManualProfileId = null;
+        }
+        if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
     });
 

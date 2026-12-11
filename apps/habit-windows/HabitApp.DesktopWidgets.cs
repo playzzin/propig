@@ -478,6 +478,8 @@ internal sealed partial class HabitApp
         if (!CanConfigure(target)) return;
         var placement = savedLayout.Placement(target.PlacementId);
         if (placement.Window.LockPosition) return;
+        if (target.Entry.Surface == DesktopSurface.Clock && placement.CalendarExpanded)
+            requested = WidgetPresentation.ClockDisclosureSize(requested, true) ?? requested;
         var window = WidgetWindow(target);
         if (editingLayout && window == null) return;
         var work = window?.MonitorWorkArea() ?? WidgetMonitor.Restore(placement, ProPigWindow.WidgetMonitors())?.Monitor.Work

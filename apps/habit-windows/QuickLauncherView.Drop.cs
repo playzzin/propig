@@ -130,6 +130,7 @@ internal sealed partial class QuickLauncherView
         if (ReferenceEquals(highlighted, target) && ReferenceEquals(insertionGuide, guide)) return;
         ClearHighlight();
         highlighted = target;
+        foreach(var paint in vacantPaint) paint();
         insertionGuide = guide;
         if (guide != null) guide.Visibility = Visibility.Visible;
         var border = target is GroupCard ? Border.BorderBrushProperty : Control.BorderBrushProperty;
@@ -151,6 +152,7 @@ internal sealed partial class QuickLauncherView
     {
         if (highlighted is not { } target) return;
         highlighted = null;
+        foreach(var paint in vacantPaint) paint();
         if (insertionGuide != null) insertionGuide.Visibility = Visibility.Hidden;
         insertionGuide = null;
         if (target is GroupCard { IsDock: true } tile)

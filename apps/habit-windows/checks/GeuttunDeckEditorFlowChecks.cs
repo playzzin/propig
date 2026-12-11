@@ -57,6 +57,17 @@ internal static class GeuttunDeckEditorFlowChecks
             Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
+            var tiles = Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions");
+            Check(tiles.Children.Count == 6 && tiles.Children.OfType<Button>().All(button => button.IsEnabled &&
+                !string.IsNullOrEmpty(AutomationProperties.GetName(button))), "빠른 등록 여섯 칸에 키보드로 접근할 수 있습니다.");
+            Capture(view, "xl-editor-quick.png");
+            var browse = Id<Button>(panel, "XLBrowseActions");
+            Press(browse);
+            Check(Id<Button>(panel, "XLActionResult-audio-mic").IsVisible && Key(7) == null,
+                "모든 동작 목록에서 오디오 동작을 찾을 수 있고 목록 전환은 키를 바꾸지 않습니다.");
+            Press(browse);
+            Check(Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions").IsVisible && Key(7) == null,
+                "전체 목록에서 빠른 등록으로 돌아갑니다.");
             var action = Name<ComboBox>(panel, "키 동작");
             Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => g.Name).Distinct().Count() == 5,
                 "동작 선택기는 다섯 개의 분류를 보여 줍니다.");
@@ -133,6 +144,10 @@ internal static class GeuttunDeckEditorFlowChecks
             Press(Id<Button>(panel, "XLActionResult-hotkey-Ctrl+Shift+K"));
             Check(Key(31) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && runs == 0,
                 "단축키 검색은 조합을 저장하고 시험 실행 전까지 보내지 않습니다.");
+            Press(Id<Button>(panel, "XLActionResult-web-action"));
+            Pump();
+            Check(Key(31) is { Action: "hotkey", Target: "Ctrl+Shift+K" } && runs == 0,
+                "빠른 등록에서 새 링크가 완성되기 전에는 저장된 단축키가 유지됩니다.");
 
             Edit(10);
             Name<TextBox>(panel, "키 이름").Text = "바뀌기 전";
@@ -167,7 +182,7 @@ internal static class GeuttunDeckEditorFlowChecks
     private static void Press(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
     private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
     private static void Check(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
-    private static void Capture(FrameworkElement visual,string name)
+    internal static void Capture(FrameworkElement visual,string name)
     {
         var dir=Environment.GetEnvironmentVariable("PROPIG_XL_DESKTOP_CHECK_CAPTURES");
         if(string.IsNullOrWhiteSpace(dir))return;

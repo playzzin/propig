@@ -70,7 +70,10 @@ internal sealed partial class NativeWeatherPanel : StackPanel, IDisposable
         current = new StackPanel { Orientation = Orientation.Horizontal, Children = { currentIcon, readingText } };
         heading.FontWeight = FontWeights.SemiBold;
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        forecastSection = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Children = { heading, week, DayDetails() } };
+        var units = Label("최고 / 최저 (°C)", 11, "HabitMuted");
+        DockPanel.SetDock(units, Dock.Right);
+        var legend = new DockPanel { Children = { units, heading } };
+        forecastSection = new StackPanel { Margin = new Thickness(0, 7, 0, 0), Children = { legend, week, DayDetails() } };
         AutomationProperties.SetAutomationId(status, "WeatherLastReceipt");
 
         retry = new Button { MinHeight = 25, Padding = new Thickness(7, 2, 7, 2), FontSize = 11,
@@ -117,9 +120,17 @@ internal sealed partial class NativeWeatherPanel : StackPanel, IDisposable
         }
         Children.Add(forecastSection);
         Children.Add(update);
-        Children.Add(info);
+        Children.Add(footer);
+        footer.Children.Add(info);
         Paint(DateTimeOffset.UtcNow);
         PaintStatus();
+    }
+
+    private readonly DockPanel footer = new();
+    internal void AttachCalendarButton(Button button)
+    {
+        DockPanel.SetDock(button, Dock.Right);
+        footer.Children.Insert(0, button);
     }
 
     private bool Ready => !disposed && !paused && enabled;

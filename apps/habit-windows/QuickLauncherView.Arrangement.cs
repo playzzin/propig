@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -263,9 +264,17 @@ internal sealed partial class QuickLauncherView
     private void RenderDock()
     {
         if(dockList==null || profileName==null) return;
+        RefreshAppSwitch();
+        vacantPaint.Clear();
         ClearHighlight();
         int per=CountPerPage;
-        if(shownProfile!=state?.ActiveProfileId) {dockPage=0;shownProfile=state?.ActiveProfileId;}
+        if(shownProfile!=state?.ActiveProfileId)
+        {
+            if(shownProfile!=null && state?.Profiles.Any(p=>p.Id==shownProfile)==true)
+                rememberedPages[shownProfile]=dockPage*previousCount;
+            shownProfile=state?.ActiveProfileId;
+            dockPage=shownProfile==null ? 0 : rememberedPages.GetValueOrDefault(shownProfile)/per;
+        }
         else if(per!=previousCount) dockPage=dockPage*previousCount/per;
         previousCount=per;
         dockPage=Math.Clamp(dockPage,0,PageCount()-1);
@@ -358,6 +367,8 @@ internal sealed partial class QuickLauncherView
         content.Children.Add(focus);
         button.IsKeyboardFocusedChanged+=(_,_)=>focus.Visibility=button.IsKeyboardFocused?Visibility.Visible:Visibility.Hidden;
     }
+    private readonly Dictionary<string,int> rememberedPages = new();
+    private readonly List<Action> vacantPaint = [];
     private Button EmptySlot(At at,int absolute,QuickLauncherArrangement.Cell cell)
     {
         var text=$"{absolute+1}번 빈칸 · 클릭하거나 파일·폴더·웹 주소 놓기";
@@ -365,6 +376,15 @@ internal sealed partial class QuickLauncherView
         var content=new Grid {Width=cell.Bounds.Width,Height=cell.Bounds.Height,IsHitTestVisible=false};
         var face=CellSurface(cell,true);content.Children.Add(face);
         var plus=Mark("plus",Colors.Dim);content.Children.Add(plus);
+        bool first = state?.Groups.Count==0 && absolute==FirstFreeInView() && !editingLayout && showDropHint;
+        var hint = new TextBlock { Text = "파일·링크\n놓기", FontSize = 10, Foreground = DockInk, TextAlignment=TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        if(first)
+        {
+            var fit = new Viewbox { Child=hint, StretchDirection=StretchDirection.DownOnly,
+                Width=cell.Bounds.Width*(cell.Hex || cell.Round ? .73 : .91), Height=cell.Bounds.Height*.78 };
+            content.Children.Add(fit);
+        }
         AddFaceFocus(button,content,cell); button.Content=content;
         AutomationProperties.SetHelpText(button,"이 칸에 바로가기를 등록합니다. Enter 또는 Ctrl+V도 사용할 수 있습니다.");
         if(editingLayout && moveSource!=null)
@@ -373,7 +393,15 @@ internal sealed partial class QuickLauncherView
             button.ToolTip=$"선택한 바로가기를 {absolute+1}번 칸에 놓기";
         }
         button.Click+=(_,_)=>{if(!PlaceSelectionInVacancy(at,absolute)) BeginEmptySlot(at,absolute);};
-        void Paint() => face.Fill=button.IsMouseOver||button.IsKeyboardFocused?Colors.Hover:Brushes.Transparent;
+        void Paint()
+        {
+            bool over=button.IsMouseOver||button.IsKeyboardFocused||ReferenceEquals(highlighted,button);
+            bool show=over||editingLayout||highlighted!=null||SystemParameters.HighContrast;
+            face.Fill=over?Colors.Hover:first?Colors.Slot:Brushes.Transparent;
+            face.Opacity=show||first?1:.38;
+            plus.Opacity=first?0:show?1:.25;
+        }
+        vacantPaint.Add(Paint);Paint();
         button.MouseEnter+=(_,_)=>Paint();button.MouseLeave+=(_,_)=>Paint();
         button.GotKeyboardFocus+=(_,_)=>Paint();button.LostKeyboardFocus+=(_,_)=>Paint();
         AttachSlotKeys(button,absolute); WireDrop(button,null,emptySlot:absolute,observed:at);

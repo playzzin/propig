@@ -11,7 +11,7 @@ internal sealed partial class QuickLauncherView
 {
     private static readonly (string Id, string Label)[] Arrangements =
         [("vertical","세로형"), ("horizontal","가로형"), ("honeycomb","벌집형"), ("square","정사각형"), ("radial","원형")];
-    private bool showingConfiguration, creatingProfile, managingProfile, choosingPose;
+    private bool showingConfiguration, creatingProfile, managingProfile, choosingPose, copyingProfile, linkingApps;
     private TextBox? profileDraftField;
 
     private void StepLauncherProfile(int delta)
@@ -24,7 +24,8 @@ internal sealed partial class QuickLauncherView
         ChangeConfiguration(at, () => store.SelectProfile(at.Revision,next.Id), $"‘{next.Name}’ 프로필을 열었습니다.", showingConfiguration);
     }
 
-    private void ChangeConfiguration(At at, Func<LauncherState> change, string message, bool keepSheet, string draft = "", string? focusId = null)
+    private void ChangeConfiguration(At at, Func<LauncherState> change, string message, bool keepSheet, string draft = "", string? focusId = null,
+        bool automatic = false)
     {
         if (busy || !Valid(at) || state == null) return;
         try
@@ -34,7 +35,8 @@ internal sealed partial class QuickLauncherView
             bool switched = previous != next.ActiveProfileId;
             if (switched)
             {
-                creatingProfile=managingProfile=choosingPose=false;
+                creatingProfile=managingProfile=choosingPose=copyingProfile=linkingApps=false;
+                if (!automatic) HoldManualProfile();
                 ClearLayoutEditing(); StopImport(); drag = null; ClearHighlight(); expanded.Clear(); lastRun = null; sheetGroup = null;
                 if (menu != null) menu.IsOpen=false;
                 lifetime++; // A delayed editor or drop from the old profile must never act on the new one.
@@ -55,7 +57,7 @@ internal sealed partial class QuickLauncherView
 
     private void ShowLauncherConfiguration()
     {
-        creatingProfile=managingProfile=choosingPose=false;
+        creatingProfile=managingProfile=choosingPose=copyingProfile=linkingApps=false;
         DrawConfiguration("",null,null);
     }
 
@@ -120,12 +122,38 @@ internal sealed partial class QuickLauncherView
         ids["QuickLauncherConfigProfile"]=profiles;
         profileBar.Children.Add(profiles);
         var start=Option("+ 새 프로필","QuickLauncherProfileCreateStart","새 프로필 이름 입력",()=>{
-            if(!Valid(at)) return;creatingProfile=true;managingProfile=false;
+            if(!Valid(at)) return;creatingProfile=true;managingProfile=copyingProfile=false;
             DrawConfiguration("",null,"QuickLauncherProfileNameInput");
         });
         start.IsEnabled=state.Profiles.Count<QuickLauncherStore.MaxProfiles;
         if(!start.IsEnabled) start.ToolTip=$"프로필을 {QuickLauncherStore.MaxProfiles}개까지 만들 수 있습니다.";
         Grid.SetColumn(start,1);profileBar.Children.Add(start);form.Children.Add(profileBar);
+        var order = state.Profiles.ToList().FindIndex(p => p.Id == active.Id);
+        var tools = new DockPanel { Margin = new(0, 2, 0, 2) };
+        form.Children.Add(tools);
+        var copy = Option("복제", "QuickLauncherProfileCopyStart", "현재 프로필의 바로가기와 배치를 복제합니다.", () =>
+        {
+            creatingProfile = copyingProfile = true;
+            managingProfile = false;
+            DrawConfiguration("", null, "QuickLauncherProfileNameInput");
+        });
+        copy.IsEnabled = start.IsEnabled;
+        DockPanel.SetDock(copy, Dock.Right);
+        tools.Children.Add(copy);
+        foreach (int step in new[] { 1, -1 })
+        {
+            if (state.Profiles.Count < 2) break;
+            var key = step < 0 ? "QuickLauncherProfileEarlier" : "QuickLauncherProfileLater";
+            var move = Option(step < 0 ? "←" : "→", key, step < 0 ? "프로필 순서를 앞으로" : "프로필 순서를 뒤로",
+                () => Apply(() => store.MoveProfile(at.Revision, active.Id, step), "프로필 순서를 변경했습니다.", key));
+            move.IsEnabled = order + step >= 0 && order + step < state.Profiles.Count;
+            DockPanel.SetDock(move, Dock.Right);
+            tools.Children.Add(move);
+        }
+        var summary = Label(state.Profiles.Count == 1 ? $"바로가기 {active.GroupCount}개" :
+            $"{order+1} / {state.Profiles.Count}  ·  바로가기 {active.GroupCount}개", 11, "HabitMuted");
+        summary.VerticalAlignment = VerticalAlignment.Center;
+        tools.Children.Add(summary);
         TextBox Input(string value,string detail,StackPanel area)
         {
             var field=Field(detail,value);
@@ -135,15 +163,17 @@ internal sealed partial class QuickLauncherView
         }
         if(creatingProfile)
         {
-            name=Input(draft,"새 프로필 이름",form);
+            if (copyingProfile) Hint("바로가기와 배치, 그뚠이를 복제합니다. 앱 자동 전환 연결은 원본에 남습니다.");
+            name=Input(draft,copyingProfile ? "복제할 프로필 이름" : "새 프로필 이름",form);
             var row=new WrapPanel();form.Children.Add(row);
-            var create=Option("만들기","QuickLauncherProfileCreate","이름을 입력한 새 프로필 만들기",
-                ()=>Apply(()=>store.AddProfile(at.Revision,Draft()),"새 프로필을 열었습니다.","QuickLauncherProfileCreateStart",true));
+            var create=Option(copyingProfile ? "복제하기" : "만들기","QuickLauncherProfileCreate",copyingProfile ? "독립된 프로필로 복제" : "이름을 입력한 새 프로필 만들기",
+                ()=>Apply(()=>copyingProfile ? store.CopyProfile(at.Revision,active.Id,Draft(),appearance.Mascot) : store.AddProfile(at.Revision,Draft()),
+                    "새 프로필을 열었습니다.","QuickLauncherConfigProfile",true));
             void Ready() => create.IsEnabled=!string.IsNullOrWhiteSpace(name.Text)&&state.Profiles.Count<QuickLauncherStore.MaxProfiles;
             name.TextChanged+=(_,_)=>Ready();Ready();
             name.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Enter && create.IsEnabled){e.Handled=true;create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}};
             row.Children.Add(create);row.Children.Add(Option("취소","QuickLauncherProfileCreateCancel","새 프로필 만들기 취소",()=>{
-                creatingProfile=false;DrawConfiguration("",null,"QuickLauncherProfileCreateStart");
+                creatingProfile=copyingProfile=false;DrawConfiguration("",null,"QuickLauncherProfileCreateStart");
             }));
         }
         Heading("위젯 모양");
@@ -211,7 +241,38 @@ internal sealed partial class QuickLauncherView
                 pick.Content=face;poses.Children.Add(pick);
             }
         }
-        var manage=Section("프로필 이름 변경 · 삭제","QuickLauncherConfigManagement",managingProfile,on=>{
+        var links=Section($"앱 자동 전환  ·  {active.Apps.Count}개 연결" + (state.AppSwitchPaused ? "  ·  일시 정지" : ""),
+            "QuickLauncherProfileLinks",linkingApps,on=>linkingApps=on);
+        if (linkingApps)
+        {
+            var info = Label("연결한 앱을 사용할 때 이 프로필을 열고, 다른 앱으로 돌아가면 이전 프로필로 복귀합니다.",11,"HabitMuted");
+            info.TextWrapping = TextWrapping.Wrap;
+            links.Children.Add(info);
+            const string linkKey = "QuickLauncherProfileLinks";
+            var actions = new WrapPanel();
+            links.Children.Add(actions);
+            var link = Option("앱 연결…","QuickLauncherLinkApp","자동으로 전환할 프로그램 선택",() =>
+            {
+                var picker = new Microsoft.Win32.OpenFileDialog { Title="이 프로필을 사용할 앱 선택", Filter="Windows 앱|*.exe",
+                    CheckFileExists=true, Multiselect=false };
+                if (ManagerWindow is { } owner && picker.ShowDialog(owner)==true && Valid(at) && form.IsAncestorOf(links))
+                    Apply(()=>store.LinkProfileApp(at.Revision,active.Id,picker.FileName,true),"앱을 연결했습니다.",linkKey);
+            });
+            actions.Children.Add(link);
+            if(state.Profiles.Any(p=>p.Apps.Count>0))
+                actions.Children.Add(Option(state.AppSwitchPaused ? "자동 전환 재개" : "자동 전환 일시 정지","QuickLauncherPauseSwitch",
+                    "런처 전체 프로필 자동 전환",()=>Apply(()=>store.PauseAppSwitch(at.Revision,!state.AppSwitchPaused),"자동 전환 설정을 변경했습니다.",linkKey)));
+            foreach(var app in active.Apps)
+            {
+                var row = new DockPanel();
+                var remove = Option("연결 해제","QuickLauncherUnlink-"+app,app+" 연결 해제",()=>
+                    Apply(()=>store.LinkProfileApp(at.Revision,active.Id,app,false),"앱 연결을 해제했습니다.",linkKey));
+                DockPanel.SetDock(remove,Dock.Right);row.Children.Add(remove);
+                var label = Label(app,12);label.ToolTip=app;label.VerticalAlignment=VerticalAlignment.Center;
+                row.Children.Add(label);links.Children.Add(row);
+            }
+        }
+        var manage=Section("프로필 관리  ·  이름 · 백업 · 삭제","QuickLauncherConfigManagement",managingProfile,on=>{
             managingProfile=on;if(on)creatingProfile=false;
         });
         if(managingProfile)
@@ -226,6 +287,15 @@ internal sealed partial class QuickLauncherView
             var remove=Option("삭제…","QuickLauncherProfileDelete","현재 프로필 삭제 확인",()=>DrawConfiguration(Draft(),null,"QuickLauncherProfileCancelDelete",true));
             remove.IsEnabled=state.Profiles.Count>1;if(!remove.IsEnabled)remove.ToolTip="프로필을 하나 이상 남겨 두세요.";
             actions.Children.Add(rename);actions.Children.Add(remove);
+            var backup = new WrapPanel();
+            manage.Children.Add(backup);
+            backup.Children.Add(Option("내보내기…","QuickLauncherProfileExport","현재 런처 프로필을 파일로 저장",()=>_ = TransferProfile(at,true)));
+            var restore = Option("가져오기…","QuickLauncherProfileImport","새 프로필로 가져오기",()=>_ = TransferProfile(at,false));
+            restore.IsEnabled = state.Profiles.Count < QuickLauncherStore.MaxProfiles;
+            backup.Children.Add(restore);
+            var note = Label("백업에 파일 경로와 링크가 포함됩니다. 앱 자동 전환 연결은 이 PC에만 남습니다.",11,"HabitMuted");
+            note.TextWrapping = TextWrapping.Wrap;
+            manage.Children.Add(note);
             if(confirmDelete&&remove.IsEnabled)
             {
                 var warning=Label($"‘{active.Name}’ 프로필과 바로가기 {state.Groups.Count}개를 지울까요? 원본 파일과 앱은 그대로 남습니다.",11,"HabitMuted");

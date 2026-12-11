@@ -20,7 +20,27 @@ internal static class ProductivityWidgetChecks
         return true;
     }
 
-    internal static void Run() => DesktopLayerChecks.RunOnFixtureDesktop("--widget-productivity-child");
+    internal static void Run()
+    {
+        DesktopLayerChecks.RunOnFixtureDesktop("--widget-productivity-child");
+        var profile = Directory.CreateTempSubdirectory("propig-widget-productivity-");
+        try
+        {
+            new HabitLedger(profile.FullName, null).AddGuest("물 한 잔");
+            new WidgetLayoutStore(profile.FullName, null).ReadOrUpdate(layout =>
+                layout.Placement(WidgetEntry.HabitTracker.Id).SetVisible("habit-completed", false));
+            DesktopLayerChecks.RunOnFixtureDesktop($"--widget-session-live habit-undo \"{profile.FullName}\"");
+        }
+        finally { RemoveFixture(profile); }
+    }
+
+    private static void RemoveFixture(DirectoryInfo fixture)
+    {
+        if (fixture.Parent is { } parent && Path.TrimEndingDirectorySeparator(parent.FullName).Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) &&
+            fixture.Name.StartsWith("propig-widget-productivity-",StringComparison.Ordinal) &&
+            !fixture.Attributes.HasFlag(FileAttributes.ReparsePoint)) fixture.Delete(true);
+    }
 
     private static void CheckOnDesktop()
     {
@@ -40,10 +60,7 @@ internal static class ProductivityWidgetChecks
         finally
         {
             app.Shutdown();
-            if (fixture.Parent is { } parent && Path.TrimEndingDirectorySeparator(parent.FullName).Equals(
-                    Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) &&
-                fixture.Name.StartsWith("propig-widget-productivity-",StringComparison.Ordinal) &&
-                !fixture.Attributes.HasFlag(FileAttributes.ReparsePoint)) fixture.Delete(true);
+            RemoveFixture(fixture);
         }
     }
 
@@ -200,6 +217,15 @@ internal static class ProductivityWidgetChecks
         var done=ById<Expander>(view,"TodoCompleted-selected");
         Check(!done.IsExpanded && ById<TextBlock>(view,"TodoRemaining-selected").Text.Contains("남은 0개"),"Completed tasks start collapsed.");
         done.IsExpanded=true;Pump();Check(Named<CheckBox>(view,"회의 준비").IsChecked==true,"Expanding restores access to completed tasks.");
+        view.ApplyPresentation(new DesktopWidgetPlacement { HiddenParts = ["todo-completed"] });
+        Pump();
+        var undo = ById<Button>(view,"CompletionUndo");
+        Check(Hittable(window,undo), "Undo remains accessible when completed rows are hidden.");
+        Click(undo);Pump();
+        Check(store.Read().Tasks.Single().CompletedDates.Length == 0 &&
+            Named<CheckBox>(view,"회의 준비") is { IsChecked:false, IsKeyboardFocused:true } && !undo.IsVisible,
+            "Undo restores the original task and keyboard focus.");
+        Check(!store.UndoCompletion(store.Read().Tasks.Single(),DateTime.Today.ToString("yyyy-MM-dd")), "A repeated undo does nothing.");
         Click(options);Pump();Check(time.IsVisible && search.IsVisible,"Secondary options open explicitly.");
         time.Text="08:15";search.Text="준비";Click(options);Pump();
         Check(ById<TextBlock>(view,"TodoActiveOptions") is { IsVisible:true } applied && applied.Text.Contains("08:15") && applied.Text.Contains("준비"),

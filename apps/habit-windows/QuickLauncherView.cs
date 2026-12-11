@@ -39,6 +39,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private TextBox? input;
     private string? formGroup;
     private bool busy, disposed, readAttempted;
+    private bool showDropHint = true;
     private int lifetime;
     private (string Group, int? Index)? lastRun;
     private long lastRunAt;
@@ -46,9 +47,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
         Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
-        Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null)
+        Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null,
+        IGeuttunDeckForegroundSource? profileSource = null)
     {
         this.store = store;
+        this.profileSource = profileSource ?? new GeuttunDeckWindowsForegroundSource();
         this.readSkinImage = readSkinImage;
         this.compact = compact;
         this.current = current;
@@ -97,7 +100,10 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         var scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
         if (compact) managerRoot.LayoutTransform = new ScaleTransform(scale, scale);
         else LayoutTransform = new ScaleTransform(scale, scale);
-        dropHint.Visibility = placement.IsVisible("drop-hint") ? Visibility.Visible : Visibility.Collapsed;
+        bool previousHint = showDropHint;
+        showDropHint = placement.IsVisible("drop-hint");
+        dropHint.Visibility = showDropHint ? Visibility.Visible : Visibility.Collapsed;
+        if (previousHint != showDropHint && compact && state?.Groups.Count == 0) RenderDock();
         if (dockAdd != null) dockAdd.ToolTip = placement.IsVisible("drop-hint") ? "파일·폴더·웹 주소를 놓아 추가" : "바로가기 추가";
     }
 
@@ -134,6 +140,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Leave()
     {
+        StopAppSwitch();
+        rememberedPages.Clear();
         lifetime++;
         ClearLayoutEditing(); CloseDockWindows();
         if (menu != null) menu.IsOpen = false;
@@ -146,6 +154,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         readAttempted = false;
         state = null;
         dockList?.Children.Clear();
+        vacantPaint.Clear();
+        slotFocus.Clear();
         dockButtons.Clear();
         CloseForm();
         groupButtons.Clear();

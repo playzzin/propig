@@ -130,6 +130,7 @@ internal static class GeuttunDeckCatalogDragChecks
                 "편집 모드에서도 드래그 세션이 있어야 적용합니다.");
 
             Press(Slot(5));
+            Press(ById<Button>(panel, "XLBrowseActions"));
             Press(ById<Button>(panel, "XLActionResult-widget-clock"));
             var editorDefaults = KeyAt(5);
             Check(editorDefaults is { Action: "widget", Target: "clock" } && editorDefaults.Title == clockTitle && executions == 0,

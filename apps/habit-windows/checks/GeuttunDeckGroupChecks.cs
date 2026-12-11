@@ -192,6 +192,7 @@ internal static class GeuttunDeckGroupChecks
                 "페이지 목록에는 묶음을 숨기고 첫 칸에 뒤로를 표시합니다.");
             Press(Slot(4));
             Check(Named<TextBox>("동작 또는 대상 검색").IsKeyboardFocused, "빈 묶음 칸을 누르면 바로 검색합니다.");
+            Press(SearchResult("XLBrowseActions"));
             Press(SearchResult("XLActionResult-audio-speaker"));
             Check(Group(store.Read()).Keys[4].Action == "audio", "묶음 안의 빈 키를 같은 패널에서 편집합니다.");
             Press((Button)deck.FindName("GroupParent"));
@@ -206,6 +207,7 @@ internal static class GeuttunDeckGroupChecks
                 "사용자가 고른 이름과 아이콘을 고정합니다.");
             Press(Named<Button>("묶음 열어 편집"));
             Press(Slot(5));
+            Press(SearchResult("XLBrowseActions"));
             Press(SearchResult("XLActionResult-audio-mic"));
             Press((Button)deck.FindName("GroupExit"));
             Check(At(0) is { Title: "내 묶음", Icon: "star" }, "멤버 추가 뒤에도 사용자가 고른 모양을 유지합니다.");
@@ -237,6 +239,7 @@ internal static class GeuttunDeckGroupChecks
 
             Press(Slot(7));
             Check(Named<TextBox>("동작 또는 대상 검색").IsKeyboardFocused, "빈 키 +에서 바로 검색합니다.");
+            Press(SearchResult("XLBrowseActions"));
             Press(SearchResult("XLActionResult-group-action"));
             Check(At(7) is { Action: "group", Title: "새 묶음" }, "카탈로그에서 새 빈 묶음을 만듭니다.");
             Press(undo);

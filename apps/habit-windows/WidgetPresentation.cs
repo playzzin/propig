@@ -32,11 +32,25 @@ internal static class WidgetPresentation
         return frame;
     }
 
+    internal static readonly double[] CalendarHeights = [490, 623, 632];
+    // Only the supplied sizes follow the calendar. Never guess at a user's custom rectangle.
+    internal static Size? ClockDisclosureSize(Size current, bool expanded)
+    {
+        var sizes = Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock));
+        for (var i = 0; i < sizes.Length; i++)
+        {
+            var preset = sizes[i].Size;
+            if (Math.Abs(current.Width - preset.Width) <= 1 &&
+                Math.Abs(current.Height - (expanded ? preset.Height : CalendarHeights[i])) <= 1)
+                return expanded ? new Size(preset.Width, CalendarHeights[i]) : preset;
+        }
+        return null;
+    }
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
-        "clock" => new(414, 623),
+        "clock" => new(414, 316),
         "calculator" => new(292, 300),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
@@ -50,7 +64,7 @@ internal static class WidgetPresentation
     {
         Size small = entry.Id switch
         {
-            "clock" => new(340, 490),
+            "clock" => new(340, 308),
             "calculator" => new(240, 230),
             "geuttun-xl" => new(578, 374),
             "quick-launcher" => ProPigWindow.LauncherBaseSize(.85),
@@ -77,7 +91,7 @@ internal static class WidgetPresentation
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
         "calculator" => new(690, 565),
-        "clock" => new(560, 632),
+        "clock" => new(560, 320),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
         "quick-launcher" => ProPigWindow.LauncherBaseSize(1.3),

@@ -65,6 +65,7 @@ internal sealed partial class HabitApp
         window.Closed += (_, _) =>
         {
             widgetLayout?.Motion.Dismiss();
+            widgetLayout?.Undo.Dismiss();
             widget = null;
             widgetLayout = null;
             widgetDate = null;
@@ -85,6 +86,7 @@ internal sealed partial class HabitApp
     {
         if (widgetLayout is not { } layout || firebase.Uid != null) return;
         var scroller = layout.List;
+        layout.Checks.Clear();
         var oldOffset = scroller.VerticalOffset;
         var stack = new StackPanel { Margin = new Thickness(14, 8, 0, 1) };
         scroller.Content = stack;
@@ -148,6 +150,7 @@ internal sealed partial class HabitApp
             ToolTip = $"{day:M월 d일} · {habit.Name}"
         };
         AutomationProperties.SetName(check, $"{day:M월 d일} {habit.Name} · {habit.Category}");
+        if (fromWidget && widgetLayout is { } layout) layout.Checks[(day, habit.Id)] = check;
         check.Click += async (_, _) =>
         {
             if (busy) { check.IsChecked = habit.Checked; return; }
@@ -188,6 +191,23 @@ internal sealed partial class HabitApp
         if (saved && uid != null) NotifyHabitWrite();
 
         var currentRows = SelectedRows(day, selected);
+        if (saved && currentWidget != null && ReferenceEquals(currentWidget, widgetLayout) && uid == firebase.Uid)
+        {
+            currentWidget.Undo.Dismiss();
+            if (desired && !habit.Checked && day == SelectedWidgetDate)
+                currentWidget.Undo.Offer(habit.Name, async () =>
+                {
+                    if (busy || !ReferenceEquals(currentWidget, widgetLayout) || uid != firebase.Uid || day != SelectedWidgetDate) return;
+                    var latest = SelectedRows(day, Chosen(uid)).FirstOrDefault(row => row.Id == habit.Id && row.Checked);
+                    if (latest == null) return;
+                    await SaveRecord(uid, day, latest, false, true);
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+                    if (!ReferenceEquals(currentWidget, widgetLayout) || uid != firebase.Uid || day != SelectedWidgetDate ||
+                        !currentWidget.Checks.TryGetValue((day, habit.Id), out var restored) || restored.IsChecked != false) return;
+                    restored.BringIntoView();
+                    restored.Focus();
+                });
+        }
         if (saved && mayCelebrate && ReferenceEquals(currentWidget, widgetLayout) &&
             uid == firebase.Uid && day == FirebaseHabits.Today && day == SelectedWidgetDate &&
             currentRows.Count > 0 && currentRows.All(row => row.Checked))
@@ -236,6 +256,7 @@ internal sealed partial class HabitApp
             AutomationProperties.SetName(dateButton, day.ToString("M월 d일 dddd", Korean));
             dateButton.Click += async (_, _) =>
             {
+                if (day != SelectedWidgetDate) widgetLayout?.Undo.Dismiss();
                 widgetDate = day == FirebaseHabits.Today ? null : day;
                 await ChangeWidgetView();
             };
@@ -303,7 +324,9 @@ internal sealed partial class HabitApp
             progress.Visibility = current.IsVisible("progress") ? Visibility.Visible : Visibility.Collapsed;
             FitViewport();
         };
-        return new WidgetLayout(viewport, summary, list, motion);
+        var undo = new CompletionUndoBar { Margin = new Thickness(6,2,6,4) };
+        DockPanel.SetDock(undo, Dock.Bottom);
+        return new WidgetLayout(new DockPanel { Children = { undo, viewport } }, summary, list, motion, undo);
     }
 
     private static ScrollViewer NewScrollViewer() => new()
