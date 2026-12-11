@@ -11,7 +11,7 @@ internal sealed partial class GeuttunDeckView
         MultiClear.Click += (_, _) => ClearSelection();
         MultiCopy.Click += (_, _) => CopySelection();
         MultiGroup.Click += (_, _) => CreateSelectionGroup();
-
+        MultiIconPicker.Content = GeuttunDeckEditor.IconGallery((Style)FindResource("XlChip"), ApplySelectionIcon, multiple: true);
     }
 
     private void PaintMultiInspector()
@@ -27,6 +27,19 @@ internal sealed partial class GeuttunDeckView
         MultiSelectionTitle.Text = $"{selectedSlots.Count}개 선택";
         var hasKeys = Page is { } page && selectedSlots.Any(page.Keys.ContainsKey);
         MultiColor.IsEnabled = MultiApplyColor.IsEnabled = MultiCopy.IsEnabled = MultiClear.IsEnabled = hasKeys;
+        MultiIconPicker.IsEnabled = hasKeys;
+    }
+
+    private void ApplySelectionIcon(string icon)
+    {
+        if (!CanSelectKeys || !HasMultiSelection || selectionLead is not { } lead || !FlushInspectorEdit()) return;
+        var at = RegistrationAt(lead, GeuttunDeckBatchKind.Edit);
+        var changes = selectedSlots.Where(at.Keys.ContainsKey)
+            .Where(slot => at.Keys[slot].StoredImage == null && at.Keys[slot].Icon != icon)
+            .Select(slot => new GeuttunDeckSlotChange(slot, at.Keys[slot], at.Keys[slot] with { Icon = icon })).ToArray();
+        if (changes.Length == 0) { Say("바꿀 기본 아이콘이 없어요. 사용자 이미지는 유지됩니다."); return; }
+        if (CommitSlotChanges(at, changes, restoring: false, label: $"키 {changes.Length}개 아이콘 변경"))
+            Say($"✓ 키 {changes.Length}개의 아이콘을 변경했습니다.");
     }
 
     private void ClearSelection(int? slot = null)

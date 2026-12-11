@@ -409,6 +409,12 @@ internal static partial class GeuttunDeckEditor
             if (TrySave(() => image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: true), error)) Changed();
         };
         restore.Click += (_, _) => { image = null; Changed(); };
+        form.Children.Insert(form.Children.IndexOf(symbol) + 1, IconGallery(chip, id =>
+        {
+            image = null;
+            if (Selection(symbol) == id) Changed();
+            else Choose(symbol, id);
+        }));
 
         string autoTitle = "";
         void SuggestTitle(string value)

@@ -272,6 +272,7 @@
                                             <Button x:Name="MultiApplyColor" Content="색상 적용" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 색상 적용"/>
                                         </WrapPanel>
+                                        <ContentControl x:Name="MultiIconPicker" HorizontalContentAlignment="Stretch"/>
                                         <WrapPanel Margin="0,0,0,7">
                                             <Button x:Name="MultiClear" Content="비우기" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 비우기"/>
