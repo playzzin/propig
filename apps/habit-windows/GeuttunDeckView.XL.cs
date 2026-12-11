@@ -41,7 +41,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -85,9 +85,8 @@ internal sealed partial class GeuttunDeckView
         Keys.SizeChanged += (_, _) =>
         {
             RefreshBackgroundAspect();
-            var side = Math.Min(Keys.ActualWidth / 8, Keys.ActualHeight / 4);
             if (InWidgetSettings) return;
-            var band = side < 40 ? 0 : side < 60 ? 1 : 2;
+            var band = MeasureKeyBand();
             if (band == keySize) return;
             keySize = band;
             if (Page is { } page)
@@ -188,7 +187,9 @@ internal sealed partial class GeuttunDeckView
     private string RestingStatus()
     {
         if (Page is not { } page) return "";
-        return page.Keys.Count == store.Capacity ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
+        var hidden = page.Keys.Keys.Count(i => i >= buttons.Count);
+        if (hidden > 0) return $"키 {hidden}개 보관 중 · 왼쪽 위 배열을 키우면 다시 보여요.";
+        return page.Keys.Count == buttons.Count ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
     }
 
     private void ExtinguishKey()
@@ -289,7 +290,7 @@ internal sealed partial class GeuttunDeckView
     private void PaintSequenceProgress()
     {
         if (sequenceRun is not { } run || SequenceProgress is not { } message) return;
-        if (Page?.Id == run.Source.Page) Light(buttons[run.Source.Slot], "busy");
+        if (Page?.Id == run.Source.Page && run.Source.Slot < buttons.Count) Light(buttons[run.Source.Slot], "busy");
         Say(message);
     }
 
@@ -344,7 +345,7 @@ internal sealed partial class GeuttunDeckView
         {
             sequenceRun = null;
             launching = false;
-            if (litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
+            if (source.Slot < buttons.Count && litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
             SequenceFinished?.Invoke(this, EventArgs.Empty);
         }
 
@@ -368,7 +369,7 @@ internal sealed partial class GeuttunDeckView
             }
             var status = sameKey ? result : SequenceCanceled;
             var warning = status.StartsWith('!');
-            if (sameKey && Page?.Id == source.Page) Light(buttons[source.Slot], warning ? "warning" : "ok");
+            if (sameKey && Page?.Id == source.Page && source.Slot < buttons.Count) Light(buttons[source.Slot], warning ? "warning" : "ok");
             if (Feedback.Text != status) Say(status, warning);
         });
     }
@@ -389,7 +390,7 @@ internal sealed partial class GeuttunDeckView
         return key.Target switch
         {
             "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
+            "bookmarks" => "북마크", "market" => "증시", "habit-daily" => "습관", _ => key.Title
         };
     }
 

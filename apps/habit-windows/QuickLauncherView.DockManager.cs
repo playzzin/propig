@@ -115,7 +115,7 @@ internal sealed partial class QuickLauncherView
         options.IsOpen = true;
     }
 
-    private void SetAppearance(LauncherAppearance value)
+    private void SetAppearance(LauncherAppearance value, string? returnTo = null)
     {
         try
         {
@@ -128,7 +128,7 @@ internal sealed partial class QuickLauncherView
             SetDockAppearance(accountAppearance);
             RenderDock();
             if (ManagerWindow != null) ApplySheetPalette();
-            if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,"QuickLauncherConfigMascot-"+appearance.Mascot);
+            if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,returnTo ?? "QuickLauncherConfigMascot-"+appearance.Mascot);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }

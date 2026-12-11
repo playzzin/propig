@@ -91,7 +91,7 @@ internal sealed partial class GeuttunDeckStore
     internal Func<GeuttunDeckHotkey, Func<bool>, string>? SendHotkey { get; init; }
     // Toggles the default speaker ("speaker") or microphone ("mic") mute and reports the result.
     internal Func<string, Func<bool>, string>? ToggleAudio { get; init; }
-    internal int Capacity => Model.Capacity;
+    internal int Capacity => displayed == null ? Model.Capacity : GeuttunDeckGrid.For(displayed).Capacity;
     internal string FilePath { get; }
     internal static string PathFor(string directory, string? account, GeuttunDeckKind kind) =>
         Path.Combine(directory, "GeuttunDecks", PublicWidgetView.AccountProfileName(account),
@@ -214,9 +214,9 @@ internal sealed partial class GeuttunDeckStore
     private static GeuttunDeckPage Page(GeuttunDeckState state, string pageId) =>
         state.Pages.FirstOrDefault(page => page.Id == pageId) ?? throw new InvalidOperationException(Changed);
 
-    private void CheckSlot(int slot)
+    private static void CheckSlot(GeuttunDeckState state, int slot)
     {
-        if (slot < 0 || slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot), "이 덱에 없는 키입니다.");
+        if (slot < 0 || slot >= GeuttunDeckGrid.For(state).Capacity) throw new ArgumentOutOfRangeException(nameof(slot), "현재 배열에 없는 키입니다.");
     }
 
     internal GeuttunDeckState SetKey(string pageId, int slot, GeuttunDeckKey? key) =>
@@ -226,9 +226,9 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState SetKeyCore(string pageId, int slot, GeuttunDeckKey? key, GeuttunDeckKey? expected, bool compare)
     {
-        CheckSlot(slot);
         return EditLayout(state =>
         {
+            CheckSlot(state, slot);
             var page = Page(state, pageId);
             CheckWritableSlot(page, slot);
             var keys = page.Keys;
@@ -243,11 +243,11 @@ internal sealed partial class GeuttunDeckStore
         bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null, object? editGroup = null,
         IReadOnlyList<GeuttunDeckPage>? addedGroups = null)
     {
-        if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
+        if (changes.Count == 0 || changes.Count > GeuttunDeckGrid.Maximum || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
-        foreach (var change in changes) CheckSlot(change.Slot);
         return EditLayout(state =>
         {
+            foreach (var change in changes) CheckSlot(state, change.Slot);
             if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
             var page = Page(state, pageId);
             var keys = page.Keys;
@@ -296,10 +296,10 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState SwapCore(string pageId, int from, int to, GeuttunDeckKey? expectedFrom, GeuttunDeckKey? expectedTo, bool compare)
     {
-        CheckSlot(from);
-        CheckSlot(to);
         return EditLayout(state =>
         {
+            CheckSlot(state, from);
+            CheckSlot(state, to);
             var page = Page(state, pageId);
             CheckWritableSlot(page, from);
             CheckWritableSlot(page, to);

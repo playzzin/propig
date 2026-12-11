@@ -21,7 +21,7 @@ internal sealed partial class GeuttunDeckStore
         Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor, step, followActivePage);
 
     internal bool SourceKeyMatches(GeuttunDeckState state, string profile, string pageId, int slot, GeuttunDeckKey key) =>
-        ActiveProfile(state) == profile &&
+        ActiveProfile(state) == profile && slot >= 0 && slot < GeuttunDeckGrid.For(state).Capacity &&
         state.Pages.FirstOrDefault(page => page.Id == pageId)?.Keys.GetValueOrDefault(slot) == key;
 
     internal Func<bool> WatchSourceKey(string profile, string pageId, int slot, GeuttunDeckKey key, Func<bool> current) =>

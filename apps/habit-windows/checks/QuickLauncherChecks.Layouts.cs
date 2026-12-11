@@ -137,6 +137,18 @@ internal static partial class QuickLauncherChecks
             {
                 var geometry = QuickLauncherArrangement.Create(layout, n);
                 var points = geometry.Slots.Select(slot => slot.Center).ToArray();
+                if (geometry.Centered)
+                {
+                    var center = new Point(geometry.Size.Width/2,geometry.Size.Height/2);
+                    var hub = new EllipseGeometry(center,geometry.HubDiameter/2,geometry.HubDiameter/2);
+                    foreach (var cell in geometry.Slots)
+                    {
+                        var face = cell.Face().Clone();
+                        face.Transform = new TranslateTransform(cell.Bounds.X,cell.Bounds.Y);
+                        Check(hub.FillContainsWithDetail(face)==IntersectionDetail.Empty,
+                            $"{layout} count {n} reserves the complete center control including its edges.");
+                    }
+                }
                 var xs = points.Select(p => Math.Round(p.X, 1)).Distinct().Count();
                 var ys = points.Select(p => Math.Round(p.Y, 1)).Distinct().Count();
                 Check(points.Length == n && points.Distinct().Count() == n && geometry.Size.Width > 0 && geometry.Size.Height > 0 &&
@@ -181,6 +193,19 @@ internal static partial class QuickLauncherChecks
                 Until(() => Locate<ButtonBase>(view, "QuickLauncherRun-" + fixtureGroups[^1].Id)?.IsVisible == true);
                 var canvas = Find<Canvas>(view, "QuickLauncherDockSlots");
                 var geometry = QuickLauncherArrangement.Create(layout, 12);
+                if (geometry.Centered)
+                {
+                    var mascot=Find<ButtonBase>(view,"QuickLauncherMascot");
+                    var center = mascot.TranslatePoint(new Point(mascot.ActualWidth/2,mascot.ActualHeight/2),canvas);
+                    Check((center-new Point(canvas.ActualWidth/2,canvas.ActualHeight/2)).Length < 1.5 &&
+                        Find<Image>(view,"QuickLauncherHub-geuttun-basic").IsVisible &&
+                        !Find<FrameworkElement>(view,"QuickLauncherSkinFront-geuttun-basic").IsVisible,
+                        layout+" has one central character, including after a full 12-slot layout.");
+                    Check(TargetButton(view,canvas.TranslatePoint(center,view))==mascot,layout+" hub clicks reach settings.");
+                    Click(mascot);
+                    var sheet=Manager(view,"QuickLauncherConfigProfile");
+                    Click(Find<ButtonBase>(sheet,"QuickLauncherSheetClose")); Pump();
+                }
                 for (int i = 0; i < geometry.Slots.Count; i++)
                 {
                     var slot = geometry.Slots[i];
@@ -369,7 +394,7 @@ internal static partial class QuickLauncherChecks
                 "The compact profile selector restores the original layout and mascot, without sharing the other profile's choice.");
             Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
             Until(() => store.Read().ActiveProfileId == second && store.Read().ProfileMascot == "geuttun-wave" &&
-                Locate<FrameworkElement>(view, "QuickLauncherSkinFront-geuttun-wave")?.IsVisible == true);
+                Locate<Image>(view, "QuickLauncherHub-geuttun-wave")?.IsVisible == true);
             Click(Find<ButtonBase>(view,"QuickLauncherMascot"));
             sheet=Manager(view,"QuickLauncherConfigManagement");
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();

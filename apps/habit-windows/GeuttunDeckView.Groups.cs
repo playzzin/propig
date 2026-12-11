@@ -49,7 +49,7 @@ internal sealed partial class GeuttunDeckView
         var slot = GeuttunDeckStore.GroupOwner(state, page.Id)?.Slot;
         ChangeGroup(() => store.LeaveGroup(store.ActiveProfile(state), page.Id));
         if (Page?.Id == page.Id) return false;
-        if (slot is { } original) buttons[original].Focus();
+        if (slot is { } original) buttons[original < buttons.Count ? original : 0].Focus();
         return true;
     }
 

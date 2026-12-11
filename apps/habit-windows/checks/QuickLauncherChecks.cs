@@ -66,6 +66,7 @@ internal static partial class QuickLauncherChecks
             {
                 CheckProfiles(fixture.FullName);
                 CheckLayoutWindows(fixture.FullName);
+                CheckKnob(fixture.FullName);
                 CheckLauncherSizePresets(fixture.FullName);
                 Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
                 return;

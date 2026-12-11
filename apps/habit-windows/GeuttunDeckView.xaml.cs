@@ -49,14 +49,8 @@ internal sealed partial class GeuttunDeckView : UserControl
                 SelectPageFromView(id);
         };
         Retry.Click += (_, _) => LoadState();
-        Keys.Rows = store.Model.Rows;
-        Keys.Columns = store.Model.Columns;
-        for (var i = 0; i < store.Capacity; i++)
-        {
-            var button = CreateSlot(i);
-            Keys.Children.Add(button);
-            buttons.Add(button);
-        }
+        ConfigureGridPicker();
+        FitKeyGrid();
         Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadXL(); LoadState(); };
         Unloaded += (_, _) =>
         {
@@ -324,6 +318,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void Display()
     {
+        FitKeyGrid();
         SyncSelectionPage();
         var page = Page;
         var visible = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
@@ -384,7 +379,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
                 : help + " " + warning);
-            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" : "HabitControlLine");
+            button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" :
+                key == null && !back && !SystemParameters.HighContrast ? "GeuttunBrushBorderSubtle" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
@@ -445,7 +441,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false,
         bool focusSearch = false, string? searchText = null)
     {
-        if (!IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
+        if ((uint)slot >= (uint)buttons.Count || !IsLoaded || !current() || InWidgetSettings || editorDialogOpen || RegistrationInProgress || Page == null ||
             Window.GetWindow(this) == null || IsBackSlot(slot)) return;
         if ((initialAction != null || !IsInspectorSlot(slot)) && !FlushInspectorEdit()) return;
         var enteringEdit = !editing;

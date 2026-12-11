@@ -67,7 +67,7 @@ internal sealed partial class GeuttunDeckView
     private bool AutoProfileSwitchBlocked() =>
         editing || editorDialogOpen || RegistrationInProgress ||
         launching || HasMultiSelection || choosingSnapshot || choosingBackground ||
-        XlProfiles.IsDropDownOpen || Pages.IsDropDownOpen || MonitorChoices.IsDropDownOpen ||
+        IsXLDropDownOpen ||
         ProfileMenu.ContextMenu?.IsOpen == true || buttons.Any(button => button.ContextMenu?.IsOpen == true) ||
         InputManager.Current.IsInMenuMode || Mouse.Captured is MenuBase or MenuItem || ComponentDispatcher.IsThreadModal ||
         (Window.GetWindow(this) is { } owner && GeuttunDeckWindowsForegroundSource.IsDisabledOwner(new WindowInteropHelper(owner).Handle));
@@ -102,7 +102,7 @@ internal sealed partial class GeuttunDeckView
     {
         FitStatusText();
         var roomy = ActualWidth >= 450;
-        ModelPitch.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
+        ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         PageLabel.Visibility = ActualWidth >= 335 ? Visibility.Visible : Visibility.Collapsed;
         MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";

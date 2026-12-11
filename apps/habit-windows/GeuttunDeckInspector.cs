@@ -217,7 +217,7 @@ internal sealed partial class GeuttunDeckView
             RefreshWidgetTab();
             return;
         }
-        InspectorEmpty.Text = "편집할 키를 선택하세요.";
+        RefreshFirstFree();
         if (editing && !HasMultiSelection && selectionLead is { } lead && state != null && Page is { } page)
         {
             var currentForm = inspector;

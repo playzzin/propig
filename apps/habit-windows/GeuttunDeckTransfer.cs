@@ -5,7 +5,7 @@ using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
-internal sealed record GeuttunDeckTransferData(string Name, List<GeuttunDeckPage> Pages, string ActivePageId, int Unassigned);
+internal sealed record GeuttunDeckTransferData(string Name, List<GeuttunDeckPage> Pages, string ActivePageId, int Unassigned, GeuttunDeckGrid? Grid = null);
 
 internal static class GeuttunDeckTransfer
 {
@@ -14,7 +14,9 @@ internal static class GeuttunDeckTransfer
     private const int Limit = 40 * 1024 * 1024;
     // Both older branches exported version 4. Combining groups and GIFs needs its own portable version.
     private const int GroupOrAnimationVersion = 4, GroupsAndAnimationVersion = 5;
-    private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages);
+    private const int GridVersion = 6;
+    private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null);
 
     internal static GeuttunDeckTransferData Read(string path)
     {
@@ -24,15 +26,19 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: >= 1 and <= GroupsAndAnimationVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+        if (transfer is not { Format: Format, Version: >= 1 and <= GridVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
             transfer.Pages.Any(page => page?.Keys == null || page.Keys.Values.Any(key => key == null || !key.HasValidArtwork)))
             throw new InvalidDataException("그뚠XL 프로필과 키 그림의 형식을 확인해 주세요.");
+        GeuttunDeckGrid.Validate(transfer.Grid);
+        if (transfer.Version < GridVersion && (transfer.Grid != null || GeuttunDeckGrid.Expanded(transfer.Pages)) ||
+            transfer.Pages.Any(page => page.Keys.Keys.Any(k => k is < 0 or >= GeuttunDeckGrid.Maximum)))
+            throw new InvalidDataException("가져올 키 배열과 키 번호를 확인해 주세요.");
         var groups = transfer.Pages.Any(page => page.IsGroup);
         var animation = GeuttunDeckStore.HasAnimatedIcons(transfer.Pages);
         if (transfer.Version < GroupOrAnimationVersion && (groups || animation || transfer.Pages.Count > GeuttunDeckStore.MaxPages) ||
             transfer.Version < GroupsAndAnimationVersion && groups && animation)
             throw new InvalidDataException("가져올 그뚠XL 프로필의 버전을 확인해 주세요.");
-        return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")));
+        return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")), transfer.Grid);
     }
 
     internal static int Write(string destination, GeuttunDeckStore store, Func<bool> current)
@@ -48,7 +54,9 @@ internal static class GeuttunDeckTransfer
         var version = groups && animation ? GroupsAndAnimationVersion : groups || animation ? GroupOrAnimationVersion :
             pages.Any(page => page.Keys.Values.Any(key => key.HasExtensions())) ? 3 :
             pages.Any(page => page.Background != null) ? 2 : 1;
-        var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages);
+        var grid = GeuttunDeckGrid.For(snapshot);
+        if (grid != GeuttunDeckGrid.Default || GeuttunDeckGrid.Expanded(pages)) version = GridVersion;
+        var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages, grid == GeuttunDeckGrid.Default ? null : grid);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -90,7 +98,7 @@ internal static class GeuttunDeckTransfer
     internal static bool TryImport(GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckTransferData transfer, Func<bool> current)
     {
         if (!current() || !view.FlushInspectorEdit() || !current()) return false;
-        store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId);
+        store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Grid);
         view.ReloadProfiles();
         return true;
     }

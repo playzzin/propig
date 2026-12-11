@@ -74,7 +74,18 @@ internal sealed partial class QuickLauncherView
         dockBody.PreviewMouseWheel+=(_,e)=>
         {
             if (busy || dockFolded || !Live || e.Delta==0 || e.Handled) return;
+            if (appearance.KnobEnabled && Keyboard.Modifiers==ModifierKeys.None && dockList?.IsMouseOver==true)
+            {
+                e.Handled=HandleKnob(e.Delta < 0 ? 1 : -1);
+                return;
+            }
             if(ChangePage(e.Delta < 0 ? 1 : -1,false)) e.Handled=true;
+        };
+        dockBody.PreviewMouseDown+=(_,e)=>
+        {
+            if (e.ChangedButton==MouseButton.Middle && dockList?.IsMouseOver==true && appearance.KnobEnabled)
+                e.Handled=HandleKnob(0);
+            else ClearKnobSelection();
         };
     }
 
@@ -151,6 +162,12 @@ internal sealed partial class QuickLauncherView
     private void NavigationKeys(object sender,KeyEventArgs e)
     {
         if(busy || dockFolded || !Live || e.Handled || e.Key==Key.ImeProcessed) return;
+        if (knobGroup!=null && e.Key is Key.Escape or Key.Enter)
+        {
+            if(e.Key==Key.Escape) ClearKnobSelection(); else HandleKnob(0);
+            e.Handled=true;
+            return;
+        }
         var key=e.Key==Key.System?e.SystemKey:e.Key;
         if(Keyboard.Modifiers==ModifierKeys.Alt && (key is Key.Left or Key.Right))
         { if((state?.Profiles.Count ?? 0)>1) { StepProfileFromDock(key==Key.Left ? -1 : 1); e.Handled=true; } return; }
@@ -203,7 +220,8 @@ internal sealed partial class QuickLauncherView
         bool multipleProfiles=(state?.Profiles.Count ?? 0)>1, overflow=QuickLauncherArrangement.HasOverflow(state);
         var open=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,false,multipleProfiles,overflow);
         var folded=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,true);
-        var oi=QuickLauncherCompanion.Insets(appearance.Mascot,false);
+        bool shaped = layout is "honeycomb" or "radial";
+        var oi=shaped ? new Thickness() : QuickLauncherCompanion.Insets(appearance.Mascot,false);
         var fi=QuickLauncherCompanion.Insets(appearance.Mascot,true);
         double x=8+oi.Left, y=8+oi.Top;
         var natural=dockFolded ? folded : open;
@@ -226,7 +244,6 @@ internal sealed partial class QuickLauncherView
         footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(overflow ? 20 : 0);
         footerGrid.ColumnDefinitions[1].Width = overflow ? new(1, GridUnitType.Star) : new(0);
         pagePlate.HorizontalAlignment = overflow ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
-        bool shaped = layout is "honeycomb" or "radial";
         // Keep the bounds of the shell alive for accessible status popups in every arrangement.
         dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
         ((Border)dockShell.Child).BorderBrush=shaped?Brushes.Transparent:Colors.Ring;
@@ -237,8 +254,22 @@ internal sealed partial class QuickLauncherView
         dockShell.Width=dockBody.Width=arrangement.ShellWidth;
         dockShell.Height=dockBody.Height=arrangement.ShellHeight;
         dockShell.Margin=dockBody.Margin=new(x,y,0,0);
-        dockMascot!.Height=Math.Max(1,oi.Top); dockMascot.Margin=new(0,8,0,0);
-        dockMascot.Width=65;
+        if(shaped)
+        {
+            if(openArt!=null) openArt.Front.Visibility=openArt.Back.Visibility=Visibility.Collapsed;
+            var size=arrangement.HubDiameter;
+            dockMascot!.Visibility=Visibility.Visible;
+            dockMascot.Width=dockMascot.Height=size;
+            dockMascot.Margin=new(0,y+QuickLauncherArrangement.HeaderHeight+(arrangement.Size.Height-size)/2,0,0);
+            dockMascot.Clip=new EllipseGeometry(new Point(size/2,size/2),size/2,size/2);
+            dockMascot.Content=CenterControl(size);
+        }
+        else
+        {
+            dockMascot!.Content=null; dockMascot.Clip=null;
+            dockMascot.Height=Math.Max(1,oi.Top); dockMascot.Margin=new(0,8,0,0);
+            dockMascot.Width=65;
+        }
         foldedShell.Width=58; foldedShell.Height=34;
         foldedShell.Margin=new(8+fi.Left,8+fi.Top,0,0);
         foldedMascot!.Width=58; foldedMascot.Height=34+fi.Top;
@@ -253,6 +284,38 @@ internal sealed partial class QuickLauncherView
         ReportExtent(open,folded);
     }
 
+    private Grid CenterControl(double size)
+    {
+        var face=new Grid { Width=size,Height=size,IsHitTestVisible=false };
+        var rim=new Ellipse {Fill=Colors.Slot,Stroke=Colors.Ring,StrokeThickness=1.2};
+        face.Children.Add(rim);
+        var portrait=QuickLauncherCompanion.Supports(appearance.Mascot)
+            ? (readSkinImage==null ? QuickLauncherCompanion.Portrait(appearance.Mascot) : readSkinImage(appearance.Mascot,"portrait"))
+            : null;
+        if(portrait!=null)
+        {
+            var image=new Image { Source=portrait,Stretch=Stretch.Uniform,Width=size*.88,Height=size*.84,Margin=new(0,0,0,size*.08) };
+            AutomationProperties.SetAutomationId(image,"QuickLauncherHub-"+appearance.Mascot);
+            RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+            face.Children.Add(image);
+        }
+        var gear=GlyphLabel("\uE713",portrait==null ? size*.46 : 10);
+        gear.Foreground=DockInk;
+        if(portrait==null) face.Children.Add(gear);
+        else face.Children.Add(new Border { Width=16,Height=16,CornerRadius=new(8),Background=Colors.Sheet,
+            VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,
+            Margin=new(0,0,size*.09,size*.08),Child=gear });
+        rim.SetBinding(Shape.StrokeProperty,new System.Windows.Data.Binding(nameof(Button.IsMouseOver))
+            {Source=dockMascot,Converter=new HubBrush(Colors.Ring,Accent)});
+        return face;
+    }
+
+    private sealed class HubBrush(Brush normal,Brush active) : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object value,Type type,object parameter,System.Globalization.CultureInfo culture) => value is true ? active : normal;
+        public object ConvertBack(object value,Type type,object parameter,System.Globalization.CultureInfo culture) => throw new NotSupportedException();
+    }
+
     private void ReportExtent(Size open,Size folded)
     {
         if(extentHost!=null && (lastOpen!=open||lastFold!=folded))
@@ -264,6 +327,8 @@ internal sealed partial class QuickLauncherView
     private void RenderDock()
     {
         if(dockList==null || profileName==null) return;
+        ClearKnobSelection();
+        SyncKnob();
         RefreshAppSwitch();
         vacantPaint.Clear();
         ClearHighlight();
@@ -326,25 +391,19 @@ internal sealed partial class QuickLauncherView
             var orbit=Identify(new Ellipse {Width=2*r,Height=2*r,Stroke=DockLine,StrokeDashArray=[2,3.3],
                 StrokeThickness=1.15,IsHitTestVisible=false},"QuickLauncherRadialOrbit","버튼 위치를 잇는 고리");
             Canvas.SetLeft(orbit,c.X-r);Canvas.SetTop(orbit,c.Y-r);dockList.Children.Add(orbit);
-            if(r-arrangement.Slots[0].Bounds.Width/2<16) return;
-            // A quiet center mark locates the ring without adding an unassigned action.
-            var hub=new Grid {Width=23,Height=23,IsHitTestVisible=false};
-            hub.Children.Add(new Ellipse {Fill=Colors.Slot,Stroke=Colors.Edge,StrokeThickness=1});
-            var path=new System.Windows.Shapes.Path {Width=8,Height=8,Data=Geometry.Parse("M4 0 L5 3 8 4 5 5 4 8 3 5 0 4 3 3 Z"),
-                Fill=Colors.Dim,Stretch=Stretch.Fill,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-            hub.Children.Add(path);Canvas.SetLeft(hub,c.X-11.5);Canvas.SetTop(hub,c.Y-11.5);dockList.Children.Add(hub);
         }
         else if(arrangement.Layout=="honeycomb")
         {
-            Geometry? cluster=null;
+            // Fill the space behind the portrait so the desktop never shows through its rim.
+            Geometry cluster=new EllipseGeometry(new Point(arrangement.Size.Width/2,arrangement.Size.Height/2),29,29);
             foreach(var cell in arrangement.Slots)
             {
                 var hex=cell.Face().Clone();
                 var m=Matrix.Identity;m.ScaleAt(1.135,1.135,cell.Bounds.Width/2,cell.Bounds.Height/2);
                 m.Translate(cell.Bounds.X,cell.Bounds.Y);hex.Transform=new MatrixTransform(m);
-                cluster=cluster==null?hex:Geometry.Combine(cluster,hex,GeometryCombineMode.Union,null);
+                cluster=Geometry.Combine(cluster,hex,GeometryCombineMode.Union,null);
             }
-            cluster?.Freeze();
+            cluster.Freeze();
             var plate=Identify(new System.Windows.Shapes.Path {Data=cluster,Fill=Colors.Panel,Stroke=Colors.Ring,
                 StrokeThickness=1.2,StrokeLineJoin=PenLineJoin.Round,IsHitTestVisible=false},
                 "QuickLauncherHoneycombPlate","육각 버튼판");

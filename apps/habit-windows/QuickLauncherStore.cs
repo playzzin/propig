@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral", bool Folded = false);
+internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral",
+    bool Folded = false, bool KnobEnabled = false);
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
     // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.

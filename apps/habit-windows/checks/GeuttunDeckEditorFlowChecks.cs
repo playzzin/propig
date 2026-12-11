@@ -55,6 +55,8 @@ internal static class GeuttunDeckEditorFlowChecks
             host.Show();
             host.Activate();
             Pump();
+            CheckGridPicker(root.FullName);
+            host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
             var tiles = Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions");
@@ -169,6 +171,80 @@ internal static class GeuttunDeckEditorFlowChecks
             Console.WriteLine("PASS XL 분류와 검색, 한글 입력, 미리보기, 키 이동, 사용자 이미지 및 외부 변경 보호");
         }
         finally { host.Close(); app.Shutdown(); root.Delete(true); }
+    }
+
+    private static void CheckGridPicker(string root)
+    {
+        var store = new GeuttunDeckStore(root,"grid-test",GeuttunDeckKind.XL);
+        var initial = store.Read();
+        string profile=store.ActiveProfile(initial), page=initial.ActivePageId;
+        var original=initial.Pages.Single(p=>p.Id==page).Keys.ToArray();
+        var view=new GeuttunDeckView(store,()=>true,_=>throw new InvalidOperationException("Array picker executed a key."));
+        var host=new Window {Width=640,Height=480,Content=view,ShowInTaskbar=false};
+        var keys=(UniformGrid)view.FindName("Keys");
+        int changes=0;
+        keys.SizeChanged+=(_,_)=>Check(++changes<120,"Grid measurement did not settle near a fractional DPI breakpoint.");
+        void ChooseGrid(int cols,int rows)
+        {
+            Press((Button)view.FindName("ModelPitch")); Pump();
+            var popup=(Popup)view.FindName("GridPicker");
+            Check(popup.IsOpen,"Array popup opened");
+            if(cols==10 && rows==5) Capture((FrameworkElement)popup.Child,"xl-grid-presets.png");
+            Press(Id<Button>(popup.Child,$"XLGrid-{cols}x{rows}")); Pump();
+            Check(!popup.IsOpen && keys.Columns==cols && keys.Rows==rows && keys.Children.Count==cols*rows &&
+                GeuttunDeckGrid.For(store.Read())==new GeuttunDeckGrid(cols,rows),
+                $"Picker persists and paints {cols}×{rows}.");
+        }
+        try
+        {
+            host.Show(); Pump();
+            Check(keys.Children.Count==32,"Old profiles default to 8×4.");
+            ChooseGrid(8,5); ChooseGrid(10,4); ChooseGrid(10,5);
+            var key=new GeuttunDeckKey("회의 도구","widget","clock","#415455","clock");
+            store.SetKey(page,49,key);
+            view.ReloadProfiles();Pump();
+            Capture(view,"xl-grid-50.png");
+            ChooseGrid(8,4);
+            var small=new GeuttunDeckStore(root,"grid-test",GeuttunDeckKind.XL).Read();
+            Check(small.Pages.Single(p=>p.Id==page).Keys[49]==key && !store.SourceKeyMatches(small,profile,page,49,key),
+                "Hidden keys survive a restart without being executable.");
+            try { store.SetKey(page,49,null); throw new InvalidOperationException("Hidden key was writable"); }
+            catch (ArgumentOutOfRangeException) { }
+            Check(store.ApplyHistory(false,small) is {} undone && GeuttunDeckGrid.For(undone.State).Capacity==50 &&
+                store.ApplyHistory(true,undone.State) is {} redone && GeuttunDeckGrid.For(redone.State).Capacity==32,
+                "Undo and redo include the profile grid.");
+            ChooseGrid(10,5);
+            Check(original.All(pair=>store.Read().Pages.Single(p=>p.Id==page).Keys[pair.Key]==pair.Value) &&
+                store.SourceKeyMatches(store.Read(),profile,page,49,key),"All key numbers are stable after expansion.");
+            var clone=store.DuplicateProfile(profile,"복사본");
+            Check(GeuttunDeckGrid.For(clone).Capacity==50,"Duplicating keeps the grid.");
+            store.SetGrid(store.ActiveProfile(clone),new(8,5));
+            Check(GeuttunDeckGrid.For(store.SelectProfile(profile)).Capacity==50,"Profile grids are independent.");
+            var path=Path.Combine(root,"grid.geuttun-xl.json");
+            GeuttunDeckTransfer.Write(path,store,()=>true);
+            var portable=GeuttunDeckTransfer.Read(path);
+            Check(portable.Grid==new GeuttunDeckGrid(10,5) && portable.Pages.Single(p=>p.Id==page).Keys[49]==key,
+                "Grid and final key round-trip in a portable profile.");
+            var before=File.ReadAllBytes(store.FilePath);
+            try { store.SetGrid(profile,new(9,5)); throw new InvalidOperationException("Invalid preset accepted."); }
+            catch (InvalidDataException) { }
+            Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)),"Invalid dimensions never overwrite a valid file.");
+            store.CreateGroup(profile,page,new Dictionary<int,GeuttunDeckKey?> { [49]=key });
+            view.ReloadProfiles(); Pump();
+            Check(view.TurnPageRemotely("group/50")=="✓","The outermost group accepts its hardware route.");
+            ChooseGrid(8,4);
+            Check(view.TurnPageRemotely("group/back")=="✓" && view.TurnPageRemotely("group/50")!="✓",
+                "A hidden parent restores safely and cannot be launched from outside the visible grid.");
+            ChooseGrid(10,5);
+            var blank=store.AddPage("빈 페이지");
+            view.ReloadProfiles(); Pump();
+            view.OpenEditor(); Pump();
+            Capture(view,"xl-grid-add.png");
+            Press(Id<Button>(view,"XLFirstFree-web")); Pump();
+            Check(GeuttunDeckView.GetInspectorSelected((Button)keys.Children[0]) && store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys.Count==0,
+                "Quick add selects the first vacancy, with no premature writes.");
+        }
+        finally { host.Close(); Pump(); }
     }
 
     private static void Choose(ComboBox box,string id)=>box.SelectedItem=box.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,id));

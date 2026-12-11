@@ -140,6 +140,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Leave()
     {
+        StopKnob();
         StopAppSwitch();
         rememberedPages.Clear();
         lifetime++;
@@ -308,6 +309,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void SetBusy(bool value)
     {
+        if(value) ClearKnobSelection();
         busy = value;
         body.IsEnabled = !value;
         if (dockList != null) dockList.IsEnabled = !value;

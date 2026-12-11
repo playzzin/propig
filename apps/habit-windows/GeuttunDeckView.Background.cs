@@ -42,7 +42,7 @@ internal sealed partial class GeuttunDeckView
         var aspect = Keys.ActualWidth > 0 && Keys.ActualHeight > 0 ? Keys.ActualWidth / Keys.ActualHeight : 2;
         if (backdropImage != background.Image || slotLight == null || Math.Abs(aspect - slotAspect) > 0.05)
         {
-            slotLight = GeuttunDeckArtwork.SlotColors(picture, 8, 4, aspect);
+            slotLight = GeuttunDeckArtwork.SlotColors(picture, Keys.Columns, Keys.Rows, aspect);
             slotAspect = aspect;
         }
         backdropImage = background.Image;
@@ -173,7 +173,7 @@ internal sealed partial class GeuttunDeckView
             var image = await Task.Run(() => GeuttunDeckArtwork.ImportBackground(path));
             if (!IsLoaded || !current()) return;
             var value = new GeuttunDeckBackground(image, page.Background?.Dim ?? 0.2);
-            var solid = SolidTilesFor(page, value);
+            var solid = SolidTilesFor(page, value, Keys.Columns, Keys.Rows, Keys.ActualHeight > 0 ? Keys.ActualWidth / Keys.ActualHeight : 2);
             ApplyDeckChange(() => store.SetPageBackground(page.Id, page.Background, value),
                 solid == 0 ? "✓ 페이지 배경을 설정했습니다." : $"✓ 페이지 배경을 설정했습니다. 글씨가 잘 보이도록 키 {solid}개는 배경을 가립니다.");
         }
@@ -184,10 +184,10 @@ internal sealed partial class GeuttunDeckView
         finally { choosingBackground = false; }
     }
 
-    internal static int SolidTilesFor(GeuttunDeckPage page, GeuttunDeckBackground background)
+    internal static int SolidTilesFor(GeuttunDeckPage page, GeuttunDeckBackground background, int columns = 8, int rows = 4, double aspect = 2)
     {
         if (GeuttunDeckArtwork.BackgroundPreview(background.Image) is not { } picture) return 0;
-        var under = GeuttunDeckArtwork.SlotColors(picture, 8, 4, 2);
+        var under = GeuttunDeckArtwork.SlotColors(picture, columns, rows, aspect);
         return page.Keys.Count(pair => pair.Key < under.Length && TileColor(pair.Value.Color, out var color) &&
             !CaptionReadable(color, under[pair.Key], background.Dim));
     }

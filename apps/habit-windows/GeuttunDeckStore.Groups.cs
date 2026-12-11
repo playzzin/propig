@@ -11,7 +11,7 @@ internal sealed record GeuttunDeckGroup(
 internal sealed partial class GeuttunDeckStore
 {
     internal const int GroupBackSlot = 0;
-    internal const int MaxStoredPages = MaxPages * (1 + 32);
+    internal const int MaxStoredPages = MaxPages * (1 + GeuttunDeckGrid.Maximum);
     internal const string DefaultGroupName = "새 묶음";
 
     internal static List<GeuttunDeckPage> VisiblePages(GeuttunDeckState state) =>
@@ -43,12 +43,12 @@ internal sealed partial class GeuttunDeckStore
         IReadOnlyDictionary<int, GeuttunDeckKey?> expected, int? anchor = null)
     {
         if (expected.Count == 0) throw new ArgumentException("묶을 키를 선택하세요.");
-        foreach (var slot in expected.Keys) CheckSlot(slot);
         int first = anchor ?? expected.Keys.Min();
         if (!expected.ContainsKey(first)) throw new ArgumentException("묶음을 놓을 키를 선택하세요.");
         return EditLayout(state =>
         {
             if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
+            foreach (var slot in expected.Keys) CheckSlot(state, slot);
             var page = Page(state, pageId);
             if (page.IsGroup || expected.Values.Any(key => key?.Action == "group"))
                 throw new InvalidOperationException("키 묶음 안에는 또 다른 키 묶음을 넣을 수 없어요.");
@@ -56,8 +56,9 @@ internal sealed partial class GeuttunDeckStore
                 throw new InvalidOperationException(Changed);
             var children = expected.OrderBy(pair => pair.Key == first ? -1 : pair.Key)
                 .Where(pair => pair.Value != null).Select(pair => pair.Value!).ToArray();
-            if (children.Length >= Capacity)
-                throw new InvalidOperationException($"키 묶음에는 키를 {Capacity - 1}개까지 넣을 수 있어요.");
+            var capacity = GeuttunDeckGrid.For(state).Capacity;
+            if (children.Length >= capacity)
+                throw new InvalidOperationException($"키 묶음에는 키를 {capacity - 1}개까지 넣을 수 있어요.");
 
             var group = new GeuttunDeckPage(NewId(), DefaultGroupName,
                 children.Select((key, index) => (key, slot: index + 1)).ToDictionary(pair => pair.slot, pair => pair.key),
@@ -96,8 +97,8 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckState MoveIntoGroup(string profileId, string parentId, int from, GeuttunDeckKey source,
         string groupId, int to, GeuttunDeckKey? expectedTarget) => EditLayout(state =>
     {
-        CheckSlot(from);
-        CheckSlot(to);
+        CheckSlot(state, from);
+        CheckSlot(state, to);
         if (source.Action == "group") throw new InvalidOperationException("키 묶음 안에는 또 다른 키 묶음을 넣을 수 없어요.");
         if (state.ActivePageId != groupId || !SourceKeyMatches(state, profileId, parentId, from, source) ||
             GroupOwner(state, groupId) is not { } owner || owner.Page.Id != parentId)

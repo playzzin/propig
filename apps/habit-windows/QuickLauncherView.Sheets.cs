@@ -21,6 +21,7 @@ internal sealed partial class QuickLauncherView
 
     private void EnsureSheet()
     {
+        ClearKnobSelection();
         if (!compact || dockFolded || !Live) return;
         if (ManagerWindow is { } existing) { existing.Activate(); return; }
         if (Window.GetWindow(this) is not { } owner) return;

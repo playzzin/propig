@@ -57,6 +57,7 @@ internal sealed partial class QuickLauncherView
 
     private void ShowLauncherConfiguration()
     {
+        showingKnob=false;
         creatingProfile=managingProfile=choosingPose=copyingProfile=linkingApps=false;
         DrawConfiguration("",null,null);
     }
@@ -240,6 +241,36 @@ internal sealed partial class QuickLauncherView
                 var caption=Label(label,10);caption.HorizontalAlignment=HorizontalAlignment.Center;face.Children.Add(caption);
                 pick.Content=face;poses.Children.Add(pick);
             }
+        }
+        knobProbe=null;
+        const string knobKey="QuickLauncherKnob";
+        var dial=Section("노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐"),
+            knobKey,showingKnob,on=>showingKnob=on);
+        if(showingKnob)
+        {
+            void Line(string text,bool emphasis=false)
+            {
+                var line=Label(text,11,emphasis?"HabitText":"HabitMuted");
+                line.TextWrapping=TextWrapping.Wrap; line.TextTrimming=TextTrimming.None;
+                line.Margin=new(2,3,0,3); dial.Children.Add(line);
+            }
+            var toggle=Option(appearance.KnobEnabled?"노브 사용 끄기":"노브 사용 켜기","QuickLauncherKnobToggle",
+                "이 PC에서 런처의 전역 단축키 세 개와 휠 선택 사용",()=>
+                {
+                    SetAppearance(appearance with { KnobEnabled=!appearance.KnobEnabled },knobKey);
+                },appearance.KnobEnabled);
+            dial.Children.Add(toggle);
+            Line("Stream Dock에서 노브의 세 동작에 아래 단축키를 한 번 지정하세요. 모든 프로필에 적용됩니다.");
+            Line("↶  이전    Ctrl+Alt+Shift+F7\n↷  다음    Ctrl+Alt+Shift+F8\n●  열기    Ctrl+Alt+Shift+F9",true);
+            if(knob?.Error is {} error) Line(error+"  껐다 켜서 다시 연결하세요.",true);
+            else if(appearance.KnobEnabled)
+            {
+                Line("여기서는 실행 없이 입력만 확인합니다.");
+                knobProbe=Identify(Label("노브를 돌리거나 눌러 보세요.",11),"QuickLauncherKnobProbe","노브 입력 확인");
+                AutomationProperties.SetLiveSetting(knobProbe,AutomationLiveSetting.Polite);
+                dial.Children.Add(knobProbe);
+            }
+            Line("설정을 닫고 돌려서 선택한 뒤 7초 안에 누르세요. 버튼 위에서 휠과 가운데 클릭도 쓸 수 있어요.");
         }
         var links=Section($"앱 자동 전환  ·  {active.Apps.Count}개 연결" + (state.AppSwitchPaused ? "  ·  일시 정지" : ""),
             "QuickLauncherProfileLinks",linkingApps,on=>linkingApps=on);

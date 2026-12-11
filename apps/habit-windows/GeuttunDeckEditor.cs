@@ -166,7 +166,7 @@ internal static partial class GeuttunDeckEditor
     internal sealed record GroupEditor(Action? Create, Action? Open, bool CloseAfterRun, Action<bool>? SetCloseAfterRun);
 
     internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, TextBox SearchField, Func<bool> Flush,
-        Action Stop, Action RefreshPreview, Action<string> SelectAction)
+        Action Stop, Action RefreshPreview, Action<string> SelectAction, Action<string> QuickAdd)
     {
         internal void FocusSearch(string? text = null)
         {
@@ -235,12 +235,13 @@ internal static partial class GeuttunDeckEditor
         var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip, shortcutReferences);
         sequence.Show(main.KindId == "sequence");
         bool quickReplacement = false;
-        var searchField = AddSearch(search, pages, pick =>
+        void ChooseFromCatalog(Pick pick)
         {
             quickReplacement = pick.Quick;
             if (pick.Action == "group") groupEditor?.Create?.Invoke();
             else main.ApplyPick(pick);
-        }, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
+        }
+        var searchField = AddSearch(search, pages, ChooseFromCatalog, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
         if (groupEditor?.Open is { } openGroup)
             form.Children.Add(FormCommand("묶음 열어 편집", openGroup));
 
@@ -332,9 +333,9 @@ internal static partial class GeuttunDeckEditor
             if (stopped || updating) return true;
             var draft = Draft();
             if (draft == baseline) return true;
-            if (quickReplacement && baseline.Action != "none" && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            if (quickReplacement && draft.Action != baseline.Action && draft.MissingTarget() != null)
             {
-                error.Text = "대상을 정하면 기존 동작이 바뀝니다.";
+                error.Text = baseline.Action == "none" ? "대상을 정하면 이 키에 등록됩니다." : "대상을 정하면 기존 동작이 바뀝니다.";
                 return true;
             }
 
@@ -484,6 +485,7 @@ internal static partial class GeuttunDeckEditor
             composing = null;
         }), true);
         ShowPreview();
-        return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview, action => Choose(main.Choice, action));
+        return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview,
+            action => Choose(main.Choice, action), action => ChooseFromCatalog(new(action, null, Kind(action).Name, "", "", Quick:true)));
     }
 }

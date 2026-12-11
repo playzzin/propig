@@ -301,7 +301,7 @@ internal sealed partial class GeuttunDeckView
                 OfferCopiedBinding(at, data);
                 return;
             }
-            var entries = GeuttunDeckDropData.Capture(data);
+            var entries = GeuttunDeckDropData.Capture(data, buttons.Count);
             if (!SameRegistration(at)) return;
             Say("… 등록할 키 확인 중");
             var keys = await ResolveEntries(entries, pending.Token);

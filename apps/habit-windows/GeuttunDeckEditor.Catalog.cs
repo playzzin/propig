@@ -53,7 +53,7 @@ internal static partial class GeuttunDeckEditor
     }
     private sealed record Pick(string Action, string? Target, string Name, string Group, string Words, bool Quick = false);
 
-    private static readonly (string Id, string Label, string Glyph)[] QuickActions =
+    internal static readonly (string Id, string Label, string Glyph)[] QuickActions =
     [
         ("app","앱","\uE71D"), ("folder","폴더","\uE8B7"), ("file","파일","\uE7C3"),
         ("web","링크","\uE71B"), ("hotkey","단축키","\uE765"), ("widget","위젯","\uECA5")

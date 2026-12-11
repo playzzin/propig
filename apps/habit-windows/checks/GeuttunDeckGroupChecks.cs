@@ -280,7 +280,8 @@ internal static class GeuttunDeckGroupChecks
                 "장치에서도 첫 칸과 전용 뒤로 명령으로 돌아옵니다.");
             Check(PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/1"]) == "geuttun-xl/group/1" &&
                 PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/back"]) == "geuttun-xl/group/back" &&
-                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/33"]) == null, "장치 명령을 검증합니다.");
+                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/50"]) != null &&
+                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/51"]) == null, "장치 명령을 검증합니다.");
             Console.WriteLine("PASS XL 키 묶음 600ms 드래그·빠른 교환·들어가 놓기, 자동 이름과 미리보기, 선택·복사·삭제·실행 취소, 검색 초점 및 실행·장치 돌아오기");
         }
         finally { host.Close(); }
