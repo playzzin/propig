@@ -416,7 +416,8 @@ internal sealed partial class GeuttunDeckView
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;
-        var showCaption = key != null && (showLabels || editing);
+        var disconnected = key?.Action == "launcher-group" && !linkedChoices.ContainsKey(key.Target);
+        var showCaption = key != null && (showLabels || editing || disconnected);
         grid.RowDefinitions.Add(new RowDefinition());
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         if (key == null)
@@ -458,7 +459,7 @@ internal sealed partial class GeuttunDeckView
                 liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
-                var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                var caption = new TextBlock { Text = LinkedCaption(key, small ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
                     TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
@@ -473,7 +474,7 @@ internal sealed partial class GeuttunDeckView
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
         }
-        bool missingTarget = key?.KeyWarning() != null;
+        bool missingTarget = disconnected || key?.KeyWarning() != null;
         bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);
         if (missingTarget || missingArt)
         {

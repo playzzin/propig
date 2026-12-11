@@ -243,7 +243,7 @@ internal sealed partial class QuickLauncherView
             }
         }
         form.Children.Add(Option(appearance.ReuseApps ? "✓ 열린 앱은 앞으로 가져오기" : "열린 앱은 앞으로 가져오기",
-            "QuickLauncherReuseApps","같은 실행 파일의 일반 앱 창만 사용합니다. 웹과 문서는 새로 엽니다.",
+            "QuickLauncherReuseApps", LauncherGroupChoice.ReuseHint,
             ()=>SetAppearance(appearance with { ReuseApps = !appearance.ReuseApps },"QuickLauncherReuseApps"),appearance.ReuseApps));
         knobProbe=null;
         const string knobKey="QuickLauncherKnob";

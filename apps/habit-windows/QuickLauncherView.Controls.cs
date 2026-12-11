@@ -82,7 +82,7 @@ internal sealed partial class QuickLauncherView
         var title = Label("파일이나 링크를 놓으세요", 14);
         title.FontWeight = FontWeights.SemiBold;
         title.HorizontalAlignment = HorizontalAlignment.Center;
-        dropHint.Text = "여러 항목은 한 그룹으로 열립니다.";
+        dropHint.Text = "여러 항목은 실행 그룹 하나로 열립니다.";
         dropHint.FontSize = 11;
         dropHint.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         dropHint.HorizontalAlignment = HorizontalAlignment.Center;
@@ -413,7 +413,7 @@ internal sealed partial class QuickLauncherView
         title.ToolTip = groupId == null ? "비워 두면 파일 이름 또는 웹 주소에서 가져옵니다." : "한 항목을 추가할 때 이름을 정할 수 있습니다.";
         var actions = FormActions();
         if (groupId == null)
-            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
+            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 실행 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
         AddCancel(actions);
         AddTo(actions, Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
         void Submit()
@@ -469,16 +469,16 @@ internal sealed partial class QuickLauncherView
     private void ShowGroupName(At at, LauncherGroup? group, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
-        BeginForm(group == null ? "빈 그룹 만들기" : "그룹 이름 변경", group?.Id);
-        var field = Field("그룹 이름", group?.Name ?? "");
+        BeginForm(group == null ? "빈 실행 그룹 만들기" : "실행 그룹 이름 변경", group?.Id);
+        var field = Field("실행 그룹 이름", group?.Name ?? "");
         field.SelectAll();
         void Submit()
         {
             if (group == null) Save(at, () => emptySlot is {} slot ? store.AddAt(at.Revision, slot, field.Text, []) : store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.",showCreated:true);
-            else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "그룹 이름을 변경했습니다.", group.Id);
+            else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "실행 그룹 이름을 변경했습니다.", group.Id);
         }
         var actions = FormActions();
-        AddTo(actions, Command("저장", "QuickLauncherSubmit", "그룹 이름 저장", Submit, true));
+        AddTo(actions, Command("저장", "QuickLauncherSubmit", "실행 그룹 이름 저장", Submit, true));
         AddCancel(actions);
         field.PreviewKeyDown += (_, e) =>
         {

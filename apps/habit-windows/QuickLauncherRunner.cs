@@ -40,7 +40,8 @@ internal static class QuickLauncherRunner
 
     internal static Task<LauncherRunResult> RunAsync(QuickLauncherStore store, LauncherState displayed, string groupId,
         int? itemIndex, Func<bool> current, Action<ProcessStartInfo>? start = null, Func<string, uint>? activate = null,
-        bool linked = false, bool reuseApps = false, IReadOnlyList<int>? retry = null)
+        bool linked = false, bool reuseApps = false, IReadOnlyList<int>? retry = null,
+        Func<LauncherGroup, GroupApproval>? confirm = null)
     {
         var ui = Application.Current?.Dispatcher;
         bool Current()
@@ -75,6 +76,7 @@ internal static class QuickLauncherRunner
             }
             catch (Exception error) when (Recoverable(error)) { return false; }
         }
+        if (start == null) confirm ??= QuickLauncherStore.AskGroup;
         bool reuse = reuseApps && start == null;
         start ??= request => Process.Start(request)?.Dispose();
         activate ??= WindowsLaunchTarget.ActivatePackage;
@@ -147,7 +149,14 @@ internal static class QuickLauncherRunner
         return Observe();
         async Task<LauncherRunResult> Observe()
         {
-            try { worker.Start(); return await result.Task.ConfigureAwait(false); }
+            try
+            {
+                if (selected.Length > 1 && retry == null && confirm != null &&
+                    !store.ConfirmRun(displayed.ActiveProfileId, group, () => Current() && Matches(), confirm))
+                    return new(0, 0, true, "실행 그룹을 열지 않았습니다.");
+                worker.Start();
+                return await result.Task.ConfigureAwait(false);
+            }
             finally { Running.TryRemove(operation,out _); }
         }
     }

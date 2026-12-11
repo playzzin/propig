@@ -262,6 +262,21 @@ internal static class GeuttunDeckEditorFlowChecks
             groups.SelectedIndex=1; Pump();
             Check(store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys[0] is { Action:"launcher-group",Title:"도구" } linked &&
                 linked.Target==connected.ActiveProfileId+"/"+connected.Groups.Single().Id,"XL links the chosen group by identity.");
+            var firstKey = (Button)keys.Children[0];
+            Check(AutomationProperties.GetName(firstKey).Contains("도구 · 1개") &&
+                firstKey.ToolTip?.ToString()?.Contains("샘플") == true, "Linked face and tooltip use current group items.");
+            var removed = launcher.Remove(connected.Revision, connected.Groups.Single().Id);
+            Pump();
+            Check(AutomationProperties.GetName(firstKey).Contains("연결 끊김"), "Deleting a group updates the open XL key.");
+            var fresh = launcher.Add(removed.Revision, null, "다른 작업", [new LauncherItem("새 항목","web","https://example.invalid/")]);
+            Pump();
+            Press(Id<Button>(view, "XLReconnectGroup")); Pump();
+            groups = Id<ComboBox>(view, "XLLauncherGroup");
+            groups.SelectedIndex = 1;
+            groups.IsDropDownOpen = false;
+            Pump();
+            Check(store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys[0].Target.EndsWith("/" + fresh.Groups.Single().Id) &&
+                AutomationProperties.GetName(firstKey).Contains("다른 작업 · 1개"), "Reconnect without reopening the inspector.");
             view.ReloadProfiles(); Pump();
             var clean=store.AddPage("다른 빈 페이지"); view.ReloadProfiles(); Pump();
             blank=clean;

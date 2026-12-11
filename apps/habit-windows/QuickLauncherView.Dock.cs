@@ -298,7 +298,9 @@ internal sealed partial class QuickLauncherView
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
         run.MouseLeave += (_, _) => surface.Fill = DockTile;
         AttachSlotKeys(run,absoluteSlot);
-        run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 그룹" : $" · {group.Items.Count}개 열기");
+        run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
+            $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
+            "\n" + LauncherGroupChoice.ReuseHint);
         AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
@@ -332,7 +334,7 @@ internal sealed partial class QuickLauncherView
         };
         tile.PreviewMouseRightButtonUp += (_, e) => { if (Valid(at) && !busy) { e.Handled = true; EditGroup(at, group); } };
         var equivalent = MakeMenu(at, group);
-        var editMenu = new MenuItem { Header = "그룹 편집…" };
+        var editMenu = new MenuItem { Header = "실행 그룹 편집…" };
         editMenu.Click += (_, _) => EditGroup(at, group);
         equivalent.Items.Insert(0, editMenu);
         DecorateLauncherMenu(equivalent);

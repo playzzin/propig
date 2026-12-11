@@ -135,7 +135,7 @@ internal static class GeuttunDeckTransfer
                 var omitted = Write(dialog.FileName, store, SameProfile);
                 view.ShowProfileStatus((omitted == 0 ? "✓ 현재 프로필의 키와 아이콘을 파일에 저장했습니다." :
                     $"✓ 프로필을 내보냈습니다. 읽을 수 없는 그림 {omitted}개는 복사본에서 기본 아이콘으로 표시됩니다.") +
-                    (hasLinks ? " 런처 그룹은 가져온 PC에서 다시 연결하세요." : ""));
+                    (hasLinks ? " 실행 그룹은 가져온 PC에서 다시 연결하세요." : ""));
             }
             catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }
             finally { busy = false; }

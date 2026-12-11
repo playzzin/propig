@@ -127,10 +127,12 @@ internal sealed partial class QuickLauncherStore
             var saved = file.ReadOrUpdate(() => new() { Version = 2, ActiveProfileId = DefaultProfileId,
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed);
+            if (changed) GroupsChanged?.Invoke(FilePath);
             if (collect != null)
                 foreach (var profile in saved.Profiles!)
                     foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
-                        collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count));
+                        collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count,
+                            group.Items.Select(item => item.Title).ToArray()));
             var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {

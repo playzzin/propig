@@ -222,8 +222,8 @@ internal sealed partial class QuickLauncherView
             viewer.SetResourceReference(StyleProperty, "HabitScrollViewer");
             form.Children.Add(viewer);
             var modes = new UniformGrid { Columns = 2, Margin = new Thickness(0, 7, 0, 3) };
-            var together = Identify(new RadioButton { Content = "한 그룹", IsChecked = true, GroupName = "LauncherImportMode", ToolTip = "한 번에 여는 그룹 한 개로 추가" },
-                "QuickLauncherImportGroup", "한 그룹으로 추가");
+            var together = Identify(new RadioButton { Content = "실행 그룹 하나", IsChecked = true, GroupName = "LauncherImportMode", ToolTip = "한 번에 여는 그룹 한 개로 추가" },
+                "QuickLauncherImportGroup", "실행 그룹 하나로 추가");
             var separate = Identify(new RadioButton { Content = "각각 추가", GroupName = "LauncherImportMode", ToolTip = "선택마다 도크에 바로가기 한 개를 추가" },
                 "QuickLauncherImportSeparate", "각각 바로가기로 추가");
             foreach (var mode in new[] { separate, together })
@@ -237,7 +237,7 @@ internal sealed partial class QuickLauncherView
             tally.Margin = new Thickness(2, 3, 0, 0);
             form.Children.Add(tally);
             Button? submit = null;
-            submit = Command("선택 항목 등록", "QuickLauncherImportSubmit", "선택한 열린 항목으로 그룹 만들기", () => _ = Confirm(), true);
+            submit = Command("선택 항목 등록", "QuickLauncherImportSubmit", "선택한 열린 항목으로 실행 그룹 만들기", () => _ = Confirm(), true);
             submit.IsEnabled = false;
             for (var i = 0; i < candidates.Count; i++)
             {
@@ -254,7 +254,7 @@ internal sealed partial class QuickLauncherView
                 var n = choices.Count(pair => pair.Pick.IsChecked == true);
                 tally.Text = n == 0 ? "선택한 항목 없음" : $"{n}개 선택";
                 submit.IsEnabled = n is > 0 and <= QuickLauncherStore.MaxItems;
-                if (n > QuickLauncherStore.MaxItems) Say($"한 그룹에는 {QuickLauncherStore.MaxItems}개까지 담을 수 있습니다.", true);
+                if (n > QuickLauncherStore.MaxItems) Say($"실행 그룹 하나에는 {QuickLauncherStore.MaxItems}개까지 담을 수 있습니다.", true);
             }
             actions.Children.Clear();
             AddCancel(actions);

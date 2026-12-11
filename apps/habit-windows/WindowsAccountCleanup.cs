@@ -180,6 +180,7 @@ internal sealed class WindowsAccountCleanup(string root)
         {
             DeleteProfile(LauncherSnapshots(job.Uid));
             GeuttunDeckSnapshots.Forget(QuickLauncherStore.PathFor(root,job.Uid));
+            QuickLauncherStore.ForgetApprovals(QuickLauncherStore.PathFor(root,job.Uid));
         });
 
         foreach (var path in LegacyProfiles())

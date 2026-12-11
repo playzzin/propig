@@ -169,12 +169,12 @@ internal sealed partial class QuickLauncherView
         menuButton.Click += (_, _) => { if (!busy && Valid(at)) { popup.PlacementTarget = menuButton; popup.Placement = PlacementMode.Bottom; popup.IsOpen = true; } };
         DockPanel.SetDock(menuButton, Dock.Right); header.Children.Add(menuButton);
         var name = Identify(new TextBox { Text = group.Name, MaxLength = GeuttunDeckTargets.LabelLimit,
-            FontWeight = FontWeights.SemiBold, FontSize = 12, ToolTip = "그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "그룹 이름 편집");
+            FontWeight = FontWeights.SemiBold, FontSize = 12, ToolTip = "실행 그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "실행 그룹 이름 편집");
         name.SetResourceReference(StyleProperty, "QuickSheetField");
         void Rename()
         {
             if (!Valid(at) || busy || name.Text.Trim() == group.Name) return;
-            Save(at, () => store.Rename(at.Revision, group.Id, name.Text), "그룹 이름을 변경했습니다.", group.Id);
+            Save(at, () => store.Rename(at.Revision, group.Id, name.Text), "실행 그룹 이름을 변경했습니다.", group.Id);
         }
         name.PreviewKeyDown += (_, e) =>
         {
@@ -182,13 +182,18 @@ internal sealed partial class QuickLauncherView
             else if (e.Key == Key.Escape && name.Text != group.Name) { e.Handled = true; name.Text = group.Name; }
         };
         // Keep a deliberate save control for touch and keyboard users; changing focus alone saves nothing.
-        var saveName = Command("✓", "QuickLauncherGroupNameSave-" + group.Id, "그룹 이름 저장", Rename);
+        var saveName = Command("✓", "QuickLauncherGroupNameSave-" + group.Id, "실행 그룹 이름 저장", Rename);
         saveName.MinWidth = 23; saveName.Visibility = Visibility.Collapsed;
         name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
         var caption = Label($"바로가기 {group.Items.Count}개", 10.5, "HabitMuted");
         caption.Margin = new Thickness(3, 0, 0, 3); list.Children.Add(caption);
+        var reuse = Label(LauncherGroupChoice.ReuseHint, 11, "HabitMuted");
+        reuse.TextWrapping = TextWrapping.Wrap;
+        reuse.TextTrimming = TextTrimming.None;
+        reuse.Margin = new(3, 0, 0, 6);
+        list.Children.Add(reuse);
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };

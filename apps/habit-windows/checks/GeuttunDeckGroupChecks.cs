@@ -205,7 +205,7 @@ internal static class GeuttunDeckGroupChecks
                 Group(store.Read()).Group is { CustomName: true, CustomIcon: true } &&
                 Visuals<UniformGrid>(Slot(0)).All(element => AutomationProperties.GetAutomationId(element) != "XLGroupPreview"),
                 "사용자가 고른 이름과 아이콘을 고정합니다.");
-            Press(Named<Button>("묶음 열어 편집"));
+            Press(Named<Button>("키 폴더 열어 편집"));
             Press(Slot(5));
             Press(SearchResult("XLBrowseActions"));
             Press(SearchResult("XLActionResult-audio-mic"));
@@ -224,7 +224,7 @@ internal static class GeuttunDeckGroupChecks
             Press(Slot(0));
             Slot(0).Focus();
             GeuttunDeckInspectorChecks.SendKey(Slot(0), Key.Delete);
-            Check(At(0) == null && undo.IsVisible && notice.Text.Contains("묶음 안 키 5개", StringComparison.Ordinal),
+            Check(At(0) == null && undo.IsVisible && notice.Text.Contains("키 폴더 안 키 5개", StringComparison.Ordinal),
                 "묶음 키를 지우면서 내용과 실행 취소를 알립니다.");
             Check(GeuttunDeckInspectorChecks.SendKey(Slot(0), Key.Z, ModifierKeys.Control) && At(0)?.Title == "내 묶음",
                 "Ctrl+Z 한 번으로 묶음이 돌아옵니다.");
@@ -241,7 +241,7 @@ internal static class GeuttunDeckGroupChecks
             Check(Named<TextBox>("동작 또는 대상 검색").IsKeyboardFocused, "빈 키 +에서 바로 검색합니다.");
             Press(SearchResult("XLBrowseActions"));
             Press(SearchResult("XLActionResult-group-action"));
-            Check(At(7) is { Action: "group", Title: "새 묶음" }, "카탈로그에서 새 빈 묶음을 만듭니다.");
+            Check(At(7) is { Action: "group", Title: "새 키 폴더" }, "카탈로그에서 새 빈 묶음을 만듭니다.");
             Press(undo);
             Slot(3).Focus();
             Check(GeuttunDeckInspectorChecks.SendKey(Slot(3), Key.Right) && Slot(4).IsKeyboardFocused &&

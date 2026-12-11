@@ -331,6 +331,7 @@ internal sealed partial class QuickLauncherStore
     {
         public int Version { get; set; } = 1;
         public LauncherAppearance? Value { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? ConfirmedGroups { get; set; }
     }
 
     internal LauncherAppearance ReadAppearance() => Appearance(null);

@@ -103,7 +103,7 @@
                         </Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="add"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="+"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="occupied"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↳"/></Trigger>
-                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="group"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="묶음 만들기"/></Trigger>
+                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="group"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="키 폴더 만들기"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="swap"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↔"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.KeyFeedback" Value="busy">
                             <Setter TargetName="Result" Property="Visibility" Value="Visible"/><Setter TargetName="Result" Property="Background" Value="{DynamicResource GeuttunBrushStatusPendingSoft}"/>
@@ -185,7 +185,7 @@
             <Button x:Name="WidgetMode" Content="위젯" Style="{StaticResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
         </WrapPanel>
         <DockPanel x:Name="GroupLocation" Margin="3,0,3,3" Visibility="Collapsed">
-            <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{StaticResource XlChip}" AutomationProperties.Name="키 묶음 나가기"/>
+            <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{StaticResource XlChip}" AutomationProperties.Name="키 폴더 나가기"/>
             <Button x:Name="GroupParent" DockPanel.Dock="Left" MaxWidth="130" Style="{StaticResource XlChip}" AutomationProperties.HelpText="원래 페이지로 돌아갑니다."/>
             <TextBlock x:Name="GroupLocationName" VerticalAlignment="Center" Margin="5,0,5,0" TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource HabitText}"/>
@@ -256,8 +256,8 @@
                                             AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
                                     <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,5,0,0"/>
                                     <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2,4,2,0"
-                                            AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="런처 그룹 연결…"
-                                            ToolTip="런처의 앱·폴더·링크 묶음을 첫 빈 키에 연결"/>
+                                            AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="실행 그룹 연결…"
+                                            ToolTip="런처의 실행 그룹을 첫 빈 키에 연결해 항목을 한 번에 열기"/>
                                 </StackPanel>
                             </StackPanel>
                             <ContentPresenter x:Name="InspectorContent">
@@ -276,7 +276,7 @@
                                         <WrapPanel Margin="0,0,0,7">
                                             <Button x:Name="MultiClear" Content="비우기" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 비우기"/>
-                                            <Button x:Name="MultiGroup" Content="묶음으로 만들기" Visibility="Collapsed" Style="{StaticResource XlChip}"/>
+                                            <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed" Style="{StaticResource XlChip}"/>
                                             <Button x:Name="MultiCopy" Content="복사" Style="{StaticResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 복사"/>
                                         </WrapPanel>

@@ -51,10 +51,18 @@ internal sealed partial class GeuttunDeckView : UserControl
         Retry.Click += (_, _) => LoadState();
         ConfigureGridPicker();
         FitKeyGrid();
-        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadXL(); LoadState(); };
+        Loaded += (_, _) =>
+        {
+            SystemParameters.StaticPropertyChanged += SystemColorsChanged;
+            linksLoaded = false;
+            QuickLauncherStore.GroupsChanged += LauncherGroupsChanged;
+            LoadXL();
+            LoadState();
+        };
         Unloaded += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+            QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
             InWidgetSettings = false;
             ReleaseWidgetPanel();
             widgetUndo.Clear();
@@ -175,9 +183,9 @@ internal sealed partial class GeuttunDeckView : UserControl
             var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
-            if (CanGroupSelection) AddMenuItem(menu, "묶음으로 만들기", CreateSelectionGroup);
+            if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup);
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
-                AddMenuItem(menu, "묶음 열어 편집", () => OpenSelectedGroup(slot));
+                AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot));
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
@@ -316,8 +324,30 @@ internal sealed partial class GeuttunDeckView : UserControl
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
+    private bool linksLoaded;
+    private Dictionary<string, LauncherGroupChoice> linkedChoices = [];
+    private string LinkedCaption(GeuttunDeckKey key, string fallback) => key.Action == "launcher-group"
+        ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : fallback;
+
+    private void LauncherGroupsChanged(string path)
+    {
+        if (!string.Equals(store.LinkedLauncher.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+            Dispatcher.HasShutdownStarted) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !current()) return;
+            linksLoaded = false;
+            if (Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true) Display();
+        });
+    }
+
     private void Display()
     {
+        if (!linksLoaded && Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true)
+        {
+            try { linkedChoices = store.LinkedLauncher.GroupChoices().ToDictionary(c => c.Target); linksLoaded = true; }
+            catch (Exception e) when (ExpectedError(e)) { linkedChoices.Clear(); }
+        }
         FitKeyGrid();
         SyncSelectionPage();
         var page = Page;
@@ -356,7 +386,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             button.IsEnabled = page != null;
             var back = IsBackSlot(i);
             var empty = editing && page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가" : " · 빈 자리";
-            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + key.Title);
+            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
             AutomationProperties.SetName(button, name);
             var gestures = "";
@@ -370,6 +400,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
             if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
             var warning = key?.KeyWarning();
+            if (key?.Action == "launcher-group")
+                warning = linkedChoices.GetValueOrDefault(key.Target)?.Details ?? "연결 끊김 · F2로 다른 그룹에 다시 연결";
             if (key?.Image is { } data && !GeuttunDeckArtwork.IsThumbnail(data))
                 warning = warning == null ? GeuttunDeckArtwork.MissingArtworkHint : warning + " · " + GeuttunDeckArtwork.MissingArtworkHint;
             button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +

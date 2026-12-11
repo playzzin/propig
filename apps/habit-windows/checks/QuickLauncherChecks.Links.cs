@@ -25,9 +25,20 @@ internal static partial class QuickLauncherChecks
         state=store.Add(state.Revision,group.Id,null,[Web(SecondUrl)]);
         state=store.AddProfile(state.Revision,"분리된 프로필");
         var calls=new ConcurrentQueue<ProcessStartInfo>();
-        var result=Complete(store.RunLinkAsync(link,()=>true,calls.Enqueue));
+        int prompts = 0;
+        var canceled = Complete(store.RunLinkAsync(link, () => true, calls.Enqueue,
+            confirm: _ => { prompts++; return GroupApproval.Cancel; }));
+        Check(canceled.Canceled && calls.IsEmpty && prompts == 1, "Cancel before dispatching any item.");
+        var result=Complete(store.RunLinkAsync(link,()=>true,calls.Enqueue,
+            confirm: _ => { prompts++; return GroupApproval.Remember; }));
         Check(result.Requested==2 && calls.Select(c=>c.FileName).SequenceEqual([FirstUrl,SecondUrl]) &&
             store.Read().ActiveProfileId==state.ActiveProfileId,"A renamed, updated group runs without switching the dock.");
+        calls.Clear();
+        QuickLauncherStore.ForgetApprovals(store.FilePath);
+        var linkedState = store.LinkedProfile(QuickLauncherStore.DefaultProfileId);
+        Complete(QuickLauncherRunner.RunAsync(store, linkedState, group.Id, null, () => true, calls.Enqueue,
+            linked: true, confirm: _ => throw new Exception("XL and launcher must share consent.")));
+        Check(calls.Count == 2 && prompts == 2, "Remembered consent works in a new session.");
         calls.Clear();
         Check(Complete(new QuickLauncherStore(root,"not-linked").RunLinkAsync(link,()=>true,calls.Enqueue)).Canceled &&
             Complete(store.RunLinkAsync(link,()=>false,calls.Enqueue)).Canceled && calls.IsEmpty,"Account boundaries and expired views block links.");

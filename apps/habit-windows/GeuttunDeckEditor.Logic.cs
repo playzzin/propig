@@ -169,7 +169,7 @@ internal static partial class GeuttunDeckEditor
         private ComboBox LinkedGroups()
         {
             if (linkedGroup != null) return linkedGroup;
-            var prompt = "런처 그룹 선택…";
+            var prompt = "실행 그룹 선택…";
             try { availableGroups = launcherChoices?.Invoke() ?? []; }
             catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
             { prompt = "런처 설정을 확인해 주세요."; }
@@ -178,10 +178,29 @@ internal static partial class GeuttunDeckEditor
             if (selected != "" && !choices.Any(c => c.Target == selected))
                 choices.Insert(0,(selected,"연결 끊김 · 다른 그룹을 선택하세요"));
             if (selected == "") choices.Insert(0,("",prompt));
-            linkedGroup = Choices("연결할 런처 그룹",choices,selected);
+            linkedGroup = Choices("연결할 실행 그룹",choices,selected);
             AutomationProperties.SetAutomationId(linkedGroup,"XLLauncherGroup");
             AutomationProperties.SetLabeledBy(linkedGroup,targetLabel);
             linkedGroup.SelectionChanged += (_,_) => NotifyChanged();
+            linkedGroup.DropDownOpened += (_, _) =>
+            {
+                string previous = Selection(linkedGroup);
+                bool wasUpdating = updating;
+                updating = true;
+                try
+                {
+                    availableGroups = launcherChoices?.Invoke() ?? [];
+                    linkedGroup.Items.Clear();
+                    if (!availableGroups.Any(c => c.Target == previous))
+                        linkedGroup.Items.Add(new ComboBoxItem { Tag = previous, Content = previous == "" ?
+                            "실행 그룹 선택…" : "연결 끊김 · 다른 그룹을 선택하세요" });
+                    foreach (var c in availableGroups)
+                        linkedGroup.Items.Add(new ComboBoxItem { Tag = c.Target, Content = c.Caption, ToolTip = c.Details });
+                    Choose(linkedGroup, previous);
+                }
+                catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { linkedGroup.IsDropDownOpen = false; }
+                finally { updating = wasUpdating; }
+            };
             return linkedGroup;
         }
 
@@ -197,7 +216,7 @@ internal static partial class GeuttunDeckEditor
             var (caption, control) = lastAction switch
             {
                 "widget" => ("위젯", (FrameworkElement)widget), "page" => ("페이지", page),
-                "launcher-group" => ("런처 프로필 · 그룹", LinkedGroups()),
+                "launcher-group" => ("런처 프로필 · 실행 그룹", LinkedGroups()),
                 "audio" => ("음소거 대상", audio), "hotkey" => ("단축키", shortcut),
                 "web" => ("웹 주소", address), "app" => ("실행 파일 또는 바로가기", address),
                 "file" => ("열 파일", address), "reveal" => ("위치를 열 파일", address), _ => ("폴더", address)
@@ -210,6 +229,13 @@ internal static partial class GeuttunDeckEditor
                 address.Text = addresses.GetValueOrDefault(lastAction) ?? "";
                 updating = wasUpdating;
                 if (lastAction != "web") targetPanel.Children.Add(browse);
+            }
+            if (lastAction == "launcher-group" && linkedGroup != null)
+            {
+                var reconnect = Command("다른 그룹에 다시 연결", () => { linkedGroup.Focus(); linkedGroup.IsDropDownOpen = true; });
+                AutomationProperties.SetAutomationId(reconnect, "XLReconnectGroup");
+                DockPanel.SetDock(reconnect, Dock.Bottom);
+                targetPanel.Children.Add(reconnect);
             }
             targetPanel.Children.Add(control);
             NameTarget(control);

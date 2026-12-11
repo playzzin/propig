@@ -163,8 +163,8 @@ internal sealed partial class GeuttunDeckView
             if (source == DropSource.Swap)
             {
                 ConsiderKeyHover(button, slot);
-                if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 묶음 만들기");
-                else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 묶음에 놓기");
+                if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
+                else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 폴더에 놓기");
                 else PaintDropHint(button, "swap", "키 자리 바꾸기");
                 return;
             }

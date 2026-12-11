@@ -244,7 +244,7 @@ internal static partial class GeuttunDeckEditor
         }
         var searchField = AddSearch(search, pages, ChooseFromCatalog, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
         if (groupEditor?.Open is { } openGroup)
-            form.Children.Add(FormCommand("묶음 열어 편집", openGroup));
+            form.Children.Add(FormCommand("키 폴더 열어 편집", openGroup));
 
         var colorLabel = Label(form, "키 색상");
         var colors = new WrapPanel();
