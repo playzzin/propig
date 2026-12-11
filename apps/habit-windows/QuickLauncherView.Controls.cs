@@ -285,6 +285,14 @@ internal sealed partial class QuickLauncherView
             item.Click += (_, _) => { if (!busy && Valid(at)) click(); };
             return item;
         }
+        var again = Item("실패한 항목만 다시 열기", () =>
+        {
+            if (retryGroup is {} retry) _ = Run(at,group.Id,null,retry);
+        });
+        again.Visibility = Visibility.Collapsed;
+        popup.Opened += (_,_) => again.Visibility = retryGroup is {} retry && retry.At == at && retry.Group == group.Id
+            ? Visibility.Visible : Visibility.Collapsed;
+        popup.Items.Add(again);
         popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
         popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
         var join = new MenuItem { Header = "다른 그룹에 합치기" };

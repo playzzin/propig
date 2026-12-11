@@ -53,8 +53,9 @@ internal sealed partial class GeuttunDeckStore
     internal const int GroupsAndAnimationVersion = 6;
     internal const int NativeLauncherVersion = 7;
     internal const int GridVersion = 8;
+    internal const int LinkedGroupVersion = 9;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion;
 
     private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
         (key.Action, key.Target) == ("widget", "quick-launcher") ||
@@ -77,7 +78,8 @@ internal sealed partial class GeuttunDeckStore
         var animation = HasAnimatedIcons(pages);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = state.Profiles?.Any(p => p.Grid != null || p.PinNext) == true || GeuttunDeckGrid.Expanded(pages) ? GridVersion :
+        var version = PageKeys(pages).Any(k => k.Action == "launcher-group") ? LinkedGroupVersion :
+            state.Profiles?.Any(p => p.Grid != null || p.PinNext) == true || GeuttunDeckGrid.Expanded(pages) ? GridVersion :
             PageKeys(pages).Any(HasNativeLauncherKey) ? NativeLauncherVersion :
             groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
             keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
@@ -146,7 +148,8 @@ internal sealed partial class GeuttunDeckStore
         ValidatePages(data.Pages, data.ActivePageId, new(StringComparer.Ordinal));
     }
 
-    internal GeuttunDeckState AddImportedProfile(string name, IReadOnlyList<GeuttunDeckPage> pages, string activePageId, GeuttunDeckGrid? grid = null)
+    internal GeuttunDeckState AddImportedProfile(string name, IReadOnlyList<GeuttunDeckPage> pages, string activePageId,
+        GeuttunDeckGrid? grid = null, bool pinNext = false)
     {
         var title = ProfileName(name);
         if (pages is not {Count: >= 1 and <= MaxStoredPages}) throw new InvalidDataException("가져올 프로필의 페이지 수를 확인해 주세요.");
@@ -154,7 +157,7 @@ internal sealed partial class GeuttunDeckStore
         return displayed = Load(state =>
         {
             PrepareProfiles(state);
-            InsertProfile(state, title, selected, newPages, grid);
+            InsertProfile(state, title, selected, newPages, grid, pinNext);
         });
     }
 
@@ -190,10 +193,11 @@ internal sealed partial class GeuttunDeckStore
         if (layout == null) throw new InvalidOperationException(changed);
         bool previewedLayout = (profileId == null && snapshot.IsActive) || snapshot.ProfileId == layout.Description.ProfileId;
         if (previewedLayout && layout.Description != snapshot) throw new InvalidOperationException(changed);
-        return AddImportedProfile(snapshot.RestoredName, TransferPages(layout.Pages, out _), layout.ActivePageId, layout.Grid);
+        return AddImportedProfile(snapshot.RestoredName, TransferPages(layout.Pages, out _), layout.ActivePageId, layout.Grid, layout.PinNext);
     }
 
-    private sealed record SnapshotLayout(GeuttunDeckSnapshot Description, List<GeuttunDeckPage> Pages, string ActivePageId, GeuttunDeckGrid? Grid = null);
+    private sealed record SnapshotLayout(GeuttunDeckSnapshot Description, List<GeuttunDeckPage> Pages, string ActivePageId,
+        GeuttunDeckGrid? Grid = null, bool PinNext = false);
 
     private static SnapshotLayout DescribeLayout(DateTimeOffset stamp, string id, string name, bool isActive,
         List<GeuttunDeckPage> pages, string activePageId) =>
@@ -244,8 +248,10 @@ internal sealed partial class GeuttunDeckStore
                 ValidatePages(pages, selected, new(StringComparer.Ordinal), verifyArtwork: false);
                 var grid = row.TryGetProperty(nameof(GeuttunDeckProfile.Grid), out var cell) ? cell.Deserialize<GeuttunDeckGrid?>() : null;
                 GeuttunDeckGrid.Validate(grid);
-                if (version < GridVersion && (grid != null || GeuttunDeckGrid.Expanded(pages))) continue;
-                layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected) with { Grid = grid });
+                var pin = row.TryGetProperty(nameof(GeuttunDeckProfile.PinNext),out var flag) && flag.ValueKind == JsonValueKind.True;
+                if (version < GridVersion && (pin || grid != null || GeuttunDeckGrid.Expanded(pages))) continue;
+                if (version < LinkedGroupVersion && PageKeys(pages).Any(k => k.Action == "launcher-group")) continue;
+                layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected) with { Grid = grid, PinNext = pin });
             }
             catch (Exception error) when (error is JsonException or InvalidDataException)
             {
@@ -350,6 +356,8 @@ internal sealed partial class GeuttunDeckStore
     private void ValidateProfiles(GeuttunDeckState state)
     {
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
+        if (state.Version < LinkedGroupVersion && PageKeys(LayoutPages(state)).Any(k => k.Action == "launcher-group"))
+            throw InvalidProfiles();
         if (state.Version < GridVersion && (state.Profiles?.Any(p => p?.Grid != null || p?.PinNext == true) == true ||
             GeuttunDeckGrid.Expanded(LayoutPages(state)))) throw InvalidProfiles();
         if (state.Version < NativeLauncherVersion && PageKeys(LayoutPages(state)).Any(HasNativeLauncherKey))

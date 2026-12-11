@@ -78,6 +78,7 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckStore(string directory, string? account, GeuttunDeckKind kind, TimeProvider? snapshotTime = null)
     {
         this.account = account;
+        LinkedLauncher = new(directory,account);
         Model = GeuttunDeckModel.For(kind);
         FilePath = PathFor(directory, account, kind);
         file = new(FilePath);
@@ -86,6 +87,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckModel Model { get; }
+    internal QuickLauncherStore LinkedLauncher { get; }
     internal Func<string, string?, nint, string>? OpenWidgetOnMonitor { get; init; }
     internal Action? OpenSavedLayouts { get; init; }
     internal Func<GeuttunDeckHotkey, Func<bool>, string>? SendHotkey { get; init; }
@@ -192,6 +194,7 @@ internal sealed partial class GeuttunDeckStore
     // (GeuttunDeckKeyLogic.ForStorage).
     internal static bool ValidAction(string action, string target) => action switch
     {
+        "launcher-group" => LauncherGroupChoice.Valid(target),
         "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
         "web" => GeuttunDeckTargets.CanAdd("web", target),
         "app" => LocalPathShape(target) && (Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||

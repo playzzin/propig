@@ -255,6 +255,9 @@
                                     <Button x:Name="FirstFreeKey" Style="{DynamicResource HabitPrimaryButton}" MinHeight="32"
                                             AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
                                     <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,5,0,0"/>
+                                    <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2,4,2,0"
+                                            AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="런처 그룹 연결…"
+                                            ToolTip="런처의 앱·폴더·링크 묶음을 첫 빈 키에 연결"/>
                                 </StackPanel>
                             </StackPanel>
                             <ContentPresenter x:Name="InspectorContent">

@@ -242,6 +242,9 @@ internal sealed partial class QuickLauncherView
                 pick.Content=face;poses.Children.Add(pick);
             }
         }
+        form.Children.Add(Option(appearance.ReuseApps ? "✓ 열린 앱은 앞으로 가져오기" : "열린 앱은 앞으로 가져오기",
+            "QuickLauncherReuseApps","같은 실행 파일의 일반 앱 창만 사용합니다. 웹과 문서는 새로 엽니다.",
+            ()=>SetAppearance(appearance with { ReuseApps = !appearance.ReuseApps },"QuickLauncherReuseApps"),appearance.ReuseApps));
         knobProbe=null;
         const string knobKey="QuickLauncherKnob";
         var dial=Section("노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐"),

@@ -531,11 +531,22 @@ internal sealed partial class QuickLauncherView
                 amount.BeginAnimation(ScaleTransform.ScaleXProperty,
                     new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
         }
+        bool interactive = busy && warning && retryGroup != null;
+        if (interactive && retryGroup is {} retry)
+        {
+            var again = Command($"실패한 {retry.Failed.Length}개만 다시 열기","LauncherRetryFailed","실패한 항목만 재시도",() =>
+            {
+                StopNotice();
+                _ = Run(retry.At,retry.Group,null,retry);
+            });
+            again.Margin = new(0,6,0,3);
+            content.Children.Add(again);
+        }
         notification = new Popup { PlacementTarget = dockShell, Placement = PlacementMode.Right, AllowsTransparency = true,
-            IsHitTestVisible = false, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
+            IsHitTestVisible = interactive, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
                 CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
         notification.IsOpen = true;
-        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(knobGroup != null ? 7 : warning ? 4 : 2) };
+        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(interactive ? 8 : knobGroup != null ? 7 : warning ? 4 : 2) };
         noticeTimer.Tick += (_, _) => StopNotice();
         noticeTimer.Start();
     }

@@ -25,7 +25,7 @@ internal static partial class QuickLauncherChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--quick-launcher"]) Run();
-        else if (args is ["--launcher-knob"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child");
+        else if (args is ["--launcher-knob"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
         else if (args is ["--launcher-knob-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, knobOnly:true));
         else if (args is ["--quick-launcher-dock"]) RunDock();
         else if (args is ["--quick-launcher-skins"]) RunSkins();
@@ -49,7 +49,11 @@ internal static partial class QuickLauncherChecks
     private static void RunDock() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-dock-child");
 
     private static void RunSkins() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-skins-child");
-    private static void RunLayouts() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
+    private static void RunLayouts()
+    {
+        DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
+        DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
+    }
 
     private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false)
     {
@@ -69,7 +73,6 @@ internal static partial class QuickLauncherChecks
             {
                 CheckProfiles(fixture.FullName);
                 CheckLayoutWindows(fixture.FullName);
-                CheckKnob(fixture.FullName);
                 CheckLauncherSizePresets(fixture.FullName);
                 Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
                 return;
@@ -240,6 +243,7 @@ internal static partial class QuickLauncherChecks
 
     private static void CheckRunner(string root, Files files)
     {
+        CheckLinkedGroups(root);
         var store = new QuickLauncherStore(root, "runner");
         var missing = Path.Combine(root, "once-present.exe");
         File.Copy(files.Exe, missing);
@@ -254,6 +258,13 @@ internal static partial class QuickLauncherChecks
         Check(result is { Requested: 3, Failed: 1, Canceled: false } && requests.Length == 3 &&
             requests[0].FileName == files.LinkTarget && requests[1].FileName == FirstUrl && requests[1].UseShellExecute &&
             requests[2].ArgumentList.Contains(files.Folder), "A missing file counts once and the rest dispatch in order.");
+        Check(result.FailedIndices.SequenceEqual([1]), "Only the missing file can be retried.");
+        File.Copy(files.Exe,missing);
+        sent.Clear();
+        result = Complete(QuickLauncherRunner.RunAsync(store,state,group.Id,null,()=>true,sent.Enqueue,NoPackage,
+            retry:result.FailedIndices));
+        Check(result.Requested==1 && sent.Single().FileName==missing, "Retry never opens a successful member twice.");
+        File.Delete(missing);
         sent.Clear();
         result = Complete(QuickLauncherRunner.RunAsync(store, state, group.Id, 2, () => true, sent.Enqueue, NoPackage));
         Check(result is { Requested: 1, Failed: 0, Canceled: false } && sent.Single().FileName == FirstUrl, "A selected member dispatches just one URL.");

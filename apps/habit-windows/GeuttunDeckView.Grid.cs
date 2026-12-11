@@ -24,6 +24,7 @@ internal sealed partial class GeuttunDeckView
         };
         Unloaded += (_,_) => GridPicker.IsOpen = false;
         FirstFreeKey.Click += (_,_) => AddToFirstFree();
+        FirstFreeLauncher.Click += (_,_) => AddToFirstFree("launcher-group");
         foreach (var (id, label, glyph) in GeuttunDeckEditor.QuickActions)
         {
             var face = new StackPanel();

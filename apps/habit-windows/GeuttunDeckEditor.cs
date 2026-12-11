@@ -188,7 +188,8 @@ internal static partial class GeuttunDeckEditor
     internal static KeyForm BuildForm(Window owner, string slot, GeuttunDeckKey? original, IReadOnlyList<GeuttunDeckPage> pages,
         Style chip, Action<GeuttunDeckKey, object?> save, Action runKey, Action? previous, Action? next,
         bool advancedExpanded, Action<bool> rememberAdvanced, Func<string, string?>? shortcutReferences = null,
-        GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null)
+        GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null,
+        Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null)
     {
         var body = new DockPanel();
         Button FormCommand(string label, Action? run = null) => Command(label, run, secondaryStyle: chip);
@@ -225,7 +226,7 @@ internal static partial class GeuttunDeckEditor
         form.Children.Add(title);
         var actionLabel = Label(form, "누를 때 실행할 동작");
         var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
-            shortcutReferences: shortcutReferences);
+            shortcutReferences: shortcutReferences, launcherChoices: launcherChoices);
         AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
         var configureWidget = FormCommand("이 위젯 설정 →", () => openWidgetSettings?.Invoke(main.Target));
         void WidgetLink() => configureWidget.Visibility =
@@ -333,7 +334,7 @@ internal static partial class GeuttunDeckEditor
             if (stopped || updating) return true;
             var draft = Draft();
             if (draft == baseline) return true;
-            if (quickReplacement && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            if ((quickReplacement || draft.Action == "launcher-group") && draft.Action != baseline.Action && draft.MissingTarget() != null)
             {
                 error.Text = baseline.Action == "none" ? "대상을 정하면 이 키에 등록됩니다." : "대상을 정하면 기존 동작이 바뀝니다.";
                 return true;
@@ -450,6 +451,7 @@ internal static partial class GeuttunDeckEditor
                 SuggestTitle(audio.Title);
                 main.SuggestArtwork?.Invoke(audio);
             }
+            else if (main.KindId == "launcher-group" && main.TargetName.Length > 0) SuggestTitle(main.TargetName);
             else if (main.KindId == "sequence") SuggestTitle("연속 동작");
             updating = false;
             Changed(field);

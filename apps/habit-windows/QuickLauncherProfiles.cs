@@ -95,7 +95,8 @@ internal sealed partial class QuickLauncherStore
         if (data.ManualProfileId != null && !data.Profiles.Any(p => p.Id == data.ManualProfileId)) data.ManualProfileId = null;
     }
 
-    private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null)
+    private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -118,7 +119,11 @@ internal sealed partial class QuickLauncherStore
             var saved = file.ReadOrUpdate(() => new() { Version = 2, ActiveProfileId = DefaultProfileId,
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed);
-            var active = Active(saved);
+            if (collect != null)
+                foreach (var profile in saved.Profiles!)
+                    foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
+                        collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count));
+            var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
                 SourcePath = FilePath, ActiveProfileId = active.Id,

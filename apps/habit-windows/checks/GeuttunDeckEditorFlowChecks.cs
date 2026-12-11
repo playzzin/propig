@@ -253,6 +253,19 @@ internal static class GeuttunDeckEditorFlowChecks
             view.ReloadProfiles(); Pump();
             view.OpenEditor(); Pump();
             Capture(view,"xl-grid-add.png");
+            var launcher=store.LinkedLauncher;
+            var connected=launcher.Add(0,null,"도구",[new LauncherItem("샘플","web","https://example.invalid/")]);
+            Press(Id<Button>(view,"XLFirstFreeLauncher")); Pump();
+            var groups=Id<ComboBox>(view,"XLLauncherGroup");
+            groups.IsDropDownOpen=false;
+            Check(store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys.Count==0,"The picker never writes an empty action.");
+            groups.SelectedIndex=1; Pump();
+            Check(store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys[0] is { Action:"launcher-group",Title:"도구" } linked &&
+                linked.Target==connected.ActiveProfileId+"/"+connected.Groups.Single().Id,"XL links the chosen group by identity.");
+            view.ReloadProfiles(); Pump();
+            var clean=store.AddPage("다른 빈 페이지"); view.ReloadProfiles(); Pump();
+            blank=clean;
+            view.OpenEditor(); Pump();
             Press(Id<Button>(view,"XLFirstFree-web")); Pump();
             Check(GeuttunDeckView.GetInspectorSelected((Button)keys.Children[0]) && store.Read().Pages.Single(p=>p.Id==blank.ActivePageId).Keys.Count==0,
                 "Quick add selects the first vacancy, with no premature writes.");

@@ -15,6 +15,7 @@ internal static partial class GeuttunDeckEditor
     private static readonly ActionKind[] Catalog =
     [
         new("widget","그뚠뎃 위젯 열기","그뚠뎃","시계 날씨 메모 할 일 달력 시스템","아래에서 열 위젯을 선택하세요."),
+        new("launcher-group","런처 그룹 연결","그뚠뎃","그뚠런처 묶음 바로가기 한 번에 실행","런처에서 그룹을 편집하면 이 키에도 반영됩니다."),
         new("layouts","저장한 위젯 배치 열기","그뚠뎃","레이아웃 작업 환경","저장한 위젯 배치 목록을 엽니다."),
         new("web","웹 열기","파일·앱·웹","주소 링크 브라우저 사이트 URL HTTP HTTPS","https://로 시작하는 웹 주소를 입력하세요."),
         new("app","앱 열기","파일·앱·웹","Windows 프로그램 실행 바로가기 exe lnk","이 PC의 앱 또는 Windows 바로가기를 선택하세요."),
@@ -44,6 +45,7 @@ internal static partial class GeuttunDeckEditor
         var target = step.Action switch
         {
             "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(step.Target),
+            "launcher-group" => "런처 그룹",
             "page" => pages.FirstOrDefault(page => page.Id == step.Target)?.Name,
             "audio" => AudioTargets.FirstOrDefault(choice => choice.Id == step.Target).Name,
             "app" or "file" or "folder" or "reveal" => Path.GetFileName(step.Target.TrimEnd('\\', '/')),
