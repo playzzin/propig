@@ -37,7 +37,7 @@ const app = initializeApp({ projectId, apiKey: 'demo-key', appId: 'demo-windows-
 const db = firestore.getFirestore(app, databaseId);
 firestore.connectFirestoreEmulator(db, '127.0.0.1', 8191, { mockUserToken: idToken });
 const device = doc(db, 'users', uid, 'devices', deviceId);
-const widget = doc(device, 'widgets', 'calendar');
+const widget = doc(device, 'widgets', 'clock');
 const evidence = { projectId, databaseId, syntheticUid: uid, deviceId, cases: {} };
 
 const modules = new Map();
@@ -151,7 +151,7 @@ try {
     evidence.cases.display = { id: unplug.requestId, result, unavailable };
   }
 
-  const badPart = await sendWidget({ opacity: 90, items: ['not-a-calendar-part'] });
+  const badPart = await sendWidget({ opacity: 90, items: ['not-a-clock-part'] });
   await reject(badPart, 'invalid');
   const lock = await sendWidget({ locked: true });
   assert.equal((await step()).locked, true);
@@ -165,7 +165,7 @@ try {
   await reject(stale, 'conflict', 'edit');
 
   const presetId = 'test-preset';
-  const rows = [{ type:'calendar',monitorSlot:7,rect:{x:0.2,y:0.16,width:0.32,height:0.5},
+  const rows = [{ type:'clock',monitorSlot:7,rect:{x:0.2,y:0.16,width:0.32,height:0.5},
     options:{ opacity: 35, items: ['adjacent-dates'], themeOverride: {theme:'minimal'} } }];
   const preset = await presets.savePreset(db, uid, presetId, {name:'Test desktop',widgets:rows}, null);
   const pins = revision => ({ presetId,presetGeneration:revision.generation,presetVersion:revision.version });
@@ -198,7 +198,7 @@ try {
   const clearLive = await step();
   assert.equal((await request(clear.requestId)).status,'applied');
   assert.equal((await read(device)).presetId,undefined);
-  assert.equal(clearLive.calendarOpen,true);
+  assert.equal(clearLive.clockOpen,true);
   const inherit = await sendWidget({themeOverride:null});
   const inherited = await step();
   await appliedWidget(inherit,inherited,'inherited-account-theme');
@@ -250,7 +250,7 @@ try {
 
   async function sendWidget(edits) {
     const copy = await read(widget);
-    return control.submitControlRequest(db,uid,deviceId,{target:'widget',widgetId:'calendar',baseVersion:copy.version},edits,copy);
+    return control.submitControlRequest(db,uid,deviceId,{target:'widget',widgetId:'clock',baseVersion:copy.version},edits,copy);
   }
 
   async function sendDevice(edits) {

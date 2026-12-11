@@ -85,7 +85,7 @@ internal static class WindowsControlChecks
             choices.PcDevices[uid] = new PcDeviceLink { Id = id, Alias = (string?)settings["alias"] };
             if (first) { choices.Theme = WidgetTheme.Minimal; choices.AccentId = "rose"; }
         }));
-        if (first) store.ReadOrUpdate(layout => layout.SetOpen("calendar", uid, true));
+        if (first) store.ReadOrUpdate(layout => layout.SetOpen("clock", uid, true));
         await SignIn();
         typeof(HabitApp).GetProperty("SessionRestored", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(controller, true);
         Invoke(controller, "RestoreWindowsControlScope");
@@ -122,7 +122,7 @@ internal static class WindowsControlChecks
             }
             if (mode == "edit")
             {
-                var window = Find("calendar")!;
+                var window = Find("clock")!;
                 window.Left += 49;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             }
@@ -162,8 +162,8 @@ internal static class WindowsControlChecks
         object Snapshot(DeviceRegistry registry)
         {
             var layout = store.ReadOrUpdate();
-            var window = Find("calendar");
-            var calendar = layout.FindPlacement(uid, "calendar");
+            var window = Find("clock");
+            var clock = layout.FindPlacement(uid, "clock");
             var pixels = window == null ? Rect.Empty : ProPigWindow.WidgetScreenBounds(window);
             var alpha = window == null ? null : Alpha(window);
             return new
@@ -173,11 +173,11 @@ internal static class WindowsControlChecks
                 pending = layout.ControlState(uid)?.Pending?.RequestId,
                 deviceTheme = layout.ControlState(uid)?.DeviceTheme,
                 accountTheme = layout.ControlState(uid)?.AccountTheme,
-                calendarOpen = window != null, topmost = window?.Topmost, locked = window?.IsLayoutLocked, dark = window?.ChromeAppearance.IsDark,
+                clockOpen = window != null, topmost = window?.Topmost, locked = window?.IsLayoutLocked, dark = window?.ChromeAppearance.IsDark,
                 pixels = pixels.IsEmpty ? null : new double[] { pixels.X, pixels.Y, pixels.Width, pixels.Height },
-                opacity = calendar?.Window.OpacityPercent, alpha,
+                opacity = clock?.Window.OpacityPercent, alpha,
                 accent = (window?.TryFindResource("HabitMint") as SolidColorBrush)?.Color.ToString(),
-                theme = calendar?.ControlTheme, copy = calendar?.Width == null ? null : DeviceRegistry.Copy("calendar", calendar),
+                theme = clock?.ControlTheme, copy = clock?.Width == null ? null : DeviceRegistry.Copy("clock", clock),
             };
         }
 
@@ -212,27 +212,28 @@ internal static class WindowsControlChecks
         ]);
         var layout = new DesktopLayout();
         const string owner = "fixture";
-        layout.SetOpen("calendar", owner, true);
-        var current = layout.Placement("calendar");
+        layout.SetOpen("clock", owner, true);
+        var current = layout.Placement("clock");
         current.Width = 360; current.Height = 300;
         current.MonitorAnchor = new(@"\\.\DISPLAY1", 40, 50);
-        var copy = DeviceRegistry.Copy("calendar", current);
+        var copy = DeviceRegistry.Copy("clock", current);
         var device = new ControlDocument("pc", "", "", new() { ["createdAt"] = "2026-01-01T00:00:00Z" });
-        var copies = new Dictionary<string, ControlDocument> { ["calendar"] = new("calendar", "", "", WindowsControlPlanning.CopyFields(copy, 1)) };
+        var copies = new Dictionary<string, ControlDocument> { ["clock"] = new("clock", "", "", WindowsControlPlanning.CopyFields(copy, 1)) };
         WindowsControlPlan Build(JsonObject changes, IReadOnlyList<ControlDisplay> screenSet) =>
             WindowsControlPlanning.Build(new("id", "", "", new()
             {
-                ["target"] = "widget", ["widgetId"] = "calendar", ["baseVersion"] = 1, ["changes"] = changes,
+                ["target"] = "widget", ["widgetId"] = "clock", ["baseVersion"] = 1, ["changes"] = changes,
             }), device, copies, layout, owner, screenSet, false, true);
         var moved = Build(new() { ["monitor"] = "DISPLAY2", ["x"] = 140, ["y"] = 80, ["opacity"] = 25 }, displays);
-        var bounds = moved.Placements["calendar"];
+        var bounds = moved.Placements["clock"];
         Check(bounds.Left == -1364 && bounds.Top == 80 && bounds.Width == 360 && bounds.Window.OpacityPercent == 25,
             "125% monitor work-area DIPs map to -1705,100 physical pixels.");
         var absolute = Build(new() { ["monitor"] = null, ["x"] = -1705, ["y"] = 100, ["width"] = 450, ["height"] = 375 }, displays);
-        Check(absolute.Placements["calendar"].ControlAbsolute == new ControlAbsolute(-1705, 100, 450, 375), "Null monitor retains primary-DPI absolute coordinates.");
+        Check(absolute.Placements["clock"].ControlAbsolute == new ControlAbsolute(-1705, 100, 450, 375), "Null monitor retains primary-DPI absolute coordinates.");
         Reject(() => Build(new() { ["opacity"] = 25, ["monitor"] = "DISPLAY2" }, [displays[0], displays[2]]), "invalid");
-        Reject(() => Build(new() { ["opacity"] = 25, ["items"] = new JsonArray("weather") }, displays), "invalid");
-        Check(current.Window.OpacityPercent == 100 && DeviceRegistry.Copy("calendar", current).Monitor == "DISPLAY1",
+        // The clock shows weather itself, so a part of another widget stands for a part this widget lacks.
+        Reject(() => Build(new() { ["opacity"] = 25, ["items"] = new JsonArray("cpu") }, displays), "invalid");
+        Check(current.Window.OpacityPercent == 100 && DeviceRegistry.Copy("clock", current).Monitor == "DISPLAY1",
             "A bad field leaves the original local placement intact.");
         // Presets saved while habit stats/manage/manual were separate windows place the one habit tracker window.
         ControlDocument Row(string type, double x) => new(type, "", "", new()
@@ -275,6 +276,8 @@ internal static class WindowsControlChecks
         }), device, copies, layout, owner, displays, false, true);
         Reject(() => WidgetPlan("habit"), "conflict");
         Reject(() => WidgetPlan("bucket"), "unsupported");
+        // The standalone calendar merged into the clock; a request for its old ID is refused, not redirected.
+        Reject(() => WidgetPlan("calendar"), "unsupported");
         Check(WidgetPlan("habit-daily").Placements["habit-daily"].Window.OpacityPercent == 75 &&
             habitPlacement.Window.OpacityPercent == 100, "An obsolete copy cannot modify the current tracker at the same version.");
         var retiredCopy = DeviceRegistry.Copy("bucket", habitPlacement);

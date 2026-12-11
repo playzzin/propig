@@ -226,7 +226,7 @@ const app = initializeApp({ projectId, apiKey: 'demo-key', appId: 'demo-roundtri
 const db = firestore.getFirestore(app, 'pppp');
 firestore.connectFirestoreEmulator(db, '127.0.0.1', firestorePort, { mockUserToken: { sub: uid } });
 const deviceRef = doc(db, 'users', uid, 'devices', deviceId);
-const calendarRef = doc(deviceRef, 'widgets', 'calendar');
+const clockRef = doc(deviceRef, 'widgets', 'clock');
 const requestRef = (id) => doc(deviceRef, 'changeRequests', id);
 const slotRef = (id) => doc(deviceRef, 'changeSlots', id);
 const evidence = {
@@ -360,7 +360,7 @@ async function shot(name, focus) {
 
 const detail = `${baseUrl}/propig/manage/devices/detail?id=${deviceId}`;
 const themeSection = () => page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
-const calendarForm = () => page.locator('form', { has: page.getByRole('heading', { name: '달력 옵션' }) });
+const clockForm = () => page.locator('form', { has: page.getByRole('heading', { name: '시계·날씨·달력 옵션' }) });
 
 try {
   await signIn();
@@ -383,7 +383,7 @@ try {
   assert.equal(startDevice.kind, 'windows');
   assert.equal(startDevice.reportedName, alias);
   assert.equal(startDevice.theme, 'minimal');
-  evidence.wpfReady = { pending: ready.pending, deviceTheme: ready.deviceTheme, calendarOpen: ready.calendarOpen };
+  evidence.wpfReady = { pending: ready.pending, deviceTheme: ready.deviceTheme, clockOpen: ready.clockOpen };
 
   await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
   await page.getByText(/1 \/ 1/).first().waitFor({ timeout: 60_000 });
@@ -433,39 +433,39 @@ try {
   console.log(`PASS web device theme ${themeId}: pending → WPF applied → 적용됨; settingsVersion ${baseSettings} → ${baseSettings + 1} once`);
   await stopWindows();
 
-  // ---- Rejection: the calendar moved on the PC after the web read its copy ----------------------
+  // ---- Rejection: the clock moved on the PC after the web read its copy ----------------------
   await startWindows();
   await step();
-  const calendarBefore = await read(calendarRef);
+  const clockBefore = await read(clockRef);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '달력' }).first().click({ timeout: 60_000 });
-  await calendarForm().locator('input[type="range"]').fill('60');
-  await calendarForm().getByRole('button', { name: '옵션 요청 보내기' }).click();
-  await page.getByText(/달력 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
-  const rejectId = await openRequest('widget-calendar');
+  await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '시계·날씨·달력' }).first().click({ timeout: 60_000 });
+  await clockForm().locator('input[type="range"]').fill('60');
+  await clockForm().getByRole('button', { name: '옵션 요청 보내기' }).click();
+  await page.getByText(/시계·날씨·달력 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+  const rejectId = await openRequest('widget-clock');
   assert.notEqual(rejectId, themeId);
   const rejectPending = await read(requestRef(rejectId));
   assert.equal(rejectPending.status, 'pending');
-  assert.equal(rejectPending.baseVersion, calendarBefore.version);
-  await calendarForm().getByText('반영 중').waitFor({ timeout: 15_000 });
-  await shot('04-calendar-options-pending.png', calendarForm().getByText('반영 중'));
+  assert.equal(rejectPending.baseVersion, clockBefore.version);
+  await clockForm().getByText('반영 중').waitFor({ timeout: 15_000 });
+  await shot('04-clock-options-pending.png', clockForm().getByText('반영 중'));
 
-  const edited = await step('edit'); // The user drags the calendar on the PC before this request arrives.
+  const edited = await step('edit'); // The user drags the clock on the PC before this request arrives.
   const rejected = await read(requestRef(rejectId));
-  const calendarAfter = await read(calendarRef);
+  const clockAfter = await read(clockRef);
   assert.equal(rejected.status, 'rejected', JSON.stringify(rejected));
   assert.equal(rejected.reason, 'conflict');
-  assert.equal(calendarAfter.version, calendarBefore.version + 1, 'only the local edit raised the copy');
-  assert.notEqual(calendarAfter.opacity, 60, 'the rejected opacity was not applied');
-  await calendarForm().getByText('거절됨').waitFor({ timeout: 20_000 });
-  await calendarForm().getByText(/먼저 바뀌었습니다/).waitFor({ timeout: 5_000 });
-  await shot('05-calendar-options-rejected.png', calendarForm().getByText('거절됨'));
+  assert.equal(clockAfter.version, clockBefore.version + 1, 'only the local edit raised the copy');
+  assert.notEqual(clockAfter.opacity, 60, 'the rejected opacity was not applied');
+  await clockForm().getByText('거절됨').waitFor({ timeout: 20_000 });
+  await clockForm().getByText(/먼저 바뀌었습니다/).waitFor({ timeout: 5_000 });
+  await shot('05-clock-options-rejected.png', clockForm().getByText('거절됨'));
   evidence.cases.rejected = {
     requestId: rejectId, request: summary(rejected),
-    widgetVersion: { base: calendarBefore.version, afterLocalEdit: calendarAfter.version },
+    widgetVersion: { base: clockBefore.version, afterLocalEdit: clockAfter.version },
     wpf: { opacity: edited.opacity, pending: edited.pending },
   };
-  console.log(`PASS web calendar options ${rejectId}: local WPF edit first → 거절됨 (conflict) with the reason shown`);
+  console.log(`PASS web clock options ${rejectId}: local WPF edit first → 거절됨 (conflict) with the reason shown`);
   await stopWindows();
 
   assertNoBlocked('round trip');
