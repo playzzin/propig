@@ -245,9 +245,9 @@ export function PartnershipStoryHero({
             <PlayIcon size={16} aria-hidden="true" /> {playLabel}
           </button>
           <button type="button" className={styles.primary} onClick={onInquiry}>
-            제휴 유형 살펴보기 <ArrowDownRight size={17} aria-hidden="true" />
+            제휴 구함 게시판 보기 <ArrowDownRight size={17} aria-hidden="true" />
           </button>
-          <a className={styles.mail} href={mailHref}>{productName ? `${productName} 문의` : '일단 이야기부터'} <Mail size={16} aria-hidden="true" /></a>
+          <a className={styles.mail} href={mailHref}>{productName ? productName + ' 문의' : '일단 이야기부터'} <Mail size={16} aria-hidden="true" /></a>
         </div>
       </div>
 
@@ -268,7 +268,7 @@ export function PartnershipStoryHero({
               </ul>
               <strong>그래도… 같이 해볼래요?</strong>
               <button type="button" className={styles.primary} onClick={onInquiry}>
-                제휴 유형 살펴보기 <ArrowDownRight size={17} aria-hidden="true" />
+                제휴 구함 게시판 보기 <ArrowDownRight size={17} aria-hidden="true" />
               </button>
             </div>
           ) : (

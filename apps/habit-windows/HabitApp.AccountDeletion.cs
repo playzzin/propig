@@ -85,6 +85,7 @@ internal sealed partial class HabitApp
                     foreach (var job in store.Read(uid).Cleanup.ToArray())
                     {
                         var (failed, legacyRetained) = cleanup.Run(job, states.Keys.Any(owner => owner != uid));
+                        if (!job.Keep) ForgetDeckEdits(uid);
                         if (failed.Length == 0) store.Complete(job);
                         else cleanupNotice = "이 PC에서 정리하지 못했습니다. " + string.Join(", ", failed) + " · 다시 시도합니다.";
                         if (legacyRetained) cleanupNotice = "이전 버전 저장소에 다른 기록이 있어 남겼습니다.";

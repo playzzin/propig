@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Globalization;
 using System.IO;
@@ -14,7 +16,6 @@ internal static class PcWidgetWindows
         (DesktopSurface.Usage,"usage","AI 사용량"),
         // Keep the released window titles (그뚠뎃 그뚠xl 위젯): Stream Dock workspace restore finds windows by title.
         (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
-        (DesktopSurface.GeuttunN4,"geuttun-n4",PcMiraBoxModel.WidgetName(MiraBoxFamily.N4)),
         (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
     internal static string? PanelId(DesktopSurface surface) =>
@@ -24,15 +25,35 @@ internal static class PcWidgetWindows
         target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)))
             ? WidgetEntry.ById(panel) : null;
 
+    internal static bool IsRetiredTarget(string? target) => GeuttunDeckRoutes.IsRetired(target) ||
+        target?.Split('/') is ["settings", var id] && GeuttunDeckRoutes.IsRetired(id);
+
+    internal static bool IsRetiredActivation(string[] args) => args is [var uri] &&
+        uri.StartsWith("propig-widgets:", StringComparison.OrdinalIgnoreCase) &&
+        IsRetiredTarget(uri["propig-widgets:".Length..].ToLowerInvariant());
+
+    internal const string StartScreen = "open-app";
+    internal static string? LaunchTarget(string[] args, bool automatic) => automatic || IsRetiredActivation(args) ? null :
+        FromCommandLine(args) ?? (args.Length == 0 ? StartScreen : "main");
+
     internal static string? FromCommandLine(string[] args)
     {
         const string scheme = "propig-widgets:";
         if (args.Length != 1 || args[0].Length > 140 || !args[0].StartsWith(scheme,StringComparison.Ordinal)) return null;
         var target = args[0][scheme.Length..];
+        if (target is "main" or StartScreen) return target;
         if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
         if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && IsWebAction(named)) return target;
         if (parts is ["dock", var action] && IsWebAction(action)) return target;
+        // Physical Stream Dock keys: summon the XL or turn its pages (see HabitApp.GeuttunXLRemote).
+        if (parts is ["geuttun-xl", "summon"]) return target;
+        if (parts is ["geuttun-xl", "page", var page] && (page is "next" or "previous" ||
+            int.TryParse(page, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= GeuttunDeckStore.MaxPages &&
+            page == number.ToString(CultureInfo.InvariantCulture))) return target;
+        if (parts is ["geuttun-xl", "group", var group] && (group == "back" ||
+            int.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out var slot) && slot is >= 1 and <= 32 &&
+            group == slot.ToString(CultureInfo.InvariantCulture))) return target;
         return null;
     }
 
@@ -67,12 +88,20 @@ internal static class PcWidgetWindows
             {
                 using var pipe = new NamedPipeClientStream(".",pipeName,PipeDirection.Out,PipeOptions.CurrentUserOnly);
                 pipe.Connect(3500);
+                // An interactive second launch may hand its normal foreground permission to the verified
+                // same-user pipe server. Windows still decides whether activation is permitted.
+                if ((panel == StartScreen || panel == WidgetEntry.QuickLauncher.Id || panel?.StartsWith("geuttun-xl/", StringComparison.Ordinal) == true) &&
+                    GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) && server != 0)
+                    AllowSetForegroundWindow(server);
                 var bytes = Encoding.ASCII.GetBytes(panel ?? "main");
                 pipe.WriteByte((byte)bytes.Length);
                 pipe.Write(bytes);
             }
             catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) { }
         }
+        [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint processId);
+
         internal void Listen(Dispatcher dispatcher, Action<string> open)
         {
             _ = ListenAsync(dispatcher,open,stop.Token);

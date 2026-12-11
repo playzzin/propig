@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
 import CompanyGlobalIntroduction from './CompanyGlobalIntroduction';
 import CyengMotion from './CyengMotion';
+import GeuttunAppMotion from './GeuttunAppMotion';
 import JeongukMotion from './JeongukMotion';
 import styles from './CompanyIntroductionExperience.module.css';
 
@@ -62,15 +63,15 @@ const brands: readonly Brand[] = [
   {
     id: 'geuttun',
     name: '그뚠앱',
-    category: '대시보드 위젯',
+    category: 'PC 위젯 · AI 비서',
     image: `${artwork}/geuttun-app.webp`,
     status: '서버비 절약 중',
     tone: 'solo',
     chips: ['매출 ₩0', '사용자 1 (나)'],
-    plan: '위젯 앱으로 유니콘 기업이 된다',
+    plan: '컴퓨터 앞 모든 걸 앱 하나로 — 대시보드 · 시계 · 달력 · 시스템 정보 · 메모 · 할 일 · IoT · 음성 비서까지',
     reality: '수익화가 안 돼서… 서버비 아끼려고 그냥 나 혼자 쓰고 있습니다. 할 일 목록엔 "그뚠앱 업데이트"뿐.',
     invest: '앱스토어 정식 출시로 바로 상용화합니다.',
-    meta: [['월 매출', '₩0'], ['사용자', '1명 (나)'], ['서버비', '최소 유지 (혼자라서)']],
+    meta: [['기능', '위젯 8종 + 음성 비서'], ['월 매출', '₩0'], ['사용자', '1명 (나)'], ['서버비', '최소 유지 (혼자라서)']],
     href: '/propig/about',
     link: '그뚠앱 열기',
   },
@@ -147,6 +148,7 @@ export default function CompanyIntroductionExperience() {
               <h3>{selectedBrand.name}</h3>
               {selectedBrand.id === 'cyeng' ? <CyengMotion /> : null}
               {selectedBrand.id === 'jeonguk' ? <JeongukMotion /> : null}
+              {selectedBrand.id === 'geuttun' ? <GeuttunAppMotion /> : null}
               <dl className={styles.planReality}>
                 <div className={styles.plan} data-done={selectedBrand.planDone || undefined}><dt>원래 계획</dt><dd>{selectedBrand.plan}</dd></div>
                 <div className={styles.reality}><dt>지금</dt><dd>{selectedBrand.reality}</dd></div>

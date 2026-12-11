@@ -468,6 +468,13 @@ internal static class AccountDeletionChecks
         Directory.CreateDirectory(Path.GetDirectoryName(habit)!);
         File.WriteAllText(habit, "{}");
         File.WriteAllText(mira, "{}");
+        string Snapshots(string uid) => GeuttunDeckSnapshots.FolderFor(GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL));
+        foreach (var uid in new[] { a, b })
+        {
+            Directory.CreateDirectory(Snapshots(uid));
+            File.WriteAllText(Path.Combine(Snapshots(uid), "20261209T000000000Z.json"), "{}");
+        }
+        Check(cleanup.HasCopies(a), "XL layout snapshots count as local copies of the account.");
         using (File.Open(habit, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             var failed = cleanup.Run(first, anotherKnownOwner: true).Failed;
@@ -478,6 +485,7 @@ internal static class AccountDeletionChecks
         var resumed = new AccountDeletionState(root);
         Check(cleanup.Run(first, anotherKnownOwner: true).Failed.Length == 0 && resumed.Complete(first) &&
             !File.Exists(habit) && File.Exists(mira) && resumed.Read(a).Cleanup.SequenceEqual([second]) &&
+            !Directory.Exists(Snapshots(a)) && Directory.Exists(Snapshots(b)) &&
             resumed.Read(b).Cleanup.Single().Keep,
             "Resuming one scope must preserve the wider consent, another owner's choice, and excluded files.");
         Check(cleanup.Run(second, anotherKnownOwner: true).Failed.Length == 0 && resumed.Complete(second) &&

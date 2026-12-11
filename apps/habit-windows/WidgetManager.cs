@@ -23,6 +23,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal const string RetiredBucketId = "bucket";
     internal const string LegacyCalendarId = "calendar";
     internal const string RetiredDockId = "dock";
+    internal static readonly WidgetEntry QuickLauncher = new("quick-launcher", "그뚠 런처", DesktopSurface.QuickLauncher);
     internal static bool IsRemovedWidgetId(string? id) => id is "todo" or "memo" or RetiredDockId;
     internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId || IsRemovedWidgetId(id);
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
@@ -39,6 +40,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
         HabitTracker,
+        QuickLauncher,
         .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
             panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
         new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
@@ -57,6 +59,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
     internal bool HasOfflineRecords => Surface is DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner;
+    internal bool OpensCompactRecords(DesktopWidgetPlacement placement, string? account) =>
+        HasOfflineRecords && (account == null || (placement.Window.CompactRecords ?? placement.Width is > 0 and <= 480));
     internal bool IsFullScreenTool => UsesMenuPage;
     internal string Category => IsFullScreenTool ? "앱 창 · 메모장, 할 일, 습관 같은 큰 화면"
         : "바탕화면 위젯 · PC와 생활 정보";
@@ -68,8 +72,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         {
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
             "clock" => ["시계날씨", "월간달력", "날씨예보"],
+            "quick-launcher" => ["빠른실행", "그룹실행", "앱런처", "launcher"],
             "geuttun-xl" => ["그뚠엑스엘", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
-            "geuttun-n4" => ["그뚠엔포", "MiraBox N4", "미라박스N4", "미라박스엔포"],
             "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
@@ -93,14 +97,14 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }));
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) || GeuttunDeckRoutes.IsDeck(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
-        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo;
+        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.QuickLauncher or DesktopSurface.Calculator;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
         path = path.TrimEnd('/');
         if (path == "/propig/pc-widgets")
         {
-            if (pcPanel == RetiredDockId) return null;
+            if (GeuttunDeckRoutes.IsRetired(pcPanel) || pcPanel == RetiredDockId) return null;
             var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == CurrentId(pcPanel));
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }
@@ -201,7 +205,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }
 }
 
-internal sealed class WidgetManager : DockPanel
+internal sealed partial class WidgetManager : DockPanel
 {
     private readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly TextBox search = new();
@@ -245,7 +249,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly Func<WidgetEntry, string?> storageWarning;
     private readonly Action<WidgetEntry> openRecovery;
     private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Name, TextBlock Status, Border Chip, TextBlock Location, Button Action,
-        Button Expand, Button Close, Button More, MenuItem Pin, MenuItem Settings, Button Recovery)> rows = new();
+        Button Expand, Button Close, Button More, MenuItem Pin, MenuItem Settings, Button Gear, Button Recovery)> rows = new();
     private readonly Dictionary<string, ListBoxItem> headings = new();
     private readonly Button editLayout = new() { Content = "배치 편집" };
     private readonly Button finishLayout = new() { Content = "배치 완료" };
@@ -311,13 +315,15 @@ internal sealed class WidgetManager : DockPanel
                 ? content.Parent : VisualTreeHelper.GetParent(element))
                 if (element is Button) return;
             e.Handled = true;
-            activate(entry);
+            TryRowAction(row);
         };
         list.KeyDown += (_, e) =>
         {
-            if (e.Key != Key.Enter || e.OriginalSource is Button || list.SelectedItem is not ListBoxItem { Tag: WidgetEntry entry }) return;
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is not DependencyObject source ||
+                IsTextEntry(source) || Ancestor<System.Windows.Controls.Primitives.ButtonBase>(source) != null ||
+                ResultAt(source) is not { } row) return;
             e.Handled = true;
-            activate(entry);
+            if (!e.IsRepeat) TryRowAction(row);
         };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
@@ -335,13 +341,13 @@ internal sealed class WidgetManager : DockPanel
         };
         SetDock(add, Dock.Right);
         search.Style = (Style)FindResource("WidgetManagerSearch");
-        search.TextChanged += (_, _) => Refresh();
-        var label = new Label { Content = "위젯 검색", Target = search, VerticalAlignment = VerticalAlignment.Center,
+        search.TextChanged += (_, _) => RefreshResults(selectFirst: true);
+        var label = new Label { Content = "검색 (Ctrl+F)", Target = search, VerticalAlignment = VerticalAlignment.Center,
             Padding = new Thickness(0, 0, 8, 0) };
         label.SetResourceReference(Control.ForegroundProperty, "HabitMuted");
         AutomationProperties.SetLabeledBy(search, label);
         var searchRow = new DockPanel { Margin = new Thickness(0, 5, 0, 0), Children = { label, search } };
-        openOnly.Click += (_, _) => Refresh();
+        openOnly.Click += (_, _) => RefreshResults(selectFirst: true);
         openOnly.Style = (Style)FindResource("WidgetManagerFilter");
         count.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
@@ -349,7 +355,11 @@ internal sealed class WidgetManager : DockPanel
         foreach (var view in new[] { home, catalog, webTools })
         {
             view.Style = (Style)FindResource("WidgetChoice");
-            view.Checked += (_, _) => Refresh();
+            view.Checked += (_, _) =>
+            {
+                searchAcrossGroups = false;
+                RefreshResults(selectFirst: true);
+            };
             views.Children.Add(view);
         }
         foreach (var (title, monitoring) in new[] { ("코딩 모드 · 메모, 할 일, 시계", false), ("모니터링 모드 · 시스템, 시계", true) })
@@ -368,7 +378,7 @@ internal sealed class WidgetManager : DockPanel
         AutomationProperties.SetName(moreActions, "위젯 관리 더 보기");
         managerMenu = new ContextMenu { Items = { savedLayouts, presets, groupFold, new Separator(), appearanceItem, shortcutItem } };
         AttachMenu(moreActions, managerMenu);
-        var filters = new WrapPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
+        var filters = new WrapPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count, searchScope } };
         var actions = new WrapPanel { Margin = new Thickness(0, 7, 0, 0),
             Children = { editLayout, finishLayout, cancelLayout, groupVisibility, moreActions } };
         foreach (Button button in actions.Children)
@@ -393,7 +403,7 @@ internal sealed class WidgetManager : DockPanel
         ShowLayoutActions(false, false);
         desktopStatus.Margin = new Thickness(0, 4, 0, 0);
         var headerBody = new StackPanel { Margin = new Thickness(16, 12, 16, 5),
-            Children = { new DockPanel { Children = { add, title } }, desktopStatus, actions, layoutHint, views, searchRow, filters, closeNotice } };
+            Children = { new DockPanel { Children = { add, title } }, desktopStatus, actions, layoutHint, views, searchRow, filters, searchHint, closeNotice } };
         header = new ScrollViewer { Content = headerBody, Focusable = false, Style = (Style)FindResource("HabitScrollViewer") };
         // Keep the list's own viewport available when the window is shorter than its controls.
         SizeChanged += (_, e) => header.MaxHeight = Math.Max(0, e.NewSize.Height - 104);
@@ -414,9 +424,11 @@ internal sealed class WidgetManager : DockPanel
         Children.Add(new Grid { Children = { results, appearance } });
         appearanceItem.Click += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () => SetAppearance(true));
         back.Click += (_, _) => SetAppearance(false);
+        ConnectNavigation();
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || e.OriginalSource is ComboBox { IsDropDownOpen: true }) return;
+            if (e.Handled || e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None || searchComposing ||
+                e.OriginalSource is not DependencyObject source || Ancestor<ComboBox>(source) is { IsDropDownOpen: true }) return;
             if (appearance.IsVisible) SetAppearance(false);
             else if (editingLayout) EndEdit(false);
             else if (search.Text.Length > 0) search.Clear();
@@ -460,6 +472,7 @@ internal sealed class WidgetManager : DockPanel
         header.Visibility = results.Visibility = Visibility.Visible;
         appearance.Visibility = Visibility.Collapsed;
         header.ScrollToTop();
+        searchAcrossGroups = false;
         home.IsChecked = true;
         openOnly.IsChecked = false;
         search.Clear();
@@ -534,7 +547,10 @@ internal sealed class WidgetManager : DockPanel
             text.Children.Add(recovery);
         }
         var action = new Button { MinWidth = 46, Style = (Style)FindResource("WidgetManagerButton") };
-        action.Click += (_, _) => activate(entry);
+        action.Click += (_, _) =>
+        {
+            if (rows.TryGetValue(entry, out var current) && current.Action == action) TryRowAction(current.Item);
+        };
         var menu = new ContextMenu();
         MenuItem MoreAction(string title, Action<WidgetEntry> invoke)
         {
@@ -547,7 +563,20 @@ internal sealed class WidgetManager : DockPanel
             menu.Items.Add(item);
             return item;
         }
-        var settings = MoreAction("설정", configure);
+        void OpenSettings(WidgetEntry id)
+        {
+            if (rows.TryGetValue(id, out var current) && current.Action == action) TryRowAction(current.Item, settings: true);
+        }
+        var settings = MoreAction("설정", OpenSettings);
+        settings.InputGestureText = "Alt+Enter";
+        var gear = new Button
+        {
+            Style = action.Style, MinWidth = 30, Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(3, 0, 0, 2),
+            Content = new TextBlock { Text = "\uE713", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                VerticalAlignment = VerticalAlignment.Center }
+        };
+        ToolTipService.SetShowOnDisabled(gear, true);
+        gear.Click += (_, _) => OpenSettings(entry);
         var pinButton = MoreAction("항상 위", pin);
         var textButton = action.Style;
         var closeButton = new Button { Content = "닫기", Style = textButton, Margin = new Thickness(4, 0, 0, 2) };
@@ -570,20 +599,25 @@ internal sealed class WidgetManager : DockPanel
         var expandButton = new Button { Content = "펼치기", Margin = new Thickness(4, 0, 0, 2), Style = textButton };
         expandButton.Click += (_, _) => expand(entry);
         var buttons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(6, 0, 0, 0), Children = { action, closeButton, expandButton, more } };
+            Margin = new Thickness(6, 0, 0, 0), Children = { action, closeButton, expandButton, gear, more } };
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         buttons.MaxWidth = 150;
-        line.SizeChanged += (_, e) => buttons.MaxWidth = Math.Clamp(e.NewSize.Width - 112, 128, 240);
+        line.SizeChanged += (_, e) => buttons.MaxWidth = Math.Clamp(e.NewSize.Width - 112, 128, 276);
         Grid.SetColumn(buttons, 1);
         line.Children.Add(text);
         line.Children.Add(buttons);
         var row = new ListBoxItem { Tag = entry, Content = line };
-        rows.Add(entry, (row, name, status, chip, position, action, expandButton, closeButton, more, pinButton, settings, recovery));
+        AutomationProperties.SetAutomationId(row, "WidgetManagerRow-" + entry.Id);
+        AutomationProperties.SetAutomationId(action, "WidgetManagerOpen-" + entry.Id);
+        AutomationProperties.SetAutomationId(gear, "WidgetManagerSettings-" + entry.Id);
+        rows.Add(entry, (row, name, status, chip, position, action, expandButton, closeButton, more, pinButton, settings, gear, recovery));
     }
 
-    internal void Refresh()
+    internal void Refresh() => RefreshResults(selectFirst: false);
+
+    private void RefreshResults(bool selectFirst)
     {
         var entries = available().ToArray();
         if (!entries.SequenceEqual(rows.Keys))
@@ -646,7 +680,7 @@ internal sealed class WidgetManager : DockPanel
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
             var starter = signedIn ? entry.HasOfflineRecords : entry.Id == "clock";
-            var show = (!browse || fullScreenFilter == entry.IsFullScreenTool)
+            var show = (!browse || query.Length > 0 && searchAcrossGroups || fullScreenFilter == entry.IsFullScreenTool)
                 && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
                 && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
                     (WidgetEntry.SearchText(label).Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -670,10 +704,14 @@ internal sealed class WidgetManager : DockPanel
             row.Pin.Header = pinned ? "항상 위 끄기" : "항상 위 켜기";
             row.Pin.IsEnabled = allowed;
             AutomationProperties.SetName(row.Pin, label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
-            row.Settings.IsEnabled = allowed;
+            row.Gear.IsEnabled = row.Settings.IsEnabled = allowed;
+            row.Gear.ToolTip = allowed ? label + " 설정 (Alt+Enter)" : label + " 설정은 로그인 후 사용할 수 있습니다.";
+            AutomationProperties.SetName(row.Gear, label + " 설정");
+            AutomationProperties.SetAcceleratorKey(row.Gear, "Alt+Enter");
             AutomationProperties.SetName(row.Item, label + " · " + state + (warning == null ? "" : " · " + warning) +
                 (position.HasValue ? " · " + position.Value.Label : ""));
-            AutomationProperties.SetHelpText(row.Item, position?.Detail ?? "");
+            AutomationProperties.SetHelpText(row.Item, (position.HasValue ? position.Value.Detail + " · " : "") +
+                (allowed ? "Enter 열기 또는 창 찾기 · Alt+Enter 설정" : "Enter 로그인 후 열기"));
             AutomationProperties.SetName(row.Action, label + " " + row.Action.Content);
             AutomationProperties.SetName(row.Close, label + " 닫기");
             AutomationProperties.SetName(row.More, label + " 더 보기");
@@ -705,8 +743,9 @@ internal sealed class WidgetManager : DockPanel
             : onlyOpen ? "조건에 맞는 열린 위젯이 없습니다."
             : entries.Length == 0 ? "사용할 위젯을 불러오는 중입니다." : "조건에 맞는 도구가 없습니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible, Tag: WidgetEntry })
-            list.SelectedItem = ordered.FirstOrDefault(item => item.Tag is WidgetEntry && item.Visibility == Visibility.Visible);
+        UpdateSearchControls(browse, query, visible);
+        if (selectFirst || list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible, Tag: WidgetEntry })
+            list.SelectedItem = BestResult(ordered, query);
     }
 
     private static bool DetachedMemoSearch(string query) =>

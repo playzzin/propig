@@ -1,0 +1,375 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ProPig.Habits;
+
+internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral", bool Folded = false);
+internal sealed record LauncherItem(string Title, string Action, string Target)
+{
+    // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target;
+    public override int GetHashCode() => HashCode.Combine(Title, Action, Target);
+}
+internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Slot { get; set; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+}
+internal sealed record LauncherState(int Version, long Revision, List<LauncherGroup> Groups)
+{
+    public long Revision { get; set; } = Revision;
+    [JsonIgnore] internal string? SourcePath { get; set; }
+    [JsonIgnore] internal string ActiveProfileId { get; init; } = QuickLauncherStore.DefaultProfileId;
+    [JsonIgnore] internal IReadOnlyList<LauncherProfile> Profiles { get; init; } = [];
+    [JsonIgnore] internal bool AppSwitchPaused { get; init; }
+    [JsonIgnore] internal string? ManualProfileId { get; init; }
+    internal string? ProfileFor(string exe) => AppSwitchPaused ? null :
+        Profiles.FirstOrDefault(p => p.Apps.Contains(exe, StringComparer.OrdinalIgnoreCase))?.Id ?? ManualProfileId;
+    [JsonIgnore] internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
+    [JsonIgnore] internal string? ProfileMascot { get; init; }
+    [JsonIgnore] internal int ButtonCount { get; init; } = QuickLauncherStore.DefaultButtonCount;
+}
+
+internal sealed partial class QuickLauncherStore
+{
+    internal const int MaxGroups = 24, MaxItems = 8;
+    private const int MaxFileBytes = 32 * 1024 * 1024;
+    private const string Stale = "빠른 실행 목록이 바뀌었습니다. 다시 선택해 주세요.";
+    private readonly WidgetSettingsFile<ProfilesFile> file;
+    internal string FilePath { get; }
+
+    internal QuickLauncherStore(string root, string? uid)
+    {
+        FilePath = PathFor(root, uid);
+        file = new(FilePath);
+    }
+
+    internal static string PathFor(string root, string? uid) => Path.Combine(Path.GetFullPath(root), "QuickLauncher",
+        PublicWidgetView.AccountProfileName(uid), "groups.json");
+
+    internal LauncherState Read() => ProfilesAccess();
+    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit) =>
+        ProfilesAccess(revision, doc => edit(Active(doc).Groups));
+
+    private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
+    {
+        if (groups == null || groups.Count > MaxGroups) throw new InvalidDataException("빠른 실행 그룹 수를 확인해 주세요.");
+        var slots = new HashSet<int>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            if (group == null || !Guid.TryParseExact(group.Id, "N", out _) || !ids.Add(group.Id) ||
+                !GeuttunDeckTargets.ValidLabel(group.Name) || group.Items is not { Count: <= MaxItems } ||
+                group.Items.Any(item => !ValidShape(item)) ||
+                (requireSlots && (group.Slot is not int slot || (uint)slot >= MaxGroups || !slots.Add(slot))))
+                throw new InvalidDataException("빠른 실행 그룹이나 항목의 형식을 확인해 주세요.");
+        }
+    }
+
+    private static bool ValidShape(LauncherItem? item)
+    {
+        if (item == null || !GeuttunDeckTargets.ValidLabel(item.Title) || item.Target == null) return false;
+        if (item.Action == "web") return GeuttunDeckDropTargets.Web(item.Target) != null;
+        if (!GeuttunDeckDropTargets.IsLocalShape(item.Target)) return false;
+        var ext = Path.GetExtension(item.Target);
+        return item.Action switch
+        {
+            "app" => (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && !WindowsLaunchTarget.IsLauncherInterpreter(item.Target)) ||
+                ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase),
+            "folder" => true,
+            "file" => GeuttunDeckDropTargets.IsFileShape(item.Target),
+            _ => false
+        };
+    }
+
+    internal static LauncherItem FromEntry(GeuttunDeckDropData.Entry entry)
+    {
+        if (entry?.Value is not { Length: > 0 and <= 4096 } value || value.Any(char.IsControl))
+            throw InvalidTarget();
+        if (!entry.IsPath)
+        {
+            value = value.Trim();
+            if (GeuttunDeckDropTargets.Web(value) is {} web)
+                return new(ShortName(web.IdnHost), "web", web.AbsoluteUri);
+            if (value.Length >= 2 && value[0] == '"' && value[^1] == '"') value = value[1..^1];
+        }
+        if (!GeuttunDeckDropTargets.IsLocalShape(value)) throw InvalidTarget();
+        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+        var local = WindowsLaunchTarget.ResolveDeckPath(path);
+        if (local == null || !local.IsQuickLauncherTarget()) throw InvalidTarget();
+        var label = local.Shortcut != null || local.InternetAddress != null || local.DeckAction == "app"
+            ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path);
+        if (label.Length == 0) label = path[..1] + " 드라이브";
+        return new(ShortName(label), local.DeckAction, local.InternetAddress ?? path);
+    }
+
+    private static ArgumentException InvalidTarget() =>
+        new("이 PC의 앱·폴더·문서 또는 로그인 정보가 없는 HTTP(S) 주소를 선택해 주세요.");
+
+    private static string ShortName(string text, string suffix = "")
+    {
+        var name = new StringBuilder();
+        var elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            var element = elements.GetTextElement();
+            if (name.Length + element.Length + suffix.Length > GeuttunDeckTargets.LabelLimit) break;
+            if (element.EnumerateRunes().Any(rune => Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or
+                UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)) continue;
+            name.Append(element);
+        }
+        var result = name.ToString().Trim();
+        return (result.Length == 0 ? "바로가기" : result) + suffix;
+    }
+
+    private static string Name(string name) => GeuttunDeckTargets.ValidLabel(name)
+        ? name.Trim() : throw new ArgumentException($"그룹 이름은 1~{GeuttunDeckTargets.LabelLimit}자로 입력해 주세요.");
+
+    private static LauncherGroup Find(List<LauncherGroup> groups, string id) =>
+        groups.FirstOrDefault(group => group.Id == id) ?? throw new InvalidOperationException(Stale);
+
+    private static LauncherItem Normalize(LauncherItem item)
+    {
+        if (!ValidShape(item)) throw InvalidTarget();
+        var target = item.Action == "web" ? GeuttunDeckDropTargets.Web(item.Target)!.AbsoluteUri :
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Target));
+        return item with { Title = item.Title.Trim(), Target = target };
+    }
+
+    private static bool SameTarget(LauncherItem left, LauncherItem right) => left.Action == right.Action &&
+        string.Equals(left.Target, right.Target, left.Action == "web" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+    private static List<LauncherItem> NewItems(IEnumerable<LauncherItem> candidates, List<LauncherItem> existing)
+    {
+        var added = new List<LauncherItem>();
+        foreach (var item in candidates)
+        {
+            if (existing.Any(old => SameTarget(old, item)) || added.Any(old => SameTarget(old, item))) continue;
+            if (existing.Count + added.Count >= MaxItems) throw new ArgumentException($"한 그룹에는 {MaxItems}개까지 담을 수 있습니다.");
+            added.Add(item);
+        }
+        return added;
+    }
+
+    internal LauncherState Add(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items) =>
+        AddAtCore(revision, groupId, newName, items, null, false);
+
+    internal LauncherState AddSeparately(long revision, IReadOnlyList<LauncherItem> items)
+    {
+        if (items == null || items.Count is < 1 or > MaxGroups) throw new ArgumentException("추가할 항목 수를 확인해 주세요.");
+        var candidates = new List<LauncherItem>();
+        foreach (var raw in items)
+        {
+            var item = Normalize(raw);
+            if (!candidates.Any(existing => SameTarget(existing, item))) candidates.Add(item);
+        }
+        if (Read().Revision != revision) throw new InvalidOperationException(Stale);
+        foreach (var item in candidates)
+            if (item.Action != "web" && QuickLauncherRunner.Resolve(item) == null) throw InvalidTarget();
+        return Access(revision, groups =>
+        {
+            if (groups.Count + candidates.Count > MaxGroups)
+                throw new ArgumentException($"바로가기는 {MaxGroups}개까지 만들 수 있습니다.");
+            var slots = FreeInOrder(groups, candidates.Count);
+            for (int i = 0; i < candidates.Count; i++)
+                groups.Add(new(Guid.NewGuid().ToString("N"), candidates[i].Title, [candidates[i]]) { Slot = slots[i] });
+            SortGroups(groups);
+            return candidates.Count != 0;
+        });
+    }
+
+    internal LauncherState Insert(long revision, string neighbor, bool after, IReadOnlyList<LauncherItem> items)
+    {
+        if (string.IsNullOrEmpty(neighbor)) throw new InvalidOperationException(Stale);
+        return AddAtCore(revision, null, null, items, neighbor, after);
+    }
+
+    internal LauncherState AddAt(long revision, int slot, string? name, IReadOnlyList<LauncherItem> items)
+    {
+        VerifySlot(slot);
+        return AddAtCore(revision, null, name, items, null, false, slot);
+    }
+
+    private LauncherState AddAtCore(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items, string? neighbor, bool after, int? slot = null)
+    {
+        if (items == null || items.Count > GeuttunDeckDropData.Limit || (items.Count == 0 && (groupId != null || newName == null)))
+            throw new ArgumentException("추가할 항목을 선택해 주세요.");
+        var name = newName == null ? null : Name(newName);
+        var candidates = items.Select(Normalize).ToArray();
+        // Resolve new local targets outside the write lock. The commit checks the revision again.
+        var before = Read();
+        if (before.Revision != revision) throw new InvalidOperationException(Stale);
+        var original = groupId == null ? null : Find(before.Groups, groupId);
+        var added = NewItems(candidates, original?.Items ?? []);
+        foreach (var item in added)
+            if (item.Action != "web" && QuickLauncherRunner.Resolve(item) == null) throw InvalidTarget();
+        return Access(revision, groups =>
+        {
+            if (groupId != null)
+            {
+                Find(groups, groupId).Items.AddRange(added);
+                return added.Count != 0;
+            }
+            if (groups.Count >= MaxGroups) throw new ArgumentException($"그룹은 {MaxGroups}개까지 만들 수 있습니다.");
+            name ??= ShortName(added[0].Title, added.Count == 1 ? "" : $" 외 {added.Count - 1}개");
+            var group = new LauncherGroup(Guid.NewGuid().ToString("N"), name, added);
+            if (neighbor == null)
+            {
+                var destination = slot ?? FreeInOrder(groups, 1)[0];
+                RequireEmpty(groups, destination);
+                group.Slot = destination;
+                groups.Add(group);
+                SortGroups(groups);
+            }
+            else PlaceBeside(groups, Find(groups, neighbor), group, after);
+            return true;
+        });
+    }
+
+    internal LauncherState Rename(long revision, string groupId, string name)
+    {
+        var title = Name(name);
+        return Access(revision, groups =>
+        {
+            var group = Find(groups, groupId);
+            if (group.Name == title) return false;
+            groups[groups.IndexOf(group)] = group with { Name = title };
+            return true;
+        });
+    }
+
+    internal LauncherState Remove(long revision, string groupId, int? itemIndex = null) => Access(revision, groups =>
+    {
+        var group = Find(groups, groupId);
+        if (itemIndex is not int index) groups.Remove(group);
+        else
+        {
+            if ((uint)index >= (uint)group.Items.Count) throw new InvalidOperationException(Stale);
+            group.Items.RemoveAt(index);
+        }
+        return true;
+    });
+
+    internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
+    {
+        var from = Find(groups, fromGroup);
+        var to = Find(groups, toGroup);
+        if (from.Id == to.Id) return false;
+        to.Items.AddRange(NewItems(from.Items, to.Items));
+        groups.Remove(from);
+        return true;
+    });
+
+    internal LauncherState Reorder(long revision, string sourceId, string targetId, bool after) => Access(revision, groups =>
+    {
+        var source = Find(groups, sourceId);
+        var target = Find(groups, targetId);
+        var from = groups.IndexOf(source);
+        var to = groups.IndexOf(target) + (after ? 1 : 0);
+        if (from < to) to--;
+        if (from == to) return false;
+        var positions = groups.Select(g => g.Slot).ToArray();
+        groups.RemoveAt(from);
+        groups.Insert(to, source);
+        for (int i = 0; i < groups.Count; i++) groups[i].Slot = positions[i];
+        return true;
+    });
+
+    internal LauncherState Ungroup(long revision, string id) => Access(revision, groups =>
+    {
+        var group = Find(groups, id);
+        if (group.Items.Count < 2) return false;
+        if (groups.Count - 1 + group.Items.Count > MaxGroups)
+            throw new ArgumentException($"그룹을 풀면 {MaxGroups}개를 넘습니다. 먼저 다른 그룹을 정리해 주세요.");
+        var first = group with { Name = group.Items[0].Title, Items = [group.Items[0]] };
+        groups[groups.IndexOf(group)] = first;
+        var previous = first;
+        foreach (var item in group.Items.Skip(1))
+        {
+            var single = new LauncherGroup(Guid.NewGuid().ToString("N"), item.Title, [item]);
+            PlaceBeside(groups, previous, single, true);
+            previous = single;
+        }
+        return true;
+    });
+
+    internal LauncherState EditItem(long revision, string id, int index, LauncherItem item)
+    {
+        var replacement = Normalize(item);
+        var before = Read();
+        if (before.Revision != revision) throw new InvalidOperationException(Stale);
+        var row = Find(before.Groups, id);
+        if ((uint)index >= (uint)row.Items.Count) throw new InvalidOperationException(Stale);
+        if (row.Items.Where((_, i) => i != index).Any(other => SameTarget(other, replacement)))
+            throw new ArgumentException("이 그룹에는 같은 대상이 이미 있습니다.");
+        var previous = row.Items[index];
+        // A title-only repair can keep a disconnected drive's stored path. A new path must resolve
+        // under the same rules as a drop; launching independently revalidates every shortcut and target.
+        if (!SameTarget(previous, replacement) && replacement.Action != "web" && QuickLauncherRunner.Resolve(replacement) == null)
+            throw InvalidTarget();
+        return Access(revision, groups =>
+        {
+            if (previous == replacement) return false;
+            Find(groups, id).Items[index] = replacement;
+            return true;
+        });
+    }
+
+    internal static string AppearancePathFor(string root, string? uid) =>
+        Path.Combine(Path.GetDirectoryName(PathFor(root, uid))!, "appearance.json");
+
+    private string AppearancePath => Path.Combine(Path.GetDirectoryName(FilePath)!, "appearance.json");
+
+    private sealed class AppearanceFile
+    {
+        public int Version { get; set; } = 1;
+        public LauncherAppearance? Value { get; set; }
+    }
+
+    internal LauncherAppearance ReadAppearance() => Appearance(null);
+    internal LauncherAppearance SaveAppearance(LauncherAppearance value)
+    {
+        var compatible = CompatibleAppearance(value);
+        return Appearance(ValidAppearance(compatible) ? compatible : throw new ArgumentException("지원되는 테마, 캐릭터, 강조색을 선택해 주세요."));
+    }
+
+    internal bool ReadFolded() => ReadAppearance().Folded;
+    internal void SaveFolded(bool folded) => Appearance(null, folded);
+
+    private static LauncherAppearance? CompatibleAppearance(LauncherAppearance? value) => value?.Mascot is
+        "tabby" or "angora" or "croc" or "croc_lie" or "dino" or "pig" or "star" ? value with { Mascot = QuickLauncherSkins.DefaultMascot } : value;
+
+    private static bool ValidAppearance(LauncherAppearance? value) => value != null && QuickLauncherSkins.Valid(value);
+
+    private LauncherAppearance Appearance(LauncherAppearance? change, bool? folded = null)
+    {
+        var path = AppearancePath;
+        var info = new FileInfo(path);
+        if (info.Exists && info.Length > 8192) throw new InvalidDataException("빠른 실행 모양 설정 파일이 너무 큽니다.");
+        var file = new WidgetSettingsFile<AppearanceFile>(path);
+        var changed = false;
+        try
+        {
+            var saved = file.ReadOrUpdate(() => new(),
+                change == null && folded == null ? null : state =>
+                {
+                    var previous = state.Value ?? new();
+                    var next = (change ?? previous) with { Folded = folded ?? previous.Folded };
+                    changed = CompatibleAppearance(previous) != CompatibleAppearance(next);
+                    if (changed) state.Value = next;
+                },
+                inspect: state =>
+                {
+                    if (state.Version != 1 || state.Value != null && !ValidAppearance(CompatibleAppearance(state.Value)))
+                        throw new InvalidDataException("빠른 실행 모양 설정의 형식과 버전을 확인해 주세요.");
+                }, shouldWrite: () => changed);
+            return CompatibleAppearance(saved.Value) ?? new();
+        }
+        catch (JsonException error) { throw new InvalidDataException("빠른 실행 모양 설정을 읽을 수 없습니다.", error); }
+    }
+
+}

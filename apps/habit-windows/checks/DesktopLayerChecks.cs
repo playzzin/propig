@@ -12,6 +12,15 @@ using ProPig.Habits;
 
 internal static class DesktopLayerChecks
 {
+    internal static void RunSta(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+
     private const string FixtureDesktopPrefix = "ProPig.WidgetChecks.";
 
     internal static void Run(bool exerciseExplorer = true)
@@ -54,10 +63,10 @@ internal static class DesktopLayerChecks
     internal static bool CanUseInteractiveWebViewFixture => OnGitHubHostedRunner ||
         Environment.GetEnvironmentVariable("PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW") == "1";
 
-    internal static void RunOnInteractiveFixtureDesktop(string arguments)
+    internal static void RunOnInteractiveFixtureDesktop(string arguments, uint timeout = 45000)
     {
         if (!CanUseInteractiveWebViewFixture) throw new InvalidOperationException("Interactive WebView fixture was not requested.");
-        RunFixtureProcess(arguments, null);
+        RunFixtureProcess(arguments, null, timeout);
     }
 
     internal static void RunOnFixtureDesktop(string arguments, uint timeout = 45000)
@@ -104,22 +113,43 @@ internal static class DesktopLayerChecks
         var desktop = DesktopWidgetLayer.FindIconHost();
         if (desktop == 0) throw new InvalidOperationException("Explorer's desktop icon host is unavailable.");
         var originalForeground = GetForegroundWindow();
-        var area = SystemParameters.WorkArea;
-        Window Make(string name, int offset, int width) => new()
+        // Prefer a secondary work area so the installed editor and widgets can keep using the primary screen.
+        var monitors = ProPigWindow.WidgetMonitors().OrderBy(monitor => monitor.Primary)
+            .ThenByDescending(monitor => monitor.WorkPixels.Width).ToArray();
+        var scale = 1d;
+        var origin = new Point();
+        void ChooseMonitor(WidgetMonitor monitor)
+        {
+            var area = monitor.WorkPixels;
+            scale = monitor.Scale;
+            origin = new Point(Math.Round(area.Left + (area.Width - 400 * scale) / 2),
+                Math.Round(area.Top + (area.Height - 160 * scale) / 2));
+        }
+        ChooseMonitor(monitors[0]);
+        Point ScreenPoint(double x, double y) => new(origin.X + Math.Round(x * scale), origin.Y + Math.Round(y * scale));
+
+        Window Make(string name, int width) => new()
         {
             Title = "ProPig desktop check · " + name,
-            Left = area.Left + (area.Width - 400) / 2 + offset,
-            Top = area.Top + (area.Height - 160) / 2,
             Width = width, Height = 152,
             WindowStartupLocation = WindowStartupLocation.Manual,
             ShowActivated = false,
             Content = new TextBox { Text = name, Margin = new Thickness(12) }
         };
 
+        void Place(Window window, int offset, int width)
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            var point = ScreenPoint(offset, 0);
+            if (!SetWindowPos(handle, 0, (int)point.X, (int)point.Y,
+                    (int)Math.Round(width * scale), (int)Math.Round(152 * scale), 0x14))
+                throw new InvalidOperationException("Could not place the fixture window in physical screen coordinates.");
+        }
+
         using var layer = new DesktopWidgetLayer();
-        var first = Make("widget", 0, 180);
-        var second = Make("second widget", 180, 180);
-        var cover = Make("ordinary window", 0, 360);
+        var first = Make("widget", 180);
+        var second = Make("second widget", 180);
+        var cover = Make("ordinary window", 360);
         cover.ShowActivated = true;
         var shellType = Type.GetTypeFromProgID("Shell.Application", throwOnError: true)!;
         var shell = Activator.CreateInstance(shellType);
@@ -136,12 +166,19 @@ internal static class DesktopLayerChecks
             first.Show();
             second.Show();
             cover.Show();
+            void PlaceWindows()
+            {
+                Place(first, 0, 180);
+                Place(second, 180, 180);
+                Place(cover, 0, 360);
+            }
+            PlaceWindows();
             cover.Activate();
             var firstHandle = new WindowInteropHelper(first).Handle;
             var secondHandle = new WindowInteropHelper(second).Handle;
             var coverHandle = new WindowInteropHelper(cover).Handle;
-            var firstPoint = first.PointToScreen(new Point(90, 90));
-            var secondPoint = second.PointToScreen(new Point(90, 90));
+            var firstPoint = ScreenPoint(90, 90);
+            var secondPoint = ScreenPoint(270, 90);
             bool Covered() => RootAt(firstPoint) == coverHandle && RootAt(secondPoint) == coverHandle;
             bool BothVisible() => RootAt(firstPoint) == firstHandle && RootAt(secondPoint) == secondHandle;
             void Wait(Func<bool> condition, string expectation, int seconds = 5)
@@ -152,15 +189,35 @@ internal static class DesktopLayerChecks
                     Pump(100);
                     if (condition()) return;
                 } while (limit.Elapsed < TimeSpan.FromSeconds(seconds));
-                throw new InvalidOperationException($"{expectation}. Window states: {first.WindowState}, {second.WindowState}, {cover.WindowState}. " +
+                DwmGetWindowAttribute(coverHandle, 14, out var cloak, sizeof(int));
+                throw new InvalidOperationException($"{expectation}. Cover {ProPigWindow.WidgetScreenBounds(cover)}, native visible {IsWindowVisible(coverHandle)}, cloak {cloak}, probes {firstPoint} and {secondPoint}. Window states: {first.WindowState}, {second.WindowState}, {cover.WindowState}. " +
                     $"Test HWNDs: {firstHandle}, {secondHandle}, {coverHandle}; hit HWNDs: {RootAt(firstPoint)}, {RootAt(secondPoint)}; foreground: {GetForegroundWindow()}.");
             }
 
-            Wait(Covered, "Bring the test's ordinary window to the foreground so it can cover both widgets", 15);
-            // Foreground activation by a background test runner can be denied.
-            // Only click if the point is verifiably inside this test's own window.
-            if (GetForegroundWindow() != coverHandle) Click(firstPoint, () => RootAt(firstPoint) == coverHandle);
-            Wait(() => GetForegroundWindow() == coverHandle, "Could not focus the test cover");
+            // If Windows denies the background runner's Activate(), expose only the fixture cover for its first click.
+            // All stacking assertions use the ordinary band after this temporary elevation.
+            if (GetForegroundWindow() != coverHandle)
+            {
+                cover.Topmost = true;
+                try
+                {
+                    foreach (var monitor in monitors)
+                    {
+                        ChooseMonitor(monitor);
+                        PlaceWindows();
+                        firstPoint = ScreenPoint(90, 90);
+                        secondPoint = ScreenPoint(270, 90);
+                        Pump(250);
+                        if (Covered()) break;
+                    }
+                    Wait(Covered, "Expose the test cover for its initial click", 5);
+                    Click(firstPoint, () => RootAt(firstPoint) == coverHandle);
+                    Wait(() => GetForegroundWindow() == coverHandle, "Could not focus the test cover");
+                }
+                finally { cover.Topmost = false; }
+            }
+            Wait(() => Covered() && GetForegroundWindow() == coverHandle,
+                "Bring the test's ordinary window to the foreground so it can cover both widgets", 15);
             Console.WriteLine("PASS ordinary foreground app covers both widgets.");
 
             first.Activate(); // Select a widget even when the foreground window fully covers it.
@@ -170,27 +227,49 @@ internal static class DesktopLayerChecks
             if (first.Topmost || RootAt(firstPoint) != firstHandle)
                 throw new InvalidOperationException("The active widget must stay in the ordinary foreground band.");
             Click(secondPoint, () => RootAt(secondPoint) == coverHandle);
-            Wait(() => Covered() && GetForegroundWindow() == coverHandle && IsImmediatelyAboveDesktop(firstHandle, secondHandle, desktop),
+            Wait(() => Covered() && GetForegroundWindow() == coverHandle && InDesktopBand(firstHandle, secondHandle, desktop, coverHandle),
                 "Switching to another app must return the idle widget to the desktop");
             Console.WriteLine("PASS selecting a widget raises it until another window takes focus.");
 
             CheckCaptureAndHitTesting();
             ToggleDesktop();
+            Pump(400);
+            if (!BothVisible() && cover.WindowState == WindowState.Minimized &&
+                first.WindowState == WindowState.Normal && second.WindowState == WindowState.Normal)
+            {
+                // An independently pinned window can still occupy a probe point after Show Desktop.
+                // Move only our test windows and preserve their z-order.
+                foreach (var monitor in monitors)
+                {
+                    ChooseMonitor(monitor);
+                    Place(first, 0, 180);
+                    Place(second, 180, 180);
+                    firstPoint = ScreenPoint(90, 90);
+                    secondPoint = ScreenPoint(270, 90);
+                    Pump(150);
+                    if (BothVisible()) break;
+                }
+            }
             Wait(BothVisible, "Show Desktop must reveal both interactive widget HWNDs");
             var candidates = new[] { new Point(-32, 75), new Point(395, 75), new Point(50, -50), new Point(200, 200) };
-            var blank = candidates.Select(first.PointToScreen).First(p => IsBlankDesktop(p, desktop));
+            var blank = candidates.Select(point => ScreenPoint(point.X, point.Y)).First(p => IsBlankDesktop(p, desktop));
             Click(blank, () => IsBlankDesktop(blank, desktop));
             Wait(BothVisible, "Clicking empty desktop must leave both widgets accessible");
             Console.WriteLine("PASS Show Desktop and clicking blank desktop leave both widget HWNDs accessible.");
             ToggleDesktop();
             // Clicking the desktop can leave this ordinary window minimized even after toggling.
             if (cover.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(cover);
+            Place(cover, 0, 360);
             cover.Activate();
             Wait(Covered, "Returning to an ordinary app must cover both idle widgets");
 
             SystemCommands.MinimizeWindow(second);
             Wait(() => second.WindowState == WindowState.Minimized, "The widget's titlebar minimize command must still work");
             ToggleDesktop();
+            Pump(400);
+            // Restoring the cover manually after a desktop click may leave Explorer's toggle set.
+            // Retry only when the ordinary cover still has the foreground, so failures to reveal the widget stay visible.
+            if (GetForegroundWindow() == coverHandle && RootAt(firstPoint) == coverHandle) ToggleDesktop();
             Wait(() => RootAt(firstPoint) == firstHandle, "An open widget must return on the next Show Desktop");
             if (second.WindowState != WindowState.Minimized)
                 throw new InvalidOperationException("A deliberately minimized widget was reopened.");
@@ -207,16 +286,20 @@ internal static class DesktopLayerChecks
                 {
                     if (!DesktopWidgetLayer.IsInputInProgress() || !SetWindowPos(secondHandle, 0, 0, 0, 0, 0, 0x13))
                         throw new InvalidOperationException("Could not stage a z-order repair during fixture capture.");
+                    // Moving the foreground cover produces the location event that schedules a repair.
+                    var coverBounds = ProPigWindow.WidgetScreenBounds(cover);
+                    if (!SetWindowPos(coverHandle, 0, (int)coverBounds.Left, (int)coverBounds.Top + 1, 0, 0, 0x15))
+                        throw new InvalidOperationException("Could not raise a foreground location event during capture.");
                     Pump(2200);
                     if (RootAt(secondPoint) != secondHandle || GetForegroundWindow() != coverHandle || !editor.IsKeyboardFocused)
                         throw new InvalidOperationException("An input capture must defer z-order repair and preserve editor focus.");
                 }
                 finally { ReleaseCapture(); }
                 Wait(() => Covered() && GetForegroundWindow() == coverHandle && editor.IsKeyboardFocused &&
-                    IsImmediatelyAboveDesktop(firstHandle, secondHandle, desktop), "Idle stacking must catch up without changing the fixture focus");
+                    InDesktopBand(firstHandle, secondHandle, desktop, coverHandle), "Idle stacking must catch up without changing the fixture focus");
                 Console.WriteLine("PASS active widget, captured input, and idle repair retain foreground and keyboard focus.");
 
-                var overlay = Make("through-click probe", 0, 180);
+                var overlay = Make("through-click probe", 180);
                 overlay.WindowStyle = WindowStyle.None;
                 overlay.AllowsTransparency = true;
                 overlay.Background = System.Windows.Media.Brushes.SteelBlue;
@@ -224,9 +307,10 @@ internal static class DesktopLayerChecks
                 try
                 {
                     overlay.Show();
+                    Place(overlay, 0, 180);
                     var overlayHandle = new WindowInteropHelper(overlay).Handle;
-                    var caption = overlay.PointToScreen(new Point(90, 14));
-                    var body = overlay.PointToScreen(new Point(90, 90));
+                    var caption = ScreenPoint(90, 14);
+                    var body = ScreenPoint(90, 90);
                     if (RootAt(caption) != overlayHandle || RootAt(body) != overlayHandle)
                         throw new InvalidOperationException("Fixture overlay must receive both caption and client hit tests.");
                     const int extendedStyle = -20, transparent = 0x20;
@@ -499,30 +583,35 @@ internal static class DesktopLayerChecks
     }
 
     private static nint RootAt(Point point) =>
-        GetAncestor(WindowFromPoint(new NativePoint((int)point.X, (int)point.Y)), 2);
+        GetAncestor(WindowFromPhysicalPoint(new NativePoint((int)point.X, (int)point.Y)), 2);
 
-    private static bool IsImmediatelyAboveDesktop(nint first, nint second, nint desktop)
+    private static bool InDesktopBand(nint first, nint second, nint desktop, nint cover)
     {
-        const uint previous = 3;
-        var lower = GetWindow(desktop, previous);
-        var upper = GetWindow(lower, previous);
-        return (lower == first && upper == second) || (lower == second && upper == first);
+        // Other running widget processes may arrange their own HWNDs in the same band.
+        bool sawFirst = false, sawSecond = false;
+        for (var window = GetWindow(cover, 2); window != 0; window = GetWindow(window, 2))
+        {
+            if (window == desktop) return sawFirst && sawSecond;
+            sawFirst |= window == first;
+            sawSecond |= window == second;
+        }
+        return false;
     }
 
     private static void Click(Point point, Func<bool> allowed)
     {
-        if (!GetCursorPos(out var original)) throw new InvalidOperationException("Could not read cursor position.");
+        if (!GetPhysicalCursorPos(out var original)) throw new InvalidOperationException("Could not read cursor position.");
         try
         {
             int x = (int)point.X, y = (int)point.Y;
-            if (!allowed() || !SetCursorPos(x, y) || !GetCursorPos(out var actual) || actual != new NativePoint(x, y) || !allowed())
+            if (!allowed() || !SetPhysicalCursorPos(x, y) || !GetPhysicalCursorPos(out var actual) || actual != new NativePoint(x, y) || !allowed())
                 throw new InvalidOperationException("Test click destination changed.");
             MouseInput[] click = [new() { Mouse = new() { Flags = 2 } }, new() { Mouse = new() { Flags = 4 } }];
             if (SendInput(2, click, Marshal.SizeOf<MouseInput>()) != 2)
                 throw new InvalidOperationException("Could not deliver the test click.");
             Pump(100);
         }
-        finally { SetCursorPos(original.X, original.Y); }
+        finally { SetPhysicalCursorPos(original.X, original.Y); }
     }
 
     private static void Pump(int milliseconds)
@@ -557,10 +646,12 @@ internal static class DesktopLayerChecks
     [StructLayout(LayoutKind.Sequential)]
     private struct ProcessInfo { internal nint Process, Thread; internal uint ProcessId, ThreadId; }
 
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern bool GetPhysicalCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] private static extern bool SetPhysicalCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, [In] MouseInput[] inputs, int size);
-    [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] private static extern nint WindowFromPhysicalPoint(NativePoint point);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flag);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);

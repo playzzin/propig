@@ -146,18 +146,38 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
             archived = !archived;
             RefreshList();
         });
-        var header = new WrapPanel { Children = { ActionButton("새 메모", StartMemo, primary: true), archive } };
-        AddAccountActions(header);
-        foreach (var button in header.Children.OfType<Button>()) Compact(button);
+        var create = ActionButton("새 메모", StartMemo, primary: true);
+        AutomationProperties.SetAutomationId(create, "MemoQuickNew");
+        AutomationProperties.SetAcceleratorKey(create, "Ctrl+N");
+        create.ToolTip = "새 메모 (Ctrl+N)";
+        Compact(create);
+        Compact(archive);
+        var header = new DockPanel { LastChildFill = true };
+        SetDock(create, Dock.Left);
+        SetDock(archive, Dock.Right);
+        header.Children.Add(create);
+        header.Children.Add(archive);
         archive.Click += (_, _) => archive.Content = archived ? "전체 메모" : "보관함";
         search.Padding = new Thickness(7, 3, 7, 3);
+        search.Margin = new Thickness(0, 0, 4, 4);
+        search.ToolTip = "메모·카테고리 검색 (Ctrl+F)";
+        AutomationProperties.SetAcceleratorKey(search, "Ctrl+F");
+        header.Children.Add(WidgetInputHint.Wrap(search, "메모·카테고리 검색"));
         search.TextChanged += (_, _) => RefreshList();
         var layout = new DockPanel();
         AutomationProperties.SetAutomationId(unreadableLegacy, "GuestMemoUnreadableLegacy");
         unreadableLegacy.Content = Label(store.FilePath, "HabitText");
         listStatus.Margin = new Thickness(0, 0, 0, 3);
-        var top = new StackPanel { Children = { header, SearchBox(), BuildCategoryChips(), listStatus, unreadableLegacy } };
-        if (account != null) top.Children.Add(connectionStatus);
+        AutomationProperties.SetAutomationId(listStatus, "MemoRecentCount");
+        var top = new StackPanel { Children = { header, BuildCategoryChips(), listStatus, unreadableLegacy } };
+        if (account != null)
+        {
+            var actions = new WrapPanel();
+            AddAccountActions(actions);
+            foreach (var button in actions.Children.OfType<Button>()) Compact(button);
+            top.Children.Add(actions);
+            top.Children.Add(connectionStatus);
+        }
         listTop = top;
         SetDock(top, Dock.Top);
         layout.Children.Add(top);
@@ -168,17 +188,6 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         RenderList(journal);
     }
 
-    // The search box keeps its accessible name; the visible hint replaces the separate label line.
-    private Grid SearchBox()
-    {
-        var hint = Label("메모·카테고리 검색  Ctrl+F");
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(9, 0, 0, 0);
-        hint.VerticalAlignment = VerticalAlignment.Center;
-        hint.TextWrapping = TextWrapping.NoWrap;
-        search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        return new Grid { Margin = new Thickness(0, 1, 0, 4), Children = { search, hint } };
-    }
 
     private void RefreshList()
     {
@@ -211,9 +220,12 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
             rows.AddRange(journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal)
                 .Select(id => new ListRow(id, null, false)));
         notes.ShowRows(rows);
-        // The list itself says whose memos these are; only an empty result needs words.
-        ShowListStatus(rows.Count > 0 ? null : terms.Length > 0 ? "검색 결과가 없어요." :
-            colorFilter != null ? $"{categories.NameOf(colorFilter)} 카테고리에 {(archived ? "보관한 " : "")}메모가 없어요." :
+        var category = colorFilter != null ? categories.NameOf(colorFilter) : null;
+        ShowListStatus(rows.Count > 0 ? terms.Length != 0 ? $"검색 결과 {rows.Count}개" :
+            category != null ? $"{category} {(archived ? "보관한 " : "")}메모 {rows.Count}개" :
+            archived ? $"보관한 메모 {rows.Count}개" : $"최근 메모 {rows.Count}개" :
+            terms.Length > 0 ? "검색 결과가 없어요." :
+            category != null ? $"{category} 카테고리에 {(archived ? "보관한 " : "")}메모가 없어요." :
             archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.");
         var unreadableCount = journal.UnreadableLegacyUtf16.Count;
         unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
@@ -328,6 +340,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         });
         open.Tag = "open/" + note.Id;
         open.ToolTip = $"{title}\n{categories.NameOf(note.Color)}";
+        AutomationProperties.SetAutomationId(open, "MemoOpen-" + note.Id);
         AutomationProperties.SetName(open, title + (archived && !note.NeedsReview ? " 복원" :
             note.IsChecklist && !note.NeedsReview && openFullMemo != null ? " 메모장 전체에서 열기" : " 열기"));
         var row = new DockPanel();
@@ -396,6 +409,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
     {
         connectionStatus.Text = account?.Status ?? "";
         if (reconnectButton != null) reconnectButton.Visibility = account?.NeedsReconnect == true ? Visibility.Visible : Visibility.Collapsed;
+        if (target != null && editorFrame != null) UpdateEditorState();
     }
 
     private static string SearchText(LocalMemo memo) => string.Join(' ', new[] { memo.Content }

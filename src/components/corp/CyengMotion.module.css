@@ -174,24 +174,52 @@
 .ringOuter, .ringInner { position: absolute; border-radius: 50%; }
 .ringOuter { inset: 0; border: calc(var(--u) * 0.4) dashed #4f7bd1; animation: spin 9s linear infinite; }
 .ringInner { inset: 14%; border: calc(var(--u) * 0.35) solid #2c4f95; border-top-color: var(--accent); animation: spin 2.4s linear infinite reverse; }
-.coreLabel {
+.coreLogo {
   position: relative;
-  display: grid;
-  place-items: center;
+  z-index: 2;
+  display: block;
+  overflow: hidden;
   width: 58%;
   aspect-ratio: 1;
-  border-radius: 50%;
-  background: #12254a;
+  border-radius: 24%;
+  background: #0b1530;
   box-shadow: 0 0 0 calc(var(--u) * 0.4) #ffffff1f, 0 0 calc(var(--u) * 3) #4f7bd180;
-  font-size: calc(var(--u) * 1.3);
-  font-weight: 850;
-  line-height: 1.1;
-  text-align: center;
+  animation: logoFloat 3.6s ease-in-out infinite;
 }
-.coreLabel b { display: block; color: var(--accent); font-size: calc(var(--u) * 3.6); font-weight: 950; letter-spacing: -0.06em; }
+.coreLogo img { display: block; width: 100%; height: 100%; max-width: none; object-fit: cover; }
+.coreLogo::after {
+  position: absolute;
+  inset: -20%;
+  background: linear-gradient(115deg, transparent 38%, #ffffff8c 50%, transparent 62%);
+  content: '';
+  transform: translateX(-120%);
+  animation: logoShine 3.2s 0.6s ease-in-out infinite;
+}
+.coreName {
+  position: absolute;
+  z-index: 3;
+  bottom: 4%;
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 1);
+  border: 1px solid #4f7bd1;
+  border-radius: 999px;
+  background: #0b1530;
+  color: #fff;
+  font-size: calc(var(--u) * 1.05);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 calc(var(--u) * 0.4) calc(var(--u) * 1.2) #0008;
+}
+.ripple { position: absolute; inset: 21%; border: calc(var(--u) * 0.3) solid var(--accent); border-radius: 24%; opacity: 0; pointer-events: none; }
+.stage:not([data-step='0']) .ripple { animation: ripple 2.4s ease-out infinite; }
+.stage:not([data-step='0']) .ripple[data-late] { animation-delay: 1.2s; }
+.coreOrbiter { position: absolute; inset: 3%; animation: spin 4.2s linear infinite; pointer-events: none; }
+.coreOrbiter i { position: absolute; top: 0; left: 50%; width: calc(var(--u) * 1.1); height: calc(var(--u) * 1.1); margin-left: calc(var(--u) * -0.55); border-radius: 50%; background: var(--accent); box-shadow: 0 0 calc(var(--u) * 1.6) var(--accent); }
+.tabBar em svg { width: calc(var(--u) * 1.15); height: calc(var(--u) * 1.15); stroke-width: 2.2; }
 .stage:not([data-step='0']) .core { scale: 1; opacity: 1; }
 .stage[data-step='1'] .core { animation: gulp 900ms 500ms ease-in-out 2; }
-.stage[data-step='1'] .coreLabel, .stage[data-step='2'] .coreLabel { animation: glow 1200ms ease-in-out infinite; }
+.stage[data-step='1'] .coreLogo { animation: logoStamp 760ms cubic-bezier(0.2, 1.6, 0.4, 1) both, glow 1200ms 760ms ease-in-out infinite; }
+.stage[data-step='2'] .coreLogo { animation: glow 1200ms ease-in-out infinite; }
 .stage:is([data-step='3'], [data-step='4']) .core { left: 22%; scale: 0.8; }
 
 /* ---------- scene 2: auto-generated documents orbit the core ---------- */
@@ -447,6 +475,10 @@
 @keyframes flutter { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(var(--u) * -1); } }
 @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 @keyframes spin { to { rotate: 360deg; } }
+@keyframes logoFloat { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(var(--u) * -0.5); } }
+@keyframes logoShine { 0% { transform: translateX(-120%); } 45%, 100% { transform: translateX(120%); } }
+@keyframes logoStamp { 0% { opacity: 0; transform: scale(2.2) rotate(-12deg); } 70% { opacity: 1; transform: scale(0.92) rotate(2deg); } 100% { opacity: 1; transform: none; } }
+@keyframes ripple { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
 @keyframes gulp { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
 @keyframes glow { 0%, 100% { box-shadow: 0 0 0 calc(var(--u) * 0.4) #ffffff1f, 0 0 calc(var(--u) * 3) #4f7bd180; } 50% { box-shadow: 0 0 0 calc(var(--u) * 0.4) #ffc83d66, 0 0 calc(var(--u) * 6) #ffc83daa; } }
 @keyframes chipOut { from { opacity: 0; scale: 0.2; } to { opacity: 1; scale: 1; } }

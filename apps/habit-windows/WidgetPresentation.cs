@@ -32,14 +32,29 @@ internal static class WidgetPresentation
         return frame;
     }
 
+    internal static readonly double[] CalendarHeights = [490, 623, 632];
+    // Only the supplied sizes follow the calendar. Never guess at a user's custom rectangle.
+    internal static Size? ClockDisclosureSize(Size current, bool expanded)
+    {
+        var sizes = Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock));
+        for (var i = 0; i < sizes.Length; i++)
+        {
+            var preset = sizes[i].Size;
+            if (Math.Abs(current.Width - preset.Width) <= 1 &&
+                Math.Abs(current.Height - (expanded ? preset.Height : CalendarHeights[i])) <= 1)
+                return expanded ? new Size(preset.Width, CalendarHeights[i]) : preset;
+        }
+        return null;
+    }
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
-        "clock" => new(414, 623),
+        "clock" => new(414, 316),
+        "calculator" => new(292, 300),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
-        "geuttun-n4" => new(600, 390),
+        "quick-launcher" => ProPigWindow.LauncherBaseSize(),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
@@ -49,9 +64,10 @@ internal static class WidgetPresentation
     {
         Size small = entry.Id switch
         {
-            "clock" => new(340, 490),
+            "clock" => new(340, 308),
+            "calculator" => new(240, 230),
             "geuttun-xl" => new(578, 374),
-            "geuttun-n4" => new(440, 300),
+            "quick-launcher" => ProPigWindow.LauncherBaseSize(.85),
             _ => new(288, 324)
         };
         return [("작게", small), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
@@ -59,6 +75,13 @@ internal static class WidgetPresentation
 
     internal static Size FitSize(WidgetEntry entry, Size requested, Size work)
     {
+        if (entry.Surface == DesktopSurface.QuickLauncher)
+        {
+            var baseline=ProPigWindow.LauncherBaseSize();
+            double w=requested.Width / baseline.Width, h=requested.Height / baseline.Height;
+            bool preset=double.IsFinite(w) && double.IsFinite(h) && w is >= .49 and <= 3.01 && Math.Abs(w-h)<.06;
+            return ProPigWindow.FitLauncherRectangle(preset ? requested : baseline,work);
+        }
         if (!GeuttunDeckRoutes.IsDeck(entry.Surface))
             return new(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
         var scale = Math.Min(1, Math.Min(work.Width / requested.Width, work.Height / requested.Height));
@@ -67,10 +90,11 @@ internal static class WidgetPresentation
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
-        "clock" => new(560, 632),
+        "calculator" => new(690, 565),
+        "clock" => new(560, 320),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
-        "geuttun-n4" => new(800, 515),
+        "quick-launcher" => ProPigWindow.LauncherBaseSize(1.3),
         "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
@@ -90,7 +114,8 @@ internal static class WidgetPresentation
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보"),
             new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
-        "geuttun-xl" or "geuttun-n4" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
+        "geuttun-xl" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
+        "quick-launcher" => [new("drop-hint", "드롭 안내 문구")],
         "market" => [new("indices", "관심 종목의 코스피·코스닥 지수"), new("search", "관심 종목의 종목 검색"), new("chart", "관심 종목의 전체 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],

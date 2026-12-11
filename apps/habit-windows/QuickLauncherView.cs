@@ -1,0 +1,389 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace ProPig.Habits;
+
+internal sealed partial class QuickLauncherView : UserControl, IDisposable
+{
+    private readonly QuickLauncherStore store;
+    private readonly Func<bool> current;
+    private readonly Action<ProcessStartInfo>? start;
+    private readonly Func<string, uint>? activate;
+    private readonly Func<IDataObject?> readClipboard;
+    private readonly StackPanel body = new() { Margin = new Thickness(10, 9, 10, 6) };
+    private readonly StackPanel groups = new(), form = new();
+    private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock dropHint = new();
+    private readonly Button drop;
+    private readonly bool compact;
+    private readonly Grid managerRoot;
+    private readonly Border formFrame;
+    private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> groupButtons = new(StringComparer.Ordinal);
+    private LauncherState? state;
+    private ContextMenu? menu;
+    private TextBox? input;
+    private string? formGroup;
+    private bool busy, disposed, readAttempted;
+    private bool showDropHint = true;
+    private int lifetime;
+    private (string Group, int? Index)? lastRun;
+    private long lastRunAt;
+    private record struct At(int Lifetime, long Revision);
+
+    internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
+        Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
+        Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null,
+        IGeuttunDeckForegroundSource? profileSource = null)
+    {
+        this.store = store;
+        this.profileSource = profileSource ?? new GeuttunDeckWindowsForegroundSource();
+        this.readSkinImage = readSkinImage;
+        this.compact = compact;
+        this.current = current;
+        this.start = start;
+        this.activate = activate;
+        this.readClipboard = readClipboard ?? Clipboard.GetDataObject;
+        SetResourceReference(FontFamilyProperty, "GeuttunFontSans");
+        SetResourceReference(ForegroundProperty, "HabitText");
+        AutomationProperties.SetName(this, "그뚠 런처");
+        var root = new Grid { AllowDrop = true };
+        root.SetResourceReference(BackgroundProperty, "GeuttunBrushSurface");
+        root.RowDefinitions.Add(new());
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        scroll.Content = body;
+        root.Children.Add(scroll);
+        drop = MakeDropZone();
+        body.Children.Add(drop);
+        formFrame = Surface(form, "GeuttunBrushSurfaceSunken");
+        formFrame.Padding = new Thickness(9);
+        formFrame.Margin = new Thickness(0, 6, 0, 2);
+        formFrame.Visibility = Visibility.Collapsed;
+        body.Children.Add(formFrame);
+        body.Children.Add(catalogHeading = MakeHeading());
+        body.Children.Add(groups);
+        status.Margin = new Thickness(13, 3, 13, 6);
+        status.FontSize = 11;
+        status.Visibility = Visibility.Collapsed;
+        status.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+        Identify(status, "QuickLauncherStatus", "런처 상태");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        Grid.SetRow(status, 1);
+        root.Children.Add(status);
+        managerRoot = root;
+        Content = compact ? MakeDock() : root;
+        if (compact) root.PreviewKeyDown += OnKeyDown;
+        WireDrop(root, null);
+        PreviewKeyDown += OnKeyDown;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        IsVisibleChanged += OnVisibilityChanged;
+    }
+
+    internal void ApplyPresentation(DesktopWidgetPlacement placement)
+    {
+        var scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
+        if (compact) managerRoot.LayoutTransform = new ScaleTransform(scale, scale);
+        else LayoutTransform = new ScaleTransform(scale, scale);
+        bool previousHint = showDropHint;
+        showDropHint = placement.IsVisible("drop-hint");
+        dropHint.Visibility = showDropHint ? Visibility.Visible : Visibility.Collapsed;
+        if (previousHint != showDropHint && compact && state?.Groups.Count == 0) RenderDock();
+        if (dockAdd != null) dockAdd.ToolTip = placement.IsVisible("drop-hint") ? "파일·폴더·웹 주소를 놓아 추가" : "바로가기 추가";
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (disposed) return;
+        lifetime++;
+        RefreshSession();
+        if (!readAttempted) QueueRefresh();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => Leave();
+
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (disposed || !IsLoaded) return;
+        if (!IsVisible) Leave();
+        else QueueRefresh();
+    }
+
+    private void QueueRefresh()
+    {
+        var ticket = lifetime;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (ticket == lifetime) RefreshSession();
+        }));
+    }
+
+    internal void RefreshSession()
+    {
+        if (!readAttempted && IsVisible && Live) Reload();
+    }
+
+    private void Leave()
+    {
+        StopAppSwitch();
+        rememberedPages.Clear();
+        lifetime++;
+        ClearLayoutEditing(); CloseDockWindows();
+        if (menu != null) menu.IsOpen = false;
+        menu = null;
+        drag = null;
+        ClearHighlight();
+        busy = false;
+        body.IsEnabled = true;
+        lastRun = null;
+        readAttempted = false;
+        state = null;
+        dockList?.Children.Clear();
+        vacantPaint.Clear();
+        slotFocus.Clear();
+        dockButtons.Clear();
+        CloseForm();
+        groupButtons.Clear();
+        groups.Children.Clear();
+        expanded.Clear();
+        count.Text = "";
+        status.Text = "";
+        status.Visibility = Visibility.Collapsed;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        IsVisibleChanged -= OnVisibilityChanged;
+        PreviewKeyDown -= OnKeyDown;
+        if (compact) DetachDockEvents();
+        Leave();
+    }
+
+    private bool Live => !disposed && IsLoaded && current();
+    private At? Position()
+    {
+        if (!readAttempted) RefreshSession();
+        return !busy && Live && state != null ? new(lifetime, state.Revision) : null;
+    }
+    private bool Valid(At at) => Live && lifetime == at.Lifetime && state?.Revision == at.Revision;
+
+    private void Reload()
+    {
+        readAttempted = true;
+        try
+        {
+            state = store.Read();
+            if (compact) ReadDockAppearance();
+            RenderGroups();
+        }
+        catch (Exception error) when (Expected(error))
+        {
+            state = null;
+            RenderGroups();
+            Say(error.Message, true);
+        }
+    }
+
+    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false)
+    {
+        if (busy || !Valid(at)) return;
+        try
+        {
+            var previous=state!;
+            state = write();
+            if(showCreated && compact && state.Groups.FirstOrDefault(g=>previous.Groups.All(old=>old.Id!=g.Id)) is {} created)
+            { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
+            CloseForm();
+            RenderGroups();
+            Say(message);
+            FocusGroup(focus);
+        }
+        catch (Exception error) when (Expected(error)) { Report(at, error); }
+    }
+
+    private void Report(At at, Exception error)
+    {
+        if (!Live || lifetime != at.Lifetime) return;
+        try
+        {
+            var latest = store.Read();
+            if (state?.Revision != latest.Revision)
+            {
+                CloseForm();
+                if (state?.ActiveProfileId != latest.ActiveProfileId)
+                {
+                    ClearLayoutEditing();
+                    StopImport(); drag=null; ClearHighlight(); expanded.Clear(); lastRun=null; sheetGroup=null;
+                    if (menu != null) menu.IsOpen=false;
+                }
+                state = latest;
+                if (compact) ReadDockAppearance();
+                RenderGroups();
+            }
+        }
+        catch (Exception readError) when (Expected(readError))
+        {
+            state = null;
+            CloseForm();
+            RenderGroups();
+            Say(readError.Message, true);
+            return;
+        }
+        Say(error.Message, true);
+    }
+
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null)
+    {
+        if (busy || !Valid(at)) return;
+        if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
+        {
+            Say($"한 번에 1~{GeuttunDeckDropData.Limit}개 항목을 선택하세요.", true);
+            return;
+        }
+        bool restoreFocus = IsKeyboardFocusWithin;
+        SetBusy(true);
+        try
+        {
+            // Copy the OLE data on the UI thread before resolving the user's chosen paths.
+            var items = await Task.Run(() => entries.Select(QuickLauncherStore.FromEntry).ToArray());
+            if (!Valid(at)) return;
+            if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
+            var before = state!;
+            state = emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
+                insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
+                store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
+            bool created = groupId == null || insertAfter.HasValue;
+            var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
+                state.Groups.First(g => g.Id == groupId);
+            if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
+            CloseForm();
+            RenderGroups();
+            if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
+            else if (state.Revision == before.Revision) Say("이미 그룹에 등록된 항목입니다.");
+            else Say($"‘{saved.Name}’에 항목을 추가했습니다.");
+            if (restoreFocus) FocusGroup(saved.Id);
+        }
+        catch (Exception error) when (Expected(error)) { Report(at, error); }
+        finally { if (lifetime == at.Lifetime) SetBusy(false); }
+    }
+
+    private async Task Run(At at, string groupId, int? index)
+    {
+        if (busy || !Valid(at)) return;
+        if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
+        var identity = (groupId, index);
+        var now = Stopwatch.GetTimestamp();
+        if (lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
+            System.Windows.Forms.SystemInformation.DoubleClickTime) return;
+        lastRun = identity;
+        lastRunAt = now;
+        SetBusy(true);
+        try
+        {
+            var result = await QuickLauncherRunner.RunAsync(store, state!, groupId, index, () => Valid(at), start, activate);
+            if (Live && lifetime == at.Lifetime) Say(result.Message, result.Failed > 0 || result.Canceled);
+        }
+        catch (Exception error) when (Expected(error)) { Report(at, error); }
+        finally { if (lifetime == at.Lifetime) SetBusy(false); }
+    }
+
+    private void SetBusy(bool value)
+    {
+        busy = value;
+        body.IsEnabled = !value;
+        if (dockList != null) dockList.IsEnabled = !value;
+        if (dockAdd != null) dockAdd.IsEnabled = !value;
+        if (dockMenu != null) dockMenu.IsEnabled = !value;
+    }
+
+    private void FocusGroup(string? id)
+    {
+        var ticket = lifetime;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (ticket != lifetime || !Live || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true) return;
+            if (compact && ManagerWindow == null)
+            {
+                RevealDockGroup(id);
+                if (id != null && dockButtons.TryGetValue(id, out var tile)) tile.Focus();
+                else DockEntryAnchor?.Focus();
+            }
+            else if (id != null && groupButtons.TryGetValue(id, out var button)) button.Focus();
+            else drop.Focus();
+        }));
+    }
+
+    private void Say(string message, bool warning = false)
+    {
+        status.Text = message;
+        status.Visibility = Visibility.Visible;
+        status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
+        AutomationProperties.SetName(status, message);
+        UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        if (compact && ManagerWindow == null) DockNotice(message, warning);
+    }
+
+    private static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
+        SecurityException or InvalidOperationException or ArgumentException or NotSupportedException or FormatException or
+        ExternalException or Win32Exception or JsonException;
+
+    private void OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
+            Keyboard.FocusedElement is not TextBox)
+        { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }
+        if(compact && editingLayout && e.Key==Key.Escape && ManagerWindow==null && menu?.IsOpen!=true)
+        {
+            if(moveSource!=null) { moveSource=null;RenderDock();dockMenu?.Focus();Say("이동 선택을 해제했습니다."); }
+            else SetLayoutEditing(false);
+            e.Handled=true;return;
+        }
+        if (e.Key == Key.Escape && compact && ManagerWindow != null && !formFrame.IsVisible)
+        { ManagerWindow.Close(); e.Handled = true; return; }
+        if (e.Key == Key.Escape && formFrame.IsVisible)
+        {
+            var destination = formGroup;
+            CloseForm();
+            FocusGroup(destination);
+            e.Handled = true;
+        }
+        if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control && Position() is { } at)
+        {
+            if(compact) OpenFirstEmpty(at); else ShowInput(at,null);
+            e.Handled = true;
+        }
+        if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
+            Position() is not { } position) return;
+        string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
+        var slot = groupId == null ? SlotUnder(e.OriginalSource as DependencyObject) : -1;
+        Paste(position, groupId, slot >= 0 ? slot : compact && groupId==null ? FirstFreeInView() : null);
+        e.Handled = true;
+    }
+
+    private static T Identify<T>(T control, string id, string name) where T : DependencyObject
+    {
+        AutomationProperties.SetAutomationId(control, id);
+        AutomationProperties.SetName(control, name);
+        return control;
+    }
+}

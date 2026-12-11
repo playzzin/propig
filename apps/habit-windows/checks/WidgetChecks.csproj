@@ -7,6 +7,7 @@
     <AssemblyName>ProPig.WidgetChecks</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../../public/widgets/mirabox/*.gif" LogicalName="DeckFixture.%(Filename)%(Extension)" />
     <ProjectReference Include="../HabitWindows.csproj" />
   </ItemGroup>
 </Project>

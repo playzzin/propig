@@ -183,6 +183,20 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
 
     internal void Save(TodoChange change) => Change(state => { Append(state, change); return true; });
 
+    internal bool UndoCompletion(QuickTodo expected, string key)
+    {
+        bool applied = false;
+        Change(state =>
+        {
+            // Re-read under the journal lock. A stale click must not resurrect a deleted task.
+            var current = state.WithPending().Tasks.FirstOrDefault(t => t.Id == expected.Id && t.CreatedAt == expected.CreatedAt);
+            if (state.Revoked || current == null || !current.Occurs(key) || !current.CompletedDates.Contains(key)) return false;
+            Append(state, TodoChange.Complete(current, key, false));
+            return applied = true;
+        });
+        return applied;
+    }
+
     internal void RetireBefore(DateTimeOffset reset, bool includeCopies = false)
     {
         if (!Exists) return;

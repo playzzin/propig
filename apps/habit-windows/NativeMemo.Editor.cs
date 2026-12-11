@@ -21,7 +21,7 @@ internal sealed partial class NativeMemo
     private MemoComposition? savedComposition, reviewComposition;
     private ComboBox? palette;
     private Border? editorFrame;
-    private Button? archiveButton;
+    private Button? archiveButton, recoveryToggle;
     private bool composing, completingComposition, creating, confirming, failed, recoveryOpen, refreshingEditor;
     private bool accountPending, accountHasCopy, accountReadOnly, accountMissing, accountRetained;
     private int compositionRevision;
@@ -44,7 +44,6 @@ internal sealed partial class NativeMemo
         accountReadOnly = account != null && (note?.IsArchived == true || note?.IsChecklist == true || accountRetained);
         var panel = new DockPanel();
         var header = new WrapPanel { Children = { ActionButton("목록", openList) } };
-        AddAccountActions(header);
         var colors = new ComboBox { MinWidth = 75, Margin = new Thickness(0, 0, 4, 3) };
         colors.SetResourceReference(StyleProperty, "WidgetAppearancePicker");
         AutomationProperties.SetName(colors, "메모 색상");
@@ -134,16 +133,39 @@ internal sealed partial class NativeMemo
             ActionButton("조합 중 입력 버리기", () => ResolveCompositionRecovery(restore: false)),
             ActionButton("조합 중 입력 복사", CopyText)
         } });
-        var footer = new StackPanel { Margin = new Thickness(0, 4, 0, 0),
-            Children = { saveStatus, errorStatus, recoveryButtons, compositionRecovery } };
-        if (account != null) footer.Children.Add(connectionStatus);
+        recoveryToggle = ActionButton("저장·복구", ToggleRecovery);
+        recoveryToggle.Padding = new Thickness(6, 1, 6, 1);
+        recoveryToggle.MinHeight = 24;
+        recoveryToggle.ToolTip = "저장 상태와 복구 방법 보기";
+        AutomationProperties.SetName(recoveryToggle, "저장 상태와 복구");
+        AutomationProperties.SetAutomationId(recoveryToggle, "MemoRecoveryToggle");
+        var receipt = new DockPanel();
+        SetDock(recoveryToggle, Dock.Right);
+        receipt.Children.Add(recoveryToggle);
+        saveStatus.VerticalAlignment = VerticalAlignment.Center;
+        receipt.Children.Add(saveStatus);
+        var recoveryContent = new StackPanel { Children = { errorStatus, recoveryButtons, compositionRecovery } };
+        if (account != null)
+        {
+            AddAccountActions(recoveryButtons);
+            recoveryContent.Children.Add(connectionStatus);
+        }
+        var recoveryDetails = new ScrollViewer
+        {
+            Content = recoveryContent,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        recoveryDetails.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        void FitRecovery() => recoveryDetails.MaxHeight = Math.Clamp(ActualHeight * .31, 46, 180);
+        FitRecovery();
+        SizeChanged += (_, _) => FitRecovery();
+        var footer = new StackPanel { Margin = new Thickness(0, 4, 0, 0), Children = { receipt, recoveryDetails } };
         SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         editorFrame = new Border { BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Swatch(draft.Color), Child = editor };
         panel.Children.Add(editorFrame);
         content.Content = panel;
         ApplyEditorPresentation();
-        UpdateEditorState();
         if (owner.IsActive) editor.Focus();
     }
 
@@ -155,6 +177,7 @@ internal sealed partial class NativeMemo
         if (account != null)
         {
             if (connectionStatus.Parent is Panel prior) prior.Children.Remove(connectionStatus);
+            connectionStatus.Visibility = Visibility.Visible;
             panel.Children.Add(connectionStatus);
         }
         content.Content = panel;
@@ -210,7 +233,7 @@ internal sealed partial class NativeMemo
     private void ApplyEditorPresentation()
     {
         if (palette != null) palette.Visibility = presentation.VisibilityFor("memo-editor-color");
-        saveStatus.Visibility = presentation.VisibilityFor("memo-editor-status");
+        UpdateEditorState();
     }
 
     private void BeginComposition()
@@ -325,8 +348,13 @@ internal sealed partial class NativeMemo
         refreshingEditor = true;
         try
         {
+            var start = Math.Min(editor.SelectionStart, draft.Content.Length);
+            var length = Math.Min(editor.SelectionLength, draft.Content.Length - start);
+            var offset = editor.VerticalOffset;
             editor.Text = draft.Content;
             editor.MaxLength = Math.Max(GuestMemoStore.MaxContentLength, draft.Content.Length);
+            editor.Select(start, length);
+            editor.ScrollToVerticalOffset(offset);
         }
         finally { refreshingEditor = false; }
     }
@@ -459,14 +487,32 @@ internal sealed partial class NativeMemo
         if (!InputInProgress) recoveryButtons.Children.OfType<Button>().First().Focus();
     }
 
+    private void ToggleRecovery()
+    {
+        if (!recoveryOpen || failed || draft?.NeedsReview == true || reviewComposition != null || InputInProgress)
+        {
+            OpenMemoRecovery();
+            return;
+        }
+        recoveryOpen = false;
+        errorStatus.Text = "";
+        UpdateEditorState();
+        editor.Focus();
+    }
+
     private void UpdateEditorState()
     {
         if (draft == null) return;
         var attention = failed || draft.NeedsReview || reviewComposition != null || recoveryOpen && InputInProgress;
+        var showRecovery = recoveryOpen || attention || account?.NeedsReconnect == true;
+        saveStatus.Visibility = showRecovery ? Visibility.Visible : presentation.VisibilityFor("memo-editor-status");
+        if (recoveryToggle != null)
+            AutomationProperties.SetItemStatus(recoveryToggle, showRecovery ? "복구 펼침" : "복구 접힘");
         if (archiveButton != null) archiveButton.IsEnabled = !creating && !accountReadOnly && !InputInProgress && reviewComposition == null && !confirming && !failed;
         if (palette != null) palette.IsEnabled = !accountReadOnly;
         compositionRecovery.Visibility = reviewComposition != null ? Visibility.Visible : Visibility.Collapsed;
-        recoveryButtons.Visibility = recoveryOpen || attention ? Visibility.Visible : Visibility.Collapsed;
+        recoveryButtons.Visibility = showRecovery ? Visibility.Visible : Visibility.Collapsed;
+        if (account != null) connectionStatus.Visibility = recoveryButtons.Visibility;
         errorStatus.Visibility = recoveryButtons.Visibility;
         saveStatus.Text = failed ? "저장 확인 필요" : draft.NeedsReview ? "이 PC의 변경 · 확인 필요" :
             HasPending || CurrentComposition != savedComposition ? "이 PC에 저장 중…" :

@@ -7,6 +7,12 @@ internal static class GeuttunDeckChecks
 {
     internal static void Run()
     {
+        GeuttunDeckProfileChecks.Run();
+        GeuttunDeckLegacyProfileChecks.Run();
+        GeuttunDeckExperienceChecks.Run();
+        GeuttunDeckRegistrationChecks.Run();
+        GeuttunDeckDropTargetChecks.Run();
+        GeuttunXLStarterChecks.Run();
         var root = Directory.CreateTempSubdirectory("propig-deck-check-");
         try
         {
@@ -26,7 +32,7 @@ internal static class GeuttunDeckChecks
             if (failure != null) throw new InvalidOperationException("Deck artwork check failed.", failure);
         }
         finally { root.Delete(recursive: true); }
-        Console.WriteLine("PASS independent XL/N4 model and account layouts, key editing, local actions, safe stale clicks and embedded artwork.");
+        Console.WriteLine("PASS independent XL model and account layouts, key editing, local actions, safe stale clicks and embedded artwork.");
     }
 
     private static void CheckEarlierLayouts(string root)
@@ -44,10 +50,10 @@ internal static class GeuttunDeckChecks
         File.WriteAllText(Path.Combine(legacy.FullName, "unpackaged.json"), System.Text.Json.JsonSerializer.Serialize(old));
         var store = new WidgetLayoutStore(path, null);
         var migrated = store.ReadOrUpdate();
-        Require(migrated.GuestWidgets.SetEquals(["geuttun-xl", "geuttun-n4"]) &&
-            migrated.OpenWidgets["fixture-account"].SetEquals(["geuttun-n4"]) &&
+        Require(migrated.GuestWidgets.SetEquals(["geuttun-xl"]) &&
+            (!migrated.OpenWidgets.TryGetValue("fixture-account", out var open) || open.Count == 0) &&
             migrated.FindPlacement("geuttun-xl") is { Left: 80, Width: 770 } &&
-            migrated.FindPlacement("fixture-account", "geuttun-n4") is { Width: 610, MonitorAnchor: { Device: "DISPLAY2", X: 10 } },
+            WidgetEntry.ById("geuttun-n4") == null && WidgetEntry.ById("mirabox-n4") == null,
             "Upgrade preserves scoped monitor anchors, and an existing independent window placement wins.");
         store.ReadOrUpdate(layout => WidgetEntry.ById("mirabox")!.SetOpen(layout, null, false));
         Require(!new WidgetLayoutStore(path, null).ReadOrUpdate().GuestWidgets.Contains("geuttun-xl"),
@@ -73,13 +79,14 @@ internal static class GeuttunDeckChecks
         var guest = Saved(null, GeuttunDeckKind.XL);
         var other = Saved("another", GeuttunDeckKind.XL);
         var xl = Saved("member", GeuttunDeckKind.XL);
-        var n4 = Saved("member", GeuttunDeckKind.N4);
+        var retired = Path.Combine(Path.GetDirectoryName(xl.FilePath)!, "n4.json");
+        File.WriteAllText(retired, "legacy account copy");
         var cleanup = new WindowsAccountCleanup(path);
         Require(cleanup.HasCopies("member"), "A stored key layout counts as local account data.");
         var legacy = Directory.CreateDirectory(Path.Combine(path, "MemoWebView", "EBWebView", "Default"));
         var result = cleanup.Run(new(Guid.NewGuid(), "member", DateTimeOffset.UtcNow, Keep: false), anotherKnownOwner: false);
         Require(result.Failed.Length == 0 && result.LegacyRetained && Directory.Exists(legacy.FullName) &&
-            !File.Exists(xl.FilePath) && !File.Exists(n4.FilePath) && File.Exists(other.FilePath) && File.Exists(guest.FilePath),
+            !File.Exists(xl.FilePath) && !File.Exists(retired) && File.Exists(other.FilePath) && File.Exists(guest.FilePath),
             "Consented local cleanup removes only this account's decks and keeps guest, other owners and unassigned data.");
     }
 
@@ -98,15 +105,12 @@ internal static class GeuttunDeckChecks
     private static void CheckModel(string root)
     {
         var xl = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
-        var n4 = new GeuttunDeckStore(root, null, GeuttunDeckKind.N4);
         var user = new GeuttunDeckStore(root, "guest", GeuttunDeckKind.XL);
         var user2 = new GeuttunDeckStore(root, "a/b", GeuttunDeckKind.XL);
-        Require(xl.Capacity == 32 && n4.Capacity == 14 && new[] {xl.FilePath, n4.FilePath, user.FilePath, user2.FilePath}.Distinct().Count() == 4,
+        Require(xl.Capacity == 32 && new[] {xl.FilePath, user.FilePath, user2.FilePath}.Distinct().Count() == 3,
             "Size and storage are model- and owner-specific, including a user named guest.");
         GeuttunDeckPage Active(GeuttunDeckState s) => s.Pages.Single(p => p.Id == s.ActivePageId);
         var home = Active(xl.Read()).Id;
-        var n4Home = Active(n4.Read());
-        Require(n4Home.Keys.ContainsKey(10) && n4Home.Keys.ContainsKey(11), "N4 knob presses have local defaults.");
         string? opened = null;
         var key = new GeuttunDeckKey("내 시스템", "widget", "system", "#125a6c", "chart");
         var page = Active(xl.AddPage("작업"));
@@ -120,8 +124,8 @@ internal static class GeuttunDeckChecks
         opened = null;
         saved.Run(page.Id, 20, () => false, id => opened = id);
         Require(opened == null, "A switched account or closed view cannot dispatch.");
-        Require(Active(n4.Read()).Id == n4Home.Id && !user.Read().Pages.Any(p => p.Id == page.Id), "Model and owner stay isolated.");
-        Reject<ArgumentOutOfRangeException>(() => n4.SetKey(n4Home.Id, 14, key));
+        Require(!user.Read().Pages.Any(p => p.Id == page.Id), "Model and owner stay isolated.");
+        Reject<ArgumentOutOfRangeException>(() => xl.SetKey(home, 32, key));
         Reject<ArgumentOutOfRangeException>(() => xl.SetKey(page.Id, 32, key));
 
         var replacement = key with { Title = "시계", Target = "clock", Icon = "clock" };

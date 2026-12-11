@@ -1,276 +1,39 @@
 using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace ProPig.Habits;
 
-internal enum WidgetSettingsTab { Display, Behavior }
+internal enum WidgetSettingsTab { Display, Behavior, Appearance }
+
+internal sealed record WidgetSettingsActions(Action<Size> Resize, Action<int> Scale, Action<string, bool> SetPart,
+    Action<string>? SelectSystemView, Action ResetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> SetWindow,
+    Action Show)
+{
+    internal Action<bool>? SetSystemHardwareExpanded { get; init; }
+    internal WidgetAppearanceTransfer? AppearanceTransfer { get; init; }
+}
 
 internal sealed class WidgetSettings
 {
-    internal WidgetEntry Entry { get; }
     internal ProPigWindow Window { get; }
-    private readonly TextBlock dimensions = new();
-    private readonly TextBlock appearanceSummary = new();
-    private readonly TextBlock customScale = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(6, 4, 0, 0) };
-    private readonly TextBlock? memoryHelp;
-    private readonly Button showWidget;
-    private readonly TabControl tabs = new();
-    private readonly TextBlock saveHint;
-    private readonly Dictionary<Size, RadioButton> sizes = new();
-    private readonly Dictionary<int, RadioButton> scales = new();
-    private readonly Dictionary<string, CheckBox> parts = new();
-    private readonly Dictionary<string, RadioButton> systemViews = new();
-    private readonly Dictionary<int, RadioButton> opacities = new();
-    private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
-    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover;
+    private readonly WidgetSettingsPanel panel;
 
-    internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
-        Action<string, bool> setPart, Action<string>? selectSystemView, Action resetDisplay,
-        Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
-        Action show)
+    internal WidgetSettings(WidgetEntry entry, WidgetSettingsActions actions)
     {
-        Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
-        var muted = (Brush)Window.FindResource("HabitMuted");
-        var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 22, FontWeight = FontWeights.SemiBold };
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
-        showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0) };
-        showWidget.Click += (_, _) => show();
-        DockPanel.SetDock(showWidget, Dock.Right);
-        var heading = new DockPanel { Children = { showWidget, title } };
-        saveHint = Hint("변경 즉시 적용 · 자동 저장");
-        var header = new StackPanel { Margin = new Thickness(18, 14, 18, 10), Children = { heading, saveHint } };
-        DockPanel.SetDock(header, Dock.Top);
-        tabs.Style = (Style)Window.FindResource("WidgetSettingsTabs");
-        var display = AddTab("표시 항목");
-        var behavior = AddTab("창 동작");
-        var appearance = AddTab("모양");
-        tabs.SelectedIndex = 0;
-
-        if (selectSystemView != null)
+        panel = new WidgetSettingsPanel(entry, actions, close: Window.Close);
+        Window.Content = panel;
+        Window.PreviewKeyDown += (_, e) =>
         {
-            display.Children.Add(Section("시스템 정보 보기"));
-            var views = new WrapPanel();
-            foreach (var label in WidgetPresentation.SystemViews.Select(view => view.Label).Append(WidgetPresentation.CustomSystemView))
-            {
-                var option = Choice(label, "SystemView", () => selectSystemView(label));
-                if (label == WidgetPresentation.CustomSystemView)
-                {
-                    option.ToolTip = "직접 고른 표시 항목으로 돌아갑니다.";
-                    ToolTipService.SetShowOnDisabled(option, true);
-                }
-                systemViews.Add(label, option);
-                views.Children.Add(option);
-            }
-            display.Children.Add(views);
-            display.Children.Add(Hint("직접 고른 항목은 내 설정에 저장됩니다."));
-            memoryHelp = Hint("메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다.");
-            memoryHelp.Margin = new Thickness(24, 0, 0, 6);
-        }
-        foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
-
-        alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
-        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
-        lockPosition.ToolTip = "창 이동과 크기 조절을 잠급니다.";
-        hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
-        clickThrough = Check("클릭 통과", value => setWindow(options => options with { ClickThrough = value }));
-        dimOnHover = Check("마우스를 올리면 흐리게 표시", value => setWindow(options => options with { DimOnHover = value }));
-        behavior.Children.Add(alwaysOnTop);
-        behavior.Children.Add(lockPosition);
-        behavior.Children.Add(hideTaskbar);
-        behavior.Children.Add(clickThrough);
-        behavior.Children.Add(dimOnHover);
-        behavior.Children.Add(Hint("클릭을 뒤쪽 창으로 보냅니다. 위젯 관리의 ‘배치 편집’에서 위젯을 다시 조작할 수 있습니다."));
-        AddPart(behavior, new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
-
-        behavior.Children.Add(Section("창 크기"));
-        var sizeOptions = new WrapPanel();
-        foreach (var (label, size) in WidgetPresentation.Sizes(entry))
-        {
-            var option = Choice(label, "WidgetSize", () => resize(size));
-            option.ToolTip = $"{label} · {size.Width:0} × {size.Height:0}";
-            AutomationProperties.SetHelpText(option, $"창 크기 {size.Width:0} × {size.Height:0}");
-            sizes.Add(size, option);
-            sizeOptions.Children.Add(option);
-        }
-        behavior.Children.Add(sizeOptions);
-        dimensions.Foreground = muted;
-        dimensions.FontSize = 12;
-        dimensions.Margin = new Thickness(1, 4, 0, 0);
-        behavior.Children.Add(dimensions);
-        appearance.Children.Add(Section("글자와 내용 크기"));
-        var scaleOptions = new WrapPanel();
-        foreach (var percent in WidgetPresentation.Scales)
-        {
-            var option = Choice($"{percent}%", "WidgetScale", () => scale(percent));
-            scales.Add(percent, option);
-            scaleOptions.Children.Add(option);
-        }
-        customScale.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-        scaleOptions.Children.Add(customScale);
-        appearance.Children.Add(scaleOptions);
-
-        appearance.Children.Add(Section("창 모양"));
-        var effects = new StackPanel { Margin = new Thickness(12, 8, 12, 12) };
-        appearanceSummary.FontSize = 13;
-        appearanceSummary.FontWeight = FontWeights.SemiBold;
-        appearanceSummary.TextWrapping = TextWrapping.Wrap;
-        AutomationProperties.SetLiveSetting(appearanceSummary, AutomationLiveSetting.Polite);
-        effects.Children.Add(appearanceSummary);
-        effects.Children.Add(Section("불투명도"));
-        var opacityOptions = new WrapPanel();
-        foreach (var percent in new[] { 100, 85, 70 })
-        {
-            var option = Choice($"{percent}%", "WidgetOpacity", () => setWindow(options => options with
-            {
-                OpacityPercent = percent,
-                Backdrop = percent == 100 ? options.Backdrop : WidgetBackdrop.Solid
-            }));
-            AutomationProperties.SetName(option, $"창 불투명도 {percent}%");
-            if (percent < 100) option.ToolTip = "선택하면 단색 배경으로 적용됩니다.";
-            opacities.Add(percent, option);
-            opacityOptions.Children.Add(option);
-        }
-        effects.Children.Add(opacityOptions);
-        effects.Children.Add(Section("배경 효과"));
-        var backdropOptions = new WrapPanel();
-        foreach (var (backdrop, label) in new[] { (WidgetBackdrop.Solid, "기본"), (WidgetBackdrop.Mica, "Mica"), (WidgetBackdrop.Acrylic, "Acrylic") })
-        {
-            var option = Choice(label, "WidgetBackdrop", () => setWindow(options => options with
-            {
-                Backdrop = backdrop,
-                OpacityPercent = backdrop == WidgetBackdrop.Solid ? options.OpacityPercent : 100
-            }));
-            if (backdrop != WidgetBackdrop.Solid)
-                option.ToolTip = "Windows 11에서 창 불투명도 100%로 적용됩니다.";
-            backdrops.Add(backdrop, option);
-            backdropOptions.Children.Add(option);
-        }
-        effects.Children.Add(backdropOptions);
-        effects.Children.Add(Hint("Mica·Acrylic은 불투명도 100%에서 적용됩니다. 클릭 통과 또는 마우스 올림으로 흐려지는 동안은 기본 배경을 사용합니다."));
-        appearance.Children.Add(new Border { BorderBrush = (Brush)Window.FindResource("HabitLine"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = effects });
-
-        var reset = new Button { Content = "글자 크기·표시 항목 초기화", Style = (Style)Window.FindResource("HabitButton") };
-        reset.Click += (_, _) => resetDisplay();
-        var done = new Button { Content = "닫기", Style = (Style)Window.FindResource("HabitPrimaryButton"), MinWidth = 72,
-            HorizontalAlignment = HorizontalAlignment.Right };
-        done.Click += (_, _) => Window.Close();
-        DockPanel.SetDock(reset, Dock.Left);
-        var footer = new Border { Padding = new Thickness(16, 9, 16, 10), BorderThickness = new Thickness(0, 1, 0, 0),
-            BorderBrush = (Brush)Window.FindResource("HabitLine"), Child = new DockPanel { Children = { reset, done } } };
-        DockPanel.SetDock(footer, Dock.Bottom);
-        Window.Content = new DockPanel { Children = { header, footer, tabs } };
-        Window.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Window.Close(); } };
-
-        StackPanel AddTab(string name)
-        {
-            var panel = new StackPanel { Margin = new Thickness(18, 8, 12, 14) };
-            var scroll = new ScrollViewer { Content = panel, Style = (Style)Window.FindResource("HabitScrollViewer") };
-            tabs.Items.Add(new TabItem { Header = name, Content = scroll, Style = (Style)Window.FindResource("WidgetSettingsTab") });
-            return panel;
-        }
-
-        TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12,
-            Foreground = muted, Margin = new Thickness(0, 4, 0, 3) };
-
-        void AddPart(Panel panel, WidgetPart part)
-        {
-            var option = Check(part.Label, value => setPart(part.Key, value));
-            ToolTipService.SetShowOnDisabled(option, true);
-            parts.Add(part.Key, option);
-            panel.Children.Add(option);
-            if (part.Key == "memory-details" && memoryHelp != null)
-            {
-                option.Margin = new Thickness(24, 0, 0, 0);
-                panel.Children.Add(memoryHelp);
-            }
-        }
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            Window.Close();
+        };
     }
 
-    internal void SelectTab(WidgetSettingsTab tab) => tabs.SelectedIndex = (int)tab;
+    internal void SelectTab(WidgetSettingsTab tab) => panel.SelectTab(tab);
 
-    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen, bool editingLayout = false, bool hidden = false)
-    {
-        saveHint.Text = editingLayout ? isOpen ? "위치와 창 크기는 배치 완료를 누르면 저장됩니다."
-            : "창 크기를 배치하려면 먼저 위젯을 여세요." : "변경 즉시 적용 · 자동 저장";
-        showWidget.Content = hidden ? "다시 표시" : isOpen ? "창 찾기" : "열기";
-        AutomationProperties.SetName(showWidget, $"{Entry.Label} {showWidget.Content}");
-        bool matchesPreset = false;
-        foreach (var (size, option) in sizes)
-        {
-            bool selected = Math.Abs(currentSize.Width - size.Width) < 1 && Math.Abs(currentSize.Height - size.Height) < 1;
-            option.IsChecked = selected;
-            option.IsEnabled = !placement.Window.LockPosition && (!editingLayout || isOpen);
-            matchesPreset |= selected;
-        }
-        dimensions.Text = $"{(matchesPreset ? "현재 크기" : "사용자 지정")}   {currentSize.Width:0} × {currentSize.Height:0}";
-        var scale = WidgetPresentation.ValidScale(placement.ScalePercent);
-        foreach (var (percent, choice) in scales) choice.IsChecked = percent == scale;
-        customScale.Visibility = scales.ContainsKey(scale) ? Visibility.Collapsed : Visibility.Visible;
-        customScale.Text = $"현재 {scale}%";
-        var options = placement.Window;
-        alwaysOnTop.IsChecked = options.AlwaysOnTop;
-        hideTaskbar.IsChecked = options.HideFromTaskbar;
-        lockPosition.IsChecked = options.LockPosition;
-        clickThrough.IsChecked = options.ClickThrough;
-        dimOnHover.IsChecked = options.DimOnHover;
-        var opacity = Math.Clamp(options.OpacityPercent, 10, 100);
-        foreach (var (percent, choice) in opacities) choice.IsChecked = percent == opacity;
-        var materialsSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
-        var activeBackdrop = opacity == 100 && materialsSupported ? options.Backdrop : WidgetBackdrop.Solid;
-        var background = backdrops.GetValueOrDefault(activeBackdrop, backdrops[WidgetBackdrop.Solid]);
-        background.IsChecked = true;
-        appearanceSummary.Text = $"{background.Content} · 불투명도 {opacity}%";
-        foreach (var (appearance, option) in backdrops)
-        {
-            option.IsEnabled = appearance == WidgetBackdrop.Solid || materialsSupported;
-            if (appearance == WidgetBackdrop.Solid) continue;
-            var help = materialsSupported ? "선택하면 불투명도를 100%로 맞춥니다." : "Windows 11 22H2 이상에서 사용할 수 있습니다.";
-            option.ToolTip = help;
-            ToolTipService.SetShowOnDisabled(option, true);
-            AutomationProperties.SetHelpText(option, help);
-        }
-        if (Entry.Id == "system")
-        {
-            var selected = WidgetPresentation.SelectedSystemView(placement);
-            systemViews[WidgetPresentation.CustomSystemView].IsEnabled = WidgetPresentation.HasCustomSystemView(placement);
-            foreach (var (label, option) in systemViews) option.IsChecked = label == selected;
-            memoryHelp!.Visibility = placement.IsVisible("memory") ? Visibility.Collapsed : Visibility.Visible;
-        }
-        foreach (var (key, option) in parts)
-        {
-            option.IsChecked = placement.IsVisible(key);
-            var memoryHidden = key == "memory-details" && !placement.IsVisible("memory");
-            var noMetrics = key == "usage-history" && !placement.IsVisible("cpu") && !placement.IsVisible("gpu") && !placement.IsVisible("memory");
-            option.IsEnabled = !memoryHidden && !noMetrics;
-            option.ToolTip = memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
-                : noMetrics ? "CPU, GPU 또는 메모리를 표시하면 그래프를 선택할 수 있습니다." : null;
-            AutomationProperties.SetHelpText(option, option.ToolTip as string ?? "");
-        }
-    }
-
-    private static TextBlock Section(string text) => new() { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold,
-        Margin = new Thickness(0, 16, 0, 6) };
-
-    private RadioButton Choice(string label, string group, Action change)
-    {
-        var option = new RadioButton { Content = label, GroupName = group, Style = (Style)Window.FindResource("WidgetChoice") };
-        AutomationProperties.SetName(option, label);
-        option.Click += (_, _) => change();
-        return option;
-    }
-
-    private CheckBox Check(string label, Action<bool> change)
-    {
-        var option = new CheckBox { Content = label, Style = (Style)Window.FindResource("HabitOption"), MinHeight = 34 };
-        AutomationProperties.SetName(option, label);
-        option.Click += (_, _) => change(option.IsChecked == true);
-        return option;
-    }
+    internal void Refresh(DesktopWidgetPlacement placement, Size size, bool isOpen, bool editingLayout, bool hidden) =>
+        panel.Refresh(placement, size, isOpen, editingLayout, hidden);
 }

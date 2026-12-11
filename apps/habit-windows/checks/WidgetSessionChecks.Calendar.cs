@@ -184,6 +184,16 @@ internal static partial class WidgetSessionChecks
             Check(ReferenceEquals(Window(), window), "Repeat catalog activation must find the existing calendar.");
             controller.ActivatePanel("calendar");
             Check(ReferenceEquals(Window(), window), "The legacy calendar link must find the same window.");
+            bool CalendarSaved() => new WidgetLayoutStore(directory, null).ReadOrUpdate()
+                .FindPlacement(account ? FixtureUid : null, "clock")?.CalendarExpanded == true;
+            ClickCalendar(NamedButton(combined, "달력 접기"));
+            window.UpdateLayout();
+            Check(!calendar.IsVisible && !CalendarSaved() && Math.Abs(window.ActualHeight - 322) < 2,
+                "Hiding the month must persist without resizing a custom-size clock.");
+            ClickCalendar(NamedButton(combined, $"{today.Month}월 달력 열기"));
+            window.UpdateLayout();
+            Check(calendar.IsVisible && CalendarSaved() && Math.Abs(window.ActualHeight - 322) < 2,
+                "Showing the month must persist and preserve custom dimensions before restart.");
             controller.EditWidgetsFromTray();
             Check(window.IsEditingLayout && !window.PassesPointerInput, "Placement editing must restore pointer input on the native calendar.");
             app.MainWindow.Close();

@@ -1,6 +1,6 @@
-import { SiteHomePage } from '@/components/site-home/SiteHomePage';
-import { CORP_HOME_CONTENT } from '@/constants/siteHomeContent';
+import { CorpHomeGddooniExperience } from '@/components/corp/CorpHomeGddooniExperience';
+import { SiteAppDownload } from '@/components/site-home/SiteAppDownload';
 
 export default function CorpHomePage() {
-  return <SiteHomePage {...CORP_HOME_CONTENT} appSiteId="corp" />;
+  return <CorpHomeGddooniExperience appDownload={<SiteAppDownload siteId="corp" />} />;
 }

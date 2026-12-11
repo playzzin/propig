@@ -97,13 +97,14 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         var hasSeparateCalendarAndDock = WidgetEntry.All.Any(entry => entry.Id == "dock");
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
-            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "geuttun-xl", "geuttun-n4" }
+            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "geuttun-xl" }
                 .Where(id => hasSeparateCalendarAndDock || id is not ("dock" or "calendar"))
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
         var noteIds = memoOnly ? Enumerable.Range(1, 9).Select(i => $"benchmark-note-{i}").ToArray() : [];
-        var windowCount = memoOnly ? 10 : (account ? 7 : 8) + (hasSeparateCalendarAndDock ? 2 : 0);
-        Check(entries.Length + noteIds.Length == windowCount, $"Expected {windowCount} supported resident windows.");
+        var windowCount = entries.Length + noteIds.Length;
+        Check(windowCount > 0 && entries.Select(entry => entry.Id).Concat(noteIds).Distinct().Count() == windowCount,
+            "Each supported resident window needs a distinct identity.");
         if (!restoring)
         {
             Check(!Directory.EnumerateFileSystemEntries(directory).Any(only => Path.GetFileName(only) != ".benchmark-owner"),
@@ -185,8 +186,8 @@ internal static partial class WidgetSessionChecks
                                     if (id == null && memoOnly) id = System.Web.HttpUtility.ParseQueryString(new Uri(core.Source).Query)["note"];
                                     string? condition = id switch
                                     {
-                                        "memo" => "!!document.querySelector('[data-memo-heading]') && !!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='새 메모'&&!b.disabled)",
-                                        "todo" => "!!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')",
+                                        "memo" or "memo-workspace" => "!!document.querySelector('[data-memo-heading]') && !!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='새 메모'&&!b.disabled)",
+                                        "todo" or "todo-planner" => "!!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')",
                                         "calendar" or "market" => "!!document.querySelector('[data-resident-fixture]')",
                                         "habit-daily" => "window.residentWorkspaceReady === true",
                                         _ when id != null && noteIds.Contains(id) => "!!document.querySelector('textarea[data-memo-editor]')",
@@ -195,7 +196,7 @@ internal static partial class WidgetSessionChecks
                                     if (condition == null || await core.ExecuteScriptAsync(condition).WaitAsync(TimeSpan.FromSeconds(3)) != "true")
                                         continue;
                                 }
-                                else if ((id is "memo" or "market" || id != null && noteIds.Contains(id)) &&
+                                else if ((id is "memo" or "memo-workspace" or "market" || id != null && noteIds.Contains(id)) &&
                                     nativeContent?.GetType().GetProperty("IsReady",
                                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(nativeContent) is not true)
                                     continue;

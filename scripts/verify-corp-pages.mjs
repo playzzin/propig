@@ -18,11 +18,13 @@ const pageSpecs = [
   {
     slug: 'corp-home',
     path: '/corp',
-    requiredTexts: ['기업 사이트 홈', '기업 운영 메뉴', '사업제휴', '제휴하기'],
+    requiredTexts: ['그뚠상사입니다', '그뚠상사 실시간 상황판', '어느 층으로 모실까요?'],
+    visualReadySelector: '#corp-home-title',
+    screenshotProbe: { label: 'company lobby', selector: 'img[src$="/home-lobby.webp"]', minLuminanceRange: 35 },
     targets: [
-      { label: 'hero heading', selector: 'main#content-area h1', text: '기업 사이트 홈', minWidth: 140, minHeight: 18 },
-      { label: 'operations menu', selector: 'h2,section,div', text: '기업 운영 메뉴', minWidth: 180, minHeight: 28 },
-      { label: 'partnership entry', selector: '#content-area a,#content-area article,#content-area button', text: '사업제휴', minWidth: 90, minHeight: 38 },
+      { label: 'hero heading', selector: '#corp-home-title', text: '그뚠상사입니다', minWidth: 140, minHeight: 18 },
+      { label: 'live dashboard', selector: '#corp-home-dash-title', text: '그뚠상사 실시간 상황판', minWidth: 150, minHeight: 28 },
+      { label: 'floor guide', selector: '#corp-home-floors-title', text: '어느 층으로 모실까요?', minWidth: 130, minHeight: 28 },
     ],
   },
   {
@@ -38,29 +40,25 @@ const pageSpecs = [
   {
     slug: 'product-introduction',
     path: '/corp/company/product-introduction',
-    requiredTexts: ['제품소개', 'PRODUCT CATALOG', '데스크테리어 IoT 구축', '웹·앱 개발', '크리에디터'],
+    requiredTexts: ['제품구매', '바로 고를 수 있는 패키지 9종', '데스크테리어 IoT 스타터', '웹·앱 개발', '크리에이터 판매 패키지'],
     screenshotProbe: { label: 'business panorama', selector: '#product-business-panorama', minWidth: 280, minHeight: 180 },
     visualReadySelector: '#product-film-title',
     targets: [
-      { label: 'product heading', selector: '#product-catalog-title', text: '제품소개', minWidth: 90, minHeight: 18 },
-      { label: 'product catalog', selector: 'h1,h2,section,div,span,strong', text: 'PRODUCT CATALOG', minWidth: 120, minHeight: 18 },
-      { label: 'purchase consultation', selector: 'a', text: '구매 상담 신청', minWidth: 110, minHeight: 36 },
+      { label: 'product heading', selector: '#product-catalog-title', text: '제품구매', minWidth: 90, minHeight: 18 },
+      { label: 'purchase steps', selector: '#product-catalog ol[aria-label="구매 후 진행 순서"]', text: '견적·계약', minWidth: 120, minHeight: 18 },
+      { label: 'custom consultation', selector: '#product-catalog a', text: '맞춤 견적 문의', minWidth: 110, minHeight: 36 },
     ],
   },
   {
     slug: 'staff-intro',
     path: '/corp/company/staff-intro',
-    requiredTexts: ['한 사람의 방향, 함께 움직이는 조직.', '총괄본부장', 'CEO 중심 협업 네트워크', '사업확장부', '전략적 지원 조직'],
-    visualReadySelector: '#staff-intro-title',
-    interaction: 'staff-drawer',
+    requiredTexts: ['직원 101명을 공개합니다.', '전원 그뚠이', '직원 101명의 하루', '전략 지원 조직'],
+    visualReadySelector: '#staff-hero-title',
+    screenshotProbe: { label: 'clone lab', selector: 'img[src$="/staff-clone.webp"]', minLuminanceRange: 30 },
     targets: [
-      { label: 'staff heading', selector: '#staff-intro-title', text: '한 사람의 방향, 함께 움직이는 조직.', minWidth: 200, minHeight: 28 },
-      { label: 'division network', selector: 'span', text: 'CEO 중심 협업 네트워크', minWidth: 100, minHeight: 14 },
-      { label: 'organization counts', selector: '[aria-label="조직 구성"]', text: '전문 부서', minWidth: 220, minHeight: 28 },
-    ],
-    performanceTargets: [
-      { label: 'staff org nodes', selector: '[data-performance-region="staff-org-node"]', expectedCount: 10, contentVisibility: 'visible' },
-      { label: 'staff support profiles', selector: '[data-performance-region="staff-flow-step"]', expectedCount: 5, contentVisibility: 'visible' },
+      { label: 'staff heading', selector: '#staff-hero-title', text: '직원 101명을 공개합니다.', minWidth: 170, minHeight: 28 },
+      { label: 'AI roll call', selector: '#staff-roll-title', text: '아침 점호', minWidth: 110, minHeight: 22 },
+      { label: 'ten divisions', selector: '#staff-div-title', text: '부서는 10개', minWidth: 120, minHeight: 22 },
     ],
   },
   {
@@ -164,9 +162,6 @@ async function scrollPageToTop(page) {
 }
 
 async function waitForVisualReady(page, spec) {
-  if (spec.slug === 'staff-intro') {
-    await page.waitForFunction(() => document.querySelectorAll('#staff-intro-title').length === 1);
-  }
   const imageSelector = spec.screenshotProbe?.selector;
   if (imageSelector?.startsWith('img')) {
     await page.waitForFunction((selector) => {
@@ -208,22 +203,6 @@ async function waitForVisualReady(page, spec) {
     }
   }
 
-  await waitForAnimationFrame(page);
-}
-
-async function waitForStaffDrawerVisualReady(page) {
-  await page.waitForFunction(
-    () => {
-      const dialog = document.querySelector('[role="dialog"][aria-modal="false"][aria-labelledby="profile-drawer-title"]');
-      if (!(dialog instanceof HTMLElement)) return false;
-
-      const rect = dialog.getBoundingClientRect();
-      const rightGap = window.innerWidth - rect.right;
-      return rect.width > 280 && rightGap >= 0 && rightGap <= 32;
-    },
-    undefined,
-    { timeout: 10_000 },
-  );
   await waitForAnimationFrame(page);
 }
 
@@ -378,75 +357,49 @@ function assertCorporatePage(evidence, viewportName, spec) {
   }
 }
 
-async function verifyStaffOverview(page, viewportName) {
-  const board = page.locator('[data-staff-overview]');
-  assert.equal(await board.locator('[data-team-profile]').count(), 100, `${viewportName} must expose all 100 teams`);
-  assert.equal(await board.getByRole('button', { name: /상세 프로필 열기$/ }).count(), 125, `${viewportName} must expose every staff profile`);
-  const stage = page.locator('#staff-collaboration');
-  await stage.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.querySelector('#staff-collaboration')?.getAttribute('data-running') === 'true');
-  await stage.getByRole('button', { name: '대화 일시정지', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('[data-staff-overview]')?.getAttribute('data-motion-running') === 'false');
-  assert.equal(await board.evaluate(element => element.getAnimations({ subtree: true })
-    .filter(animation => animation.effect?.getTiming().iterations === Infinity && animation.playState === 'running').length), 0,
-  `${viewportName} pausing must stop continuous organization animations`);
-  const step = Number(await stage.getAttribute('data-step'));
-  await stage.getByRole('button', { name: '다음 대화', exact: true }).click();
-  assert.equal(Number(await stage.getAttribute('data-step')), (step + 1) % 7, `${viewportName} paused conversation must support manual navigation`);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForFunction(() => document.querySelector('#staff-collaboration button[aria-label="동작 줄임 설정으로 자동 재생 꺼짐"]')?.disabled === true);
-  assert.equal(await board.evaluate(element => element.getAnimations({ subtree: true })
-    .filter(animation => animation.effect?.getTiming().iterations === Infinity).length), 0,
-  `${viewportName} reduced motion must remove continuous organization animations`);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+async function verifyCorpHome(page) {
+  await page.locator('section[aria-labelledby="corp-home-title"][data-open]').waitFor();
+  const floors = page.locator('#corp-home-floors');
+  const buttons = floors.getByRole('group', { name: '층 버튼' }).getByRole('button');
+  assert.equal(await buttons.count(), 8, 'Every company floor is reachable.');
+  await buttons.getByText('제품구매', { exact: true }).click();
+  const next = floors.locator('a[href="/corp/company/product-introduction"]');
+  await next.waitFor();
+  await next.scrollIntoViewIfNeeded();
+  assert.equal(await floors.getByRole('heading', { name: '제품구매', exact: true }).count(), 1);
 }
 
-async function verifyStaffDrawerAccessibility(page, viewportName, screenshotPath) {
-  const profileTrigger = page.locator('button[aria-label$="상세 프로필 열기"]').first();
-  await profileTrigger.waitFor({ state: 'visible', timeout: 10_000 });
-  await profileTrigger.scrollIntoViewIfNeeded();
-  await profileTrigger.focus();
-  const triggerLabel = await profileTrigger.getAttribute('aria-label');
-  await profileTrigger.click();
+async function verifyStaffPage(page, viewportName, screenshotPath) {
+  const hero = page.locator('#staff-hero-title');
+  await page.getByRole('button', { name: /복제 버튼 누르기/ }).click();
+  await hero.getByText('직원 102명을 공개합니다.').waitFor();
+  const roll = page.locator('section[aria-labelledby="staff-roll-title"]');
+  const profiles = roll.locator('ul > li > button');
+  assert.equal(await profiles.count(), 100, `${viewportName} must expose all 100 AI team leads`);
+  const filters = roll.getByRole('group', { name: '부서 필터' });
+  assert.equal(await filters.getByRole('button').count(), 11);
+  await filters.getByRole('button').nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll('[aria-labelledby="staff-roll-title"] ul > li > button').length < 100);
+  assert.ok((await profiles.count()) > 0, 'A department filter must retain its profiles');
 
-  const dialog = page.locator('[role="dialog"][aria-modal="false"][aria-labelledby="profile-drawer-title"]').first();
-  await dialog.waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal(
-    await page.locator('[role="dialog"][aria-modal="true"][aria-labelledby="profile-drawer-title"]').count(),
-    0,
-    `${viewportName} staff profile must remain non-modal`,
-  );
-
-  const closeButton = dialog.locator('button[aria-label="프로필 닫기"]').first();
-  await closeButton.waitFor({ state: 'visible', timeout: 5_000 });
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '프로필 닫기', undefined, {
-    timeout: 5_000,
-  });
-
-  await waitForStaffDrawerVisualReady(page);
+  const trigger = profiles.first();
+  await trigger.press('Enter');
+  const dialog = page.locator('dialog[open][aria-labelledby="dossier-title"]');
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === '닫기');
   await captureVerifiedScreenshot(page, {
     screenshotPath,
     minSize: viewportName === 'mobile' ? 8_000 : 12_000,
     viewportName,
-    slug: 'staff drawer',
-    probe: { label: 'staff drawer title', selector: '#profile-drawer-title', minLuminanceRange: 55 },
+    slug: 'staff dossier',
+    probe: { label: 'staff dossier title', selector: '#dossier-title', minLuminanceRange: 45 },
   });
-
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Shift+Tab');
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '프로필 닫기', undefined, {
-    timeout: 5_000,
-  });
-
   await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden', timeout: 5_000 });
-  await page.waitForFunction(
-    (expectedLabel) => document.activeElement?.getAttribute('aria-label') === expectedLabel,
-    triggerLabel,
-    { timeout: 5_000 },
-  );
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await trigger.evaluate(button => document.activeElement === button), 'Closing the staff dossier restores keyboard focus');
+  await filters.getByRole('button', { name: '전체', exact: true }).click();
+  assert.equal(await profiles.count(), 100);
 }
-
 async function verifyCeoProfileSwitch(page, viewportName) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -642,6 +595,13 @@ async function verifyCompanyIntroduction(page, viewportName) {
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'true');
   assert.ok(await brandDetail.getByRole('link', { name: '그뚠앱 열기' }).isVisible());
+  const appMotion = brandDetail.locator('[aria-label="그뚠앱 기능 소개 모션그래픽"]');
+  await appMotion.getByRole('group', { name: '기능 선택' }).waitFor();
+  for (const scene of ['app-desk', 'app-jarvis', 'app-sofa']) {
+    const image = appMotion.locator(`img[src$="/${scene}.webp"]`);
+    await image.scrollIntoViewIfNeeded();
+    await image.evaluate(element => element.decode());
+  }
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
   assert.ok(await brandDetail.isHidden());
@@ -947,7 +907,7 @@ async function verifyProductShowcase(page, viewportName) {
     overflow: main.scrollWidth > main.clientWidth + 1,
     nestedMain: main.querySelectorAll('main').length,
   }));
-  assert.deepEqual(structure.sections, ['product-business-panorama', 'company-introduction-execution', 'catalog']);
+  assert.deepEqual(structure.sections, ['product-business-panorama', 'product-catalog']);
   assert.equal(structure.overflow, false, `${viewportName} product introduction overflow`);
   assert.equal(structure.nestedMain, 0);
   const reel = page.locator('#product-business-panorama');
@@ -971,15 +931,6 @@ async function verifyProductShowcase(page, viewportName) {
   } finally {
     await page.emulateMedia({ reducedMotion: null });
   }
-  const automationTab = page.locator('#company-execution-tab-automation');
-  await automationTab.scrollIntoViewIfNeeded();
-  await automationTab.click();
-  const panel = page.locator('#company-execution-panel');
-  assert.equal(await panel.getAttribute('aria-labelledby'), 'company-execution-tab-automation');
-  assert.equal(await panel.locator('[data-execution-stage]').count(), 5);
-  assert.ok((await panel.textContent()).includes('업무 흐름 측정'));
-  assert.ok((await panel.textContent()).includes('안정화와 확장'));
-
   const main = page.locator('#content-area');
   await main.evaluate(element => { element.scrollTop = 0; });
   const catalogLink = page.getByRole('link', { name: '제품 목록', exact: true });
@@ -987,36 +938,74 @@ async function verifyProductShowcase(page, viewportName) {
     const box = element.getBoundingClientRect();
     return box.y >= 0 && box.bottom <= window.innerHeight && box.height >= 44;
   });
-  assert.equal(inFirstViewport, true, 'The catalog link is usable in the first viewport.');
+  assert.equal(inFirstViewport, true, 'The purchase link is usable in the first viewport.');
   if (viewportName === 'mobile') await catalogLink.tap();
-  else {
-    await catalogLink.focus();
-    await page.keyboard.press('Enter');
-  }
+  else await catalogLink.press('Enter');
   await page.waitForFunction(() => location.hash === '#product-catalog' && document.activeElement?.id === 'product-catalog');
   await page.keyboard.press('Tab');
-  assert.equal(await page.locator('#product-category-tab-iot').evaluate(tab => document.activeElement === tab), true);
-  await page.locator('#product-category-tab-web-app').click();
+  const catalog = page.locator('#product-catalog');
+  const filters = catalog.getByRole('group', { name: '패키지 분류' });
+  const allPackages = filters.getByRole('button', { name: /^전체/ });
+  assert.ok(await allPackages.evaluate(button => document.activeElement === button));
 
-  const cyCards = page.locator('[data-product-id^="cy-"][data-product-accordion]');
-  assert.equal(await cyCards.locator('img').count(), 0, 'Closed CY cards do not mount images.');
-  const cyCard = cyCards.filter({ has: page.getByText('CY 모바일 현장일보 웹앱', { exact: true }) });
-  assert.equal(await cyCard.getByText('CY 실제 구동', { exact: true }).isVisible(), true);
-  await cyCard.getByRole('button').click();
-  const quote = cyCard.getByRole('link', { name: 'CY 상품 견적 요청', exact: true });
-  const primaryImage = cyCard.locator('figure img').first();
-  const imageFollowsQuote = await cyCard.evaluate(card => {
-    const link = card.querySelector('a[href^="mailto:"]');
-    const image = card.querySelector('figure img');
-    return Boolean(link && image && (link.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING));
-  });
-  assert.equal(imageFollowsQuote, true, 'CY scope and quote precede the screenshots in reading order.');
-  assert.match(await quote.getAttribute('href'), /^mailto:support@propig\.com\?/);
-  await primaryImage.scrollIntoViewIfNeeded();
-  await primaryImage.evaluate(image => image.decode());
-  assert.equal(await primaryImage.getAttribute('loading'), 'lazy');
-  await cyCard.getByRole('button').click();
-  assert.equal(await cyCards.locator('img').count(), 0, 'Closing a card removes its lazy images.');
+  if (viewportName === 'mobile') {
+    const bounds = await catalog.locator('#product-catalog-title').evaluate(title => {
+      const animation = title.getAnimations()[0];
+      const time = animation?.currentTime;
+      if (animation?.effect) animation.currentTime = animation.effect.getTiming().delay + 40;
+      const {left, right} = title.getBoundingClientRect();
+      if (animation && typeof time === 'number') animation.currentTime = time;
+      return { left, right, viewport: window.innerWidth };
+    });
+    assert.ok(bounds.left >= -1 && bounds.right <= bounds.viewport + 1,
+      'The mobile heading must stay in frame during its entrance.');
+  }
+  const cards = catalog.locator('button[data-product-id][aria-haspopup="dialog"]');
+  assert.equal(await cards.count(), 9);
+  const steps = catalog.getByRole('list', { name: '구매 후 진행 순서' });
+  assert.equal(await steps.getByRole('listitem').count(), 5);
+
+  const webPackages = filters.getByRole('button', { name: /^웹·앱 개발/ });
+  await webPackages.click();
+  assert.equal(await webPackages.getAttribute('aria-pressed'), 'true');
+  assert.equal(await cards.count(), 3);
+  const cyCard = catalog.locator('button[data-product-id="pkg-cy-erp"]');
+  const items = cyCard.locator('img[src$="/pkg-cy-erp-items.webp"]');
+  await items.scrollIntoViewIfNeeded();
+  await items.evaluate(image => image.decode());
+  assert.equal(await items.getAttribute('loading'), 'lazy');
+
+  if (viewportName === 'desktop') {
+    await cyCard.hover();
+    assert.match(await items.evaluate(image => getComputedStyle(image).animationName), /itemsPop/);
+    const smoke = cyCard.locator('[data-package-smoke] i').first();
+    assert.match(await smoke.evaluate(puff => getComputedStyle(puff).animationName), /puff/);
+    assert.ok(await cyCard.getByText('자동화 실행 중…', { exact: true }).evaluate(status =>
+      Number(getComputedStyle(status).opacity) > 0.9));
+    await page.waitForFunction(() => {
+      const cy = document.querySelector('#product-catalog [data-product-id="pkg-cy-erp"]');
+      const status = cy && [...cy.querySelectorAll('[data-kind] span')].find(node => node.textContent === '자동 완료');
+      return status && Number(getComputedStyle(status).opacity) > 0.95;
+    }, null, { timeout: 8_000 });
+  }
+
+  if (viewportName === 'mobile') await cyCard.tap();
+  else await cyCard.press('Enter');
+  const detail = page.getByRole('dialog', { name: 'CY 현장관리 ERP', exact: true });
+  await detail.waitFor();
+  assert.equal(await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href'),
+    '/corp/partnership/business?product=pkg-cy-erp');
+  const tax = detail.getByRole('button', { name: /세금계산서·미수금 연동/ });
+  await tax.click();
+  assert.equal(await tax.getAttribute('aria-pressed'), 'true');
+  const total = detail.locator('[aria-live="polite"]');
+  await total.getByText('710만원', { exact: true }).waitFor();
+  const care = detail.getByRole('button', { name: /월 유지보수/ });
+  await care.click();
+  await total.getByText('월 30만원', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await detail.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-product-id') === 'pkg-cy-erp');
 }
 
 async function verifyCompanyRouteNavigation(context, viewport) {
@@ -1024,8 +1013,8 @@ async function verifyCompanyRouteNavigation(context, viewport) {
   const runtimeErrors = [];
   const routeSpecs = [
     { path: '/corp/company/ceo-intro', text: '그뚠이 원맨쇼' },
-    { path: '/corp/company/staff-intro', text: 'CEO 중심 협업 네트워크' },
-    { path: '/corp/company/product-introduction', text: 'PRODUCT CATALOG' },
+    { path: '/corp/company/staff-intro', text: '직원 101명을 공개합니다.' },
+    { path: '/corp/company/product-introduction', text: '제품구매' },
     { path: '/corp/company/introduction', text: 'SIMPLYPIG' },
   ];
   const removedPaths = [
@@ -1132,11 +1121,11 @@ try {
         probe: spec.screenshotProbe ?? spec.targets[0],
       });
 
-      if (spec.interaction === 'staff-drawer') {
-        const interactionScreenshotPath = path.join(screenshotDir, `${spec.slug}-drawer-${viewport.name}.png`);
-        await verifyStaffDrawerAccessibility(page, viewport.name, interactionScreenshotPath);
-        await verifyStaffOverview(page, viewport.name);
+      if (spec.slug === 'staff-intro') {
+        const interactionScreenshotPath = path.join(screenshotDir, `${spec.slug}-dossier-${viewport.name}.png`);
+        await verifyStaffPage(page, viewport.name, interactionScreenshotPath);
       }
+      if (spec.slug === 'corp-home') await verifyCorpHome(page);
 
       if (spec.slug === 'ceo-intro') {
         await verifyCeoProfileSwitch(page, viewport.name);

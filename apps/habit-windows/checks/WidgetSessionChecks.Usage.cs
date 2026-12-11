@@ -67,9 +67,9 @@ internal static partial class WidgetSessionChecks
         var quota = new PcProvider("claude", "OK", 25, 60, now.ToUnixTimeMilliseconds(),
             now.AddDays(2).ToUnixTimeMilliseconds(), now.AddMinutes(-2).ToUnixTimeMilliseconds(), "connected");
         var partial = NativeUsageModel.Current(quota, now);
-        Check(partial is { Short: 100, ShortReset: null, Weekly: 60, Status: "OK" } &&
-            NativeUsageModel.Reset(quota.ShortReset, now).StartsWith("초기화됨") &&
-            NativeUsageModel.Pace(partial, null, now).Contains("하루 약"), "The elapsed quota reads as unused independently while reset and weekly pace remain.");
+        Check(partial is { Short: null, Weekly: 60, Status: "OK" } &&
+            NativeUsageModel.Reset(quota.ShortReset, now) == "갱신 대기" &&
+            NativeUsageModel.Pace(partial, null, now).Contains("하루 약"), "An elapsed quota cannot masquerade as live. Weekly pace remains.");
         var dimmed = NativeUsageModel.Current(quota with { MeasuredAt = now.AddMinutes(-16).ToUnixTimeMilliseconds() }, now);
         Check(dimmed is { Status: "OK", Weekly: 60 } && NativeUsageModel.Dimmed(dimmed, now) &&
             NativeUsageModel.Stamp(dimmed.MeasuredAt, now) == "16분 전 측정", "Readings older than ten minutes are dimmed with their age.");
@@ -200,7 +200,7 @@ internal static partial class WidgetSessionChecks
         Expander Section(NativeUsage view, string label) => Visuals<Expander>(view).Single(part => AutomationProperties.GetName(part) == label);
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 326) < 2 &&
             ((FrameworkElement)usage.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } &&
-            !Visuals<WebView2>(window).Any() && Text(usage, "주간 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
+            !Visuals<WebView2>(window).Any() && Text(usage, "7일 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
             Text(usage, "Claude Code 상태줄에서 수집") && Text(usage, "ChatGPT Pro") && Text(usage, "Claude Max") &&
             !Section(usage, "Codex 초기화권").IsVisible && !Text(usage, "주간 잔여 98%"),
             "Narrow account usage must render native quotas, history, scope and saved presentation settings.");
@@ -251,7 +251,7 @@ internal static partial class WidgetSessionChecks
         {
             controller.ThemeResources.Apply(theme, theme == WidgetTheme.Paper ? "plum" : "sky", WidgetThemeChecks.FixtureFont);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Check(Text(usage, "주간 잔여 42%") && shortInput.IsKeyboardFocused && HasOutline(shortInput) &&
+            Check(Text(usage, "7일 잔여 42%") && shortInput.IsKeyboardFocused && HasOutline(shortInput) &&
                 shortInput.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont, StringComparison.OrdinalIgnoreCase) &&
                 shortInput.Text == "18.5", "Theme and Korean font changes retain focus and typed notes.");
             if (theme == WidgetTheme.Paper)
@@ -288,13 +288,13 @@ internal static partial class WidgetSessionChecks
         fixture.Automatic = false;
         fixture.Stale = true;
         await Paused(window.Hide, window.Show, "hidden");
-        Check(Text(usage, "이전 측정") && !Text(usage, "주간 잔여 42%") && Text(usage, "주간 잔여 72%"),
+        Check(Text(usage, "이전 측정") && !Text(usage, "7일 잔여 42%") && Text(usage, "주간 잔여 72%"),
             "Old automatic quotas must not look current; the account's manual record survives.");
         fixture.Stale = false;
         fixture.ShortExpired = true;
         await Paused(() => window.WindowState = WindowState.Minimized, () => window.WindowState = WindowState.Normal, "minimized");
-        Check(!Text(usage, "5시간 잔여 20%") && Text(usage, "5시간 잔여 100%") && Text(usage, "7일 잔여 66%") && Text(usage, "초기화됨"),
-            "Only the expired window reads as unused, with the weekly window intact.");
+        Check(Text(usage, "5시간 잔여 · 갱신 대기") && !Text(usage, "5시간 잔여 100%") && Text(usage, "7일 잔여 66%") && Text(usage, "직전 측정 20%"),
+            "Only the expired window shows the previous measurement, with the weekly window intact.");
         fixture.ShortExpired = false;
 
         var caption = window.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC 연결 설정"));
@@ -359,7 +359,7 @@ internal static partial class WidgetSessionChecks
         var next = Visuals<NativeUsage>(Window()!).Single();
         fixture.HeldTransfer.TrySetResult();
         fixture.HeldTransfer = null;
-        await WaitFor(() => Text(next, "주간 잔여 19%"), "The current view must display only its own sample.");
+        await WaitFor(() => Text(next, "7일 잔여 19%"), "The current view must display only its own sample.");
         Section(next, "사용량 직접 기록").IsExpanded = true;
         Window()!.UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

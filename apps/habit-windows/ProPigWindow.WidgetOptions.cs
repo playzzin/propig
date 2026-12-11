@@ -34,7 +34,8 @@ internal sealed partial class ProPigWindow
     private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
     private bool hoverDimmed;
     internal bool TracksHover => presentation?.Window.DimOnHover == true && IsVisible &&
-        WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast;
+        WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast && !ClearForInteraction;
+    private bool ClearForInteraction => IsActive && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
     internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
     internal event Action<ProPigWindow>? HoverTrackingChanged;
 
@@ -51,21 +52,47 @@ internal sealed partial class ProPigWindow
         ApplyWindowOptions();
     }
 
+    private bool summonTopmost, topmostBeforeSummon;
+
+    // A summoned XL stays above other windows for the visit only. The saved Always on Top option is
+    // reapplied when the visit ends, including a change the user made during it.
+    internal bool SummonTopmost
+    {
+        get => summonTopmost;
+        set
+        {
+            if (summonTopmost == value) return;
+            if (value) topmostBeforeSummon = Topmost;
+            summonTopmost = value;
+            if (presentation?.Window == null) Topmost = value || topmostBeforeSummon;
+            else ApplyWindowOptions();
+        }
+    }
+
     private void ApplyWindowOptions()
     {
-        if (presentation?.Window is not { } options) return;
-        Topmost = options.AlwaysOnTop;
+        if (presentation?.Window is not { } options) { if (summonTopmost) Topmost = true; return; }
+        Topmost = options.AlwaysOnTop || summonTopmost;
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
         if (!TracksHover) hoverDimmed = false;
         HoverTrackingChanged?.Invoke(this);
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         var highContrast = HighContrast;
-        var baseOpacity = highContrast ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
+        var baseOpacity = highContrast || ClearForInteraction ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
         var opacity = hoverDimmed ? baseOpacity * 65 / 100 : baseOpacity;
         var clickThrough = PassesPointerInput;
         var layered = clickThrough || opacity < 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);
+        if (HasLauncherDock)
+        {
+            // WPF owns per-pixel alpha for the rounded dock. A global layered alpha would
+            // disable its next UpdateLayeredWindow frame. Keep hit-through as an independent option.
+            var desired = LayeredStyle | (clickThrough ? TransparentStyle : 0);
+            if ((style & PointerStyleMask) != desired) SetWidgetPointerStyle(hwnd, style, desired);
+            Opacity = opacity / 100d;
+            return;
+        }
         var desiredStyle = (layered ? LayeredStyle : 0) | (clickThrough ? TransparentStyle : 0);
         var effect = (opacity, options.Backdrop, clickThrough, highContrast, ChromeAppearance);
         if (appliedEffect == effect && (style & PointerStyleMask) == desiredStyle) return;

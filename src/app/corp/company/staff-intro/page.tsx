@@ -1,5 +1,5 @@
-import { StaffIntroOrgChartExperience } from '@/components/corp/StaffIntroOrgChartExperience';
+import { StaffGddooniExperience } from '@/components/corp/StaffGddooniExperience';
 
 export default function CompanyStaffIntroPage() {
-  return <StaffIntroOrgChartExperience />;
+  return <StaffGddooniExperience />;
 }

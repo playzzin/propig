@@ -22,7 +22,10 @@ internal enum DesktopSurface
     Todo, System, Clock, Calendar, Usage, MiraBox, Dock,
     Market,
     Dashboard, Store, MemoWorkspace, StickyNotes, TodoPlanner, HabitDaily, HabitStats, HabitManage,
-    HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4, GeuttunXL, GeuttunN4
+    HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4, GeuttunXL,
+    // Legacy widget.json dictionaries serialize this name. It has no entry, renderer or route.
+    GeuttunN4,
+    QuickLauncher
 }
 
 internal sealed class MarketWidgetBridge(bool snapshotOnly, Func<bool> isCurrent, Action<NativeMarketSnapshot> received,

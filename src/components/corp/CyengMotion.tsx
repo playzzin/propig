@@ -1,5 +1,6 @@
 'use client';
 
+import { ClipboardList, HardHat, MapPin, Package, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import styles from './CyengMotion.module.css';
 
@@ -134,14 +135,16 @@ const SCENES = [
   { title: '현장은 스마트폰으로', sub: '출근 체크 · 작업일보 · 자재 승인 · 안전 점검 · 노임 서명까지 손안에서', ms: 9200 },
 ] as const;
 
+const CYENG_LOGO = '/images/corp/brands/cyeng-erp-logo.webp';
+
 const SCREENS = ['대시보드', '출력일보', '기성청구', '자재', '노임 · 급여', '세무 · 회계'] as const;
 const SCREEN_MS = 1450;
 const PHONE_TABS = [
-  { icon: '📍', label: '출근' },
-  { icon: '📝', label: '일보' },
-  { icon: '📦', label: '자재' },
-  { icon: '🦺', label: '안전' },
-  { icon: '✍️', label: '서명' },
+  { Icon: MapPin, label: '출근' },
+  { Icon: ClipboardList, label: '일보' },
+  { Icon: Package, label: '자재' },
+  { Icon: HardHat, label: '안전' },
+  { Icon: PenLine, label: '서명' },
 ] as const;
 const PHONE_MS = 1750;
 
@@ -471,7 +474,11 @@ export default function CyengMotion() {
         <div className={styles.core}>
           <span className={styles.ringOuter} />
           <span className={styles.ringInner} />
-          <span className={styles.coreLabel}><b>CY</b>청연 ERP</span>
+          <span className={styles.ripple} />
+          <span className={styles.ripple} data-late />
+          <span className={styles.coreOrbiter}><i /></span>
+          <span className={styles.coreLogo}><img src={CYENG_LOGO} alt="" /></span>
+          <span className={styles.coreName}>청연 ERP</span>
         </div>
 
         <ul className={styles.orbit}>
@@ -513,7 +520,7 @@ export default function CyengMotion() {
           </span>
           <span className={styles.tabBar}>
             {PHONE_TABS.map((tab, index) => (
-              <i key={tab.label} data-on={index === phone || undefined}><em>{tab.icon}</em>{tab.label}</i>
+              <i key={tab.label} data-on={index === phone || undefined}><em><tab.Icon aria-hidden="true" /></em>{tab.label}</i>
             ))}
           </span>
         </div>

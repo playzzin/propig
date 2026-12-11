@@ -1,9 +1,12 @@
 'use client';
 
+import { Building2, Forklift, HardHat } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import styles from './JeongukMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
+
+const JEONGUK_LOGO = '/images/corp/brands/jeonguk-system-logo.webp';
 type Pt = { x: number; y: number };
 type Layout = { hub: Pt; clients: Pt[]; rentals: Pt[]; builders: Pt[] };
 
@@ -115,7 +118,7 @@ function packetsFor(step: number, l: Layout): Packet[] {
 function Node({ p, kind, name, role, active, erp, investor, index }: { p: Pt; kind: string; name: string; role: string; active: boolean; erp: boolean; investor: boolean; index: number }) {
   return (
     <div className={styles.node} data-kind={kind} data-active={active || undefined} data-erp={erp || undefined} data-investor={investor || undefined} style={{ '--x': `${p.x}%`, '--y': `${p.y}%`, '--i': index } as Style}>
-      <span className={styles.nodeIcon}>{kind === 'client' ? '🏢' : kind === 'rent' ? '🚜' : '👷'}</span>
+      <span className={styles.nodeIcon}>{kind === 'client' ? <Building2 aria-hidden="true" /> : kind === 'rent' ? <Forklift aria-hidden="true" /> : <HardHat aria-hidden="true" />}</span>
       {investor ? <em className={styles.investTag}>💰 지분 30%</em> : null}
       <b>{name}</b>
       <small>{role}</small>
@@ -334,7 +337,9 @@ export default function JeongukMotion() {
 
         <div className={styles.hub} style={{ '--x': `${hub.x}%`, '--y': `${hub.y}%` } as Style}>
           <span className={styles.hubRing} />
-          <span className={styles.hubCore}><b>전국시스템</b><small>{step >= 6 ? '(주) 법인' : '플랫폼'}</small></span>
+          <span className={styles.hubPulse} />
+          <span className={styles.hubCore}><img src={JEONGUK_LOGO} alt="" /></span>
+          <span className={styles.hubLabel}>전국시스템 <small>{step >= 6 ? '(주) 법인' : '플랫폼'}</small></span>
           <span className={styles.hubBadge}>투자 모집 중</span>
         </div>
 
