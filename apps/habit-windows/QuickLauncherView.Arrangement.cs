@@ -1,0 +1,424 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace ProPig.Habits;
+
+internal sealed partial class QuickLauncherView
+{
+    private sealed class DockCellHost(int number) : Grid { internal int Number { get; } = number; }
+    private QuickLauncherArrangement arrangement = QuickLauncherArrangement.Create("vertical",4);
+    private Button? profilePrev, profileName, profileNext, pagePrev, pageNext;
+    private TextBlock? pageLabel;
+    private Border? profilePlate,pagePlate;
+    private readonly Dictionary<int, Button> slotFocus = [];
+    private string? shownProfile;
+    private int dockPage, previousCount = 4;
+    private Size lastOpen, lastFold;
+    private int CountPerPage => Math.Clamp(state?.ButtonCount ?? 4,1,12);
+    private static int SlotUnder(DependencyObject? origin)
+    {
+        for(var node=origin; node != null; node = node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if(node is DockCellHost cell) return cell.Number;
+        return -1;
+    }
+
+    private void BuildArrangementChrome()
+    {
+        // Kept in separate rows so a wide horizontal strip, hexagon or ring never intercepts menu/slot input.
+        var header = new Grid { Margin = new(5,5,5,4), MaxWidth = 244, HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach(var w in new[]{22d,-1,22,23}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
+        var footer = new Grid { Margin = new(5,3,5,5), MaxWidth = 184, HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach(var w in new[]{20d,-1,20,23,22}) footer.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
+        void Add(Grid row, UIElement item,int col) { Grid.SetColumn(item,col); row.Children.Add(item); }
+        Border Section(Grid section,int row,double cap)
+        {
+            var plate=new Border { HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Center,
+                MaxWidth=cap, Margin=new(2,0,2,0),CornerRadius=new(11),BorderThickness=new(1),Child=section };
+            Grid.SetRow(plate,row);dockBody!.Children.Add(plate);return plate;
+        }
+        profilePlate=Section(header,0,248);pagePlate=Section(footer,2,187);
+        profilePrev=DockButton("QuickLauncherProfilePrevious","이전 프로필 (Alt+←)",22,24);
+        profileName=DockButton("QuickLauncherProfileName","프로필 및 배치 설정",double.NaN,24);
+        profileName.HorizontalAlignment = HorizontalAlignment.Stretch;
+        profileNext=DockButton("QuickLauncherProfileNext","다음 프로필 (Alt+→)",22,24);
+        profilePrev.Click+=(_,_)=>StepProfileFromDock(-1);
+        profileNext.Click+=(_,_)=>StepProfileFromDock(1);
+        profileName.Click+=(_,_)=>{if(Position()!=null) ShowLauncherConfiguration();};
+        WireMove(profileName,()=>QuickLauncherArrangement.IsStrip(arrangement.Layout));
+        Add(header,profilePrev,0); Add(header,profileName,1); Add(header,profileNext,2);
+        dockMenu=DockButton("QuickLauncherDockMenu","런처 메뉴",23,24);
+        dockMenu.Click+=(_,_)=>ShowDockMenu();
+        WireMove(dockMenu); WireDrop(dockMenu,null);
+        Add(header,dockMenu,3);
+
+        pagePrev=DockButton("QuickLauncherPagePrevious","이전 버튼 페이지 (Page Up)",20,23);
+        pageNext=DockButton("QuickLauncherPageNext","다음 버튼 페이지 (Page Down)",20,23);
+        pagePrev.Click+=(_,_)=>ChangePage(-1,false); pageNext.Click+=(_,_)=>ChangePage(1,false);
+        Add(footer,pagePrev,0); Add(footer,pageNext,2);
+        pageLabel=Identify(new TextBlock { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Center,
+            FontFamily=new("Segoe UI"),FontSize=10, FontWeight=FontWeights.SemiBold, IsHitTestVisible=false },"QuickLauncherPageLabel","버튼 페이지");
+        Add(footer,pageLabel,1);
+        dockAdd=DockButton("QuickLauncherDrop","첫 빈칸에 바로가기 추가",22,23);
+        dockAdd.Click+=(_,_)=>{ if(Position() is {} at) OpenFirstEmpty(at); };
+        WireDrop(dockAdd,null);
+        Add(footer,dockAdd,3);
+        dockFold=DockButton("QuickLauncherDockFold","런처 접기",22,23);
+        dockFold.Click+=(_,_)=>RequestFold(true);
+        Add(footer,dockFold,4);
+        dockBody!.PreviewKeyDown+=NavigationKeys;
+        dockBody.PreviewMouseWheel+=(_,e)=>
+        {
+            if (busy || dockFolded || !Live || e.Delta==0 || e.Handled) return;
+            if(ChangePage(e.Delta < 0 ? 1 : -1,false)) e.Handled=true;
+        };
+    }
+
+    private void StepProfileFromDock(int delta)
+    {
+        if(Position()==null || dockFolded || (state?.Profiles.Count ?? 0)<2) return;
+        StepLauncherProfile(delta);
+    }
+
+    private void TintArrangementChrome()
+    {
+        if(profilePrev==null || profileNext==null || pagePrev==null || pageNext==null) return;
+        foreach(var (button,right) in new[] {(profilePrev,false),(profileNext,true),(pagePrev,false),(pageNext,true)})
+        {
+            var chevron = new System.Windows.Shapes.Path { Width=5, Height=8,Stretch=Stretch.Fill,
+                Data=Geometry.Parse(right ? "M1 1 L5 5 1 9" : "M5 1 L1 5 5 9"),
+                Stroke=ReferenceEquals(button,profilePrev)||ReferenceEquals(button,profileNext)?DockInk:Colors.Dim,
+                StrokeThickness=1.3, StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round };
+            button.Content=chevron;
+        }
+        pageLabel!.Foreground=Colors.Dim;
+        if(profileName?.Content is TextBlock name) name.Foreground=DockInk;
+    }
+
+    private int? FirstFreeInView()
+    {
+        if(state==null) return null;
+        int start=dockPage*CountPerPage;
+        int visible=Math.Min(QuickLauncherStore.MaxGroups,PageCount()*CountPerPage);
+        var used=state.Groups.Select(g=>g.Slot).ToHashSet();
+        // Prefer gaps on existing pages. Moving to a new page waits for the first successful write.
+        for(int i=0;i<visible;i++)
+        {
+            int slot=(start+i)%visible;
+            if(!used.Contains(slot)) return slot;
+        }
+        return visible<QuickLauncherStore.MaxGroups?visible:null;
+    }
+
+    private void OpenFirstEmpty(At at)
+    {
+        if (state==null || !Valid(at)) return;
+        int available=FirstFreeInView() ?? -1;
+        if(available<0) { Say("24칸을 모두 사용하고 있습니다. 그룹에 추가하거나 빈칸을 만든 뒤 다시 시도하세요.",true); return; }
+        BeginEmptySlot(at,available);
+    }
+
+    private int PageCount() => QuickLauncherArrangement.PagesFor(state);
+
+    private bool ChangePage(int delta,bool refocus)
+    {
+        if(busy || dockFolded || !Live) return false;
+        int page=Math.Clamp(dockPage+delta,0,PageCount()-1);
+        if(page==dockPage) return false;
+        int old=SlotUnder(Keyboard.FocusedElement as DependencyObject);
+        int relative=old>=0 ? old%CountPerPage : 0;
+        dockPage=page; RenderDock();
+        if((refocus||old>=0) && slotFocus.TryGetValue(page*CountPerPage+Math.Min(relative,slotFocus.Count-1),out var first)) first.Focus();
+        return true;
+    }
+
+    private void RevealAbsolute(int slot)
+    {
+        if(!compact || slot<0 || slot>=QuickLauncherStore.MaxGroups) return;
+        int page=slot/CountPerPage;
+        if(page!=dockPage) {dockPage=page; RenderDock();}
+    }
+
+    internal void RevealDockGroup(string? groupId)
+    {
+        if(state!=null && groupId!=null) RevealAbsolute(QuickLauncherStore.SlotOf(state,groupId));
+    }
+
+    private void NavigationKeys(object sender,KeyEventArgs e)
+    {
+        if(busy || dockFolded || !Live || e.Handled || e.Key==Key.ImeProcessed) return;
+        var key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(Keyboard.Modifiers==ModifierKeys.Alt && (key is Key.Left or Key.Right))
+        { if((state?.Profiles.Count ?? 0)>1) { StepProfileFromDock(key==Key.Left ? -1 : 1); e.Handled=true; } return; }
+        if(Keyboard.Modifiers!=ModifierKeys.None) return;
+        if(key is Key.PageUp or Key.PageDown) { e.Handled=ChangePage(key==Key.PageUp?-1:1,true); return; }
+    }
+
+    private void AttachSlotKeys(Button button,int slot)
+    {
+        KeyboardNavigation.SetDirectionalNavigation(button,KeyboardNavigationMode.Contained);
+        button.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Handled || busy || dockFolded || !Live || Keyboard.Modifiers!=ModifierKeys.None) return;
+            int first=dockPage*CountPerPage;
+            int dest;
+            if(e.Key==Key.Home) dest=first;
+            else if(e.Key==Key.End) dest=first+slotFocus.Count-1;
+            else
+            {
+                Vector direction=e.Key switch { Key.Up=>new(0,-1),Key.Down=>new(0,1),Key.Left=>new(-1,0),Key.Right=>new(1,0),_=>new() };
+                if(direction.LengthSquared==0) return;
+                int next=arrangement.Neighbour(slot-first,direction);
+                if(next<0) return;
+                dest=first+next;
+            }
+            if(slotFocus.TryGetValue(dest,out var target)) {target.Focus();e.Handled=true;}
+        };
+    }
+
+    private void RefreshNavigationAvailability()
+    {
+        if(profileName==null || profilePrev==null || profileNext==null || pagePrev==null || pageNext==null) return;
+        bool ready=state!=null && !busy && !dockFolded;
+        bool several=(state?.Profiles.Count ?? 0)>1;
+        profileName.IsEnabled=ready;
+        profilePrev.IsEnabled=profileNext.IsEnabled=ready&&several;
+        pagePrev.IsEnabled=ready&&dockPage>0;
+        pageNext.IsEnabled=ready&&dockPage+1<PageCount();
+    }
+    private void ReportRows()
+    {
+        if(resizeHost==null || lastRows==CountPerPage) return;
+        lastRows=CountPerPage; resizeHost(CountPerPage);
+    }
+
+    private void ArrangeDockArt()
+    {
+        if(dockRoot==null || dockBody==null || foldedShell==null) return;
+        var layout=state?.Layout ?? "vertical";
+        bool multipleProfiles=(state?.Profiles.Count ?? 0)>1, overflow=QuickLauncherArrangement.HasOverflow(state);
+        var open=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,false,multipleProfiles,overflow);
+        var folded=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,true);
+        var oi=QuickLauncherCompanion.Insets(appearance.Mascot,false);
+        var fi=QuickLauncherCompanion.Insets(appearance.Mascot,true);
+        double x=8+oi.Left, y=8+oi.Top;
+        var natural=dockFolded ? folded : open;
+        dockRoot.Width=natural.Width; dockRoot.Height=natural.Height;
+        if(QuickLauncherArrangement.IsStrip(layout))
+        {
+            LayOutStrip(layout=="horizontal",open,multipleProfiles,overflow);
+            ReportExtent(open,folded);
+            return;
+        }
+        RestorePanelChrome();
+        // On a single page the only footer actions are Add and Fold. Keep them adjacent,
+        // including on shaped docks where the footer has its own visible background.
+        var navigation = overflow ? Visibility.Visible : Visibility.Collapsed;
+        pagePrev!.Visibility = pageNext!.Visibility = pageLabel!.Visibility = navigation;
+        profilePrev!.Visibility = profileNext!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
+        var headerGrid = (Grid)profilePlate!.Child;
+        headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
+        var footerGrid = (Grid)pagePlate!.Child;
+        footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(overflow ? 20 : 0);
+        footerGrid.ColumnDefinitions[1].Width = overflow ? new(1, GridUnitType.Star) : new(0);
+        pagePlate.HorizontalAlignment = overflow ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        bool shaped = layout is "honeycomb" or "radial";
+        // Keep the bounds of the shell alive for accessible status popups in every arrangement.
+        dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
+        ((Border)dockShell.Child).BorderBrush=shaped?Brushes.Transparent:Colors.Ring;
+        // Profile and page buttons retain a solid, independently draggable surface above or below the shaped body.
+        foreach(var plate in new[]{profilePlate,pagePlate})
+            if(plate!=null) { plate.Background=shaped?Colors.Panel:Brushes.Transparent;
+                plate.BorderBrush=shaped?Colors.Ring:Brushes.Transparent; }
+        dockShell.Width=dockBody.Width=arrangement.ShellWidth;
+        dockShell.Height=dockBody.Height=arrangement.ShellHeight;
+        dockShell.Margin=dockBody.Margin=new(x,y,0,0);
+        dockMascot!.Height=Math.Max(1,oi.Top); dockMascot.Margin=new(0,8,0,0);
+        dockMascot.Width=65;
+        foldedShell.Width=58; foldedShell.Height=34;
+        foldedShell.Margin=new(8+fi.Left,8+fi.Top,0,0);
+        foldedMascot!.Width=58; foldedMascot.Height=34+fi.Top;
+        foldedMascot.HorizontalAlignment=HorizontalAlignment.Center; foldedMascot.VerticalAlignment=VerticalAlignment.Top;
+        foldedMascot.Margin=new(0,8,0,0);
+        foreach(var art in new[]{openArt,foldedArt})
+        {
+            if(art==null) continue;
+            foreach(var canvas in new[]{art.Back,art.Front})
+            { canvas.Width=74; canvas.HorizontalAlignment=HorizontalAlignment.Center; canvas.VerticalAlignment=VerticalAlignment.Stretch; }
+        }
+        ReportExtent(open,folded);
+    }
+
+    private void ReportExtent(Size open,Size folded)
+    {
+        if(extentHost!=null && (lastOpen!=open||lastFold!=folded))
+        {
+            lastOpen=open; lastFold=folded; extentHost(open,folded);
+        }
+    }
+
+    private void RenderDock()
+    {
+        if(dockList==null || profileName==null) return;
+        RefreshAppSwitch();
+        vacantPaint.Clear();
+        ClearHighlight();
+        int per=CountPerPage;
+        if(shownProfile!=state?.ActiveProfileId)
+        {
+            if(shownProfile!=null && state?.Profiles.Any(p=>p.Id==shownProfile)==true)
+                rememberedPages[shownProfile]=dockPage*previousCount;
+            shownProfile=state?.ActiveProfileId;
+            dockPage=shownProfile==null ? 0 : rememberedPages.GetValueOrDefault(shownProfile)/per;
+        }
+        else if(per!=previousCount) dockPage=dockPage*previousCount/per;
+        previousCount=per;
+        dockPage=Math.Clamp(dockPage,0,PageCount()-1);
+        arrangement=QuickLauncherArrangement.Create(state?.Layout,per);
+        dockList.Width=arrangement.Size.Width; dockList.Height=arrangement.Size.Height;
+        dockList.Children.Clear(); dockButtons.Clear(); slotFocus.Clear();
+        var at=new At(lifetime,state?.Revision ?? 0);
+        string name=state?.Profiles.FirstOrDefault(p=>p.Id==state.ActiveProfileId)?.Name ?? "기본";
+        var caption=new TextBlock { Text=name, Foreground=DockInk, FontSize=11,FontWeight=FontWeights.SemiBold,
+            TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=TextAlignment.Center };
+        if(!QuickLauncherArrangement.IsStrip(arrangement.Layout)) profileName.Content=caption;
+        profileName.ToolTip=name+" · 프로필 및 배치 설정"+(QuickLauncherArrangement.IsStrip(arrangement.Layout)?" · 끌어서 이동":"");
+        AutomationProperties.SetName(profileName,name+" 프로필 · 배치 설정");
+        AutomationProperties.SetHelpText(profileName,QuickLauncherArrangement.IsStrip(arrangement.Layout)?"클릭하면 프로필과 배치 설정을 엽니다. 끌어서 런처를 이동합니다.":"현재 프로필의 버튼 수, 모양과 배치를 변경합니다.");
+        RefreshNavigationAvailability();
+        int pages=PageCount();
+        pageLabel!.Text=$"{dockPage+1} / {pages}";
+        AutomationProperties.SetName(pageLabel,$"버튼 페이지 {dockPage+1}/{pages}");
+        AutomationProperties.SetHelpText(dockList,$"{arrangement.Layout} 배치, {per}칸. 방향키로 이동하고 Page Up·Down으로 페이지를 전환합니다.");
+        DrawArrangementSurface();
+        for(int i=0;i<per;i++)
+        {
+            var slot=dockPage*per+i;
+            if(slot>=QuickLauncherStore.MaxGroups) break;
+            var cell=arrangement.Slots[i];
+            var host=Identify(new DockCellHost(slot) {Width=cell.Bounds.Width,Height=cell.Bounds.Height,Clip=cell.Face()},
+                "QuickLauncherSlot-"+(slot+1),$"{slot+1}번 버튼 칸");
+            Canvas.SetLeft(host,cell.Bounds.X); Canvas.SetTop(host,cell.Bounds.Y);
+            var group=state?.Groups.FirstOrDefault(g=>g.Slot==slot);
+            if(group!=null) {host.Children.Add(MakeDockSlot(at,group,cell,slot));slotFocus[slot]=dockButtons[group.Id];}
+            else {var empty=EmptySlot(at,slot,cell);host.Children.Add(empty);slotFocus[slot]=empty;}
+            dockList.Children.Add(host);
+        }
+        ArrangeDockArt(); PaintLayoutMode(); ReportRows();
+    }
+
+    private void DrawArrangementSurface()
+    {
+        if(dockList==null) return;
+        if(arrangement.Layout=="radial")
+        {
+            var diameter=arrangement.Size.Width;
+            var plate=Identify(new Ellipse { Width=diameter-2,Height=diameter-2, Fill=Colors.Panel,
+                Stroke=Colors.Ring,StrokeThickness=1.2,IsHitTestVisible=false },"QuickLauncherRadialPlate","원형 버튼판");
+            Canvas.SetLeft(plate,1);Canvas.SetTop(plate,1);dockList.Children.Add(plate);
+            if(arrangement.Slots.Count<2) return;
+            var c=new Point(diameter/2,diameter/2);
+            var r=(arrangement.Slots[0].Center-c).Length;
+            var orbit=Identify(new Ellipse {Width=2*r,Height=2*r,Stroke=DockLine,StrokeDashArray=[2,3.3],
+                StrokeThickness=1.15,IsHitTestVisible=false},"QuickLauncherRadialOrbit","버튼 위치를 잇는 고리");
+            Canvas.SetLeft(orbit,c.X-r);Canvas.SetTop(orbit,c.Y-r);dockList.Children.Add(orbit);
+            if(r-arrangement.Slots[0].Bounds.Width/2<16) return;
+            // A quiet center mark locates the ring without adding an unassigned action.
+            var hub=new Grid {Width=23,Height=23,IsHitTestVisible=false};
+            hub.Children.Add(new Ellipse {Fill=Colors.Slot,Stroke=Colors.Edge,StrokeThickness=1});
+            var path=new System.Windows.Shapes.Path {Width=8,Height=8,Data=Geometry.Parse("M4 0 L5 3 8 4 5 5 4 8 3 5 0 4 3 3 Z"),
+                Fill=Colors.Dim,Stretch=Stretch.Fill,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            hub.Children.Add(path);Canvas.SetLeft(hub,c.X-11.5);Canvas.SetTop(hub,c.Y-11.5);dockList.Children.Add(hub);
+        }
+        else if(arrangement.Layout=="honeycomb")
+        {
+            Geometry? cluster=null;
+            foreach(var cell in arrangement.Slots)
+            {
+                var hex=cell.Face().Clone();
+                var m=Matrix.Identity;m.ScaleAt(1.135,1.135,cell.Bounds.Width/2,cell.Bounds.Height/2);
+                m.Translate(cell.Bounds.X,cell.Bounds.Y);hex.Transform=new MatrixTransform(m);
+                cluster=cluster==null?hex:Geometry.Combine(cluster,hex,GeometryCombineMode.Union,null);
+            }
+            cluster?.Freeze();
+            var plate=Identify(new System.Windows.Shapes.Path {Data=cluster,Fill=Colors.Panel,Stroke=Colors.Ring,
+                StrokeThickness=1.2,StrokeLineJoin=PenLineJoin.Round,IsHitTestVisible=false},
+                "QuickLauncherHoneycombPlate","육각 버튼판");
+            dockList.Children.Add(plate);
+        }
+    }
+    private System.Windows.Shapes.Path CellSurface(QuickLauncherArrangement.Cell cell,bool empty)
+    {
+        var surface = new System.Windows.Shapes.Path { Data=cell.Face(.9), Fill=empty?Brushes.Transparent:DockTile, Stroke=DockLine,
+            StrokeThickness=empty?1.15:1, Stretch=Stretch.None,HorizontalAlignment=HorizontalAlignment.Left,
+            VerticalAlignment=VerticalAlignment.Top, IsHitTestVisible=false };
+        if(empty) surface.StrokeDashArray=[2.2,2.1];
+        return surface;
+    }
+
+    private void AddFaceFocus(Button button,Grid content,QuickLauncherArrangement.Cell cell)
+    {
+        var focus=new System.Windows.Shapes.Path { Data=cell.Face(2),Fill=null,Stroke=SystemColors.HighlightBrush,
+            StrokeThickness=2,Visibility=Visibility.Hidden,IsHitTestVisible=false };
+        content.Children.Add(focus);
+        button.IsKeyboardFocusedChanged+=(_,_)=>focus.Visibility=button.IsKeyboardFocused?Visibility.Visible:Visibility.Hidden;
+    }
+    private readonly Dictionary<string,int> rememberedPages = new();
+    private readonly List<Action> vacantPaint = [];
+    private Button EmptySlot(At at,int absolute,QuickLauncherArrangement.Cell cell)
+    {
+        var text=$"{absolute+1}번 빈칸 · 클릭하거나 파일·폴더·웹 주소 놓기";
+        var button=DockButton("QuickLauncherEmpty-"+(absolute+1),text,cell.Bounds.Width,cell.Bounds.Height);
+        var content=new Grid {Width=cell.Bounds.Width,Height=cell.Bounds.Height,IsHitTestVisible=false};
+        var face=CellSurface(cell,true);content.Children.Add(face);
+        var plus=Mark("plus",Colors.Dim);content.Children.Add(plus);
+        bool first = state?.Groups.Count==0 && absolute==FirstFreeInView() && !editingLayout && showDropHint;
+        var hint = new TextBlock { Text = "파일·링크\n놓기", FontSize = 10, Foreground = DockInk, TextAlignment=TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        if(first)
+        {
+            var fit = new Viewbox { Child=hint, StretchDirection=StretchDirection.DownOnly,
+                Width=cell.Bounds.Width*(cell.Hex || cell.Round ? .73 : .91), Height=cell.Bounds.Height*.78 };
+            content.Children.Add(fit);
+        }
+        AddFaceFocus(button,content,cell); button.Content=content;
+        AutomationProperties.SetHelpText(button,"이 칸에 바로가기를 등록합니다. Enter 또는 Ctrl+V도 사용할 수 있습니다.");
+        if(editingLayout && moveSource!=null)
+        {
+            AutomationProperties.SetName(button,$"{absolute+1}번 빈칸에 선택한 바로가기 놓기");
+            button.ToolTip=$"선택한 바로가기를 {absolute+1}번 칸에 놓기";
+        }
+        button.Click+=(_,_)=>{if(!PlaceSelectionInVacancy(at,absolute)) BeginEmptySlot(at,absolute);};
+        void Paint()
+        {
+            bool over=button.IsMouseOver||button.IsKeyboardFocused||ReferenceEquals(highlighted,button);
+            bool show=over||editingLayout||highlighted!=null||SystemParameters.HighContrast;
+            face.Fill=over?Colors.Hover:first?Colors.Slot:Brushes.Transparent;
+            face.Opacity=show||first?1:.38;
+            plus.Opacity=first?0:show?1:.25;
+        }
+        vacantPaint.Add(Paint);Paint();
+        button.MouseEnter+=(_,_)=>Paint();button.MouseLeave+=(_,_)=>Paint();
+        button.GotKeyboardFocus+=(_,_)=>Paint();button.LostKeyboardFocus+=(_,_)=>Paint();
+        AttachSlotKeys(button,absolute); WireDrop(button,null,emptySlot:absolute,observed:at);
+        return button;
+    }
+
+    private Border ArrangementGuide(QuickLauncherArrangement.Cell cell,bool after)
+    {
+        var v=cell.Advance;
+        var dist=cell.HalfSpan-5;
+        int sign=after?1:-1;
+        var g=new Border { Width=Math.Min(23,cell.Bounds.Width*.47), Height=3, CornerRadius=new(1.5),Background=Accent,
+            HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+            Visibility=Visibility.Hidden, IsHitTestVisible=false,RenderTransformOrigin=new(.5,.5) };
+        var trans=new TransformGroup();
+        trans.Children.Add(new RotateTransform(Math.Atan2(v.Y,v.X)*180/Math.PI+90));
+        trans.Children.Add(new TranslateTransform(sign*dist*v.X,sign*dist*v.Y));
+        g.RenderTransform=trans; return g;
+    }
+}

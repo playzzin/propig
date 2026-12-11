@@ -28,15 +28,14 @@ internal static class NativeUsageModel
             return provider with { Status = "STALE", MeasuredAt = measured > now.AddMinutes(1) ? null : provider.MeasuredAt,
                 Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null, Plan = null };
         if (provider.Status == "NONE") return provider;
-        // A window whose reset passed has reset: it is shown as unused (and marked) until the next reading.
+        // Legacy values are only for the live period. Keep the measured value and deadline on each detailed row.
         var shortExpired = Time(provider.ShortReset) <= now;
         var weeklyExpired = Time(provider.WeeklyReset) <= now;
         return provider with
         {
-            Short = shortExpired ? 100 : provider.Short, ShortReset = shortExpired ? null : provider.ShortReset,
-            Weekly = weeklyExpired ? 100 : provider.Weekly, WeeklyReset = weeklyExpired ? null : provider.WeeklyReset,
-            Limits = Windows(provider).Select(limit => Time(limit.ResetsAt) <= now
-                ? limit with { Remaining = 100, ResetsAt = null, Eta = null, Expired = true } : limit).ToArray()
+            Short = shortExpired ? null : provider.Short, Weekly = weeklyExpired ? null : provider.Weekly,
+            Limits = Windows(provider).Select(limit => limit.Expired || Time(limit.ResetsAt) <= now
+                ? limit with { Eta = null, Expired = true } : limit).ToArray()
         };
     }
 
@@ -55,7 +54,7 @@ internal static class NativeUsageModel
         var span = limit.Minutes switch
         {
             300 => "5시간",
-            10080 => limit.Model == null && providerId == "claude" ? "7일" : "주간",
+            10080 => limit.Model == null && providerId is "codex" or "claude" ? "7일" : "주간",
             int m and > 0 when m % 1440 == 0 => $"{m / 1440}일",
             int m and > 0 => $"{Math.Max(1, m / 60)}시간",
             _ => limit.Id
@@ -160,13 +159,29 @@ internal static class NativeUsageModel
     // Time left until a reset: whole days from two days on, otherwise hours and minutes.
     internal static string Reset(long? value, DateTimeOffset now, bool expired = false)
     {
-        if (expired) return "초기화됨 · 다음 측정 대기";
+        if (expired) return "갱신 대기";
         if (Time(value) is not { } reset) return "";
         var remaining = (long)Math.Ceiling((reset - now).TotalMinutes);
-        if (remaining <= 0) return "초기화됨 · 다음 측정 대기";
+        if (remaining <= 0) return "갱신 대기";
         var until = remaining >= 2880 ? $"{remaining / 1440}일"
             : remaining >= 60 ? $"{remaining / 60}시간 {remaining % 60}분" : $"{remaining}분";
         return $"{until} 후 초기화";
+    }
+
+    internal static string ResetClock(long? value, DateTimeOffset now, bool expired = false)
+    {
+        var relative = Reset(value, now, expired);
+        return Time(value) is { } reset ? "초기화 " + LocalTime(reset) + "  ·  " + relative
+            : relative.Length > 0 ? relative : "초기화 시각 미제공";
+    }
+
+    internal static string SampleStamp(PcProvider? provider, DateTimeOffset now)
+    {
+        if (Time(provider?.MeasuredAt) is not { } observed || observed > now.AddMinutes(1) || provider?.AuthStatus == "signed-out")
+            return "마지막 측정 없음";
+        var stamp = Stamp(provider?.MeasuredAt, now);
+        return now - observed > MaxAge ? stamp : "마지막 측정 " + LocalTime(observed) +
+            (now - observed > DimAfter ? "  ·  " + Ago(observed, now) : "");
     }
 
     internal static string Pace(PcProvider provider, long? updated, DateTimeOffset now)

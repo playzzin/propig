@@ -1,0 +1,351 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using ProPig.Habits;
+
+internal static class GeuttunDeckSelectionChecks
+{
+    internal static bool TryRun(string[] args)
+    {
+        if (args is ["--xl-selection"])
+            DesktopLayerChecks.RunOnFixtureDesktop("--xl-selection-child");
+        else if (args is ["--xl-selection-child"])
+            DesktopLayerChecks.RunSta(Run);
+        else return false;
+        return true;
+    }
+
+    private static void Run()
+    {
+        Check(DesktopLayerChecks.OnFixtureDesktop(), "The selection check requires a private desktop.");
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
+        });
+        var theme = new WidgetThemeResources(app);
+        var root = Directory.CreateTempSubdirectory("xl-selection-");
+        var runs = 0;
+        var current = true;
+        var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL) { SendHotkey = (_, _) => { runs++; return "✓"; } };
+        var first = store.AddPage("복사 원본").ActivePageId;
+        var second = store.AddPage("붙여넣기 대상").ActivePageId;
+        var originalProfile = store.ActiveProfile(store.Read());
+        var otherProfile = store.ActiveProfile(store.AddProfile("별도 프로필"));
+        store.SelectProfile(originalProfile);
+
+        var shortcut = new GeuttunDeckKey("검사 단축키", "hotkey", "Ctrl+Shift+K", "#42566A", "star");
+        var link = new GeuttunDeckKey("검사 링크", "web", "https://example.test/selection", "#483164", "globe",
+            Double: new("audio", "speaker"));
+        var unchanged = new GeuttunDeckKey("검사 메모", "widget", "memo", "#79E4B5", "note");
+        var occupied = new GeuttunDeckKey("기존 키", "sequence", "", "#79E4B5", "note",
+            Hold: new("widget", "memo"), Double: new("audio", "mic"), Steps: new([new("widget", "clock")]));
+        store.SetKey(first, 1, shortcut);
+        store.SetKey(first, 10, link);
+        store.SetKey(first, 4, unchanged);
+        store.SetKey(second, 11, unchanged);
+        store.SetKey(second, 21, occupied);
+        store.SelectPage(first);
+
+        IDataObject? clipboard = null;
+        var view = new GeuttunDeckView(store, () => current, _ => runs++, new GeuttunDeckLauncher(start: _ => runs++),
+            readClipboard: () => clipboard, writeClipboard: data => clipboard = data);
+        var host = new Window { Width = 1040, Height = 660, Content = view, ShowInTaskbar = false };
+        T Find<T>(string name) where T : FrameworkElement => (T)view.FindName(name);
+        var grid = Find<UniformGrid>("Keys");
+        var panel = Find<GroupBox>("InspectorHost");
+        var multi = Find<StackPanel>("MultiInspector");
+        var feedback = Find<TextBlock>("Feedback");
+        var notice = Find<DockPanel>("LayoutNotice");
+        var noticeText = Find<TextBlock>("LayoutNoticeText");
+        var profiles = Find<ComboBox>("XlProfiles");
+
+        Button Slot(int index) => (Button)grid.Children[index];
+        void Pick(int index, ModifierKeys modifiers = ModifierKeys.None) => ClickKey(Slot(index), modifiers);
+        bool KeyAt(int index, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false) =>
+            GeuttunDeckInspectorChecks.SendKey(Slot(index), key, modifiers, imeProcessed);
+        void KeyPage(string id) => Press(Find<UniformGrid>("PageChips").Children.OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "GeuttunXLPage-" + id));
+        void SelectProfile(string id)
+        {
+            profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, id));
+            Pump();
+        }
+        Dictionary<int, GeuttunDeckKey> Saved(string page) => store.Read().Pages.Single(p => p.Id == page).Keys;
+        byte[] Bytes() => File.ReadAllBytes(store.FilePath);
+        void Selection(params int[] expected)
+        {
+            var status = grid.Children.OfType<Button>().Select(AutomationProperties.GetItemStatus).ToArray();
+            var selected = Enumerable.Range(0, status.Length).Where(i => GeuttunDeckView.GetKeySelected(Slot(i)));
+            Check(selected.SequenceEqual(expected), $"Selected slots: expected [{string.Join(", ", expected)}], got [{string.Join(", ", selected)}].");
+            for (var i = 0; i < status.Length; i++)
+            {
+                var ordinal = Array.IndexOf(expected, i);
+                Check(status[i] == (ordinal < 0 ? "" : $"선택됨 · {expected.Length}개 중 {ordinal + 1}번째"),
+                    $"Selection status for slot {i + 1}: '{status[i]}'.");
+            }
+        }
+        void Paste(int index)
+        {
+            var slot = Slot(index);
+            Check(slot.Focus() && ApplicationCommands.Paste.CanExecute(null, slot), "The paste gesture targets the focused key.");
+            ApplicationCommands.Paste.Execute(null, slot);
+            Pump();
+        }
+
+        try
+        {
+            host.Show();
+            host.Activate();
+            Pump();
+            view.OpenEditor();
+            Pump();
+            Pick(1);
+            Pick(10, ModifierKeys.Control);
+            Selection(1, 10);
+            Check(multi.IsVisible && Find<TextBlock>("MultiSelectionTitle").Text == "2개 선택" &&
+                ReferenceEquals(Find<ContentPresenter>("InspectorContent").Content, multi) &&
+                feedback.Text == "키 2개 선택" && AutomationProperties.GetLiveSetting(feedback) == AutomationLiveSetting.Polite &&
+                AutomationProperties.GetName(Slot(1)) == "2번 키 · 검사 단축키" &&
+                UIElementAutomationPeer.CreatePeerForElement(Slot(10))?.GetItemStatus() == "선택됨 · 2개 중 2번째",
+                "Multi selection has a named panel and a polite count, preserving each key's accessible name.");
+            theme.UpdateSystemColors(new(Colors.Black, Colors.Yellow, Colors.Navy, Colors.Cyan, Colors.Black));
+            Pump();
+            var mark = (Border)Slot(1).Template.FindName("SelectionMark", Slot(1));
+            Check(mark.IsVisible && ((SolidColorBrush)mark.BorderBrush).Color == Colors.Yellow &&
+                ((SolidColorBrush)mark.Background).Color == Colors.Black, "The selection mark uses the high-contrast palette.");
+            theme.UpdateSystemColors(WidgetSystemColors.Capture());
+
+            Pick(10, ModifierKeys.Control);
+            Selection(1);
+            Pick(10, ModifierKeys.Shift);
+            Selection(1, 2, 9, 10);
+            Check(KeyAt(10, Key.Right, ModifierKeys.Shift) && Slot(11).IsKeyboardFocused, "Shift+Right extends the rectangle.");
+            Selection(1, 2, 3, 9, 10, 11);
+            Check(KeyAt(11, Key.Up, ModifierKeys.Shift) && Slot(3).IsKeyboardFocused, "Shift+Up contracts toward the anchor.");
+            Selection(1, 2, 3);
+            Check(KeyAt(3, Key.A, ModifierKeys.Control, imeProcessed: true), "IME-processed Ctrl+A selects all in the deck.");
+            Selection(Enumerable.Range(0, 32).ToArray());
+            Check(KeyAt(3, Key.Escape) && view.IsEditing, "Escape falls back to one key in edit mode.");
+            Selection(3);
+            Pick(10, ModifierKeys.Shift);
+            Selection(2, 3, 10, 11);
+            Pick(1);
+            Selection(1);
+
+            var title = Visuals<TextBox>(panel).Single(box => AutomationProperties.GetName(box) == "키 이름");
+            title.Text = "선택 전 저장";
+            Pick(10, ModifierKeys.Shift);
+            shortcut = shortcut with { Title = "선택 전 저장" };
+            Selection(1, 2, 9, 10);
+            Check(Saved(first)[1] == shortcut, "범위를 선택하기 전에 편집한 이름을 저장합니다.");
+            Pick(1);
+            KeyAt(1, Key.A, ModifierKeys.Control);
+            Selection(Enumerable.Range(0, 32).ToArray());
+            Console.WriteLine("PASS XL 다중 선택, 접근성 이름과 선택 개수, 고대비 표시, 선택 이동 시 자동 저장");
+
+            Pick(1);
+            Pick(10, ModifierKeys.Control);
+            Pick(2, ModifierKeys.Control);
+            var before = Bytes();
+            var priorLabel = store.HistoryLabel(store.Read());
+            var colorInput = Find<TextBox>("MultiColor");
+            Check(colorInput.Focus(), "Focus the colour input before starting a composition.");
+            var composition = new TextComposition(InputManager.Current, colorInput, "ㅎ", TextCompositionAutoComplete.Off);
+            colorInput.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
+            GeuttunDeckInspectorChecks.SendKey(colorInput, Key.A, ModifierKeys.Control, imeProcessed: true);
+            GeuttunDeckInspectorChecks.SendKey(colorInput, Key.C, ModifierKeys.Control, imeProcessed: true);
+            GeuttunDeckInspectorChecks.SendKey(colorInput, Key.Back, imeProcessed: true);
+            Check(!notice.IsVisible && clipboard == null && colorInput.IsKeyboardFocused && Bytes().SequenceEqual(before),
+                "IME-processed keys in a composing TextBox stay in that field.");
+            Selection(1, 2, 10);
+            colorInput.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
+
+            Check(Slot(10).Focus() && KeyAt(10, Key.Delete, imeProcessed: true) && notice.IsVisible,
+                "격자에서 Delete를 누르면 확인 없이 선택한 키를 비웁니다.");
+            var cleared = Saved(first);
+            Check(cleared.Count == 1 && cleared[4] == unchanged && store.HistoryLabel(store.Read()) == "키 2개 비우기" &&
+                noticeText.Text == "키 2개를 비웠어요 ·", "빈 칸을 빼고 실제로 비운 키 수를 표시합니다.");
+            Check(KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before) &&
+                store.HistoryLabel(store.Read()) == priorLabel, "한 번의 실행 취소로 비운 키를 복원합니다.");
+            Press(Find<Button>("MultiClear"));
+            Check(Saved(first).Count == 1 && KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before),
+                "다중 선택 패널의 비우기 버튼도 한 번의 실행 취소로 복원됩니다.");
+
+            colorInput.Text = "invalid";
+            Press(Find<Button>("MultiApplyColor"));
+            Check(Bytes().SequenceEqual(before), "Invalid bulk colour leaves the layout intact.");
+            colorInput.Text = "#42566a";
+            var applyColor = Find<Button>("MultiApplyColor");
+            Check(applyColor.Focus(), "Focus the colour command before clicking it.");
+            Press(applyColor);
+            var colored = Saved(first);
+            Check(colored[1] == shortcut && colored[10] == link with { Color = shortcut.Color } && colored[4] == unchanged &&
+                store.HistoryLabel(store.Read()) == "키 1개 색 변경" && feedback.Text == "✓ 키 1개의 색상을 적용했습니다.",
+                "Bulk colour counts the changed key and preserves its press action, the matching key and the blank slot.");
+            var colorBytes = Bytes();
+            Press(applyColor);
+            Check(Bytes().SequenceEqual(colorBytes) && store.HistoryLabel(store.Read()) == "키 1개 색 변경",
+                "Applying the same colour again leaves the layout and history alone.");
+            Check(GeuttunDeckInspectorChecks.SendKey(applyColor, Key.Z, ModifierKeys.Control) &&
+                Bytes().SequenceEqual(before) && store.HistoryLabel(store.Read()) == priorLabel, "One undo restores the colour batch.");
+            Console.WriteLine("PASS XL 여러 키 비우기와 색상 변경, 한글 입력란 보호, 일괄 실행 취소");
+
+            Slot(18).Focus();
+            Check(KeyAt(18, Key.C, ModifierKeys.Control, imeProcessed: true) && clipboard != null &&
+                clipboard.GetFormats(false).SequenceEqual(["ProPig.XL.KeyReference.v1"]) &&
+                clipboard.GetData("ProPig.XL.KeyReference.v1", false) is MemoryStream { Length: 16 },
+                "IME-processed Ctrl+C on a focused blank key copies the selected block as an opaque reference.");
+            Press(Find<Button>("MultiCopy"));
+            Pick(1);
+            before = Bytes();
+            var beforeSelfPaste = store.HistoryLabel(store.Read());
+            Paste(1);
+            Check(!notice.IsVisible && feedback.Text == "이미 같은 키가 등록되어 있습니다." && Bytes().SequenceEqual(before) &&
+                store.HistoryLabel(store.Read()) == beforeSelfPaste, "같은 키에 다시 붙이면 파일과 기록이 유지됩니다.");
+
+            store.SetKey(second, 10, shortcut);
+            KeyPage(second);
+            Selection();
+            Check(!multi.IsVisible, "Page switching clears the block selection.");
+
+            before = Bytes();
+            Paste(10);
+            var pasted = Saved(second);
+            Check(notice.IsVisible && pasted.Count == 4 && pasted[10] == shortcut && pasted[19] == link && pasted[11] == unchanged &&
+                store.HistoryLabel(store.Read()) == "키 1개 붙여넣기" && noticeText.Text == "20번 키를 등록했어요 ·",
+                "An identical target requires no replacement and only the changed offset counts.");
+            Check(KeyAt(10, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before), "One undo removes the pasted block.");
+
+            foreach (var overflow in new[] { 7, 27 })
+            {
+                Paste(overflow);
+                Check(!notice.IsVisible && feedback.Text.Contains("키 2개") && Bytes().SequenceEqual(before),
+                    "영역이 넘치면 붙여넣기가 불가능한 이유를 표시하고 파일은 그대로 둡니다.");
+            }
+
+            Paste(12);
+            pasted = Saved(second);
+            Check(notice.IsVisible && noticeText.Text == "키 2개를 붙여넣었어요 ·" &&
+                pasted[12] == shortcut && pasted[21] == link && KeyAt(12, Key.Z, ModifierKeys.Control) &&
+                Bytes().SequenceEqual(before), "빈 키와 사용 중인 키를 함께 교체하고 한 번에 복원합니다.");
+
+            store.SetKey(second, 21, occupied with { Title = "다른 창의 변경" });
+            before = Bytes();
+            Paste(12);
+            Check(Bytes().SequenceEqual(before) && !Saved(second).ContainsKey(12), "외부에서 대상이 바뀌면 붙여넣기 전체를 취소합니다.");
+            Console.WriteLine("PASS XL 키 묶음 복사와 붙여넣기, 경계 검사 및 외부 변경 보호");
+
+            Paste(12);
+            Check(notice.IsVisible, "다시 붙여넣은 뒤 알림이 표시됩니다.");
+            before = Bytes();
+            current = false;
+            host.Content = null;
+            Pump();
+            host.Content = view;
+            Pump();
+            Check(view.IsLoaded && !notice.IsVisible && Bytes().SequenceEqual(before),
+                "창을 닫을 때 알림과 복사 참조를 제거합니다.");
+            current = true;
+            view.OpenEditor();
+            Check(KeyAt(12, Key.A, ModifierKeys.Control), "다시 열면 키 선택을 사용할 수 있습니다.");
+            Selection(Enumerable.Range(0, 32).ToArray());
+            Press(Find<Button>("Edit"));
+            Selection();
+            Paste(10);
+            Check(!view.IsEditing && !multi.IsVisible && !notice.IsVisible && Bytes().SequenceEqual(before),
+                "편집이 끝나면 선택이 해제되고 이전 키 묶음 참조도 사용할 수 없습니다.");
+            view.OpenEditor();
+            Slot(12).Focus();
+            KeyAt(12, Key.A, ModifierKeys.Control);
+            SelectProfile(otherProfile);
+            Selection();
+            Check(!multi.IsVisible, "Profile switching clears every selected key.");
+            SelectProfile(originalProfile);
+            Selection();
+            KeyPage(first);
+
+            host.Width = 700;
+            Pump();
+            Pick(1, ModifierKeys.Control);
+            Check(KeyAt(1, Key.Right, ModifierKeys.Shift) && panel.IsVisible, "좁은 창에서도 패널을 열고 방향키로 범위를 선택합니다.");
+            Selection(1, 2);
+            KeyAt(2, Key.A, ModifierKeys.Control);
+            Selection(Enumerable.Range(0, 32).ToArray());
+            Check(Slot(1).Focus() && KeyAt(1, Key.Escape), "Narrow Escape returns to the focused key.");
+            Pick(10, ModifierKeys.Control);
+            Selection(1, 10);
+            Check(KeyAt(10, Key.C, ModifierKeys.Control) && KeyAt(10, Key.Back) && notice.IsVisible &&
+                !host.OwnedWindows.OfType<ProPigWindow>().Any(window => window.IsVisible),
+                "좁은 창에서 복사와 Backspace 비우기가 새 창 없이 동작합니다.");
+            Check(Saved(first).Count == 1 && KeyAt(10, Key.Z, ModifierKeys.Control), "좁은 창에서도 비우기를 한 번에 되돌립니다.");
+            KeyPage(second);
+            Selection();
+            Paste(0);
+            Check(Saved(second)[0] == shortcut && Saved(second)[9] == link && runs == 0,
+                "Narrow block paste works across pages and no key executes during the test.");
+            Console.WriteLine("PASS XL selection resets on page, profile and edit exit, with narrow keyboard actions and zero key execution.");
+        }
+        finally
+        {
+            host.Close();
+            app.Shutdown();
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static void ClickKey(Button key, ModifierKeys modifiers)
+    {
+        var original = new byte[256];
+        Check(GetKeyboardState(original), "Read the fixture desktop's keyboard state.");
+        var local = new byte[256];
+        if ((modifiers & ModifierKeys.Control) != 0) local[0x11] = local[0xa2] = 128;
+        if ((modifiers & ModifierKeys.Shift) != 0) local[0x10] = local[0xa0] = 128;
+        try
+        {
+            Check(SetKeyboardState(local) && Keyboard.Modifiers == modifiers && key.Focus(),
+                "Focus the key with modifiers on the private desktop thread.");
+            Press(key);
+        }
+        finally { Check(SetKeyboardState(original), "Restore the fixture desktop's keyboard state."); }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetKeyboardState([Out] byte[] keys);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetKeyboardState(byte[] keys);
+
+    private static IEnumerable<T> Visuals<T>(DependencyObject element) where T : DependencyObject
+    {
+        if (element is T match) yield return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            foreach (var child in Visuals<T>(VisualTreeHelper.GetChild(element, i)))
+                yield return child;
+    }
+
+    private static void Press(Button button)
+    {
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        Pump();
+    }
+
+    private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+    private static void Check(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+}

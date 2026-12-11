@@ -14,7 +14,10 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
     internal sealed record City(string Station, string Name) { public override string ToString() => Name; }
     internal sealed record Hour(DateTimeOffset Time, double? Temperature, string? Icon, double? Rain);
     internal sealed record Reading(string Station, DateTimeOffset FetchedAt, Hour[] Hours);
-    internal sealed record Day(DateOnly Date, string? Icon, double? High, double? Low, double? Rain);
+    internal sealed record Day(DateOnly Date, string? Icon, double? High, double? Low, double? Rain)
+    {
+        internal Hour[] Hours { get; init; } = [];
+    }
     internal sealed record Outlook(Hour? Current, bool Archived, Day[] Days);
     public sealed class Preference
     {
@@ -254,7 +257,7 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
             var values = hours.Where(hour => hour.Time >= midnight && hour.Time < midnight.AddDays(1)).ToArray();
             var representative = values.Where(hour => hour.Icon != null).MinBy(hour => (hour.Time - noon).Duration());
             return new Day(date, representative?.Icon, values.Select(hour => hour.Temperature).Max(),
-                values.Select(hour => hour.Temperature).Min(), values.Select(hour => hour.Rain).Max());
+                values.Select(hour => hour.Temperature).Min(), values.Select(hour => hour.Rain).Max()) { Hours = values };
         }).ToArray();
         return new(current, archived, days);
     }

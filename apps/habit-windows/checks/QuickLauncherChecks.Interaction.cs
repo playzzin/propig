@@ -1,0 +1,95 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using ProPig.Habits;
+
+internal static partial class QuickLauncherChecks
+{
+    private static void SelectConfigProfile(Window sheet,string id)
+    {
+        var picker=Find<ComboBox>(sheet,"QuickLauncherConfigProfile");
+        picker.SelectedItem=picker.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,id));Pump();
+    }
+    private static bool PressDock(UIElement target,Key key)
+    {
+        var e=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(target),Environment.TickCount,key)
+            {RoutedEvent=Keyboard.PreviewKeyDownEvent};
+        target.RaiseEvent(e);Pump();return e.Handled;
+    }
+    private static void CheckLauncherInteraction(string root)
+    {
+        // The furthest physical slot sets the page, including explicit gaps before it and exact multiples of every page size.
+        foreach(int count in Enumerable.Range(1,12))
+        foreach(int highest in new[]{-1,0,count-1,count,2*count-1,23}.Distinct())
+        {
+            var doc=new LauncherState(2,0,highest<0?[]:[new LauncherGroup(Guid.NewGuid().ToString("N"),"Sparse",[]){Slot=highest}]){ButtonCount=count};
+            Check(QuickLauncherArrangement.PagesFor(doc)==1+Math.Max(0,highest)/count,"No phantom page after a sparse or exact last slot.");
+        }
+        foreach(var layout in new[]{"vertical","horizontal","square"})
+        {
+            var store=new QuickLauncherStore(root,"interaction-"+layout);
+            var state=store.SetLayout(0,layout);
+            for(int i=0;i<4;i++)state=store.AddAt(state.Revision,i,$"Item {i+1}",[Web(DockUrl(i))]);
+            var ids=state.Groups.Select(g=>g.Id).ToArray();
+            var sent=new ConcurrentQueue<ProcessStartInfo>();
+            using var view=new QuickLauncherView(store,()=>true,sent.Enqueue,_=>throw new InvalidOperationException());
+            var host=new Window{Content=view,Width=500,Height=540,WindowStyle=WindowStyle.None,ShowInTaskbar=false};
+            try
+            {
+                host.Show();Pump();
+                ButtonBase B(string id)=>Find<ButtonBase>(view,id);
+                bool Shows(string id)=>Locate<FrameworkElement>(view,id)?.IsVisible==true;
+                var before=File.ReadAllBytes(store.FilePath);
+                Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherDrop"),"A full last page exposes a direct add control without another page.");
+                Check(!Shows("QuickLauncherPageLabel") && !Shows("QuickLauncherPageNext") && !Shows("QuickLauncherPagePrevious") &&
+                    !Shows("QuickLauncherProfileNext"), "A single page or profile must not spend visual space on inert navigation.");
+                var plus=B("QuickLauncherDrop");
+                var center=plus.TranslatePoint(new(plus.ActualWidth/2,plus.ActualHeight/2),view);
+                Check(ReferenceEquals(TargetButton(view,center),plus),"The direct add affordance owns its actual center.");
+                Click(plus);var form=Manager(view,"QuickLauncherInput");
+                Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherRun-"+ids[3]),"Starting a next-slot draft does not navigate.");
+                Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();
+                Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath))&&!B("QuickLauncherPageNext").IsEnabled,"Cancel leaves the data and page unchanged.");
+                var menu=B("QuickLauncherDockMenu");
+                Check(Drag(menu,Browser(),DragDrop.DragOverEvent)!=DragDropEffects.None&&File.ReadAllBytes(store.FilePath).SequenceEqual(before),
+                    "Menu hover resolves a destination but never writes or dispatches.");
+                Check(Drag(menu,Browser(),DragDrop.DropEvent)!=DragDropEffects.None,"A full page accepts files/links on its menu.");
+                Until(()=>store.Read().Groups.Count==5&&Shows("QuickLauncherEmpty-6"));
+                var newGroup=store.Read().Groups.Single(g=>g.Slot==4);
+                Check(Shows("QuickLauncherRun-"+newGroup.Id)&&store.Read().Revision==state.Revision+1&&newGroup.Items.Count==2&&sent.IsEmpty,
+                    "The first real addition makes the next page, selects it, and makes one write without opening either link.");
+                Click(B("QuickLauncherPagePrevious"));Pump();
+                var launch=B("QuickLauncherRun-"+ids[0]);launch.Focus();Pump();
+                Check(!Shows("QuickLauncherEdit-"+ids[0])&&!Shows("QuickLauncherDelete-"+ids[0]),"Keyboard focus reveals no destructive overlays in normal use.");
+                Check(PressDock(launch,Key.F2),"F2 opens the ordinary editor");
+                Check(Manager(view,"QuickLauncherGroupAppend-"+ids[0]).IsVisible,"The existing editor is accessible without layout mode.");
+                CloseManager(view);
+                ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+                Check(Shows("QuickLauncherEdit-"+ids[0])&&Shows("QuickLauncherDelete-"+ids[0])&&
+                    AutomationProperties.GetItemStatus(B("QuickLauncherDockMenu"))=="배치 편집 중","Only an explicit mode shows editing controls and announces it.");
+                var oldEdit=B("QuickLauncherDelete-"+ids[0]);
+                var revision=store.Read().Revision;
+                Click(B("QuickLauncherRun-"+ids[0]));Pump();
+                Check(sent.IsEmpty&&store.Read().Revision==revision,"Selecting an item to move never runs or changes it.");
+                Click(B("QuickLauncherPageNext"));Pump();Click(B("QuickLauncherEmpty-7"));
+                Until(()=>store.Read().Groups.Single(g=>g.Id==ids[0]).Slot==6);
+                Check(sent.IsEmpty&&view.ManagerWindow==null,"Choosing a destination moves the original group to its exact slot.");
+                Click(B("QuickLauncherDelete-"+ids[0]));form=Manager(view,"QuickLauncherConfirm");
+                Check(store.Read().Groups.Any(g=>g.Id==ids[0]),"Delete waits for explicit confirmation in edit mode.");
+                Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();
+                ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+                Check(!Shows("QuickLauncherEdit-"+ids[0])&&!Shows("QuickLauncherDelete-"+ids[0]),"Finishing restores a clean launch tile.");
+                Click(oldEdit);Pump();Check(view.ManagerWindow==null,"A detached edit chip cannot reopen delete confirmation.");
+                Click(B("QuickLauncherRun-"+ids[0]));Until(()=>sent.Count==1);
+                Check(sent.Single().FileName==DockUrl(0),"Only a new normal-mode click dispatches the chosen item.");
+            }
+            finally{view.ManagerWindow?.Close();host.Close();}
+        }
+        Console.WriteLine("PASS launcher pages, full-page drop and cancel, intentional editing and keyboard access.");
+    }
+}

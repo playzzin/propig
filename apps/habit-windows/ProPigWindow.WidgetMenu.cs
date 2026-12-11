@@ -12,11 +12,17 @@ internal sealed partial class ProPigWindow
         nameof(IsLayoutLocked), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty IsLayoutLockedProperty = IsLayoutLockedPropertyKey.DependencyProperty;
     public bool IsLayoutLocked => (bool)GetValue(IsLayoutLockedProperty);
+    internal event Action<ProPigWindow>? SizeMoveStarted;
+    internal static readonly RoutedCommand WidgetSizePresetCommand = new();
+    internal (Func<bool> Compact, Action Toggle)? RecordViewSwitch { get; set; }
 
     internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action<WidgetSettingsTab> configure, Action pin,
-        Action toggleLock, Action<Size> resize, Func<IEnumerable<Window>> peers, Action movedOrResized)
+        Action toggleLock, Action<Size> resize, Func<IEnumerable<Window>> peers, Action movedOrResized,
+        Action<Func<WidgetWindowOptions, WidgetWindowOptions>>? setWindow = null)
     {
         widgetEntry = entry;
+        changeWidgetOptions = setWindow;
+        openAppearanceSettings = () => configure(WidgetSettingsTab.Appearance);
         if (PcMiraBoxModel.IsDeck(entry.Surface))
             SetValue(HasMiraSkinFramePropertyKey, true);
         if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))
@@ -35,9 +41,25 @@ internal sealed partial class ProPigWindow
             item.Click += (_, e) => { e.Handled = true; action(); };
             return item;
         }
+        var presets = WidgetPresentation.Sizes(entry);
+        bool AllowedPreset(object? parameter) => !IsLayoutLocked && parameter is Size size && presets.Any(p => p.Size == size);
+        CommandBindings.Add(new CommandBinding(WidgetSizePresetCommand, (_, e) =>
+        {
+            if (AllowedPreset(e.Parameter)) resize((Size)e.Parameter);
+            e.Handled = true;
+        }, (_, e) => { e.CanExecute = AllowedPreset(e.Parameter); e.Handled = true; }));
         var context = new ContextMenu();
+        if (RecordViewSwitch is { } records)
+        {
+            string Label() => records.Compact() ? "전체 화면 보기" : "간편 보기 · 이 PC의 기록";
+            var switcher = Item(Label(), records.Toggle);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(switcher, "WidgetSwitchRecordView");
+            context.Items.Add(switcher);
+            context.Items.Add(new Separator());
+            context.Opened += (_, _) => switcher.Header = Label();
+        }
         var sizes = new MenuItem { Header = "창 크기" };
-        foreach (var (label, size) in WidgetPresentation.Sizes(entry))
+        foreach (var (label, size) in presets)
             sizes.Items.Add(Item(label, () => resize(size)));
         if (HasMiraSkinFrame)
         {
@@ -51,11 +73,12 @@ internal sealed partial class ProPigWindow
             sizes.Items.Add(Item("크기 키우기 (+10%p)", () => Step(10)));
             sizes.Items.Add(Item("크기 줄이기 (−10%p)", () => Step(-10)));
         }
-        var layoutLock = Item("위치 잠금", toggleLock);
+        var layoutLock = Item("이동·크기 잠금", toggleLock);
         var alwaysOnTop = Item("항상 위", pin);
         var collapse = Item("창 접기", () => SetWidgetCollapsed(!IsWidgetCollapsed));
         alwaysOnTop.IsCheckable = true;
         context.Items.Add(sizes);
+        if (setWindow != null) context.Items.Add(BuildWidgetTransparencyMenu());
         context.Items.Add(layoutLock);
         context.Items.Add(alwaysOnTop);
         context.Items.Add(collapse);
@@ -69,8 +92,9 @@ internal sealed partial class ProPigWindow
         context.Opened += (_, _) =>
         {
             sizes.IsEnabled = !IsLayoutLocked;
-            layoutLock.Header = IsLayoutLocked ? "잠금 풀기" : "위치 잠금";
-            alwaysOnTop.IsChecked = Topmost;
+            layoutLock.Header = IsLayoutLocked ? "잠금 풀기" : "이동·크기 잠금";
+            // A summoned XL is temporarily topmost. The menu shows the saved preference.
+            alwaysOnTop.IsChecked = presentation?.Window is { } saved ? saved.AlwaysOnTop : Topmost;
             collapse.Header = IsWidgetCollapsed ? "창 펼치기" : "창 접기";
         };
         context.Closed += (_, _) =>
@@ -84,6 +108,8 @@ internal sealed partial class ProPigWindow
         Closed += (_, _) => guides.Dispose();
         IsVisibleChanged += (_, _) => ResetHoverEffect();
         StateChanged += (_, _) => ResetHoverEffect();
+        Activated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
+        Deactivated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
         SourceInitialized += (_, _) =>
         {
             ApplyWindowOptions();
@@ -100,6 +126,7 @@ internal sealed partial class ProPigWindow
                     handled = true;
                 }
                 if (message is wmCancelMode or wmExitSizeMove or 0x0215 /* WM_CAPTURECHANGED */) guides.Hide();
+                if (message == 0x0231 /* WM_ENTERSIZEMOVE */) SizeMoveStarted?.Invoke(this);
                 if (message == wmExitSizeMove) movedOrResized();
                 if (message == wmMoving && !IsLayoutLocked && SnapMovingWidget(position, peers(), guides))
                 {

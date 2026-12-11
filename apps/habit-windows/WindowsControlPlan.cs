@@ -178,7 +178,7 @@ internal static class WindowsControlPlanning
                 }))
                 {
                     var type = row.Text("type");
-                    if (WidgetEntry.IsRetiredWidgetId(type) && type != WidgetEntry.LegacyCalendarId) continue;
+                    if (WidgetEntry.IsRetiredWidgetId(type) && type != WidgetEntry.LegacyCalendarId || GeuttunDeckRoutes.IsRetired(type)) continue;
                     if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
                     var id = entry.Id;

@@ -198,7 +198,9 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
                   {windows.map(limit => {
                     const label = windowLabel(id, limit);
                     return elapsed(limit, now)
-                      ? <p className={styles.providerHelp} key={limit.id}>{label} · 초기화 후 측정 대기</p>
+                      ? <p className={styles.providerHelp} key={limit.id}>{label} · 초기화 후 측정 대기
+                          {timestamp(limit.resetsAt) !== null && <span> · 직전 측정 {numberFormat.format(limit.remaining)}%</span>}
+                        </p>
                       : <Meter key={limit.id} label={label} value={limit.remaining} detail={resetText(limit.resetsAt, now)} />;
                   })}
                 </div>

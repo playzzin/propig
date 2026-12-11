@@ -1,11 +1,12 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 namespace ProPig.Habits;
 
-internal sealed class LocalSystemMonitor : StackPanel
+internal sealed partial class LocalSystemMonitor : StackPanel
 {
     private readonly Dictionary<string, FrameworkElement> parts = new();
     private readonly Metric cpu, gpu, memory, commit;
@@ -15,7 +16,7 @@ internal sealed class LocalSystemMonitor : StackPanel
     private readonly StackPanel drives = new();
     private readonly Dictionary<string, (StackPanel Row, TextBlock Value, SystemMeterBar Bar)> driveRows = new();
     private readonly TextBlock noDrives = Caption("드라이브 측정 대기");
-    private readonly TextBlock network, motherboard, windows, sensors;
+    private readonly TextBlock network, windows, sensors;
     private readonly NativeInternetSpeed speed = new();
     private PcSensors? lastSensors;
     private PcHardware? lastHardware;
@@ -29,15 +30,22 @@ internal sealed class LocalSystemMonitor : StackPanel
         Grid.SetColumn(gpuTile, 1);
         temperatures.Children.Add(cpuTile);
         temperatures.Children.Add(gpuTile);
+        cpu = GlanceMetric("cpu", "CPU", "HabitChartCpu", "SystemCpuUsage");
+        gpu = GlanceMetric("gpu", "GPU", "HabitChartGpu", "SystemGpuUsage");
+        memory = GlanceMetric("memory", "메모리", "HabitChartMemory", "SystemRamUsage");
+        glanceBox.Child = glance;
+        glanceBox.CornerRadius = new(8);
+        glanceBox.BorderThickness = new(1);
+        glanceBox.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+        glanceBox.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
+        glance.SizeChanged += (_, _) => FitGlance();
+        Children.Add(glanceBox);
+        Children.Add(HardwareDisclosure());
         Add("thermal-cards", temperatures);
-        cpu = AddMetric("cpu", "CPU", "HabitChartCpu");
-        gpu = AddMetric("gpu", "GPU", "HabitChartGpu");
-        memory = AddMetric("memory", "메모리", "HabitChartMemory");
         commit = AddMetric("commit", "커밋 메모리", "HabitChartMemory", details: false);
         network = Detail("network", "네트워크");
         drives.Children.Add(noDrives);
         Add("disks", Section("저장 공간", drives));
-        motherboard = Detail("motherboard", "메인보드");
         windows = Detail("operating-system", "Windows");
         sensors = Caption();
         var diagnostic = new Button { Content = "센서·AI 연결 진단", Style = (Style)FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left };
@@ -109,36 +117,29 @@ internal sealed class LocalSystemMonitor : StackPanel
         temperatures.ColumnDefinitions[0].Width = showCpuTile ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         temperatures.ColumnDefinitions[1].Width = showGpuTile ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         cpuTile.Margin = new Thickness(0, 0, showCpuTile && showGpuTile ? 5 : 0, 0);
-        cpu.Details.Visibility = showCpuTile ? Visibility.Collapsed : Visibility.Visible;
-        gpu.Details.Visibility = showGpuTile ? Visibility.Collapsed : Visibility.Visible;
-        memory.Details.Visibility = layout.IsVisible("memory-details") ? Visibility.Visible : Visibility.Collapsed;
-        empty.Visibility = parts.Values.Any(item => item.Visibility == Visibility.Visible) ? Visibility.Collapsed : Visibility.Visible;
+        ApplyHardware(layout);
+        glanceBox.Visibility = new[] { cpu, gpu, memory }.Any(item => item.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
+        FitGlance();
+        empty.Visibility = parts.Values.Any(item => item.Visibility == Visibility.Visible) || hardwareDetails.Visibility == Visibility.Visible
+            ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    internal void Update(PcSystem pc, PcSensors? sensor)
+    internal void Update(PcSystem pc, PcSensors? sensor, bool hardwareReady = true)
     {
-        var hw = pc.Hardware!;
+        var hw = pc.Hardware ?? new PcHardware();
+        hardwareLoaded = hardwareReady;
         lastSensors = sensor;
         lastHardware = hw;
         cpuTile.Update(pc.CpuName, sensor?.CpuTemp);
         gpuTile.Update(pc.GpuName, sensor?.GpuTemp);
-        static string WithTemp(string? name, double? temperature) => temperature is double t
-            ? string.Join("  ·  ", new[] { name, $"{t:0.#} °C" }.Where(s => !string.IsNullOrWhiteSpace(s)))
-            : name ?? "";
-        cpu.Update(pc.Cpu, WithTemp(pc.CpuName, sensor?.CpuTemp));
-        gpu.Update(sensor?.Gpu, WithTemp(pc.GpuName, sensor?.GpuTemp));
-        var memorySpecs = new List<string>();
-        if (hw.MemoryInstalledBytes is ulong installed && installed > 0)
-            memorySpecs.Add($"설치 {GiB(installed)}");
-        memorySpecs.AddRange(hw.MemoryTypes);
-        if (hw.MemoryUsedBytes is ulong used && hw.MemoryUsableBytes is ulong total)
-            memorySpecs.Add($"{GiB(used)} / {GiB(total)}");
-        if (hw.MemorySpeeds.Length > 0) memorySpecs.Add(string.Join(", ", hw.MemorySpeeds) + " MT/s");
-        memory.Update(pc.Ram, string.Join("  ·  ", memorySpecs));
+        cpu.Update(pc.Cpu, pc.CpuName ?? "");
+        gpu.Update(sensor?.Gpu, pc.GpuName ?? "");
+        memory.Update(pc.Ram);
+        PaintHardware();
         commit.Update(pc.Swap);
         network.Text = pc.Network is { } rate
             ? $"수신  {Rate(rate.ReceiveBytesPerSecond)}    송신  {Rate(rate.SendBytesPerSecond)}" : "활성 연결 측정 대기";
-        motherboard.Text = hw.BoardModel == null ? "확인 중" : $"{hw.BoardManufacturer} {hw.BoardModel}".Trim();
         windows.Text = $"{hw.OsArchitecture}  ·  빌드 {hw.OsBuild}";
         sensors.Text = sensor == null ? "측정 대기" : $"{DateTimeOffset.FromUnixTimeMilliseconds(sensor.UpdatedAt).ToLocalTime():HH:mm:ss}" +
             (sensor.CpuTempSource switch { "amd-ryzen" => "  ·  AMD Ryzen", "firmware" => "  ·  Windows 펌웨어",
@@ -240,10 +241,10 @@ internal sealed class LocalSystemMonitor : StackPanel
             VerticalAlignment = VerticalAlignment.Center };
         private readonly SystemMeterBar bar;
 
-        internal Metric(string name, string accent, bool details)
+        internal Metric(string name, string accent, bool details, string? id = null)
         {
             var color = (Brush)Application.Current.FindResource(accent);
-            var title = Caption(name);
+            var title = Caption(id == "SystemRamUsage" ? "RAM" : name);
             title.Foreground = color;
             title.FontWeight = FontWeights.SemiBold;
             title.VerticalAlignment = VerticalAlignment.Center;
@@ -257,12 +258,15 @@ internal sealed class LocalSystemMonitor : StackPanel
             Child = panel;
             Padding = new Thickness(0, 2, 0, 2);
             AutomationProperties.SetName(reading, name + " 사용률");
+            if (id != null) AutomationProperties.SetAutomationId(reading, id);
         }
 
         internal void Update(double? value, string details = "")
         {
             reading.Text = value is double v ? $"{v:0.#}%" : "—";
+            AutomationProperties.SetHelpText(reading, value == null ? "측정값 없음" : reading.Text);
             Details.Text = details;
+            ToolTip = string.IsNullOrWhiteSpace(details) ? null : details;
             bar.Update(value);
         }
     }

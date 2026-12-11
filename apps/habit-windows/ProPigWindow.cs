@@ -119,6 +119,7 @@ internal sealed partial class ProPigWindow : Window
     internal void UseWidgetFrame()
     {
         SetValue(IsDesktopWidgetPropertyKey, true);
+        if (HasLauncherDock) return;
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.CaptionHeight = WidgetTitleBarHeight - ResizeBorder;
         chrome.CornerRadius = WidgetCorners;
@@ -141,7 +142,11 @@ internal sealed partial class ProPigWindow : Window
         get
         {
             var bounds = RestoreBounds;
-            if (IsWidgetCollapsed && !bounds.IsEmpty) bounds.Height = expandedHeight;
+            if (IsWidgetCollapsed && !bounds.IsEmpty)
+            {
+                bounds.Height = expandedHeight;
+                if (HasLauncherDock) bounds.Width = LauncherExpandedFor(MonitorWorkArea().Size).Width;
+            }
             return bounds;
         }
     }
@@ -172,6 +177,11 @@ internal sealed partial class ProPigWindow : Window
     internal void SetWidgetSize(Size size, Rect work)
     {
         WindowState = WindowState.Normal;
+        if (HasLauncherDock)
+        {
+            CaptureLauncherZoom(size.Width);
+            size = LauncherExpandedFor(work.Size);
+        }
         Width = size.Width;
         if (IsWidgetCollapsed)
         {
@@ -181,10 +191,12 @@ internal sealed partial class ProPigWindow : Window
         else Height = size.Height;
         Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
         Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+        if (HasLauncherDock && IsWidgetCollapsed) ApplyLauncherExtent();
     }
 
     private void FitToMonitorWorkArea()
     {
+        if (HasLauncherDock) { ApplyLauncherExtent(); return; }
         var work = MonitorWorkArea();
         var size = new Size(Math.Clamp(Width, MinWidth, Math.Max(MinWidth, work.Width)),
             Math.Clamp(Height, MinHeight, Math.Max(MinHeight, work.Height)));
@@ -219,9 +231,10 @@ internal sealed partial class ProPigWindow : Window
             expandedMinHeight = MinHeight;
             if (expandedMaximized) WindowState = WindowState.Normal;
             SetValue(IsWidgetCollapsedPropertyKey, true);
-            MinHeight = WidgetTitleBarHeight + 2;
-            Height = MinHeight;
+            MinHeight = HasLauncherDock ? 26 : WidgetTitleBarHeight + 2;
+            if (!HasLauncherDock) Height = MinHeight;
         }
+        if (HasLauncherDock) ApplyLauncherExtent();
         UpdateCaptionHeight();
         WidgetCollapseChanged?.Invoke();
     }
@@ -229,6 +242,7 @@ internal sealed partial class ProPigWindow : Window
     internal void ApplyPresentation(DesktopWidgetPlacement current)
     {
         presentation = current;
+        SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
         if (IsLayoutLocked != current.Window.LockPosition)
         {
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);
@@ -239,6 +253,8 @@ internal sealed partial class ProPigWindow : Window
         ApplyNativePresentation?.Invoke(current);
         if (widgetWeb is { } web) ApplyWebPresentation(web);
     }
+
+    internal bool HasControlTheme => controlPalette != null;
 
     internal void ApplyControlTheme(WidgetTheme theme, string? accent, string? font)
     {
@@ -328,6 +344,7 @@ internal sealed partial class ProPigWindow : Window
 
     private void UpdateCaptionHeight()
     {
+        if (HasLauncherDock) return;
         var chrome = WindowChrome.GetWindowChrome(this);
         var edge = IsLayoutLocked || IsWidgetCollapsed ? 0 : ResizeBorder;
         chrome.ResizeBorderThickness = new Thickness(edge);
@@ -351,7 +368,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal static IReadOnlyList<WidgetMonitor> WidgetMonitors(bool identifyDisplays = false)
     {
-        var ids = identifyDisplays ? PcMiraBoxMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
+        var ids = identifyDisplays ? WindowsLaunchMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
         var monitors = new List<WidgetMonitor>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
         {
@@ -403,6 +420,13 @@ internal sealed partial class ProPigWindow : Window
         Width = bounds.Width;
         Height = bounds.Height;
         SourceInitialized += (_, _) => PositionOnMonitor(monitor, bounds);
+    }
+
+    internal void MoveToWidgetMonitor(WidgetMonitor monitor, Rect bounds)
+    {
+        Width = bounds.Width;
+        Height = bounds.Height;
+        PositionOnMonitor(monitor, bounds);
     }
 
     // Mixed scaling can map the same WPF coordinates onto two physical displays.

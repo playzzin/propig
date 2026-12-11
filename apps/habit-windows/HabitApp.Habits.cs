@@ -65,6 +65,7 @@ internal sealed partial class HabitApp
         window.Closed += (_, _) =>
         {
             widgetLayout?.Motion.Dismiss();
+            widgetLayout?.Undo.Dismiss();
             widget = null;
             widgetLayout = null;
             widgetDate = null;
@@ -85,6 +86,7 @@ internal sealed partial class HabitApp
     {
         if (widgetLayout is not { } layout || firebase.Uid != null) return;
         var scroller = layout.List;
+        layout.Checks.Clear();
         var oldOffset = scroller.VerticalOffset;
         var stack = new StackPanel { Margin = new Thickness(14, 8, 0, 1) };
         scroller.Content = stack;
@@ -129,7 +131,7 @@ internal sealed partial class HabitApp
             if (onlyRemaining && rows.Count > 0 && completed == rows.Count)
                 stack.Children.Add(HabitLabel("표시 중인 습관을 모두 완료했습니다.", 13, "HabitMint"));
             foreach (var row in onlyRemaining ? rows.Where(row => !row.Checked) : rows)
-                stack.Children.Add(WidgetHabitRow(row, RecordCheck(null, day, row, "HabitWidgetCheck", true)));
+                stack.Children.Add(WidgetHabitRow(row, RecordCheck(null, day, row, "HabitOption", true)));
         }
         scroller.ScrollToVerticalOffset(oldOffset);
     }
@@ -148,6 +150,7 @@ internal sealed partial class HabitApp
             ToolTip = $"{day:M월 d일} · {habit.Name}"
         };
         AutomationProperties.SetName(check, $"{day:M월 d일} {habit.Name} · {habit.Category}");
+        if (fromWidget && widgetLayout is { } layout) layout.Checks[(day, habit.Id)] = check;
         check.Click += async (_, _) =>
         {
             if (busy) { check.IsChecked = habit.Checked; return; }
@@ -188,6 +191,23 @@ internal sealed partial class HabitApp
         if (saved && uid != null) NotifyHabitWrite();
 
         var currentRows = SelectedRows(day, selected);
+        if (saved && currentWidget != null && ReferenceEquals(currentWidget, widgetLayout) && uid == firebase.Uid)
+        {
+            currentWidget.Undo.Dismiss();
+            if (desired && !habit.Checked && day == SelectedWidgetDate)
+                currentWidget.Undo.Offer(habit.Name, async () =>
+                {
+                    if (busy || !ReferenceEquals(currentWidget, widgetLayout) || uid != firebase.Uid || day != SelectedWidgetDate) return;
+                    var latest = SelectedRows(day, Chosen(uid)).FirstOrDefault(row => row.Id == habit.Id && row.Checked);
+                    if (latest == null) return;
+                    await SaveRecord(uid, day, latest, false, true);
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+                    if (!ReferenceEquals(currentWidget, widgetLayout) || uid != firebase.Uid || day != SelectedWidgetDate ||
+                        !currentWidget.Checks.TryGetValue((day, habit.Id), out var restored) || restored.IsChecked != false) return;
+                    restored.BringIntoView();
+                    restored.Focus();
+                });
+        }
         if (saved && mayCelebrate && ReferenceEquals(currentWidget, widgetLayout) &&
             uid == firebase.Uid && day == FirebaseHabits.Today && day == SelectedWidgetDate &&
             currentRows.Count > 0 && currentRows.All(row => row.Checked))
@@ -236,6 +256,7 @@ internal sealed partial class HabitApp
             AutomationProperties.SetName(dateButton, day.ToString("M월 d일 dddd", Korean));
             dateButton.Click += async (_, _) =>
             {
+                if (day != SelectedWidgetDate) widgetLayout?.Undo.Dismiss();
                 widgetDate = day == FirebaseHabits.Today ? null : day;
                 await ChangeWidgetView();
             };
@@ -303,7 +324,9 @@ internal sealed partial class HabitApp
             progress.Visibility = current.IsVisible("progress") ? Visibility.Visible : Visibility.Collapsed;
             FitViewport();
         };
-        return new WidgetLayout(viewport, summary, list, motion);
+        var undo = new CompletionUndoBar { Margin = new Thickness(6,2,6,4) };
+        DockPanel.SetDock(undo, Dock.Bottom);
+        return new WidgetLayout(new DockPanel { Children = { undo, viewport } }, summary, list, motion, undo);
     }
 
     private static ScrollViewer NewScrollViewer() => new()
@@ -320,7 +343,7 @@ internal sealed partial class HabitApp
         }
     };
 
-    private static DockPanel DailyHeading(DateOnly day, int? completed, int total)
+    internal static DockPanel DailyHeading(DateOnly day, int? completed, int total)
     {
         var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         if (completed is int count)
@@ -337,11 +360,15 @@ internal sealed partial class HabitApp
             DockPanel.SetDock(badge, Dock.Right);
             heading.Children.Add(badge);
         }
-        heading.Children.Add(new TextBlock
+        var period = day == FirebaseHabits.Today ? "오늘" : $"{day:M/d}";
+        var remaining = new TextBlock
         {
-            Text = day == FirebaseHabits.Today ? "오늘의 습관" : $"{day:M월 d일} 습관",
-            FontSize = 21, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis
-        });
+            Text = completed is int done ? $"{period} 남은 {Math.Max(0,total-done)}개" : $"{period} 습관",
+            FontSize = 17, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAutomationId(remaining, "HabitRemaining");
+        heading.Children.Add(remaining);
         return heading;
     }
 
@@ -355,7 +382,7 @@ internal sealed partial class HabitApp
         return label;
     }
 
-    private static Border WidgetHabitRow(Habit habit, CheckBox check)
+    internal static Border WidgetHabitRow(Habit habit, CheckBox check)
     {
         var category = HabitLabel(habit.Category, 11, "HabitMuted");
         category.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -369,15 +396,14 @@ internal sealed partial class HabitApp
                 category
             }
         };
-        var row = new DockPanel { Margin = new Thickness(9, 6, 8, 6) };
-        check.Margin = new Thickness(6, 0, 0, 0);
-        DockPanel.SetDock(check, Dock.Right);
-        row.Children.Add(check);
-        row.Children.Add(details);
+        check.Content = details;
+        check.Padding = new Thickness(7, 3, 6, 3);
+        check.HorizontalAlignment = HorizontalAlignment.Stretch;
+        AutomationProperties.SetAutomationId(check, "HabitComplete-" + habit.Id);
         var frame = new Border
         {
             BorderBrush = HabitAccent(habit), BorderThickness = new Thickness(2, 0, 0, 0),
-            CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 4, 6), Child = row
+            CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 4, 4), Child = check
         };
         frame.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
         return frame;

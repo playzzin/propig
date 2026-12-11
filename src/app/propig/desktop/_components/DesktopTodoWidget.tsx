@@ -5,6 +5,7 @@ import type { SnapshotMetadata } from 'firebase/firestore';
 import { Check, ChevronDown, CircleAlert, ListTodo, Plus } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
+import { matchingTodo, useCompletionUndo } from '@/app/todo-list/_lib/useCompletionUndo';
 import {
   DEFAULT_TODO_CATEGORIES,
   getOverdueTodoOccurrences,
@@ -82,6 +83,8 @@ interface TodoWrite {
   perform: () => Promise<void>;
   error: string;
   onSaved?: () => void;
+  occurrence?: TodoOccurrence;
+  day?: string;
 }
 const emptyDraft = { title: '', time: '', categoryId: '' };
 
@@ -93,10 +96,11 @@ interface TodoGroupProps {
   disabled: boolean;
   pending: ReadonlySet<string>;
   onToggle: (item: TodoOccurrence) => void;
+  controlId: (item: TodoOccurrence) => string;
   showDates?: boolean;
 }
 
-function TodoGroup({ title, part, items, categories, disabled, pending, onToggle, showDates = false }: TodoGroupProps) {
+function TodoGroup({ title, part, items, categories, disabled, pending, onToggle, controlId, showDates = false }: TodoGroupProps) {
   const remaining = items.filter(item => !item.completed);
   const completed = items.filter(item => item.completed);
   const taskList = (rows: TodoOccurrence[]) => (
@@ -110,6 +114,7 @@ function TodoGroup({ title, part, items, categories, disabled, pending, onToggle
           <li key={`${task.id}:${item.dateKey}`}>
             <label className={styles.task} data-completed={completed}>
               <input
+                id={controlId(item)}
                 aria-label={showDates ? `${task.title} · ${item.dateKey}` : task.title}
                 type="checkbox"
                 checked={completed}
@@ -284,6 +289,8 @@ function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = 
     !offline && !connectionError && taskFeed.live !== null && categoryFeed.live !== null;
   const confirmed = denied ? null : taskFeed.confirmed;
   const tasks = local ? journal.lists?.tasks : denied ? null : ready ? taskFeed.live : confirmed?.items ?? (taskFeed.cached?.length ? taskFeed.cached : null);
+  const completion = useCompletionUndo(tasks, JSON.stringify([owner, authenticated, today]), ready);
+  const undo = completion.offer;
   const categories = local ? journal.lists?.categories : denied ? null : ready ? categoryFeed.live : categoryFeed.confirmed?.items ?? categoryFeed.cached;
   const selectedCategory = categories?.find(({ id }) => id === draft.categoryId);
   const todayItems = getTodoOccurrencesForDate(tasks ?? [], today);
@@ -297,10 +304,17 @@ function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = 
     }))
     .sort((a, b) => Number(a.completed) - Number(b.completed));
 
+  function stillApplicable(attempt: TodoWrite) {
+    if (!attempt.occurrence) return true;
+    const { task, dateKey, completed } = attempt.occurrence;
+    return attempt.day === today && today === getLocalDateKey() &&
+      matchingTodo(tasks, task)?.completedDates.includes(dateKey) === completed;
+  }
+
   async function write(attempt: TodoWrite) {
     const { key, perform, onSaved } = attempt;
     const signedIn = () => mounted.current && (local && (guest || !authenticated) || auth.currentUser?.uid === uid);
-    if (!ready || !local && !isOnline() || !signedIn() || inFlight.current.has(key)) return;
+    if (!ready || !local && !isOnline() || !signedIn() || inFlight.current.has(key) || !stillApplicable(attempt)) return;
     inFlight.current.add(key);
     setPending(new Set(inFlight.current));
     setFailedWrite(previous => previous?.key === key ? null : previous);
@@ -368,9 +382,13 @@ function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = 
     });
   }
 
-  function toggle(item: TodoOccurrence) {
+  function toggle(item: TodoOccurrence, restoreTarget?: string) {
+    if (inFlight.current.has(taskWriteKey(item.task.id)) || today !== getLocalDateKey()) return;
     void write({
       key: taskWriteKey(item.task.id),
+      occurrence: item,
+      day: today,
+      onSaved: completion.begin(item, restoreTarget ?? completion.controlId(item), !!restoreTarget),
       perform: async () => {
         if (local) await storeDesktopTodo(owner, { type: 'completion', task: item.task, dateKey: item.dateKey, completed: !item.completed });
         else await todoListService.setOccurrenceCompleted(uid, item.task.id, item.dateKey, !item.completed);
@@ -466,7 +484,7 @@ function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = 
           </button>)}
         </div>
       ))}
-      {ready && failedWrite && <div className={styles.error} role="alert">
+      {ready && failedWrite && stillApplicable(failedWrite) && <div className={styles.error} role="alert">
         <span>{failedWrite.error}</span>
         <button type="button" onClick={() => {
           if (failedWrite.key === CREATE_TASK) titleInput.current?.focus({ preventScroll: true });
@@ -476,12 +494,17 @@ function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = 
 
       {tasks && (ready || tasks.length > 0) ? (
         <div className={`${shared.scrollArea} ${styles.list}`}>
-          <TodoGroup title="오늘 일정" items={todayItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
-          <TodoGroup title="상시 할 일" part="todo-anytime" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
+          <TodoGroup title="오늘 일정" items={todayItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} controlId={completion.controlId} />
+          <TodoGroup title="상시 할 일" part="todo-anytime" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} controlId={completion.controlId} />
           {overdue.length > 0 && <TodoGroup title="지난 미완료" items={overdue} categories={categories ?? []}
-            disabled={!ready} pending={pending} onToggle={toggle} showDates />}
+            disabled={!ready} pending={pending} onToggle={toggle} controlId={completion.controlId} showDates />}
         </div>
       ) : null}
+      {undo && <div className={styles.undo} role="status">
+        <span title={undo.task.title}>{undo.task.title}</span> 완료
+        <button type="button" disabled={pending.has(taskWriteKey(undo.task.id))}
+          aria-label={`${undo.task.title} 완료 되돌리기`} onClick={() => toggle(undo, undo.target)}>되돌리기</button>
+      </div>}
     </main>
   );
 }

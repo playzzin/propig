@@ -212,27 +212,27 @@ internal static class WindowsControlChecks
         ]);
         var layout = new DesktopLayout();
         const string owner = "fixture";
-        layout.SetOpen("calendar", owner, true);
-        var current = layout.Placement("calendar");
+        layout.SetOpen("clock", owner, true);
+        var current = layout.Placement("clock");
         current.Width = 360; current.Height = 300;
         current.MonitorAnchor = new(@"\\.\DISPLAY1", 40, 50);
-        var copy = DeviceRegistry.Copy("calendar", current);
+        var copy = DeviceRegistry.Copy("clock", current);
         var device = new ControlDocument("pc", "", "", new() { ["createdAt"] = "2026-01-01T00:00:00Z" });
-        var copies = new Dictionary<string, ControlDocument> { ["calendar"] = new("calendar", "", "", WindowsControlPlanning.CopyFields(copy, 1)) };
+        var copies = new Dictionary<string, ControlDocument> { ["clock"] = new("clock", "", "", WindowsControlPlanning.CopyFields(copy, 1)) };
         WindowsControlPlan Build(JsonObject changes, IReadOnlyList<ControlDisplay> screenSet) =>
             WindowsControlPlanning.Build(new("id", "", "", new()
             {
-                ["target"] = "widget", ["widgetId"] = "calendar", ["baseVersion"] = 1, ["changes"] = changes,
+                ["target"] = "widget", ["widgetId"] = "clock", ["baseVersion"] = 1, ["changes"] = changes,
             }), device, copies, layout, owner, screenSet, false, true);
         var moved = Build(new() { ["monitor"] = "DISPLAY2", ["x"] = 140, ["y"] = 80, ["opacity"] = 25 }, displays);
-        var bounds = moved.Placements["calendar"];
+        var bounds = moved.Placements["clock"];
         Check(bounds.Left == -1364 && bounds.Top == 80 && bounds.Width == 360 && bounds.Window.OpacityPercent == 25,
             "125% monitor work-area DIPs map to -1705,100 physical pixels.");
         var absolute = Build(new() { ["monitor"] = null, ["x"] = -1705, ["y"] = 100, ["width"] = 450, ["height"] = 375 }, displays);
-        Check(absolute.Placements["calendar"].ControlAbsolute == new ControlAbsolute(-1705, 100, 450, 375), "Null monitor retains primary-DPI absolute coordinates.");
+        Check(absolute.Placements["clock"].ControlAbsolute == new ControlAbsolute(-1705, 100, 450, 375), "Null monitor retains primary-DPI absolute coordinates.");
         Reject(() => Build(new() { ["opacity"] = 25, ["monitor"] = "DISPLAY2" }, [displays[0], displays[2]]), "invalid");
-        Reject(() => Build(new() { ["opacity"] = 25, ["items"] = new JsonArray("weather") }, displays), "invalid");
-        Check(current.Window.OpacityPercent == 100 && DeviceRegistry.Copy("calendar", current).Monitor == "DISPLAY1",
+        Reject(() => Build(new() { ["opacity"] = 25, ["items"] = new JsonArray("fixture-unknown-item") }, displays), "invalid");
+        Check(current.Window.OpacityPercent == 100 && DeviceRegistry.Copy("clock", current).Monitor == "DISPLAY1",
             "A bad field leaves the original local placement intact.");
         // Presets saved while habit stats/manage/manual were separate windows place the one habit tracker window.
         ControlDocument Row(string type, double x) => new(type, "", "", new()

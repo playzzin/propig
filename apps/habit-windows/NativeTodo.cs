@@ -19,6 +19,8 @@ internal sealed class NativeTodo : Grid, IDisposable
     private readonly AccountTodoSync? account;
     private readonly CancellationTokenSource lifetime = new();
     private readonly StackPanel root = new(), rows = new(), editor = new();
+    private readonly CompletionUndoBar undo = new();
+    private readonly Dictionary<(string Id, string Day), CheckBox> rowChecks = new();
     private readonly TextBlock message = Label("이 PC의 할 일을 여는 중이에요."), connection = Label(""), counts = Label("");
     private readonly TextBox title = Input("할 일 제목"), search = Input("할 일 검색"), time = Input("시간 (HH:mm)"), categoryName = Input("분류 이름");
     private readonly ComboBox category = new() { DisplayMemberPath = nameof(QuickTodoCategory.Label), SelectedValuePath = nameof(QuickTodoCategory.Id) };
@@ -31,6 +33,8 @@ internal sealed class NativeTodo : Grid, IDisposable
     private readonly DatePicker date = new() { SelectedDate = DateTime.Today };
     private readonly CheckBox anytime = new() { Content = "날짜 미정", Margin = new Thickness(0, 4, 8, 4) };
     private readonly WrapPanel categoryForm = new(), failure = new();
+    private readonly StackPanel options = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBlock filterSummary = Label("");
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly Dictionary<string, bool> expanded = [];
     private HashSet<string> hidden = [];
@@ -64,13 +68,11 @@ internal sealed class NativeTodo : Grid, IDisposable
         anytime.SetResourceReference(Control.ForegroundProperty, "HabitText");
         date.SetResourceReference(StyleProperty, "HabitDatePicker");
         var commands = new WrapPanel();
-        if (openPlanner != null) commands.Children.Add(Button("할 일 일정표 전체 보기", openPlanner));
         // Like the memo widget, the recovery buttons show only while the account is out of sync.
         if (account != null) commands.Children.Add(retrySync = Button("동기화 다시 시도", account.Retry));
         if (reconnect != null) commands.Children.Add(reconnectAccount = Button("계정 다시 연결", () => _ = reconnect()));
         foreach (var recovery in new[] { retrySync, reconnectAccount }) if (recovery != null) recovery.Visibility = Visibility.Collapsed;
         root.Children.Add(commands);
-        root.Children.Add(connection);
         root.Children.Add(message);
         root.Children.Add(failure);
         excluded.SetResourceReference(Control.ForegroundProperty, "HabitText");
@@ -88,34 +90,72 @@ internal sealed class NativeTodo : Grid, IDisposable
         root.Children.Add(excluded);
         root.Children.Add(editor);
         root.Children.Add(rows);
+        root.Children.Add(connection);
         var scroll = new ScrollViewer { Content = root };
         scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        RowDefinitions.Add(new RowDefinition());
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Children.Add(scroll);
+        SetRow(undo, 1);
+        Children.Add(undo);
 
-        // The date chooses both the list below and the day a new task goes to, so it leads the form.
+        var quick = new DockPanel();
+        var add = Button("추가", CreateTask, true);
+        var detail = Button("옵션 ▾", null);
+        detail.Padding = new Thickness(5, 2, 5, 2);
+        detail.Margin = new Thickness(0);
+        detail.ToolTip = "날짜, 시간, 분류 및 검색";
+        AutomationProperties.SetName(detail, "할 일 입력과 검색 옵션");
+        AutomationProperties.SetAutomationId(detail, "TodoOptions");
+        AutomationProperties.SetAutomationId(title, "TodoQuickTitle");
+        AutomationProperties.SetAutomationId(add, "TodoQuickAdd");
+        AutomationProperties.SetHelpText(title, "제목을 쓰고 Enter를 누르면 할 일이 추가됩니다.");
+        detail.Click += (_, _) =>
+        {
+            options.Visibility = options.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+            detail.Content = options.Visibility == Visibility.Visible ? "옵션 ▴" : "옵션 ▾";
+            AutomationProperties.SetItemStatus(detail, options.Visibility == Visibility.Visible ? "펼침" : "접힘");
+            UpdateFilterSummary();
+        };
+        AutomationProperties.SetItemStatus(detail, "접힘");
+        DockPanel.SetDock(detail, Dock.Right);
+        DockPanel.SetDock(add, Dock.Right);
+        quick.Children.Add(detail);
+        quick.Children.Add(add);
+        title.Margin = new Thickness(0, 1, 4, 1);
+        quick.Children.Add(WidgetInputHint.Wrap(title, "할 일 제목"));
+        editor.Children.Add(quick);
+        filterSummary.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(filterSummary, "TodoActiveOptions");
+        editor.Children.Add(filterSummary);
+        // The selected date controls both the list and the quick entry. Keep non-default choices
+        // visible in compact mode as well as preserving them when editing another title.
         var dateLabel = Label("날짜");
         dateLabel.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(dateLabel, Dock.Left);
         dateRow.Children.Add(dateLabel);
         dateRow.Children.Add(date);
-        editor.Children.Add(dateRow);
-        editor.Children.Add(Label("할 일 제목"));
-        editor.Children.Add(title);
-        editor.Children.Add(Label("시간 (HH:mm)"));
-        editor.Children.Add(time);
-        editor.Children.Add(Label("분류"));
-        editor.Children.Add(category);
+        options.Children.Add(dateRow);
+        options.Children.Add(Label("시간 (HH:mm)"));
+        options.Children.Add(time);
+        options.Children.Add(Label("분류"));
+        options.Children.Add(category);
         categoryForm.Children.Add(categoryName);
         categoryForm.Children.Add(Button("분류 추가", CreateCategory));
         categoryName.MinWidth = 94;
-        editor.Children.Add(categoryForm);
-        editor.Children.Add(new WrapPanel { Margin = new Thickness(0, 4, 0, 6), Children = { anytime, Button("추가", CreateTask, true) } });
-        editor.Children.Add(Label("할 일 검색"));
-        editor.Children.Add(search);
+        options.Children.Add(categoryForm);
+        options.Children.Add(anytime);
+        options.Children.Add(WidgetInputHint.Wrap(search, "할 일 검색"));
+        if (openPlanner != null) options.Children.Add(Button("할 일 일정표 전체 보기", openPlanner));
+        editor.Children.Add(options);
         editor.Children.Add(counts);
 
         search.TextChanged += (_, _) => RenderRows();
-        date.SelectedDateChanged += (_, _) => RenderRows();
+        date.SelectedDateChanged += (_, _) => { undo.Dismiss(); RenderRows(); };
+        time.TextChanged += (_, _) => UpdateFilterSummary();
+        anytime.Checked += (_, _) => UpdateFilterSummary();
+        anytime.Unchecked += (_, _) => UpdateFilterSummary();
+        category.SelectionChanged += (_, _) => UpdateFilterSummary();
         foreach (var input in new[] { title, categoryName })
         {
             TextCompositionManager.AddPreviewTextInputStartHandler(input, StartComposition);
@@ -187,6 +227,7 @@ internal sealed class NativeTodo : Grid, IDisposable
             var journal = store.Read();
             data = journal.WithPending();
             var unavailable = journal.Revoked || account?.Denied == true;
+            if (unavailable) undo.Dismiss();
             editor.IsEnabled = !unavailable;
             editor.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
             connection.Text = account?.Status ?? "이 PC의 게스트 할 일";
@@ -202,6 +243,7 @@ internal sealed class NativeTodo : Grid, IDisposable
             if (journal.LegacyPendingHeld)
                 counts.Text = (journal.LegacyResumeRequested ? "이전 계정 영수증을 확인하는 중이에요. " :
                     "보관 위치를 열어 새 변경의 동기화를 재개할 수 있어요. ") + $"아직 보내지 않은 변경 {journal.Pending.Count}개가 이 PC에 있어요.";
+            counts.Visibility = counts.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (!unavailable)
             {
                 var previous = category.SelectedValue as string ?? "";
@@ -233,6 +275,7 @@ internal sealed class NativeTodo : Grid, IDisposable
         hidden = placement.HiddenParts ?? [];
         var scale = placement.ScalePercent / 100d;
         root.LayoutTransform = new ScaleTransform(scale, scale);
+        undo.LayoutTransform = new ScaleTransform(scale, scale);
         dateRow.Visibility = VisibilityFor("todo-date");
         RenderRows();
     }
@@ -241,9 +284,26 @@ internal sealed class NativeTodo : Grid, IDisposable
     private DateTime Selected => hidden.Contains("todo-date") ? DateTime.Today : date.SelectedDate ?? DateTime.Today;
     private static string Key(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    private void UpdateFilterSummary()
+    {
+        var applied = new List<string>();
+        if (Selected.Date != DateTime.Today) applied.Add(Selected.ToString("M/d"));
+        if (anytime.IsChecked == true) applied.Add("날짜 미정");
+        if (!string.IsNullOrWhiteSpace(time.Text)) applied.Add(time.Text.Trim());
+        if (category.SelectedItem is QuickTodoCategory { Id.Length: > 0 } cat) applied.Add(cat.Label);
+        if (!string.IsNullOrWhiteSpace(search.Text)) applied.Add("검색 ‘" + search.Text.Trim() + "’");
+        filterSummary.Text = string.Join(" · ", applied);
+        filterSummary.TextWrapping = TextWrapping.NoWrap;
+        filterSummary.TextTrimming = TextTrimming.CharacterEllipsis;
+        filterSummary.ToolTip = filterSummary.Text;
+        filterSummary.Visibility = applied.Count > 0 && options.Visibility == Visibility.Collapsed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void RenderRows()
     {
+        UpdateFilterSummary();
         rows.Children.Clear();
+        rowChecks.Clear();
         if (data == null || data.Revoked || account?.Denied == true) return;
         var key = Key(Selected);
         var query = search.Text.Trim();
@@ -298,13 +358,17 @@ internal sealed class NativeTodo : Grid, IDisposable
             .ThenByDescending(item => item.Task.CreatedAt, StringComparer.Ordinal).ToArray();
         var remaining = items.Where(item => !item.Done).ToArray();
         var completed = items.Where(item => item.Done).ToArray();
-        rows.Children.Add(Label($"{heading} · {(overdue ? $"{remaining.Length}개 미완료" : $"{completed.Length}/{items.Length} 완료")}", "HabitText"));
+        var count = Label($"{heading} · 남은 {remaining.Length}개", "HabitText");
+        count.FontWeight = FontWeights.SemiBold;
+        AutomationProperties.SetAutomationId(count, "TodoRemaining-" + id);
+        rows.Children.Add(count);
         foreach (var occurrence in remaining) rows.Children.Add(Row(occurrence, categories, overdue));
         if (remaining.Length == 0) rows.Children.Add(Label(completed.Length > 0 ? "남은 할 일이 없어요." : "표시할 할 일이 없어요."));
         if (completed.Length == 0 || hidden.Contains("todo-completed")) return;
         var done = new StackPanel();
         foreach (var occurrence in completed) done.Children.Add(Row(occurrence, categories, overdue));
         var expander = new Expander { Header = $"완료한 할 일 {completed.Length}개", Content = done, IsExpanded = expanded.GetValueOrDefault(id) };
+        AutomationProperties.SetAutomationId(expander, "TodoCompleted-" + id);
         expander.SetResourceReference(Control.ForegroundProperty, "HabitText");
         expander.Expanded += (_, _) => expanded[id] = true;
         expander.Collapsed += (_, _) => expanded[id] = false;
@@ -336,12 +400,46 @@ internal sealed class NativeTodo : Grid, IDisposable
         var checkbox = new CheckBox { Content = content, IsChecked = item.Done, Margin = new Thickness(0, 1, 0, 1) };
         checkbox.SetResourceReference(StyleProperty, "HabitOption");
         AutomationProperties.SetName(checkbox, item.Task.Title);
+        rowChecks[(item.Task.Id, item.Key)] = checkbox;
         checkbox.Click += (_, _) =>
         {
             checkbox.IsChecked = item.Done;
-            Save(TodoChange.Complete(item.Task, item.Key, !item.Done));
+            var day = Selected;
+            Save(TodoChange.Complete(item.Task, item.Key, !item.Done), () =>
+            {
+                undo.Dismiss();
+                if (!item.Done && !disposed && day == Selected && data?.Revoked == false && account?.Denied != true)
+                    undo.Offer(item.Task.Title, () => UndoTodo(item, day));
+            });
         };
         return checkbox;
+    }
+
+    private Task UndoTodo(Occurrence item, DateTime day)
+    {
+        if (disposed || Selected != day || data?.Revoked != false || account?.Denied == true ||
+            failedWrite != null || failedConflict != null) return Task.CompletedTask;
+        try
+        {
+            if (!store.UndoCompletion(item.Task, item.Key)) ShowMessage("해당 할 일이 변경되어 되돌리지 않았어요.");
+            else
+            {
+                ShowMessage("");
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (disposed || !rowChecks.TryGetValue((item.Task.Id, item.Key), out var row) || row.IsChecked != false) return;
+                    row.BringIntoView();
+                    row.Focus();
+                }));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (AccountTodoSync.StorageError(error) || error is InvalidOperationException)
+        {
+            ShowMessage("완료 취소를 저장하지 못했어요. 다시 시도해 주세요.");
+            undo.Offer(item.Task.Title, () => UndoTodo(item, day));
+        }
+        return Task.CompletedTask;
     }
 
     private void CreateTask()
@@ -456,11 +554,11 @@ internal sealed class NativeTodo : Grid, IDisposable
         return input;
     }
 
-    private static Button Button(string text, Action action, bool primary = false)
+    private static Button Button(string text, Action? action, bool primary = false)
     {
         var button = new Button { Content = text, Margin = new Thickness(0, 2, 5, 2) };
         button.SetResourceReference(StyleProperty, primary ? "HabitPrimaryButton" : "HabitButton");
-        button.Click += (_, _) => action();
+        if (action != null) button.Click += (_, _) => action();
         return button;
     }
 
@@ -468,6 +566,7 @@ internal sealed class NativeTodo : Grid, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        undo.Dismiss();
         clock.Stop();
         lifetime.Cancel();
         lifetime.Dispose();

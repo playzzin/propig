@@ -92,7 +92,6 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        var localRecords = entry.HasOfflineRecords && uid == null;
         if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
@@ -100,12 +99,17 @@ internal sealed partial class HabitApp
             if (!activate) return;
             if (!existing.IsVisible) existing.Show();
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            if (surface == DesktopSurface.QuickLauncher && existing is ProPigWindow launcherWindow)
+                launcherWindow.SetWidgetCollapsed(false);
             existing.Activate();
             return;
         }
 
         var notePlacement = memo?.PlacementId(uid);
         var placement = savedLayout.Placement(notePlacement ?? entry.Id);
+        // Small saved workspaces open directly into the existing account-local editor.
+        // An explicit choice survives resizing; the full calendar and memo workspace remain available.
+        var localRecords = entry.OpensCompactRecords(placement, uid);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
@@ -118,8 +122,23 @@ internal sealed partial class HabitApp
             window.Title = $"{label} · 그뚠뎃 메모 위젯";
         }
         if (memo != null) NameMemo("");
+        if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
+        QuickLauncherStore? currentLauncher = null;
+        if (surface == DesktopSurface.QuickLauncher)
+        {
+            currentLauncher = new QuickLauncherStore(firebase.DataDirectory, uid);
+            var pet = QuickLauncherSkins.DefaultMascot;
+            LauncherState? profile = null;
+            try { pet = currentLauncher.ReadAppearance().Mascot; profile = currentLauncher.Read(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
+            window.UseLauncherDock(profile?.ProfileMascot ?? pet, profile?.Layout ?? "vertical", profile?.ButtonCount ?? 4,
+                profile != null && profile.Profiles.Count > 1, profile != null && QuickLauncherArrangement.HasOverflow(profile));
+            // The original profile's placement file can predate its first v2 group edit.
+            window.RestoreLauncherZoom(placement.Width, placement.ScalePercent, profile?.ActiveProfileId == QuickLauncherStore.DefaultProfileId,
+                placement.Height, profile?.Groups.Count ?? 0);
+        }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
@@ -132,9 +151,13 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (market) window.AddWidgetAction("공개 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
+        if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
+        {
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
+            window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher));
+            window.AddWidgetAction("위젯 관리", ShowManager);
+        }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
@@ -185,23 +208,26 @@ internal sealed partial class HabitApp
                 manager.Refresh();
             };
         }
-        void ShowLocalRecords()
+        void ResumeInitialDeck()
         {
-            if (localRecords) return;
-            localRecords = true;
-            AttachRenderer();
+            if (!exiting && !ActiveCleanupPending() && firebase.Uid == uid && desktopWidgets.GetValueOrDefault(surface) == window)
+                AttachRenderer();
         }
-
-        void ShowConnectedRecords()
+        void ChangeRecordView(bool compact, bool remember)
         {
+            if (localRecords == compact || memoTransition || exiting || uid != firebase.Uid ||
+                desktopWidgets.GetValueOrDefault(surface) != window) return;
             if (renderer is NativeMemo list && !list.SaveBeforeTransition() ||
                 renderer is NativeTodo todo && !todo.SaveBeforeClose()) return;
-            localRecords = false;
+            localRecords = compact;
+            if (remember && uid != null) SetWindowOptions(new(entry), options => options with { CompactRecords = compact });
             AttachRenderer();
         }
+        void ShowLocalRecords() => ChangeRecordView(true, false);
+        void ShowConnectedRecords() => ChangeRecordView(false, true);
 
         if (entry.HasOfflineRecords && uid != null)
-            window.AddWidgetAction("이 PC에 저장된 기록 보기", ShowLocalRecords);
+            window.RecordViewSwitch = (() => localRecords, () => ChangeRecordView(!localRecords, true));
 
         void AttachRenderer()
         {
@@ -209,21 +235,102 @@ internal sealed partial class HabitApp
             window.ApplyNativePresentation = null;
             if (GeuttunDeckRoutes.IsDeck(surface))
             {
-                var kind = surface == DesktopSurface.GeuttunXL ? GeuttunDeckKind.XL : GeuttunDeckKind.N4;
+                if (!SessionRestored)
+                {
+                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠XL 키가 표시됩니다.", 15);
+                    status.HorizontalAlignment = HorizontalAlignment.Center;
+                    status.VerticalAlignment = VerticalAlignment.Center;
+                    status.Margin = new Thickness(18);
+                    AutomationProperties.SetAutomationId(status, "GeuttunXLStartupStatus");
+                    AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+                    body.Content = status;
+                    initialDeckSessionReady -= ResumeInitialDeck;
+                    initialDeckSessionReady += ResumeInitialDeck;
+                    return;
+                }
+                const GeuttunDeckKind kind = GeuttunDeckKind.XL;
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
-                var deck = new GeuttunDeckView(new GeuttunDeckStore(firebase.DataDirectory, uid, kind), Current, id =>
+                var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
+                // Flush the active field before the user closes the XL.
+                window.Closing += (_, e) =>
                 {
-                    if (Current() && WidgetEntry.ById(id) is { } target && target.CanOpen(uid)) OpenMenuWidget(target);
-                });
+                    if (!e.Cancel && window.UnloadRequested && !deck.FlushInspectorEdit()) e.Cancel = true;
+                };
                 body.Content = deck;
                 window.ApplyNativePresentation = deck.ApplyPresentation;
+            }
+            else if (surface == DesktopSurface.QuickLauncher)
+            {
+                bool SameWindow() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
+                    firebase.Uid == uid && window.IsVisible &&
+                    desktopWidgets.GetValueOrDefault(surface) == window;
+                bool Current() => SameWindow() && !window.IsWidgetCollapsed;
+                var launcherStore = currentLauncher!;
+                var native = new QuickLauncherView(launcherStore, Current);
+                renderer = native;
+                body.Content = native;
+                native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },
+                    () => { if (SameWindow()) window.DragWidgetFromHandle(); },
+                    () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
+                    () => { if (SameWindow()) window.RequestClose(); },
+                    () => { if (SameWindow()) window.CenterLauncher(); }, _ => { }, extent: window.SetLauncherExtent);
+                void FoldStateChanged()
+                {
+                    native.SetDockFolded(window.IsWidgetCollapsed);
+                    if (!SameWindow()) return;
+                    try { launcherStore.SaveFolded(window.IsWidgetCollapsed); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                    { AutomationProperties.SetItemStatus(window, "접힘 상태를 이 PC에 저장하지 못했습니다."); }
+                }
+                window.WidgetCollapseChanged += FoldStateChanged;
+                if (restore)
+                {
+                    window.Loaded += (_, _) =>
+                    {
+                        if (!SameWindow()) return;
+                        try
+                        {
+                            var saved = launcherStore.ReadAppearance();
+                            native.SetDockAppearance(saved);
+                            if (saved.Folded) window.SetWidgetCollapsed(true);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                        { AutomationProperties.SetItemStatus(window, "저장한 접힘 상태를 읽지 못해 펼쳐서 열었습니다."); }
+                    };
+                }
+                window.ApplyNativePresentation = current =>
+                {
+                    native.ApplyPresentation(current);
+                    window.SetLauncherScale(current.ScalePercent);
+                };
             }
             else if (LocalPcWidgetView.Supports(surface))
             {
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
                 renderer = native;
                 body.Content = native.View;
+                if (native.View.Weather is { } forecast)
+                {
+                    forecast.ForecastCityChanged += ScheduleWidgetTabRefresh;
+                    native.View.SaveCalendarExpanded = expanded =>
+                    {
+                        if (firebase.Uid != uid || !ReferenceEquals(renderer, native) || WidgetWindow(entry) != window) return false;
+                        var target = new WidgetSettingsTarget(entry);
+                        var preset = WidgetPresentation.ClockDisclosureSize(new Size(window.ActualWidth, window.ActualHeight), expanded);
+                        try
+                        {
+                            if (!ChangeWidgetPlacement(target, item => item.CalendarExpanded = expanded)) return false;
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                        {
+                            AutomationProperties.SetItemStatus(window, "달력 표시 상태를 이 PC에 저장하지 못했습니다.");
+                            return false;
+                        }
+                        if (preset is { } size && !editingLayout) ResizeWidget(target, size);
+                        return true;
+                    };
+                }
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
             else if (surface == DesktopSurface.Usage && uid != null)
@@ -257,6 +364,16 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
+            else if (surface == DesktopSurface.Calculator)
+            {
+                var calculator = new CalculatorWidget(
+                    () => !exiting && !suspendingWidgets && !ActiveCleanupPending() && firebase.Uid == uid,
+                    uid == null ? null : retry => new DesktopWorkspace(firebase, uid, surface, retry, ReconnectWorkspace,
+                        openWidget: OpenMenuWidget, createWorkspaceSession: createWidgetSession));
+                renderer = calculator;
+                body.Content = calculator;
+                window.ApplyNativePresentation = calculator.ApplyPresentation;
+            }
             else if (market)
             {
                 var native = new MarketWidget(firebase.DataDirectory,
@@ -285,6 +402,16 @@ internal sealed partial class HabitApp
         };
         window.Closed += (_, _) =>
         {
+            if (GeuttunDeckRoutes.IsDeck(surface))
+            {
+                initialDeckSessionReady -= ResumeInitialDeck;
+                if (!SessionRestored && window.UnloadRequested && ReferenceEquals(earlyStartWindow, window))
+                {
+                    pendingStartScreen = false;
+                    earlyStartWindow = null;
+                    earlyOpenedNew = false;
+                }
+            }
             if (memo != null && window.UnloadRequested && IsCurrentMemoWindow())
             {
                 var reopen = hasAccountCopy ? memo with { Creation = false } : memo;

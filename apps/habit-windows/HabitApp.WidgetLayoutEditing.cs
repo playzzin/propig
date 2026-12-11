@@ -8,6 +8,8 @@ internal sealed partial class HabitApp
     {
         internal static WidgetGeometry? Read(ProPigWindow window)
         {
+            if (window.SurfaceName == WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label && DeckView(window)?.InspectorHome is { } home)
+                return new(home.Bounds, home.Monitor);
             var bounds = window.WidgetBounds;
             return bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
                 !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) ||
@@ -35,7 +37,7 @@ internal sealed partial class HabitApp
 
     private bool RememberBounds(ProPigWindow window)
     {
-        if (applyingSavedLayout || !trackedPlacements.TryGetValue(window, out var placement) ||
+        if (applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
             WidgetGeometry.Read(window) is not { } geometry || placement.Observed == geometry) return false;
         placement.Observed = geometry;
         if (editingLayout) return false;
@@ -45,6 +47,7 @@ internal sealed partial class HabitApp
 
     private void BeginLayoutEdit()
     {
+        RetireXLSummon();
         RestoreGroupVisibility();
         if (editingLayout || trackedPlacements.Count == 0) return;
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);
@@ -125,6 +128,7 @@ internal sealed partial class HabitApp
 
     private void RefreshLayoutControls()
     {
+        ScheduleWidgetTabRefresh();
         if (starterLayout != null && !CanShowStarterLayout) starterLayout.Visibility = Visibility.Collapsed;
         manager.ShowLayoutActions(editingLayout, trackedPlacements.Count != 0);
         manager.Refresh();

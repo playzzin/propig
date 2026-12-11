@@ -1,0 +1,492 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace ProPig.Habits;
+
+internal sealed partial class GeuttunDeckView
+{
+    // A single footprint for hit testing and keyboard navigation. Only the cap moves when pressed.
+    public static readonly DependencyProperty KeyFeedbackProperty = DependencyProperty.RegisterAttached(
+        "KeyFeedback", typeof(string), typeof(GeuttunDeckView), new PropertyMetadata(null));
+    public static void SetKeyFeedback(DependencyObject item, string? value) => item.SetValue(KeyFeedbackProperty, value);
+    public static string? GetKeyFeedback(DependencyObject item) => item.GetValue(KeyFeedbackProperty) as string;
+
+    private readonly GeuttunDeckLauncher launcher;
+    private readonly Dictionary<int, GeuttunDeckLiveFace> liveFaces = [];
+    private GeuttunDeckLiveSampler? liveSampler;
+    private Window? liveWindow;
+    private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
+    private Button? litKey;
+    private bool launching;
+    private int revision;
+    private const string SequenceCanceled = "! 연속 동작: 중단했습니다.";
+    private sealed record SequenceRun(PressSource Source, CancellationTokenSource Cancel)
+    {
+        internal string? Progress { get; set; }
+    }
+    private SequenceRun? sequenceRun;
+    internal bool IsSequenceRunning => sequenceRun != null;
+    internal event EventHandler? SequenceFinished;
+
+    private string? SequenceProgress => sequenceRun is { Cancel.IsCancellationRequested: false } run ? run.Progress : null;
+    private int keySize = 1;
+    private int wheelDelta;
+    private bool wheelPages;
+    private bool choosingXL;
+
+    internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
+
+    internal bool IsXLDropDownOpen => Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+
+    private void ConfigureXL()
+    {
+        foreach (var arrow in new[] { Previous, Next })
+        {
+            arrow.Style = (Style)FindResource("XlChip");
+            arrow.FontFamily = new FontFamily("Segoe UI");
+            arrow.FontSize = 17;
+            arrow.Margin = new Thickness(1,0,1,0);
+            arrow.MinHeight = 24;
+        }
+        Pages.MinHeight = 24;
+        Pages.HorizontalAlignment = HorizontalAlignment.Stretch;
+        PageMenu.Margin = new Thickness(4,0,0,0);
+        PageMenu.Style = (Style)FindResource("XlChip");
+        PageMenu.MinHeight = 24;
+        ProfileMenu.Click += (_, _) => ShowProfileMenu();
+        XlProfiles.SelectionChanged += (_, _) =>
+        {
+            if (!choosingXL && state != null && XlProfiles.SelectedItem is ComboBoxItem { Tag: string id } && store.ActiveProfile(state) != id)
+                Change(() => store.SelectProfile(id));
+        };
+        MonitorChoices.SelectionChanged += (_, _) =>
+        {
+            if (!choosingXL && MonitorChoices.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: ScreenChoice target })
+                SelectScreen(target);
+        };
+        XlPager.PreviewMouseWheel += (_, e) => WheelXL(e, true);
+        MonitorRow.PreviewMouseWheel += (_, e) => WheelXL(e, false);
+        PreviewKeyDown += (_, e) =>
+        {
+            // Open lists keep normal WPF selection semantics.
+            if (e.Handled || InWidgetSettings || IsXLDropDownOpen || InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
+            if (e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.None)) return;
+            if (Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is ComboBox) return;
+            if (state == null || GeuttunDeckStore.VisiblePages(state).Count <= 1) return;
+            Step(e.Key == Key.PageUp ? -1 : 1);
+            e.Handled = true;
+        };
+        SizeChanged += (_, _) => { if (IsLoaded && state != null) FitXL(); };
+        Keys.SizeChanged += (_, _) =>
+        {
+            RefreshBackgroundAspect();
+            var side = Math.Min(Keys.ActualWidth / 8, Keys.ActualHeight / 4);
+            if (InWidgetSettings) return;
+            var band = side < 40 ? 0 : side < 60 ? 1 : 2;
+            if (band == keySize) return;
+            keySize = band;
+            if (Page is { } page)
+                for (int i = 0; i < buttons.Count; i++)
+                {
+                    buttons[i].Margin = new Thickness(keySize == 0 ? 1 : 2);
+                    var key = page.Keys.GetValueOrDefault(i);
+                    liveFaces.GetValueOrDefault(i)?.RestoreAutomation();
+                    buttons[i].Content = XLFace(i, key, key == null || SystemParameters.HighContrast ? null : buttons[i].Background as SolidColorBrush);
+                }
+        };
+        IsVisibleChanged += XLLiveVisibilityChanged;
+        keyLight.Tick += (_, _) => ExtinguishKey();
+    }
+
+    private void LoadXL()
+    {
+        liveWindow = Window.GetWindow(this);
+        if (liveWindow != null) liveWindow.StateChanged += XLLiveWindowStateChanged;
+        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces, sources: store.LiveData);
+        SystemEvents.DisplaySettingsChanged += ScreensChanged;
+        ReadScreens();
+    }
+
+    private void UnloadXL()
+    {
+        RefreshPressContext(unloading: true);
+        SystemEvents.DisplaySettingsChanged -= ScreensChanged;
+        if (liveWindow != null) liveWindow.StateChanged -= XLLiveWindowStateChanged;
+        liveWindow = null;
+        liveSampler?.Dispose();
+        liveSampler = null;
+        PaintXLLiveFaces();
+        liveFaces.Clear();
+        EndRegistrationSession();
+        ClearKeyResult();
+        wheelDelta = 0;
+    }
+
+    private bool XLVisible => IsLoaded && IsVisible &&
+        liveWindow is { IsVisible: true, WindowState: not WindowState.Minimized };
+
+    private void XLLiveVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => UpdateXLLiveActivity();
+    private void XLLiveWindowStateChanged(object? sender, EventArgs args) => UpdateXLLiveActivity();
+
+    private void UpdateXLLiveActivity()
+    {
+        var visible = XLVisible;
+        if (!visible)
+        {
+            RefreshPressContext();
+            ExtinguishKey();
+        }
+        if (liveSampler == null) return;
+        if (visible && liveFaces.Count > 0 && current())
+            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
+                liveFaces.Values.Select(face => face.Target));
+        else liveSampler.Stop();
+        PaintXLLiveFaces();
+    }
+
+    private void PaintXLLiveFaces()
+    {
+        foreach (var face in liveFaces.Values) face.Update(liveSampler?.ReadingFor(face.Target));
+    }
+
+    private void ScreensChanged(object? sender, EventArgs args)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !current()) return;
+            ReadScreens();
+            if (state != null) PaintScreens();
+        });
+    }
+
+    private void WheelXL(MouseWheelEventArgs args, bool pages)
+    {
+        if (args.Handled || args.Delta == 0 || Pages.IsDropDownOpen || MonitorChoices.IsDropDownOpen || state == null) return;
+        if (wheelPages != pages) { wheelPages = pages; wheelDelta = 0; }
+        if (Math.Sign(wheelDelta) != Math.Sign(args.Delta)) wheelDelta = 0;
+        wheelDelta += args.Delta;
+        args.Handled = true;
+        if (Math.Abs(wheelDelta) < Mouse.MouseWheelDeltaForOneLine) return;
+        var delta = -Math.Sign(wheelDelta);
+        wheelDelta = 0;
+        if (pages) Step(delta);
+        else
+        {
+            var choices = ScreenChoices().Where(x => !x.Missing).ToArray();
+            if (choices.Length < 2) return;
+            var index = Array.FindIndex(choices, x => string.Equals(x.Id, state.SelectedMonitorId, StringComparison.OrdinalIgnoreCase));
+            SelectScreen(choices[(Math.Max(0, index) + delta + choices.Length) % choices.Length]);
+        }
+    }
+
+    private string RestingStatus()
+    {
+        if (Page is not { } page) return "";
+        return page.Keys.Count == store.Capacity ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
+    }
+
+    private void ExtinguishKey()
+    {
+        keyLight.Stop();
+        if (litKey != null) SetKeyFeedback(litKey, null);
+        litKey = null;
+    }
+
+    private void ClearKeyResult()
+    {
+        revision++;
+        var wasBusy = litKey != null && GetKeyFeedback(litKey) == "busy";
+        ExtinguishKey();
+        if (wasBusy && Feedback.Text.StartsWith('…')) Say("");
+    }
+
+    private void Light(Button button, string phase)
+    {
+        ExtinguishKey();
+        if (!XLVisible) return;
+        litKey = button;
+        SetKeyFeedback(button, phase);
+        if (phase != "busy") keyLight.Start();
+    }
+
+    private async Task RunXL(PressSource press, GeuttunDeckStep? step, string? variant)
+    {
+        if (state == null) return;
+        var generation = revision;
+        var key = press.Key;
+        var action = step?.Action ?? key.Action;
+        var turn = action is "next-page" or "previous-page" or "page" or "group";
+        var destination = action is "page" or "group" ? step?.Target ?? key.Target : turn
+            ? GeuttunDeckStore.CyclePage(state, press.Page, action == "next-page" ? 1 : -1) : press.Page;
+        var source = buttons[press.Slot];
+        bool SameView() => generation == revision && SamePressSource(press);
+        string Caption(string status, bool warning) => variant == null ? status :
+            $"{(warning ? "!" : "✓")} {variant}: {ResultDetail(status, GeuttunDeckEditor.StepName(step!, state?.Pages ?? []))}";
+        launching = true;
+        Light(source, "busy");
+        Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
+        try
+        {
+            var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
+            var status = await store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step);
+            if (!SameView()) return;
+            var latest = store.Read();
+            var warning = !status.StartsWith('✓');
+            if (!store.SourceKeyMatches(latest, press.Profile, press.Page, press.Slot, key) ||
+                latest.ActivePageId != (warning ? press.Page : destination))
+            {
+                state = latest;
+                Display();
+                Say("");
+                return;
+            }
+            var closed = !warning && CloseGroupAfterRun(latest, press);
+            if (turn && !warning && !closed) { state = latest; Display(); }
+            if (!closed && (!turn || warning || variant != null && Page?.Id == press.Page))
+                Light(source, warning ? "warning" : "ok");
+            Say(Caption(status, warning), warning);
+        }
+        catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
+        {
+            if (SameView())
+            {
+                Light(source, "warning");
+                Say(Caption("! " + ErrorText(error), warning: true), warning: true);
+            }
+        }
+        finally
+        {
+            launching = false;
+            if (ReferenceEquals(litKey, source) && GetKeyFeedback(source) == "busy") ExtinguishKey();
+        }
+    }
+
+    private bool CancelSequenceFrom(PressSource source)
+    {
+        if (sequenceRun?.Source != source) return false;
+        CancelSequence(announce: true);
+        return true;
+    }
+
+    private bool CancelSequence(bool announce = false)
+    {
+        if (sequenceRun is not { Cancel.IsCancellationRequested: false } run) return false;
+        run.Cancel.Cancel();
+        if (announce)
+        {
+            ExtinguishKey();
+            Say(SequenceCanceled, warning: true);
+        }
+        return true;
+    }
+
+    private void PaintSequenceProgress()
+    {
+        if (sequenceRun is not { } run || SequenceProgress is not { } message) return;
+        if (Page?.Id == run.Source.Page) Light(buttons[run.Source.Slot], "busy");
+        Say(message);
+    }
+
+    private async Task RunSequenceXL(PressSource source)
+    {
+        if (source.Key.Steps is not { Count: > 0 } steps) return;
+        using var cancel = new CancellationTokenSource();
+        var run = new SequenceRun(source, cancel);
+        sequenceRun = run;
+        launching = true;
+
+        bool ViewCurrent() => !cancel.IsCancellationRequested && SamePressSource(source, requireActivePage: false);
+        var currentKey = store.WatchSourceKey(source.Profile, source.Page, source.Slot, source.Key, ViewCurrent);
+        void RequireCurrent()
+        {
+            if (!currentKey()) throw new OperationCanceledException();
+        }
+
+        var result = $"✓ 연속 동작: {steps.Count}단계를 실행했습니다.";
+        var stepNumber = 1;
+        var stepName = source.Key.Title;
+        string Failure(string reason) => $"! 연속 동작: {stepNumber}/{steps.Count}단계 ‘{stepName}’에서 멈췄습니다: {reason}";
+        try
+        {
+            var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
+            for (var i = 0; i < steps.Count; i++)
+            {
+                // Give queued input a chance to cancel even when each step runs synchronously with no delay.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                stepNumber = i + 1;
+                var step = steps[i];
+                stepName = GeuttunDeckEditor.StepName(step, state?.Pages ?? []);
+                RequireCurrent();
+                run.Progress = $"… {source.Key.Title} · {stepNumber}/{steps.Count} {stepName}";
+                PaintSequenceProgress();
+                if (step.Delay > 0) await Task.Delay(TimeSpan.FromMilliseconds(step.Delay), KeyClock, cancel.Token);
+                RequireCurrent();
+                var status = await store.RunAsync(source.Page, source.Slot, ViewCurrent, openWidget,
+                    source.Key, launcher, monitor, step, followActivePage: true);
+                RequireCurrent();
+                if (status.StartsWith('✓')) continue;
+                result = Failure(ResultDetail(status, "동작을 실행할 수 없습니다."));
+                break;
+            }
+        }
+        catch (OperationCanceledException) { result = SequenceCanceled; }
+        catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
+        {
+            result = Failure(ErrorText(error));
+        }
+        finally
+        {
+            sequenceRun = null;
+            launching = false;
+            if (litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
+            SequenceFinished?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (cancel.IsCancellationRequested) result = SequenceCanceled;
+        if (!CanLaunchKey || source.Trial != editing)
+        {
+            if (Feedback.Text == run.Progress)
+                Say(result, warning: result.StartsWith('!'), announce: !editorDialogOpen && XLVisible && current());
+            return;
+        }
+        WithFeedback(() =>
+        {
+            var latest = store.Read();
+            var sameKey = store.SourceKeyMatches(latest, source.Profile, source.Page, source.Slot, source.Key);
+            // Keep the running key in view while steps turn pages. Show the saved destination when the run ends.
+            var closed = sameKey && result.StartsWith('✓') && CloseGroupAfterRun(latest, source);
+            if (!closed && (!sameKey || latest.ActivePageId != state?.ActivePageId))
+            {
+                state = latest;
+                Display();
+            }
+            var status = sameKey ? result : SequenceCanceled;
+            var warning = status.StartsWith('!');
+            if (sameKey && Page?.Id == source.Page) Light(buttons[source.Slot], warning ? "warning" : "ok");
+            if (Feedback.Text != status) Say(status, warning);
+        });
+    }
+
+    private static string ResultDetail(string status, string fallback)
+    {
+        var detail = status.TrimStart('✓', '!', ' ');
+        return detail.Length == 0 ? fallback : detail;
+    }
+
+    private static string CompactTitle(GeuttunDeckKey key)
+    {
+        // Shorten our supplied captions in small windows. A name chosen in the editor always wins.
+        if (key.Action == "next-page" && key.Title == "다음 페이지") return "다음";
+        if (key.Action == "previous-page" && key.Title == "이전 페이지") return "이전";
+        if (key.Action != "widget" || !GeuttunDeckStore.WidgetTargets.TryGetValue(key.Target, out var original) || key.Title != original)
+            return key.Title;
+        return key.Target switch
+        {
+            "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
+            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
+        };
+    }
+
+    private void FitStatusText()
+    {
+        var wrap = ActualWidth < 520 && Feedback.Text.StartsWith('!');
+        Feedback.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        Feedback.MaxHeight = wrap ? 38 : double.PositiveInfinity;
+    }
+
+    private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
+    {
+        liveFaces.Remove(slot);
+        if (slot == 0) PreparePageBackground();
+        if (IsBackSlot(slot))
+        {
+            var back = new TextBlock { Text = BackCaption, FontSize = 13, FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            back.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+            return back;
+        }
+        ApplyBackgroundTile(slot, key);
+        var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
+        var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
+        var small = keySize < 2;
+        var showCaption = key != null && (showLabels || editing);
+        grid.RowDefinitions.Add(new RowDefinition());
+        if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        if (key == null)
+        {
+            var empty = new TextBlock { Text = editing ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
+                FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            if (editing && Page is { } page && !small &&
+                slot == Enumerable.Range(0, buttons.Count).FirstOrDefault(i => !IsBackSlot(i) && !page.Keys.ContainsKey(i), -1))
+            {
+                empty.Text = "＋\n파일·링크 놓기";
+                empty.FontSize = 11;
+                empty.TextWrapping = TextWrapping.Wrap;
+                empty.TextAlignment = TextAlignment.Center;
+            }
+            else if (editing && !SystemParameters.HighContrast) empty.Opacity = .52;
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            grid.Children.Add(empty);
+        }
+        else
+        {
+            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image);
+            var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
+            FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
+                GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
+            double size = (custom == null && brand == null ? 34 : 64) * scale;
+            var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            grid.Children.Add(box);
+            if (key.Action == "group")
+            {
+                var mark = GeuttunDeckEditor.Graphic("folder", 11, ink);
+                mark.HorizontalAlignment = HorizontalAlignment.Right;
+                mark.VerticalAlignment = VerticalAlignment.Top;
+                Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
+                AutomationProperties.SetAutomationId(mark, "XLGroupMark");
+                grid.Children.Add(mark);
+            }
+            if (GeuttunDeckLiveFace.Supports(key))
+                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
+            if (showCaption)
+            {
+                var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                    FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
+                    Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
+                if (ink != null) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+                Grid.SetRow(caption, 1); grid.Children.Add(caption);
+            }
+        }
+        if (editing && keySize > 0)
+        {
+            var number = new TextBlock { Text = (slot + 1).ToString("00"), FontFamily = new FontFamily("Segoe UI"), FontSize = 9,
+                Margin = new Thickness(2,0,0,0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            grid.Children.Add(number);
+        }
+        bool missingTarget = key?.KeyWarning() != null;
+        bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);
+        if (missingTarget || missingArt)
+        {
+            var mark = new TextBlock { Text = "!", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+            if (ink != null) mark.Foreground = ink;
+            else mark.SetResourceReference(TextBlock.ForegroundProperty, "GeuttunBrushStatusAttention");
+            AutomationProperties.SetAutomationId(mark, missingTarget ? "XLKeyNeedsTarget" : "XLKeyNeedsArtwork");
+            if (missingArt) AutomationProperties.SetName(mark, GeuttunDeckArtwork.MissingArtworkHint);
+            Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
+            grid.Children.Add(mark);
+        }
+        // Both Display and the size-band update build the slots in order.
+        if (slot == buttons.Count - 1) UpdateXLLiveActivity();
+        return grid;
+    }
+}

@@ -50,6 +50,7 @@ import {
   saveHabitRecordPatch,
   saveHabitViewPreference,
   saveHabitWorkspaceFields,
+  undoHabitCheck,
   type HabitViewPreferences,
 } from '@/app/habit-tracker/_lib/habitWorkspaceStore';
 import {
@@ -3443,6 +3444,27 @@ const DailyProgressTrack = styled.div`
   }
 `;
 
+const CheckUndoBar = styled.div`
+  position: sticky;
+  bottom: 8px;
+  z-index: 3;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 410px);
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--habit-line-strong);
+  border-radius: 10px;
+  background: var(--habit-panel-strong);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+  font-size: 0.82rem;
+
+  > span { flex: 1; min-width: 0; display: flex; align-items: center; white-space: nowrap; gap: 4px; }
+  strong { overflow: hidden; text-overflow: ellipsis; }
+  button { flex-shrink: 0; min-height: 32px; padding: 0 8px; color: var(--habit-green); }
+`;
+
 const CelebrationRegion = styled.div`
   grid-column: 1 / -1;
   z-index: 2;
@@ -5778,6 +5800,22 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
   const recordView = useMemo(() => ({ view: initialView, date: selectedDate }), [initialView, selectedDate]);
   const recordViewRef = useRef(recordView);
+  const [checkUndo, setCheckUndo] = useState<{
+    view: typeof recordView;
+    habitId: string;
+    checkedAt: string;
+    previous: false | undefined;
+    expiresAt: number;
+  } | null>(null);
+  const checkedControl = useRef<HTMLButtonElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!checkUndo) return;
+    const timer = window.setTimeout(() => {
+      if (document.activeElement !== undoButton.current) setCheckUndo(null);
+    }, Math.max(0, checkUndo.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [checkUndo]);
   const pendingCelebrationRef = useRef<{
     view: typeof recordView;
     habitId: string;
@@ -5916,7 +5954,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
   }, [editingHabitId, habitDraft.categoryId, habitDraft.suggestedCategoryName, orderedCategories, selectedCategoryId]);
 
   const runWorkspaceWrite = useCallback(
-    async (write: (uid: string) => Promise<void>, message: string, toastId: string, notifyHost = true) => {
+    async (write: (uid: string) => Promise<void | boolean>, message: string, toastId: string, notifyHost = true) => {
       if (!currentUser) {
         toast.error('로그인 후 습관 데이터를 저장할 수 있습니다.');
         return false;
@@ -5925,7 +5963,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
       if (!hasLoaded || !readyRef.current || !mountedRef.current || auth.currentUser?.uid !== currentUser.uid) return false;
       setPendingWrites((count) => count + 1);
       try {
-        await write(currentUser.uid);
+        if (await write(currentUser.uid) === false) return false;
         if (!mountedRef.current || auth.currentUser?.uid !== currentUser.uid) return false;
       } catch (error) {
         if (mountedRef.current && auth.currentUser?.uid === currentUser.uid) {
@@ -5936,7 +5974,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
       } finally {
         if (mountedRef.current) setPendingWrites((count) => count - 1);
       }
-      toast.success(message, { id: toastId });
+      if (message) toast.success(message, { id: toastId });
       if (notifyHost) onWorkspaceWrite?.();
       return true;
     },
@@ -6355,13 +6393,17 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
 
       const beforeWrite = workspaceSnapshotRef.current;
       const previousRecord = beforeWrite?.records[dateKey]?.[habitId];
+      const canUndo = onWorkspaceWrite && isRecordAction && initialView === 'daily' &&
+        habit.mode === 'check' && patch.checked === true && !previousRecord?.checked;
+      if (isRecordAction && habit.mode === 'check') setCheckUndo(null);
       const completesHabit = isRecordAction && initialView === 'daily' && dateKey === toDateKey(new Date()) &&
         getRecordScore(habit, previousRecord) < 1 && getRecordScore(habit, { ...previousRecord, ...changes }) >= 1;
       if (isRecordAction) pendingCelebrationRef.current = null;
 
+      let savedAt = '';
       const saved = await runWorkspaceWrite(
-        (uid) => saveHabitRecordPatch(uid, dateKey, habitId, changes),
-        '기록이 저장되었습니다.',
+        async (uid) => { savedAt = await saveHabitRecordPatch(uid, dateKey, habitId, changes); },
+        canUndo ? '' : '기록이 저장되었습니다.',
         'habit-record-save',
       );
       if (draft && saved) {
@@ -6374,6 +6416,11 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
       }
       const activeView = recordViewRef.current;
       const snapshot = workspaceSnapshotRef.current;
+      // A weekly cell selects its own date during the click. Read the committed view after saving.
+      if (saved && canUndo && activeView.view === 'daily' && activeView.date === dateKey) {
+        setCheckUndo({ view: activeView, habitId, checkedAt: savedAt,
+          previous: previousRecord?.checked === false ? false : undefined, expiresAt: Date.now() + 8000 });
+      }
       if (saved && completesHabit && snapshot && dateKey === toDateKey(new Date()) &&
           activeView.view === 'daily' && activeView.date === dateKey) {
         if (snapshot.habits.some((item) => item.id === habitId) && hasCompletedAllHabits(snapshot, dateKey)) {
@@ -6390,8 +6437,35 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
       }
       return saved;
     },
-    [announceCompletion, initialView, recordDrafts, runWorkspaceWrite, savedWorkspace.habits],
+    [announceCompletion, initialView, onWorkspaceWrite, recordDrafts, runWorkspaceWrite, savedWorkspace.habits],
   );
+
+  // The receipt and the snapshot can arrive in either order. Never offer undo for a different edit.
+  const checkedRecord = checkUndo && savedWorkspace.records[selectedDate]?.[checkUndo.habitId];
+  const undoableHabit = checkUndo?.view === recordView && checkedRecord?.checked === true &&
+    checkedRecord.updatedAt === checkUndo.checkedAt && hasLoaded && !authLoading
+    ? visibleHabits.find(habit => habit.id === checkUndo.habitId && habit.mode === 'check')
+    : undefined;
+
+  const undoCompletion = async () => {
+    if (!checkUndo || !undoableHabit || isSaving || recordViewRef.current !== checkUndo.view) return;
+    const origin = checkedControl.current;
+    const button = undoButton.current;
+    const saved = await runWorkspaceWrite(async (uid) => {
+      const changed = await undoHabitCheck(uid, checkUndo.view.date, checkUndo.habitId, checkUndo.checkedAt, checkUndo.previous);
+      if (!changed && mountedRef.current && auth.currentUser?.uid === uid && recordViewRef.current === checkUndo.view) {
+        setCheckUndo(null);
+        toast.info('기록이 바뀌어 되돌리지 않았어요.');
+      }
+      return changed;
+    }, '완료를 되돌렸어요.', 'habit-record-save');
+    if (!saved) return;
+    setCheckUndo(null);
+    window.requestAnimationFrame(() => {
+      if (mountedRef.current && recordViewRef.current === checkUndo.view && origin?.isConnected &&
+          (document.activeElement === document.body || document.activeElement === button)) origin.focus();
+    });
+  };
 
   const deleteRecordForDate = useCallback(
     async (dateKey: string, habitId: string) => {
@@ -8659,6 +8733,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
       const checked = Boolean(record.checked);
       return (
         <ToggleRecordButton
+          ref={checkUndo?.habitId === habit.id ? checkedControl : undefined}
           type="button"
           $active={checked}
           aria-label={`${habit.name} 체크`}
@@ -9668,6 +9743,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                                 const isCheck = habit.mode === 'check';
                                 return (
                                   <SimpleRecordCell
+                                    ref={checkUndo?.habitId === habit.id && checkUndo.view.date === dateKey ? checkedControl : undefined}
                                     type="button"
                                     key={`${habit.id}-${dateKey}`}
                                     $active={display.active}
@@ -10273,6 +10349,23 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
         </WorkspaceGrid>
         )}
           </>
+        )}
+        {checkUndo && undoableHabit && (
+          <CheckUndoBar>
+            <span role="status" aria-atomic="true">
+              <strong title={undoableHabit.name}>{undoableHabit.name}</strong> 완료
+            </span>
+            <IconButton
+              ref={undoButton}
+              type="button"
+              disabled={controlsDisabled}
+              aria-label={`${formatMonthDay(checkUndo.view.date)} ${undoableHabit.name} 완료 되돌리기`}
+              onClick={() => void undoCompletion()}
+              onBlur={() => { if (Date.now() >= checkUndo.expiresAt) setCheckUndo(null); }}
+            >
+              되돌리기
+            </IconButton>
+          </CheckUndoBar>
         )}
       </Shell>
     </Page>

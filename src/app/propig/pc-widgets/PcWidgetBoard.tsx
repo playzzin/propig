@@ -11,7 +11,7 @@ import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
 import { SystemPanel } from './SystemPanel';
 import { UsagePanel } from './UsagePanel';
-import { findGeuttunDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { findGeuttunDeck, isRetiredDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -32,17 +32,18 @@ type Bridge = {
   removeEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
 };
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
-const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2, 'geuttun-n4': Grid2X2, market: ChartCandlestick };
+const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2, market: ChartCandlestick };
 const everydayWidgets = [
   { label: '할 일', icon: ListTodo, entries: [{ id: 'todo-planner', label: '전체 일정표' }] },
   { label: '메모', icon: NotebookPen, entries: [{ id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
   { label: '습관', icon: ListChecks, entries: [{ id: 'habit-daily', label: '습관 트래커' }] },
 ];
 const subscribeRoute = () => () => {};
-const initialPanel = (): PcPanel => {
-  const panel = new URLSearchParams(window.location.search).get('panel');
-  if (panel === 'calendar') return 'clock';
-  return findGeuttunDeck(panel)?.id ?? (isPcPanel(panel) ? panel : 'system');
+const initialPanel = (): PcPanel | 'retired' => {
+  const id = new URLSearchParams(window.location.search).get('panel');
+  if (isRetiredDeck(id)) return 'retired';
+  if (id === 'calendar') return 'clock';
+  return findGeuttunDeck(id)?.id ?? (isPcPanel(id) ? id : 'system');
 };
 const serverPanel = (): PcPanel | null => null;
 const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
@@ -243,10 +244,20 @@ export function DeckLauncher({deck}: { deck: GeuttunDeck }) {
   </section>;
 }
 
+export function RetiredDeckNotice() {
+  return <main className={styles.board}><p role="status">지원이 종료된 위젯입니다.</p></main>;
+}
+
 export default function PcWidgetBoard({requestId}: { requestId?: string }) {
+  const entry = useSyncExternalStore<PcPanel | 'retired' | null>(subscribeRoute, initialPanel, serverPanel);
+  // The static export has no panel query. Do not offer an active widget until the route is known.
+  if (entry === null) return <main className={styles.board} aria-busy="true"><p role="status">위젯을 확인하고 있습니다.</p></main>;
+  return entry === 'retired' ? <RetiredDeckNotice/> : <ActivePcWidgetBoard requestId={requestId} entry={entry}/>;
+}
+
+function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: PcPanel | null }) {
   const { currentUser, loading } = useAuth();
   const desktop = Boolean(requestId);
-  const entry = useSyncExternalStore(subscribeRoute, initialPanel, serverPanel);
   const [selected, setPanel] = useState<PcPanel | null>(null);
   // 국내 증시는 Windows 위젯과 그뚠뎃 대시보드에서 연다.
   const windowsHost = desktop || isWindowsDashboard;

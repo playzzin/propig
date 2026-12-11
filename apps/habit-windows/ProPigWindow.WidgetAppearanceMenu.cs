@@ -1,0 +1,98 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+
+namespace ProPig.Habits;
+
+internal sealed partial class ProPigWindow
+{
+    private Action<Func<WidgetWindowOptions, WidgetWindowOptions>>? changeWidgetOptions;
+    private Action? openAppearanceSettings;
+    private static readonly DependencyPropertyKey ShowHeaderCharacterPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(ShowHeaderCharacter), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(true));
+    public static readonly DependencyProperty ShowHeaderCharacterProperty = ShowHeaderCharacterPropertyKey.DependencyProperty;
+    public bool ShowHeaderCharacter => (bool)GetValue(ShowHeaderCharacterProperty);
+
+    internal static readonly int[] OpacityStops = [100, 85, 70, 55];
+    internal static WidgetWindowOptions WithOpacity(WidgetWindowOptions options, int opacity) =>
+        options with { OpacityPercent = opacity, Backdrop = opacity == 100 ? options.Backdrop : WidgetBackdrop.Solid };
+
+    internal MenuItem BuildWidgetTransparencyMenu()
+    {
+        var menu = new MenuItem { Header = "창 투명도", IsEnabled = changeWidgetOptions != null };
+        AutomationProperties.SetAutomationId(menu, "WidgetTransparencyMenu");
+        var choices = new List<(MenuItem Item, int Opacity)>();
+        var clear = new MenuItem { Header = "사용 중에는 불투명하게", IsCheckable = true };
+        foreach (var opacity in OpacityStops)
+        {
+            var item = new MenuItem { Header = opacity == 100 ? "0% · 불투명" : $"{100 - opacity}%", IsCheckable = true };
+            AutomationProperties.SetName(item, $"창 투명도 {100 - opacity}%");
+            AutomationProperties.SetAutomationId(item, $"WidgetTransparency{100 - opacity}");
+            item.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => WithOpacity(o, opacity)); Refresh(); };
+            choices.Add((item, opacity));
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        AutomationProperties.SetAutomationId(clear, "WidgetOpaqueWhileActive");
+        clear.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => o with { ClearWhenActive = !o.ClearWhenActive }); Refresh(); };
+        menu.Items.Add(clear);
+        if (openAppearanceSettings != null)
+        {
+            menu.Items.Add(new Separator());
+            var appearance = new MenuItem { Header = "모양 설정 · 다른 위젯에 적용…" };
+            AutomationProperties.SetAutomationId(appearance, "WidgetOpenAppearance");
+            appearance.Click += (_, e) => { e.Handled = true; openAppearanceSettings(); };
+            menu.Items.Add(appearance);
+        }
+        menu.SubmenuOpened += (_, _) => Refresh();
+        Refresh();
+        return menu;
+
+        void Refresh()
+        {
+            var options = presentation?.Window ?? new WidgetWindowOptions();
+            foreach (var (item, opacity) in choices) item.IsChecked = opacity == options.OpacityPercent;
+            clear.IsChecked = options.ClearWhenActive;
+        }
+    }
+
+    internal void AddDockPlacementActions(ItemsControl menu)
+    {
+        var pin = new MenuItem { Header = "항상 위", IsCheckable = true, IsChecked = presentation?.Window.AlwaysOnTop == true };
+        var locked = new MenuItem { Header = "이동·크기 잠금", IsCheckable = true, IsChecked = IsLayoutLocked };
+        pin.Click += (_, e) => { e.Handled = true; ToggleWidgetPinCommand.Execute(null, this); };
+        locked.Click += (_, e) => { e.Handled = true; ToggleLayoutLockCommand.Execute(null, this); };
+        menu.Items.Add(pin);
+        menu.Items.Add(locked);
+    }
+}
+
+// Only the character handles this gesture. Editors, scroll areas and selection keep their normal input.
+internal sealed class WidgetCharacterButton : Button
+{
+    private Point? pressed;
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        pressed = e.GetPosition(this);
+        base.OnPreviewMouseLeftButtonDown(e);
+    }
+    protected override void OnPreviewMouseMove(MouseEventArgs e)
+    {
+        base.OnPreviewMouseMove(e);
+        if (pressed is not { } start || e.LeftButton != MouseButtonState.Pressed || !IsMouseCaptured) return;
+        var delta = e.GetPosition(this) - start;
+        if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        pressed = null;
+        // Releasing capture cancels the button click even when moving a locked window.
+        ReleaseMouseCapture();
+        e.Handled = true;
+        (Window.GetWindow(this) as ProPigWindow)?.DragWidgetFromHandle();
+    }
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        pressed = null;
+        base.OnLostMouseCapture(e);
+    }
+}
