@@ -34,10 +34,15 @@ internal sealed partial class QuickLauncherView
             System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
     }
 
+    private GeuttunDeckShortcutField? recordingDial;
+
     private void SyncKnob()
     {
-        if (!appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null) { StopKnob(); return; }
-        knob ??= new QuickLauncherKnobHotkeys(step => HandleKnob(step));
+        if (!appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null || recordingDial != null)
+        { StopKnob(); return; }
+        var keys = appearance.KnobKeys ?? new LauncherKnobKeys();
+        if (knob != null && knob.Keys != keys) StopKnob();
+        knob ??= new QuickLauncherKnobHotkeys(step => HandleKnob(step), keys);
     }
 
     private void StopKnob()

@@ -44,7 +44,23 @@ internal static partial class QuickLauncherChecks
                     Check(handle!=0 && System.Windows.Interop.HwndSource.FromHwnd(handle)?.Dispatcher==view.Dispatcher,
                         "The message-only receiver belongs to the isolated test desktop.");
                     using var duplicate=new QuickLauncherKnobHotkeys(_=>throw new InvalidOperationException("Duplicate hotkey received input."));
-                    Check(duplicate.Error!=null,"A conflict does not leave partially registered shortcuts.");
+                    Check(Enumerable.Range(1,3).All(i => duplicate.ErrorFor(i) != null), "All three existing chords conflict individually.");
+                    var observed = new List<int>();
+                    using (var partial = new QuickLauncherKnobHotkeys(observed.Add,
+                        new(Right: "Ctrl+Shift+F20", Press: "Ctrl+Alt+F21")))
+                    {
+                        Check(partial.ErrorFor(1) != null && partial.ErrorFor(2) == null && partial.ErrorFor(3) == null,
+                            "A left-turn conflict leaves the other two directions registered.");
+                        SendMessageW(partial.Handle, 0x0312, 1, (0x76 << 16) | 7);
+                        SendMessageW(partial.Handle, 0x0312, 2, (0x83 << 16) | 7);
+                        SendMessageW(partial.Handle, 0x0312, 2, (0x83 << 16) | 6);
+                        SendMessageW(partial.Handle, 0x0312, 3, (0x84 << 16) | 3);
+                        Check(observed.SequenceEqual([1,0]), "Dispatch only registered IDs with matching modifier bits.");
+                    }
+                    Check(Find<GeuttunDeckShortcutField>(sheet, "QuickLauncherRecord1").Value == "Ctrl+Alt+Shift+F7" &&
+                        Find<GeuttunDeckShortcutField>(sheet, "QuickLauncherRecord2").Value == "Ctrl+Alt+Shift+F8" &&
+                        Find<GeuttunDeckShortcutField>(sheet, "QuickLauncherRecord3").Value == "Ctrl+Alt+Shift+F9",
+                        "All three controls reuse the XL recorder.");
                     foreach(var (id,key,label) in new[] {(1,0x76,"왼쪽"),(2,0x77,"오른쪽"),(3,0x78,"누름")})
                     {
                         SendMessageW(handle,0x0312,id,(key<<16)|7);
@@ -55,6 +71,20 @@ internal static partial class QuickLauncherChecks
                     if(layout=="radial") GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content,"launcher-knob-setup.png");
                     Click(Find<ButtonBase>(sheet,"QuickLauncherKnobTestReset"));
                     Check(!probe.Text.Contains('✓') && started.IsEmpty, "Setup reset cannot launch a group.");
+                    if (layout == "radial")
+                    {
+                        var recorder = Find<GeuttunDeckShortcutField>(sheet, "QuickLauncherRecord2");
+                        recorder.BeginRecording();
+                        Pump();
+                        var capture = ((WrapPanel)recorder.Children[0]).Children.OfType<Button>().Single();
+                        GeuttunDeckInspectorChecks.SendKey(capture, System.Windows.Input.Key.F20);
+                        Pump();
+                        Check(store.ReadAppearance().KnobKeys == new LauncherKnobKeys(Right: "F20") && started.IsEmpty,
+                            "Recording changes only the chosen direction and does not execute a target.");
+                        Click(Find<ButtonBase>(sheet, "KnobDefaults"));
+                        Pump();
+                        Check(store.ReadAppearance().KnobKeys == null, "Restore the built-in chords.");
+                    }
                 }
                 CloseManager(view);Pump();
                 Check(view.HandleKnob(0) && started.IsEmpty && view.HandleKnob(1) && Selected(0) &&
