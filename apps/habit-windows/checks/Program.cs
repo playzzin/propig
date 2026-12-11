@@ -6,6 +6,10 @@ using ProPig.Habits;
 if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
 if (WidgetChromePolishChecks.TryRun(args)) return;
+if (WidgetCatalogComfortChecks.TryRun(args)) return;
+if (NativeMarketFlowChecks.TryRun(args)) return;
+if (WorkspaceQuickToolsChecks.TryRun(args)) return;
+if (WidgetManagerNavigationChecks.TryRun(args)) return;
 if (NativeInformationChecks.TryRun(args)) return;
 if (ProductivityWidgetChecks.TryRun(args)) return;
 if (XLStartScreenChecks.TryRun(args)) return;
@@ -791,6 +795,10 @@ try
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();
+        WidgetCatalogComfortChecks.Run();
+        NativeMarketFlowChecks.Run();
+        WorkspaceQuickToolsChecks.Run();
+        WidgetManagerNavigationChecks.Run();
         NativeInformationChecks.Run();
         ProductivityWidgetChecks.Run();
     }

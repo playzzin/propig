@@ -468,7 +468,8 @@ internal sealed partial class HabitApp
             {
                 changeSystemView += placement => placement.SystemHardwareAlwaysExpanded = expanded;
                 Apply();
-            }) : null
+            }) : null,
+            AppearanceTransfer = CreateAppearanceTransfer(target)
         };
     }
 

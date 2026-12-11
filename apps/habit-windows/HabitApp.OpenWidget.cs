@@ -151,7 +151,7 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (market) window.AddWidgetAction("공개 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
+        if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
@@ -343,6 +343,16 @@ internal sealed partial class HabitApp
                 TrackMemo(native);
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
+            }
+            else if (surface == DesktopSurface.Calculator)
+            {
+                var calculator = new CalculatorWidget(
+                    () => !exiting && !suspendingWidgets && !ActiveCleanupPending() && firebase.Uid == uid,
+                    uid == null ? null : retry => new DesktopWorkspace(firebase, uid, surface, retry, ReconnectWorkspace,
+                        openWidget: OpenMenuWidget, createWorkspaceSession: createWidgetSession));
+                renderer = calculator;
+                body.Content = calculator;
+                window.ApplyNativePresentation = calculator.ApplyPresentation;
             }
             else if (market)
             {

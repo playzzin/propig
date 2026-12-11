@@ -22,6 +22,7 @@ internal sealed partial class ProPigWindow
     {
         widgetEntry = entry;
         changeWidgetOptions = setWindow;
+        openAppearanceSettings = () => configure(WidgetSettingsTab.Appearance);
         if (PcMiraBoxModel.IsDeck(entry.Surface))
             SetValue(HasMiraSkinFramePropertyKey, true);
         if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))

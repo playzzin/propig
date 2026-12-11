@@ -187,6 +187,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
             SetDock(memoRecovery, Dock.Top);
             Children.Add(memoRecovery);
         }
+        AddQuickTools(openMemo);
         Children.Add(host);
 
         timeout.Tick += (_, _) => Fail("그뚠뎃 화면 연결에 시간이 걸리고 있습니다.");
@@ -353,6 +354,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         memoReportedState = memoReportedLegacyStorage = false;
         if (memo != null) web.Visibility = Visibility.Hidden;
         navigation++;
+        quickTools?.Availability(false);
         requestId = null;
         lastActionId = 0;
         tokenDelivered = false;
@@ -423,6 +425,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     {
         if (failed || disposed) return;
         failed = true;
+        quickTools?.Availability(false, failure: true);
         marketBridge?.Fail();
         if (renewConnection)
         {
@@ -454,6 +457,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        quickTools?.Dispose();
         localRetry.Stop();
         Loaded -= Start;
         if (pcWidgetWindow != null) pcWidgetWindow.WidgetCollapseChanged -= PostPcVisibility;

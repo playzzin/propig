@@ -186,6 +186,7 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             headerCharacter.ToolTip = "끄면 같은 위치의 설정 버튼을 톱니바퀴로 표시합니다.";
             appearance.Children.Add(headerCharacter);
         }
+        if (actions.AppearanceTransfer is { } transfer) appearance.Children.Add(new WidgetAppearanceCopyPanel(transfer));
         var reset = new Button { Content = "글자 크기·표시 항목 초기화", Style = (Style)Application.Current.FindResource("HabitButton") };
         reset.Click += (_, _) => Change(resetDisplay);
         if (embedded)

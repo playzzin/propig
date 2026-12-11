@@ -3,13 +3,14 @@ using System.Windows.Input;
 
 namespace ProPig.Habits;
 
-internal enum WidgetSettingsTab { Display, Behavior }
+internal enum WidgetSettingsTab { Display, Behavior, Appearance }
 
 internal sealed record WidgetSettingsActions(Action<Size> Resize, Action<int> Scale, Action<string, bool> SetPart,
     Action<string>? SelectSystemView, Action ResetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> SetWindow,
     Action Show)
 {
     internal Action<bool>? SetSystemHardwareExpanded { get; init; }
+    internal WidgetAppearanceTransfer? AppearanceTransfer { get; init; }
 }
 
 internal sealed class WidgetSettings

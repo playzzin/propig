@@ -1,10 +1,13 @@
 using System.IO;
+using System.Globalization;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
@@ -22,6 +25,11 @@ internal sealed class MarketWidget : DockPanel, IDisposable
     private const string Loading = "공개 시세를 불러오는 중이에요.";
     private readonly string dataDirectory;
     private readonly Func<NativeMarket> createWatchlist;
+    private readonly Func<bool> networkAvailable;
+    private readonly TextBlock sourceLine = new() { FontSize = 11, Margin = new(8, 0, 8, 4), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock failureText = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel recover = new() { Margin = new(10, 8, 10, 5) };
+    private readonly Dictionary<Section, DateTimeOffset> pageReceipts = new();
     private readonly ContentControl body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch,
         VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly UniformGrid tabs = new() { Columns = 4, Margin = new Thickness(6, 6, 6, 5) };
@@ -35,10 +43,25 @@ internal sealed class MarketWidget : DockPanel, IDisposable
     private Section selected;
     private bool browserFailed, disposed;
 
-    internal MarketWidget(string dataDirectory, Func<NativeMarket> createWatchlist)
+    internal MarketWidget(string dataDirectory, Func<NativeMarket> createWatchlist, Func<bool>? networkAvailable = null)
     {
         this.dataDirectory = dataDirectory;
         this.createWatchlist = createWatchlist;
+        this.networkAvailable = networkAvailable ?? NetworkInterface.GetIsNetworkAvailable;
+        sourceLine.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+        AutomationProperties.SetAutomationId(sourceLine, "MarketPublicPageReceipt");
+        AutomationProperties.SetName(sourceLine, "공개 시세 화면 연결 시각");
+        sourceLine.ToolTip = "연결 시각은 이 PC에서 제공처 화면을 연 시각입니다. 실제 시세 기준시각은 종목 화면에서 확인해 주세요.";
+        AutomationProperties.SetLiveSetting(failureText, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(failureText, "MarketPublicFailure");
+        var retry = RecoveryButton("다시 시도", "MarketPublicRetry", Refresh);
+        var offline = RecoveryButton("저장된 관심 종목 보기", "MarketPublicOpenSaved", () =>
+        {
+            OpenWatchlist();
+            tabButtons![(int)Section.Watchlist].Focus();
+        });
+        var choices = new WrapPanel { Children = { retry, offline } };
+        recover.Children.Add(failureText); recover.Children.Add(choices);
         SetResourceReference(Control.FontFamilyProperty, "GeuttunFontSans");
         AutomationProperties.SetName(this, Title);
         AutomationProperties.SetName(tabs, "시세 보기");
@@ -49,9 +72,14 @@ internal sealed class MarketWidget : DockPanel, IDisposable
             CreateTab("코인", "코인 시세", () => OpenQuotes(CryptoPath)),
             CreateTab("관심 종목", "KRX 관심 종목", OpenWatchlist),
         ];
+        for (int i = 0; i < tabButtons.Length; i++)
+            AutomationProperties.SetAutomationId(tabButtons[i], "MarketTab" + (Section)i);
+        tabs.PreviewKeyDown += NavigateTabs;
         UpdateTabs();
         SetDock(tabs, Dock.Top);
+        SetDock(sourceLine, Dock.Top);
         Children.Add(tabs);
+        Children.Add(sourceLine);
         Children.Add(body);
         Loaded += (_, _) => EnsureBrowser();
         body.SizeChanged += (_, _) => ApplyZoom();
@@ -67,6 +95,38 @@ internal sealed class MarketWidget : DockPanel, IDisposable
         return button;
     }
 
+    private static Button RecoveryButton(string title, string id, Action activate)
+    {
+        var button = new Button { Content = title, Margin = new(0, 6, 5, 0), Padding = new(7, 3, 7, 3), MinHeight = 28 };
+        button.SetResourceReference(StyleProperty, "HabitButton");
+        AutomationProperties.SetName(button, title);
+        AutomationProperties.SetAutomationId(button, id);
+        button.Click += (_, _) => activate();
+        return button;
+    }
+
+    private void NavigateTabs(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is not Button from) return;
+        int idx = Array.IndexOf(tabButtons, from);
+        if (idx < 0) return;
+        int target = e.Key switch { Key.Left => (idx + tabButtons.Length - 1) % tabButtons.Length,
+            Key.Right => (idx + 1) % tabButtons.Length, Key.Home => 0, Key.End => tabButtons.Length - 1, _ => -1 };
+        if (target < 0) return;
+        e.Handled = true;
+        if (target != idx) tabButtons[target].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, tabButtons[target]));
+        tabButtons[target].Focus();
+    }
+
+    private void ShowSource()
+    {
+        sourceLine.Visibility = selected == Section.Watchlist ? Visibility.Collapsed : Visibility.Visible;
+        sourceLine.Text = pageReceipts.TryGetValue(selected, out var receipt)
+            ? "네이버페이 증권 · 화면 연결 " + receipt.ToOffset(TimeSpan.FromHours(9)).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) + " KST"
+            : "네이버페이 증권 · 공개 시세";
+        AutomationProperties.SetHelpText(sourceLine, sourceLine.Text + ". " + sourceLine.ToolTip);
+    }
+
     private void UpdateTabs()
     {
         for (var index = 0; index < tabButtons.Length; index++)
@@ -75,7 +135,9 @@ internal sealed class MarketWidget : DockPanel, IDisposable
             var active = (int)selected == index;
             button.SetResourceReference(StyleProperty, active ? "HabitPrimaryButton" : "HabitButton");
             AutomationProperties.SetItemStatus(button, active ? "선택됨" : "");
+            button.IsTabStop = active;
         }
+        ShowSource();
     }
 
     internal void ApplyPresentation(DesktopWidgetPlacement next)
@@ -130,18 +192,19 @@ internal sealed class MarketWidget : DockPanel, IDisposable
         if (disposed) return;
         if (selected == Section.Watchlist)
         {
-            selected = Section.Domestic;
-            address = QuoteOrigin + DomesticPath;
-            UpdateTabs();
+            watchlist?.RequestRefresh();
+            return;
         }
         if (browserFailed) RemoveBrowser();
+        if (!networkAvailable()) { Fail("오프라인입니다. 이 PC에 저장한 관심 종목 시세를 볼 수 있어요."); return; }
         if (browser?.View.CoreWebView2 is { } core) core.Navigate(address);
         else EnsureBrowser();
     }
 
     private async void EnsureBrowser()
     {
-        if (disposed || !IsLoaded || selected == Section.Watchlist || browser != null) return;
+        if (disposed || !IsLoaded || selected == Section.Watchlist || browser != null || browserFailed) return;
+        if (!networkAvailable()) { Fail("오프라인입니다. 이 PC에 저장한 관심 종목 시세를 볼 수 있어요."); return; }
         var host = new WidgetWebHost(Loading, new Thickness(12), () => { Refresh(); return Task.CompletedTask; });
         browser = host;
         host.View.Visibility = Visibility.Collapsed;
@@ -176,6 +239,8 @@ internal sealed class MarketWidget : DockPanel, IDisposable
                 if (navigation.IsSuccess && navigation.HttpStatusCode is >= 200 and < 300 && MayOpen(core.Source))
                 {
                     UpdateAddress(core.Source);
+                    pageReceipts[selected] = DateTimeOffset.UtcNow;
+                    ShowSource();
                     host.ShowContent();
                 }
                 else
@@ -226,10 +291,12 @@ internal sealed class MarketWidget : DockPanel, IDisposable
 
     private void Fail(string message)
     {
-        if (disposed || browser == null || browserFailed) return;
+        if (disposed || selected == Section.Watchlist || browserFailed) return;
         deadline.Stop();
         browserFailed = true;
-        browser.ShowFailure(message, "다시 시도");
+        failureText.Text = message;
+        if (browser != null) browser.View.Visibility = Visibility.Collapsed;
+        body.Content = recover;
     }
 
     private void RemoveBrowser()

@@ -10,7 +10,7 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed class NativeMarket : Grid, IDisposable
+internal sealed partial class NativeMarket : Grid, IDisposable
 {
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly ProPigWindow owner;
@@ -19,6 +19,7 @@ internal sealed class NativeMarket : Grid, IDisposable
     private readonly Action? checkAccount;
     private readonly Func<string, CancellationToken, Task<string>> createSession;
     private readonly Func<Task> reconnect;
+    private readonly Func<bool> networkAvailable;
     private readonly WidgetSettingsFile<NativeMarketSnapshot> cache;
     private readonly StackPanel panel = new() { Margin = new Thickness(10, 8, 10, 10) };
     private readonly StackPanel rows = new(), indexRows = new(), stockRows = new();
@@ -38,13 +39,14 @@ internal sealed class NativeMarket : Grid, IDisposable
     internal bool IsReady => !readingCache;
 
     internal NativeMarket(ProPigWindow owner, FirebaseHabits firebase, string? uid,
-        Func<string, CancellationToken, Task<string>> createSession, Func<Task> reconnect)
+        Func<string, CancellationToken, Task<string>> createSession, Func<Task> reconnect, Func<bool>? networkAvailable = null)
     {
         this.owner = owner;
         this.firebase = firebase;
         this.uid = uid;
         this.createSession = createSession;
         this.reconnect = reconnect;
+        this.networkAvailable = networkAvailable ?? NetworkInterface.GetIsNetworkAvailable;
         checkAccount = uid == null ? null : firebase.MemoSessionGuard(uid);
         cache = NativeMarketSnapshot.Cache(firebase.DataDirectory, uid);
         AutomationProperties.SetName(this, "국내 증시");
@@ -54,12 +56,26 @@ internal sealed class NativeMarket : Grid, IDisposable
         scroll.SetResourceReference(Control.FontFamilyProperty, "GeuttunFontSans");
         Children.Add(scroll);
         Children.Add(refreshHost);
+        var heading = Label("KRX 관심 종목");
+        heading.FontWeight = FontWeights.SemiBold;
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        refresh = Button("시세 새로고침", RequestRefresh);
+        refresh.Margin = new(5, 0, 0, 0); refresh.Padding = new(6, 3, 6, 3); refresh.MinHeight = 25;
+        AutomationProperties.SetAutomationId(refresh, "MarketWatchRefresh");
+        DockPanel.SetDock(refresh, Dock.Right);
+        panel.Children.Add(new DockPanel { Children = { refresh, heading } });
+        status.Margin = new(0, 3, 0, 0);
+        AutomationProperties.SetAutomationId(status, "MarketWatchStatus");
         panel.Children.Add(status);
+        receipt.FontSize = 11;
+        receipt.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+        AutomationProperties.SetAutomationId(receipt, "MarketWatchLastReceipt");
+        panel.Children.Add(receipt);
         rows.Children.Add(indexRows);
         rows.Children.Add(stockRows);
         panel.Children.Add(rows);
+        panel.Children.Add(QuoteDetail());
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        actions.Children.Add(Button("시세 새로고침", Refresh));
         actions.Children.Add(Button("시세 연결 설정", () => OpenDetails("settings")));
         search = Button("종목 검색", () => OpenDetails("search"));
         chart = Button("전체 차트", () => OpenDetails("chart"));
@@ -82,6 +98,7 @@ internal sealed class NativeMarket : Grid, IDisposable
         indexRows.Visibility = placement.IsVisible("indices") ? Visibility.Visible : Visibility.Collapsed;
         search.Visibility = placement.IsVisible("search") ? Visibility.Visible : Visibility.Collapsed;
         chart.Visibility = placement.IsVisible("chart") ? Visibility.Visible : Visibility.Collapsed;
+        Paint();
     }
 
     private bool IsCurrent()
@@ -111,7 +128,7 @@ internal sealed class NativeMarket : Grid, IDisposable
         }
     }
 
-    private void Refresh()
+    internal void RequestRefresh()
     {
         if (!IsCurrent() || refreshing) return;
         if (details != null)
@@ -120,7 +137,7 @@ internal sealed class NativeMarket : Grid, IDisposable
             return;
         }
         receivedCodes.Clear();
-        if (!NetworkInterface.GetIsNetworkAvailable())
+        if (!networkAvailable())
         {
             result = "offline";
             Paint();
@@ -128,7 +145,7 @@ internal sealed class NativeMarket : Grid, IDisposable
         }
         refreshing = true;
         result = null;
-        var (view, renderer) = CreateRenderer(true, () => { FinishRefresh(); Refresh(); });
+        var (view, renderer) = CreateRenderer(true, () => { FinishRefresh(); RequestRefresh(); });
         refreshRenderer = renderer;
         refreshHost.Content = view;
         deadline.Start();
@@ -238,8 +255,9 @@ internal sealed class NativeMarket : Grid, IDisposable
         return (workspace, workspace);
     }
 
-    private void ApplySnapshot(NativeMarketSnapshot update)
+    internal void ApplySnapshot(NativeMarketSnapshot update)
     {
+        if (!IsCurrent() || !update.IsValid()) return;
         updates++;
         result = update.Status;
         var now = DateTimeOffset.UtcNow;
@@ -288,49 +306,33 @@ internal sealed class NativeMarket : Grid, IDisposable
     {
         var now = DateTimeOffset.UtcNow;
         var items = snapshot.Watchlist.Length == 0 ? NativeMarketSnapshot.Indices : snapshot.Watchlist;
-        indexRows.Children.Clear();
-        stockRows.Children.Clear();
-        var hasQuotes = snapshot.Quotes.Length != 0;
-        var hasSavedQuotes = snapshot.Quotes.Any(quote => !receivedCodes.Contains(quote.Code));
-        var stale = snapshot.Quotes.Any(quote => now - DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt) >= NativeMarketSnapshot.StaleAfter);
+        var visible = items.Where(item => item.Kind != "index" || indexRows.Visibility != Visibility.Collapsed).ToArray();
+        var visibleCodes = visible.Select(item => item.Code).ToHashSet(StringComparer.Ordinal);
+        var quotes = snapshot.Quotes.Where(quote => visibleCodes.Contains(quote.Code)).ToArray();
+        bool hasSavedQuotes = quotes.Any(quote => !receivedCodes.Contains(quote.Code));
+        bool hasRecent = quotes.Any(quote => receivedCodes.Contains(quote.Code));
+        bool stale = quotes.Any(quote => now - DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt) >= NativeMarketSnapshot.StaleAfter);
         var text = refreshing ? "시세를 확인하는 중이에요." : result switch
         {
-            "ready" => receivedCodes.Count != 0 ? "최근 조회 시세" : "현재 종목의 새 시세가 없습니다.",
+            "ready" => hasRecent ? "최근 조회 시세" : "현재 종목의 새 시세가 없습니다.",
             "partial" => "일부 시세를 가져오지 못했습니다.",
             "empty" => "조회된 시세가 없습니다.",
             "unconnected" => "시세 연결이 필요합니다.",
             "offline" => "오프라인입니다.",
             "failed" => "시세를 확인하지 못했습니다.",
             _ when readingCache => "이 PC의 시세를 여는 중이에요.",
-            _ when !NetworkInterface.GetIsNetworkAvailable() => "오프라인입니다.",
-            _ when !hasQuotes => "저장된 시세가 없습니다.",
+            _ when !networkAvailable() => "오프라인입니다.",
+            _ when quotes.Length == 0 => "저장된 시세가 없습니다.",
             _ => "마지막으로 저장한 시세"
         };
         if (hasSavedQuotes && result != null)
-            text += receivedCodes.Count == 0 ? " 저장된 시세를 표시합니다." : " 일부 종목은 저장된 시세입니다.";
+            text += !hasRecent ? " 저장된 시세를 표시합니다." : " 일부 종목은 저장된 시세입니다.";
         if (stale) text += " 오래된 시세가 있습니다.";
         if (storageFailed) text += " 이 PC의 시세 저장소를 확인할 수 없습니다.";
+        if (visible.Length == 0 && !readingCache) text += " 표시할 관심 종목이 없습니다. 위젯의 표시 항목을 확인해 주세요.";
         status.Text = text;
-        foreach (var item in items)
-        {
-            var quote = snapshot.Quotes.SingleOrDefault(quote => quote.Code == item.Code);
-            var name = Label(item.Name + " (" + item.Code + ")");
-            name.FontWeight = FontWeights.SemiBold;
-            var row = new StackPanel { Margin = new Thickness(0, 7, 0, 0), Children = { name } };
-            if (quote != null)
-            {
-                var price = quote.Close.ToString("#,##0.##", Korean) + (item.Kind == "index" ? " p" : "원");
-                if (quote.Change is double change) price += "  " + change.ToString("+0.##;-0.##;0", Korean) + "%";
-                row.Children.Add(Label(price));
-                var received = DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt).ToOffset(TimeSpan.FromHours(9));
-                var source = receivedCodes.Contains(quote.Code) ? "" : "저장된 값 · ";
-                var date = Label($"{source}기준 {quote.Date} · 수신 {received:MM-dd HH:mm} KST");
-                date.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-                row.Children.Add(date);
-            }
-            else row.Children.Add(Label("시세 없음"));
-            (item.Kind == "index" ? indexRows : stockRows).Children.Add(row);
-        }
+        refresh.IsEnabled = !refreshing;
+        PaintQuotes(visible, quotes);
         UpdateAgeTimer(now);
     }
 

@@ -8,6 +8,7 @@ namespace ProPig.Habits;
 internal sealed partial class ProPigWindow
 {
     private Action<Func<WidgetWindowOptions, WidgetWindowOptions>>? changeWidgetOptions;
+    private Action? openAppearanceSettings;
     private static readonly DependencyPropertyKey ShowHeaderCharacterPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(ShowHeaderCharacter), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(true));
     public static readonly DependencyProperty ShowHeaderCharacterProperty = ShowHeaderCharacterPropertyKey.DependencyProperty;
@@ -36,6 +37,14 @@ internal sealed partial class ProPigWindow
         AutomationProperties.SetAutomationId(clear, "WidgetOpaqueWhileActive");
         clear.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => o with { ClearWhenActive = !o.ClearWhenActive }); Refresh(); };
         menu.Items.Add(clear);
+        if (openAppearanceSettings != null)
+        {
+            menu.Items.Add(new Separator());
+            var appearance = new MenuItem { Header = "모양 설정 · 다른 위젯에 적용…" };
+            AutomationProperties.SetAutomationId(appearance, "WidgetOpenAppearance");
+            appearance.Click += (_, e) => { e.Handled = true; openAppearanceSettings(); };
+            menu.Items.Add(appearance);
+        }
         menu.SubmenuOpened += (_, _) => Refresh();
         Refresh();
         return menu;
