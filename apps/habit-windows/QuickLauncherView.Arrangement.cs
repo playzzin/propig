@@ -295,6 +295,7 @@ internal sealed partial class QuickLauncherView
         if(portrait!=null)
         {
             var image=new Image { Source=portrait,Stretch=Stretch.Uniform,Width=size*.88,Height=size*.84,Margin=new(0,0,0,size*.08) };
+            hubPortrait = image;
             AutomationProperties.SetAutomationId(image,"QuickLauncherHub-"+appearance.Mascot);
             RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
             face.Children.Add(image);

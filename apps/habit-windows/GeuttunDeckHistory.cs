@@ -24,7 +24,7 @@ internal sealed class GeuttunDeckHistory
 
     internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup);
 
-    internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid)
+    internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid, bool PinNext)
     {
         internal static Layout Capture(GeuttunDeckState state, Layout? previous)
         {
@@ -41,11 +41,12 @@ internal sealed class GeuttunDeckHistory
                     Background = old?.Background is { } kept && kept == page.Background ? kept : page.Background
                 };
             }).ToArray();
-            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages, GeuttunDeckGrid.For(state));
+            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages, GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
         }
 
         internal bool Matches(GeuttunDeckState state) =>
-            Grid == GeuttunDeckGrid.For(state) && Pages.Length == state.Pages.Count && Pages.Zip(state.Pages, SamePage).All(equal => equal);
+            Grid == GeuttunDeckGrid.For(state) && PinNext == GeuttunDeckGrid.Pinned(state) &&
+            Pages.Length == state.Pages.Count && Pages.Zip(state.Pages, SamePage).All(equal => equal);
 
         private static bool SamePage(GeuttunDeckPage left, GeuttunDeckPage right) =>
             left.Id == right.Id && left.Name == right.Name && left.Background == right.Background && left.Group == right.Group && left.Keys.SequenceEqual(right.Keys);
@@ -199,7 +200,7 @@ internal sealed partial class GeuttunDeckStore
         if ((state.ActivePageId == expected.ActivePageId && expected.ActivePageId != target.ActivePageId) ||
             target.Pages.All(page => page.Id != state.ActivePageId))
             state.ActivePageId = target.ActivePageId;
-        AssignGrid(state, target.Grid);
+        AssignGrid(state, target.Grid, target.PinNext);
         state.Pages = target.CopyPages();
     }
 

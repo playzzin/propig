@@ -150,6 +150,9 @@
                         <StackPanel Width="236" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
                             <TextBlock Text="이 프로필의 키 배열" FontWeight="SemiBold" FontSize="14" Margin="3,0,0,7"/>
                             <UniformGrid x:Name="GridChoices" Columns="2" Rows="2"/>
+                            <CheckBox x:Name="GridPinNext" Content="우하단 ‘다음 페이지’ 위치 유지"
+                                      AutomationProperties.AutomationId="XLGridPinNext" FontSize="12"
+                                      Foreground="{DynamicResource HabitText}" Margin="4,9,0,0"/>
                             <TextBlock x:Name="GridNote" Foreground="{DynamicResource HabitMuted}" FontSize="11.5" TextWrapping="Wrap" Margin="3,7,3,0"/>
                         </StackPanel>
                     </Border>

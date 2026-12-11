@@ -179,6 +179,19 @@ internal static class GeuttunDeckEditorFlowChecks
         var initial = store.Read();
         string profile=store.ActiveProfile(initial), page=initial.ActivePageId;
         var original=initial.Pages.Single(p=>p.Id==page).Keys.ToArray();
+        var anchored = new GeuttunDeckStore(root,"corner-test",GeuttunDeckKind.XL);
+        var first = anchored.Read();
+        var forward = new GeuttunDeckKey("다음","next-page","","#25413D","arrow");
+        anchored.SetKey(first.ActivePageId,31,forward);
+        var large = anchored.SetGrid(anchored.ActiveProfile(first), new(10,5), true);
+        Check(GeuttunDeckGrid.Pinned(anchored.Read()) && large.Pages.Single(p=>p.Id==first.ActivePageId).Keys[49]==forward &&
+            anchored.ApplyHistory(false,large) is {} prev && !GeuttunDeckGrid.Pinned(prev.State) &&
+            anchored.ApplyHistory(true,prev.State) != null, "Corner navigation and its preference undo and redo together.");
+        anchored.SetKey(first.ActivePageId,31,forward with { Title="다른 키" });
+        var unchanged=File.ReadAllBytes(anchored.FilePath);
+        try { anchored.SetGrid(anchored.ActiveProfile(first),new(8,4)); throw new Exception("Overwrote a reserved position."); }
+        catch (InvalidOperationException e) when (e.Message.Contains("32번")) { }
+        Check(unchanged.SequenceEqual(File.ReadAllBytes(anchored.FilePath)), "A collision changes no page or preference.");
         var view=new GeuttunDeckView(store,()=>true,_=>throw new InvalidOperationException("Array picker executed a key."));
         var host=new Window {Width=640,Height=480,Content=view,ShowInTaskbar=false};
         var keys=(UniformGrid)view.FindName("Keys");

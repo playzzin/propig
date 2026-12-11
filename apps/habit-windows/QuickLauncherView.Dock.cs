@@ -486,6 +486,26 @@ internal sealed partial class QuickLauncherView
         };
     }
 
+    private Image? hubPortrait, stripPortrait;
+    private Action? restorePose;
+    private void ShowPose(string id)
+    {
+        if (!QuickLauncherCompanion.Supports(appearance.Mascot) || SystemParameters.HighContrast) return;
+        var source = readSkinImage == null ? QuickLauncherCompanion.Portrait(id) : readSkinImage(id,"portrait");
+        if (source == null) return;
+        void Pose(Image? image)
+        {
+            if (image?.IsVisible != true) return;
+            var original = image.Source;
+            image.Source = source;
+            restorePose += () => image.Source = original;
+        }
+        Pose(hubPortrait);
+        Pose(stripPortrait);
+        if (openArt != null)
+            foreach (var image in openArt.Back.Children.OfType<Image>().Concat(openArt.Front.Children.OfType<Image>())) Pose(image);
+    }
+
     private void DockNotice(string message, bool warning)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
@@ -493,6 +513,9 @@ internal sealed partial class QuickLauncherView
         AutomationProperties.SetName(dockStatus, message);
         UIElementAutomationPeer.FromElement(dockStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         StopNotice();
+        if (knobGroup != null) ShowPose("geuttun-think");
+        else if (warning) ShowPose("geuttun-rest");
+        else if (busy) ShowPose("geuttun-cheer");
         var text = Label(message, 12);
         text.TextWrapping = TextWrapping.Wrap;
         text.MaxWidth = 240;
@@ -501,13 +524,15 @@ internal sealed partial class QuickLauncherView
             IsHitTestVisible = false, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
                 CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = text } };
         notification.IsOpen = true;
-        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(warning ? 4 : 2) };
+        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(knobGroup != null ? 7 : warning ? 4 : 2) };
         noticeTimer.Tick += (_, _) => StopNotice();
         noticeTimer.Start();
     }
 
     private void StopNotice()
     {
+        restorePose?.Invoke();
+        restorePose = null;
         noticeTimer?.Stop();
         noticeTimer = null;
         if (notification != null) notification.IsOpen = false;

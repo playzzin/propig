@@ -11,7 +11,8 @@ internal sealed record GeuttunDeckProfile(string Id, string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActivePageId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<GeuttunDeckPage>? Pages = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Apps = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PinNext = false);
 
 internal sealed partial class GeuttunDeckStore
 {
@@ -76,7 +77,7 @@ internal sealed partial class GeuttunDeckStore
         var animation = HasAnimatedIcons(pages);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = state.Profiles?.Any(p => p.Grid != null) == true || GeuttunDeckGrid.Expanded(pages) ? GridVersion :
+        var version = state.Profiles?.Any(p => p.Grid != null || p.PinNext) == true || GeuttunDeckGrid.Expanded(pages) ? GridVersion :
             PageKeys(pages).Any(HasNativeLauncherKey) ? NativeLauncherVersion :
             groups && animation ? GroupsAndAnimationVersion : groups ? GroupVersion : animation ? AnimatedIconVersion :
             keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
@@ -291,11 +292,12 @@ internal sealed partial class GeuttunDeckStore
         return (copied, ids[activePage]);
     }
 
-    private static void InsertProfile(GeuttunDeckState state, string title, string activePage, List<GeuttunDeckPage> pages, GeuttunDeckGrid? grid = null)
+    private static void InsertProfile(GeuttunDeckState state, string title, string activePage, List<GeuttunDeckPage> pages,
+        GeuttunDeckGrid? grid = null, bool pinNext = false)
     {
         var profiles = state.Profiles!;
         if (profiles.Count >= MaxProfiles) throw new InvalidOperationException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
-        profiles.Add(new(NewId(), title, activePage, pages, Grid: grid));
+        profiles.Add(new(NewId(), title, activePage, pages, Grid: grid, PinNext: pinNext));
         Activate(state, profiles.Count - 1);
     }
 
@@ -314,7 +316,7 @@ internal sealed partial class GeuttunDeckStore
             {
                 var from = state.Profiles![ProfileIndex(state, source)];
                 var (pages, selected) = CopyPages(from.Pages ?? state.Pages, from.ActivePageId ?? state.ActivePageId, verifyArtwork: false);
-                InsertProfile(state, title, selected, pages, from.Grid);
+                InsertProfile(state, title, selected, pages, from.Grid, from.PinNext);
             }
         });
     }
@@ -348,7 +350,7 @@ internal sealed partial class GeuttunDeckStore
     private void ValidateProfiles(GeuttunDeckState state)
     {
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
-        if (state.Version < GridVersion && (state.Profiles?.Any(p => p?.Grid != null) == true ||
+        if (state.Version < GridVersion && (state.Profiles?.Any(p => p?.Grid != null || p?.PinNext == true) == true ||
             GeuttunDeckGrid.Expanded(LayoutPages(state)))) throw InvalidProfiles();
         if (state.Version < NativeLauncherVersion && PageKeys(LayoutPages(state)).Any(HasNativeLauncherKey))
             throw InvalidProfiles();

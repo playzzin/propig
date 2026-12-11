@@ -11,6 +11,10 @@ internal sealed partial class GeuttunDeckView
     private void ConfigureGridPicker()
     {
         ModelPitch.Click += (_,_) => OpenGridPicker();
+        GridPinNext.Click += (_,_) =>
+        {
+            if (GridPicker.IsOpen && state != null) PopulateGridPicker();
+        };
         GridChoices.PreviewKeyDown += (_,e) =>
         {
             if (e.Key != Key.Escape) return;
@@ -59,19 +63,35 @@ internal sealed partial class GeuttunDeckView
     {
         if (state == null || !current() || InWidgetSettings || RegistrationInProgress || editorDialogOpen) return;
         if (GridPicker.IsOpen) { GridPicker.IsOpen = false; return; }
+        GridPinNext.IsChecked = GeuttunDeckGrid.Pinned(state);
+        PopulateGridPicker();
+    }
+
+    private void PopulateGridPicker()
+    {
+        if (state == null) return;
+        bool pin = GridPinNext.IsChecked == true;
         var active = GeuttunDeckGrid.For(state);
         var profile = store.ActiveProfile(state);
+        var page = Page;
+        var help = pin ? "배열을 선택하면 오른쪽 아래의 ‘다음 페이지’ 키만 새 모서리로 이동해요." :
+            "키 번호가 유지돼요. 숨긴 키는 배열을 늘리면 다시 보여요.";
         Button? focus = null;
         GridChoices.Children.Clear();
         foreach (var grid in GeuttunDeckGrid.Options)
         {
             bool selected = grid == active;
+            string? conflict = pin ? grid.Conflict(state) : null;
+            int from = active.Capacity - 1, to = grid.Capacity - 1;
+            bool move = pin && page != null && GeuttunDeckGrid.MovesNext(page, from, to);
             var miniature = new UniformGrid { Columns=grid.Columns, Rows=grid.Rows, Width=grid.Columns*7,
                 Height=grid.Rows*7, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
             for (int i=0; i<grid.Capacity; i++)
             {
                 var key = new Border { CornerRadius=new(1.4), Margin=new(.85) };
-                key.SetResourceReference(BackgroundProperty, selected ? "GeuttunBrushAccent" : "HabitMuted");
+                bool filled = move && i == to || !(move && i == from) && page?.Keys.ContainsKey(i) == true;
+                key.SetResourceReference(BackgroundProperty, filled ? "GeuttunBrushAccent" : "HabitMuted");
+                key.Opacity = filled ? 1 : .35;
                 miniature.Children.Add(key);
             }
             var face = new StackPanel();
@@ -88,20 +108,27 @@ internal sealed partial class GeuttunDeckView
                 AutomationProperties.SetItemStatus(button,"선택됨");
                 focus = button;
             }
-            int hidden = state.Pages.Sum(p => p.Keys.Keys.Count(i => i >= grid.Capacity));
-            button.ToolTip = hidden == 0 ? $"이 프로필을 {grid.Label}로 보기" : $"범위를 벗어난 키 {hidden}개는 보관됩니다.";
+            int hidden = state.Pages.Sum(p => p.Keys.Keys.Count(i => i >= grid.Capacity &&
+                !(pin && i == from && GeuttunDeckGrid.MovesNext(p, from, to))));
+            var description = conflict ?? (hidden == 0 ? help : $"숨겨지는 키 {hidden}개는 보관돼요. 배열을 늘리면 다시 보여요.");
+            button.ToolTip = description;
+            button.MouseEnter += (_,_) => GridNote.Text = description;
+            button.GotKeyboardFocus += (_,_) => GridNote.Text = description;
+            if (conflict != null)
+                button.SetResourceReference(BorderBrushProperty,"GeuttunBrushStatusAttention");
             button.Click += (_,_) =>
             {
                 if (!GridPicker.IsOpen || !GridChoices.Children.Contains(button) || state == null ||
                     store.ActiveProfile(state) != profile || RegistrationInProgress) return;
+                if (conflict != null) { GridNote.Text = conflict; return; }
                 GridPicker.IsOpen = false;
                 ModelPitch.Focus();
-                if (!selected) ChangeLayout(() => store.SetGrid(profile,grid),
+                if (!selected || GeuttunDeckGrid.Pinned(state) != pin) ChangeLayout(() => store.SetGrid(profile,grid,pin,active),
                     $"{grid.Label} · {grid.Capacity}키" + (hidden > 0 ? $" · 키 {hidden}개 보관 중" : ""));
             };
             GridChoices.Children.Add(button);
         }
-        GridNote.Text="모든 페이지의 키 번호가 유지돼요. 줄여서 숨긴 키는 배열을 늘리면 다시 보여요.";
+        GridNote.Text=help;
         GridPicker.IsOpen=true;
         focus?.Focus();
     }

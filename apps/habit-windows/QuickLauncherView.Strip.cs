@@ -197,6 +197,7 @@ internal sealed partial class QuickLauncherView
             {
                 var art=Identify(new Image { Source=source,Stretch=Stretch.Uniform,IsHitTestVisible=false },
                     folded?"QuickLauncherFoldedStripPortrait":"QuickLauncherStripPortrait","현재 프로필 캐릭터");
+                if (!folded) stripPortrait=art;
                 RenderOptions.SetBitmapScalingMode(art,BitmapScalingMode.HighQuality);box.Children.Add(art);
             }
             else

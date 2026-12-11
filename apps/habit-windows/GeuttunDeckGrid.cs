@@ -13,6 +13,18 @@ internal readonly record struct GeuttunDeckGrid(int Columns, int Rows)
     internal string Label => $"{Columns}×{Rows}";
     internal static GeuttunDeckGrid For(GeuttunDeckState state) =>
         state.Profiles?.FirstOrDefault(p => p?.Id == state.ActiveProfileId)?.Grid ?? Default;
+    internal static bool Pinned(GeuttunDeckState state) =>
+        state.Profiles?.FirstOrDefault(p => p?.Id == state.ActiveProfileId)?.PinNext == true;
+
+    internal static bool MovesNext(GeuttunDeckPage page, int from, int to) =>
+        from != to && page.Keys.GetValueOrDefault(from)?.Action == "next-page";
+
+    internal string? Conflict(GeuttunDeckState state)
+    {
+        int from = For(state).Capacity - 1, to = Capacity - 1;
+        var page = state.Pages.FirstOrDefault(p => MovesNext(p, from, to) && p.Keys.ContainsKey(to));
+        return page == null ? null : $"‘{page.Name}’ {to+1}번 키가 사용 중이에요. 키를 옮기거나 고정을 풀어 주세요.";
+    }
     internal static bool Expanded(IEnumerable<GeuttunDeckPage> pages) =>
         pages.Any(p => p?.Keys?.Keys.Any(k => k >= Default.Capacity) == true);
     internal static void Validate(GeuttunDeckGrid? grid)
@@ -23,19 +35,33 @@ internal readonly record struct GeuttunDeckGrid(int Columns, int Rows)
 
 internal sealed partial class GeuttunDeckStore
 {
-    private static void AssignGrid(GeuttunDeckState state, GeuttunDeckGrid grid)
+    private static void AssignGrid(GeuttunDeckState state, GeuttunDeckGrid grid, bool pinNext)
     {
-        if (GeuttunDeckGrid.For(state) == grid) return;
+        if (GeuttunDeckGrid.For(state) == grid && GeuttunDeckGrid.Pinned(state) == pinNext) return;
         PrepareProfiles(state);
         int index = ProfileIndex(state, state.ActiveProfileId!);
-        state.Profiles![index] = state.Profiles[index] with { Grid = grid == GeuttunDeckGrid.Default ? null : grid };
+        state.Profiles![index] = state.Profiles[index] with { Grid = grid == GeuttunDeckGrid.Default ? null : grid, PinNext = pinNext };
     }
 
-    internal GeuttunDeckState SetGrid(string profileId, GeuttunDeckGrid grid) => EditLayout(state =>
+    internal GeuttunDeckState SetGrid(string profileId, GeuttunDeckGrid grid, bool? pinNext = null,
+        GeuttunDeckGrid? expected = null) => EditLayout(state =>
     {
         if (ActiveProfile(state) != profileId) throw new InvalidOperationException(Changed);
         GeuttunDeckGrid.Validate(grid);
-        AssignGrid(state, grid);
+        var active = GeuttunDeckGrid.For(state);
+        if (expected != null && expected != active) throw new InvalidOperationException(Changed);
+        var pin = pinNext ?? GeuttunDeckGrid.Pinned(state);
+        if (pin)
+        {
+            if (grid.Conflict(state) is {} conflict) throw new InvalidOperationException(conflict);
+            int from = active.Capacity - 1, to = grid.Capacity - 1;
+            foreach (var page in state.Pages.Where(p => GeuttunDeckGrid.MovesNext(p, from, to)))
+            {
+                page.Keys.Add(to, page.Keys[from]);
+                page.Keys.Remove(from);
+            }
+        }
+        AssignGrid(state, grid, pin);
         return $"키 배열 {grid.Label}";
     });
 }
