@@ -2040,6 +2040,7 @@ internal static partial class WidgetSessionChecks
             search.Clear();
             if (account)
             {
+                Filter("앱 창");
                 var everyday = listed.Where(entry => entry.HasOfflineRecords).ToArray();
                 Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo-planner", "memo-workspace"]),
                     "The Windows catalog lists the two full workspaces in order.");
@@ -2048,6 +2049,7 @@ internal static partial class WidgetSessionChecks
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
                     list.ScrollIntoView(everydayRow);
                     list.UpdateLayout();
+                    Check(everydayRow.IsVisible, "Account workspaces must be actionable in the app catalog.");
                     await InvokeRowAction(everydayRow, "설정");
                     var everydaySettings = Find(entry.Label + " · 위젯 설정");
                     Check(everydaySettings is { IsVisible: true } && everydaySettings.Owner == main,
@@ -2237,18 +2239,22 @@ internal static partial class WidgetSessionChecks
 
                 foreach (var entry in listed)
                 {
+                    var title = entry.Surface == DesktopSurface.QuickLauncher ? "그뚠 런처 · 그뚠뎃" : $"그뚠뎃 {entry.Label} 위젯";
                     Click(Item(entry.Label));
-                    var window = Find($"그뚠뎃 {entry.Label} 위젯");
+                    var window = Find(title);
                     Check(window is { IsVisible: true } && new WindowInteropHelper(window).Handle != 0, "No desktop window for " + entry.Id);
+                    if (entry.Surface == DesktopSurface.QuickLauncher)
+                        Check(window is ProPigWindow { HasLauncherDock: true } && Visuals<QuickLauncherView>(window).Any(),
+                            "The launcher must open its dedicated native dock.");
                     if (entry == WidgetEntry.HabitTracker)
                     {
                         controller.ActivatePanel("habit");
-                        Check(Find($"그뚠뎃 {entry.Label} 위젯") == window, "Old habit links must find the open tracker window.");
+                        Check(Find(title) == window, "Old habit links must find the open tracker window.");
                     }
                     Click(Item(entry.Label));
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == window, "The main menu must find the same open window for " + entry.Id);
+                    Check(Find(title) == window, "The main menu must find the same open window for " + entry.Id);
                     ((ProPigWindow)window!).RequestClose();
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null, "Unloading left a window open for " + entry.Id);
+                    Check(Find(title) == null, "Unloading left a window open for " + entry.Id);
                 }
                 controller.ActivatePanel("calculator");
                 var calculator = Calculator();
@@ -2362,7 +2368,16 @@ internal static partial class WidgetSessionChecks
             Check(Hit(4, 100) == 1, "The locked edge must no longer advertise a native resize target.");
             ProPigWindow.ToggleLayoutLockCommand.Execute(null, clockWindow);
             clockWindow.UpdateLayout();
-            Check(!clockWindow.IsLayoutLocked && Hit(4, 100) == 10 && Hit(38, 20) == 2, "Unlock restores the native edge and draggable title.");
+            // The left-hand character owns pointer input. Probe the title and button
+            // themselves instead of a fixed X that now falls inside the character.
+            int HitCenter(FrameworkElement part)
+            {
+                var center = part.TranslatePoint(new Point(part.ActualWidth / 2, part.ActualHeight / 2), clockWindow);
+                return Hit(center.X, center.Y);
+            }
+            var draggableTitle = (TextBlock)clockWindow.Template.FindName("SurfaceTitle", clockWindow);
+            Check(!clockWindow.IsLayoutLocked && Hit(4, 100) == 10 && HitCenter(draggableTitle) == 2 &&
+                HitCenter(caption) == 1, "Unlock restores the native edge and draggable title while keeping settings clickable.");
             Check(pin.IsVisible && AutomationProperties.GetName(pin) == "항상 위 켜기", "The compact caption must expose its pin.");
             var pinAction = (IInvokeProvider)new ButtonAutomationPeer(pin).GetPattern(PatternInterface.Invoke);
             pinAction.Invoke();
@@ -2454,8 +2469,14 @@ internal static partial class WidgetSessionChecks
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Click(first.ContextMenu!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "위젯 닫기")));
             Check(Clock() == null && Equals(action.Content, "열기"), "An in-widget unload must immediately update management.");
-            action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, action));
-            var reopened = Clock()!;
+            // Layout editing returned to My Widgets. A closed clock is no longer actionable there.
+            Filter("바탕화면 위젯");
+            search.Text = "시계";
+            list.UpdateLayout();
+            var openClock = NamedButton(manager, "시계·날씨·달력 열기");
+            Check(openClock.IsVisible && openClock.IsEnabled, "The catalog must expose the closed clock.");
+            Press(openClock);
+            var reopened = Clock() ?? throw new InvalidOperationException("Opening the clock from the catalog must restore its window.");
             Check(Math.Abs(reopened.Left - first.Left) < 2 && Math.Abs(reopened.Width - 377) < 2 && Math.Abs(reopened.Height - 409) < 2,
                 "Reopening a widget closed while folded must reuse its expanded placement.");
             var exit = Item("그뚠뎃 종료");
