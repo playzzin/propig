@@ -137,6 +137,17 @@ internal static partial class WidgetSessionChecks
         await Paint();
         var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
         var renderPanel = Visuals<WidgetSettingsPanel>(panel).Single();
+        var compactView = Named<RadioButton>(renderPanel,"간편형");
+        compactView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,compactView));
+        await Paint();
+        Check(!ClockPlacement().IsVisible("date") && ClockPlacement().IsVisible("forecast") &&
+            ClockPlacement().IsVisible("weather") && Named<RadioButton>(gear,"간편형").IsChecked==true,
+            "시계 간편형은 7일 예보를 유지하고 XL과 설정창을 함께 갱신합니다.");
+        var detailView = Named<RadioButton>(gear,"상세형");
+        detailView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,detailView));
+        await Paint();
+        Check(WidgetPresentation.Parts("clock").All(p=>ClockPlacement().IsVisible(p.Key)) &&
+            Named<RadioButton>(renderPanel,"상세형").IsChecked==true,"상세형은 같은 저장 경로로 적용합니다.");
         var part = WidgetPresentation.Parts("clock").First();
         var xlPart = Named<CheckBox>(renderPanel, part.Label);
         var gearPart = Named<CheckBox>(gear, part.Label);

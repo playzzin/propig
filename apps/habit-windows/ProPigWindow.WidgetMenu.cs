@@ -108,8 +108,10 @@ internal sealed partial class ProPigWindow
         Closed += (_, _) => guides.Dispose();
         IsVisibleChanged += (_, _) => ResetHoverEffect();
         StateChanged += (_, _) => ResetHoverEffect();
-        Activated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
-        Deactivated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
+        Activated += (_, _) => { if (presentation?.Window is { ClearWhenActive:true } or { DimWhenIdle:true }) ResetHoverEffect(); };
+        Deactivated += (_, _) => { if (presentation?.Window is { ClearWhenActive:true } or { DimWhenIdle:true }) ResetHoverEffect(); };
+        MouseEnter += (_,_) => { if (presentation?.Window.DimWhenIdle == true) ApplyWindowOptions(); };
+        MouseLeave += (_,_) => { if (presentation?.Window.DimWhenIdle == true) ApplyWindowOptions(); };
         SourceInitialized += (_, _) =>
         {
             ApplyWindowOptions();

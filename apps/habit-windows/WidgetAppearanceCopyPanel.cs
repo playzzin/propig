@@ -14,7 +14,7 @@ internal sealed class WidgetAppearanceCopyPanel : Expander
         AutomationProperties.SetAutomationId(this, "WidgetCopyAppearance");
         var stack = new StackPanel { Margin = new Thickness(6, 4, 0, 4) };
         Content = stack;
-        var hint = new TextBlock { Text = "투명도와 ‘사용 중에는 불투명하게’만 복사합니다. 위치·크기와 클릭 통과 설정은 유지합니다.",
+        var hint = new TextBlock { Text = "투명도와 사용 중·대기 중 표시 설정을 복사합니다. 위치·크기와 클릭 통과 설정은 유지합니다.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 5), FontSize = 12 };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         stack.Children.Add(hint);

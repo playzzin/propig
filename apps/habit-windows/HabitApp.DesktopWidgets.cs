@@ -464,6 +464,11 @@ internal sealed partial class HabitApp
                 else OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: true, memo: target.Memo);
             })
         {
+            SetDisplayMode = mode => Edit($"{mode.Label}으로 표시 항목을 바꿨어요", () =>
+            {
+                foreach (var part in mode.Managed(entry.Id)) changedParts[(id,part.Key)] = !mode.Hidden.Contains(part.Key);
+                Apply();
+            }),
             SetSystemHardwareExpanded = entry.Id == "system" ? expanded => Edit("하드웨어 상세 표시를 바꿨어요", () =>
             {
                 changeSystemView += placement => placement.SystemHardwareAlwaysExpanded = expanded;

@@ -53,6 +53,7 @@ internal sealed partial class QuickLauncherView
         knobExpiry?.Stop();
         if (knobGroup != null)
         {
+            (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(false);
             if (dockButtons.TryGetValue(knobGroup, out var button)) AutomationProperties.SetItemStatus(button, "");
             StopNotice();
         }
@@ -101,6 +102,7 @@ internal sealed partial class QuickLauncherView
         RevealAbsolute(slot);
         if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face) return false;
         knobGroup = group.Id;
+        (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(true);
         knobSelectedAt = Stopwatch.GetTimestamp();
         knobRing = new Path { Data = arrangement.Slots[slot % CountPerPage].Face(2.5),
             Stroke = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Accent, StrokeThickness = 3, IsHitTestVisible = false };
