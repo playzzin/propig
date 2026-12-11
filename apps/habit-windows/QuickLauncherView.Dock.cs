@@ -512,6 +512,13 @@ internal sealed partial class QuickLauncherView
         dockStatus.Text = message;
         AutomationProperties.SetName(dockStatus, message);
         UIElementAutomationPeer.FromElement(dockStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        if (knobGroup != null && selectionText != null && notification?.IsOpen == true)
+        {
+            // Do not create a native popup for every detent of a fast dial.
+            selectionText.Text = message;
+            RestartSelectionProgress();
+            return;
+        }
         StopNotice();
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
@@ -524,12 +531,11 @@ internal sealed partial class QuickLauncherView
         content.Children.Add(text);
         if (knobGroup != null)
         {
-            var amount = new ScaleTransform(1,1);
+            selectionText = text;
+            selectionScale = new ScaleTransform(1,1);
             content.Children.Add(new Border { Background = Accent, Height = 2, Margin = new(0,5,0,0),
-                RenderTransform = amount, IsHitTestVisible = false });
-            if (SystemParameters.ClientAreaAnimation)
-                amount.BeginAnimation(ScaleTransform.ScaleXProperty,
-                    new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
+                RenderTransform = selectionScale, IsHitTestVisible = false });
+            RestartSelectionProgress();
         }
         bool interactive = busy && warning && retryGroup != null;
         if (interactive && retryGroup is {} retry)
@@ -546,13 +552,16 @@ internal sealed partial class QuickLauncherView
             IsHitTestVisible = interactive, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
                 CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
         notification.IsOpen = true;
-        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(interactive ? 8 : knobGroup != null ? 7 : warning ? 4 : 2) };
+        if (knobGroup != null) return; // The selection owns its own expiry.
+        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(interactive ? 8 : warning ? 4 : 2) };
         noticeTimer.Tick += (_, _) => StopNotice();
         noticeTimer.Start();
     }
 
     private void StopNotice()
     {
+        selectionText = null;
+        selectionScale = null;
         restorePose?.Invoke();
         restorePose = null;
         noticeTimer?.Stop();

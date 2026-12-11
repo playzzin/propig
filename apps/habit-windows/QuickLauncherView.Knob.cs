@@ -3,6 +3,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
 
@@ -16,6 +19,9 @@ internal sealed partial class QuickLauncherView
     private DispatcherTimer? knobExpiry;
     private bool showingKnob;
     private TextBlock? knobProbe;
+    private HwndSource? knobHost;
+    private TextBlock? selectionText;
+    private ScaleTransform? selectionScale;
     private int knobChecks;
     private long knobSelectedAt;
     private static readonly TimeSpan SelectionLifetime = TimeSpan.FromSeconds(7);
@@ -38,24 +44,46 @@ internal sealed partial class QuickLauncherView
     {
         if (!appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null) { StopKnob(); return; }
         knob ??= new QuickLauncherKnobHotkeys(step => HandleKnob(step));
+        if (knobHost == null && PresentationSource.FromVisual(this) is HwndSource host)
+        {
+            knobHost = host;
+            host.AddHook(WatchKnobDevice);
+        }
+    }
+
+    // Broadcast messages go to top-level HWNDs, not to the message-only hotkey receiver.
+    // A USB reconnect needs no HID ownership or changes to the vendor's mappings.
+    private nint WatchKnobDevice(nint hwnd, int message, nint code, nint data, ref bool handled)
+    {
+        const int WmDeviceChange = 0x0219, DeviceNodesChanged = 7, RemovalComplete = 0x8004;
+        const int WmPowerBroadcast = 0x0218, Suspend = 4;
+        if ((message == WmDeviceChange && code is DeviceNodesChanged or RemovalComplete) ||
+            (message == WmPowerBroadcast && code == Suspend))
+        {
+            ClearKnobSelection();
+            if (knobProbe?.IsVisible == true) ProbeKnob(null);
+        }
+        return 0;
     }
 
     private void StopKnob()
     {
+        if (knobHost is { IsDisposed: false }) knobHost.RemoveHook(WatchKnobDevice);
+        knobHost = null;
         knob?.Dispose();
         knob = null;
         knobChecks = 0;
         ClearKnobSelection();
     }
 
-    private void ClearKnobSelection()
+    private void ClearKnobSelection(bool turning = false)
     {
         knobExpiry?.Stop();
         if (knobGroup != null)
         {
-            (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(false);
+            if (!turning) (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(false);
             if (dockButtons.TryGetValue(knobGroup, out var button)) AutomationProperties.SetItemStatus(button, "");
-            StopNotice();
+            if (!turning) StopNotice();
         }
         if (knobRing?.Parent is Panel parent) parent.Children.Remove(knobRing);
         knobRing = null;
@@ -98,9 +126,14 @@ internal sealed partial class QuickLauncherView
         else index = (index + Math.Sign(direction) + ordered.Length) % ordered.Length;
         var group = ordered[index];
         int slot = group.Slot!.Value;
-        ClearKnobSelection();
+        ClearKnobSelection(turning: slot / CountPerPage == dockPage);
         RevealAbsolute(slot);
-        if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face) return false;
+        if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face)
+        {
+            StopNotice();
+            (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(false);
+            return false;
+        }
         knobGroup = group.Id;
         (Window.GetWindow(this) as ProPigWindow)?.SetKnobActive(true);
         knobSelectedAt = Stopwatch.GetTimestamp();
@@ -116,5 +149,11 @@ internal sealed partial class QuickLauncherView
         }
         knobExpiry.Start();
         return true;
+    }
+
+    private void RestartSelectionProgress()
+    {
+        if (SystemParameters.ClientAreaAnimation)
+            selectionScale?.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0, SelectionLifetime));
     }
 }
