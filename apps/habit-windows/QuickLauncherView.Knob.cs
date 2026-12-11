@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -15,6 +16,23 @@ internal sealed partial class QuickLauncherView
     private DispatcherTimer? knobExpiry;
     private bool showingKnob;
     private TextBlock? knobProbe;
+    private int knobChecks;
+    private long knobSelectedAt;
+    private static readonly TimeSpan SelectionLifetime = TimeSpan.FromSeconds(7);
+    private void ProbeKnob(int? direction)
+    {
+        if (knobProbe == null) return;
+        if (direction == null) knobChecks = 0;
+        else knobChecks |= direction switch { < 0 => 1, > 0 => 2, _ => 4 };
+        string Mark(int bit) => (knobChecks & bit) == 0 ? "○" : "✓";
+        var next = (knobChecks & 1) == 0 ? "왼쪽으로 돌려 보세요." :
+            (knobChecks & 2) == 0 ? "오른쪽으로 돌려 보세요." :
+            (knobChecks & 4) == 0 ? "노브를 눌러 보세요." : "세 입력 모두 확인했어요.";
+        knobProbe.Text = $"{Mark(1)} 왼쪽   {Mark(2)} 오른쪽   {Mark(4)} 누름\n{next}";
+        AutomationProperties.SetName(knobProbe,knobProbe.Text);
+        System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(knobProbe)?.RaiseAutomationEvent(
+            System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    }
 
     private void SyncKnob()
     {
@@ -26,6 +44,7 @@ internal sealed partial class QuickLauncherView
     {
         knob?.Dispose();
         knob = null;
+        knobChecks = 0;
         ClearKnobSelection();
     }
 
@@ -53,11 +72,13 @@ internal sealed partial class QuickLauncherView
         if (ManagerWindow != null)
         {
             if (!showingConfiguration || knobProbe?.IsVisible != true) return false;
-            knobProbe.Text = direction switch { < 0 => "↶  왼쪽 회전 확인", > 0 => "↷  오른쪽 회전 확인", _ => "●  누름 확인" };
+            ProbeKnob(direction);
             return true;
         }
         var ordered = state.Groups.Where(g=>g.Items.Count > 0 && g.Slot != null).OrderBy(g=>g.Slot).ToArray();
         if (ordered.Length == 0) { DockNotice("먼저 빈칸에 바로가기를 추가하세요.", false); return true; }
+        // A queued press must expire even if a busy UI thread delayed the timer callback.
+        if (knobGroup != null && Stopwatch.GetElapsedTime(knobSelectedAt) >= SelectionLifetime) ClearKnobSelection();
         int index = Array.FindIndex(ordered,g=>g.Id==knobGroup);
         if (direction == 0)
         {
@@ -80,14 +101,15 @@ internal sealed partial class QuickLauncherView
         RevealAbsolute(slot);
         if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face) return false;
         knobGroup = group.Id;
+        knobSelectedAt = Stopwatch.GetTimestamp();
         knobRing = new Path { Data = arrangement.Slots[slot % CountPerPage].Face(2.5),
             Stroke = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Accent, StrokeThickness = 3, IsHitTestVisible = false };
         face.Children.Add(knobRing);
         AutomationProperties.SetItemStatus(target,"노브 선택됨");
-        DockNotice($"{index+1}/{ordered.Length}  ·  {group.Name}  ·  눌러서 열기",false);
+        DockNotice($"{index+1}/{ordered.Length}  ·  {group.Name}  ·  {group.Items.Count}개\n눌러서 열기",false);
         if (knobExpiry == null)
         {
-            knobExpiry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
+            knobExpiry = new DispatcherTimer { Interval = SelectionLifetime };
             knobExpiry.Tick += (_,_) => ClearKnobSelection();
         }
         knobExpiry.Start();

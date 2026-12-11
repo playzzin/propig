@@ -48,14 +48,20 @@ internal static partial class QuickLauncherChecks
                     foreach(var (id,key,label) in new[] {(1,0x76,"왼쪽"),(2,0x77,"오른쪽"),(3,0x78,"누름")})
                     {
                         SendMessageW(handle,0x0312,id,(key<<16)|7);
-                        Check(probe.Text.Contains(label) && started.IsEmpty,"Setup verifies each WM_HOTKEY without running a target.");
+                        Check(probe.Text.Contains("✓ "+label) && probe.Text.Count(c=>c=='✓')==(int)id && started.IsEmpty,
+                            "Setup verifies each WM_HOTKEY without running a target.");
                     }
+                    Check(probe.Text.Contains("모두 확인"), "All three inputs were acknowledged.");
                     if(layout=="radial") GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content,"launcher-knob-setup.png");
+                    Click(Find<ButtonBase>(sheet,"QuickLauncherKnobTestReset"));
+                    Check(!probe.Text.Contains('✓') && started.IsEmpty, "Setup reset cannot launch a group.");
                 }
                 CloseManager(view);Pump();
                 Check(view.HandleKnob(0) && started.IsEmpty && view.HandleKnob(1) && Selected(0) &&
                     view.HandleKnob(1) && Selected(2),"Select only populated groups. A cold press never opens anything.");
+                for (int i=0;i<20;i++) Check(view.HandleKnob(1),"All turn events handled.");
                 Pump();
+                Check(Selected(2) && started.IsEmpty,"20 turns visit five targets four times without launching.");
                 GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view),"launcher-"+layout+".png");
                 Check(view.HandleKnob(-1) && Selected(0) && view.HandleKnob(-1) && Selected(7),"Knob wraps across sparse pages.");
                 Check(view.HandleKnob(0),"Selected group can be opened.");

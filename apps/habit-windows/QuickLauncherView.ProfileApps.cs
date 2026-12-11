@@ -47,7 +47,7 @@ internal sealed partial class QuickLauncherView
         if (state == null || !Live || !IsVisible || foregroundExe == null || foregroundExe == manualExe) return;
         if (state.ProfileFor(foregroundExe) is not { } target || target == state.ActiveProfileId) return;
         // Never replace an editor, an in-flight drop, or the target under a pressed pointer.
-        if (busy || editingLayout || dockFolded || ManagerWindow != null || menu?.IsOpen == true ||
+        if (busy || knobGroup != null || editingLayout || dockFolded || ManagerWindow != null || menu?.IsOpen == true ||
             dockMenu?.ContextMenu?.IsOpen == true || drag != null || highlighted != null || importing != null ||
             Mouse.LeftButton == MouseButtonState.Pressed || IsMouseCaptureWithin)
         {

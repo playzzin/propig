@@ -520,9 +520,20 @@ internal sealed partial class QuickLauncherView
         text.TextWrapping = TextWrapping.Wrap;
         text.MaxWidth = 240;
         text.Foreground = DockInk;
+        var content = new StackPanel();
+        content.Children.Add(text);
+        if (knobGroup != null)
+        {
+            var amount = new ScaleTransform(1,1);
+            content.Children.Add(new Border { Background = Accent, Height = 2, Margin = new(0,5,0,0),
+                RenderTransform = amount, IsHitTestVisible = false });
+            if (SystemParameters.ClientAreaAnimation)
+                amount.BeginAnimation(ScaleTransform.ScaleXProperty,
+                    new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
+        }
         notification = new Popup { PlacementTarget = dockShell, Placement = PlacementMode.Right, AllowsTransparency = true,
             IsHitTestVisible = false, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
-                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = text } };
+                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
         notification.IsOpen = true;
         noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(knobGroup != null ? 7 : warning ? 4 : 2) };
         noticeTimer.Tick += (_, _) => StopNotice();

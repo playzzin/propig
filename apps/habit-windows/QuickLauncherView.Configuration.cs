@@ -262,13 +262,27 @@ internal sealed partial class QuickLauncherView
             dial.Children.Add(toggle);
             Line("Stream Dock에서 노브의 세 동작에 아래 단축키를 한 번 지정하세요. 모든 프로필에 적용됩니다.");
             Line("↶  이전    Ctrl+Alt+Shift+F7\n↷  다음    Ctrl+Alt+Shift+F8\n●  열기    Ctrl+Alt+Shift+F9",true);
-            if(knob?.Error is {} error) Line(error+"  껐다 켜서 다시 연결하세요.",true);
+            if(knob?.Error is {} error)
+            {
+                Line(error,true);
+                dial.Children.Add(Option("다시 연결","QuickLauncherKnobReconnect","단축키 다시 등록",()=>
+                {
+                    StopKnob();
+                    SyncKnob();
+                    DrawConfiguration(Draft(),null,knobKey);
+                }));
+            }
             else if(appearance.KnobEnabled)
             {
                 Line("여기서는 실행 없이 입력만 확인합니다.");
-                knobProbe=Identify(Label("노브를 돌리거나 눌러 보세요.",11),"QuickLauncherKnobProbe","노브 입력 확인");
+                knobProbe=Identify(Label("",12,"HabitText"),"QuickLauncherKnobProbe","노브 입력 확인");
+                knobProbe.Margin=new(3,5,0,4);
+                knobProbe.TextWrapping=TextWrapping.Wrap;
+                knobProbe.TextTrimming=TextTrimming.None;
                 AutomationProperties.SetLiveSetting(knobProbe,AutomationLiveSetting.Polite);
                 dial.Children.Add(knobProbe);
+                ProbeKnob(null);
+                dial.Children.Add(Option("다시 확인","QuickLauncherKnobTestReset","노브 입력 확인 초기화",()=>ProbeKnob(null)));
             }
             Line("설정을 닫고 돌려서 선택한 뒤 7초 안에 누르세요. 버튼 위에서 휠과 가운데 클릭도 쓸 수 있어요.");
         }
