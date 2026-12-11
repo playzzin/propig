@@ -141,7 +141,7 @@ internal sealed partial class QuickLauncherView
             chip.MaxWidth = 144;
             chip.Padding = new(9, 4, 9, 4);
             chip.Content = new TextBlock { Text = other.Name, TextTrimming = TextTrimming.CharacterEllipsis };
-            chip.ToolTip = other.Name + "\n더블클릭 또는 F2로 이름 변경 · 우클릭 또는 Delete로 삭제 확인";
+            chip.ToolTip = other.Name + "\n끌어서 프로필 순서 바꾸기\n더블클릭 또는 F2로 이름 변경 · 우클릭 또는 Delete로 삭제 확인";
             AutomationProperties.SetHelpText(chip, (string)chip.ToolTip);
             chip.PreviewMouseLeftButtonDown += (_, e) =>
             {
@@ -157,7 +157,11 @@ internal sealed partial class QuickLauncherView
                 e.Handled = true;
                 Manage(e.Key == Key.Delete);
             };
-            profiles.Children.Add(chip);
+            profiles.Children.Add(ProfileOrderChip(chip, other.Id, profiles.Children.Count, at, () =>
+            {
+                mouseClick = false;
+                CancelSelection();
+            }));
             if (other.Id == active.Id) ids["QuickLauncherConfigProfile"] = chip;
         }
         var start = Option("+", "QuickLauncherProfileCreateStart", "새 프로필 추가", () =>
@@ -187,11 +191,20 @@ internal sealed partial class QuickLauncherView
         {
             if (state.Profiles.Count < 2) break;
             var key = step < 0 ? "QuickLauncherProfileEarlier" : "QuickLauncherProfileLater";
-            var move = Option(step < 0 ? "←" : "→", key, step < 0 ? "프로필 순서를 앞으로" : "프로필 순서를 뒤로",
+            var move = Option(step < 0 ? "←" : "→", key, step < 0 ? "프로필 순서 바꾸기 · 한 칸 앞으로" : "프로필 순서 바꾸기 · 한 칸 뒤로",
                 () => Apply(() => store.MoveProfile(at.Revision, active.Id, step), "프로필 순서를 변경했습니다.", key));
             move.IsEnabled = order + step >= 0 && order + step < state.Profiles.Count;
             DockPanel.SetDock(move, Dock.Right);
             tools.Children.Add(move);
+        }
+        if (state.Profiles.Count > 1)
+        {
+            var label = Label("순서", 11, "HabitMuted");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            label.Margin = new(4, 0, 3, 0);
+            label.ToolTip = "프로필 순서 바꾸기 · 위의 프로필을 끌어서 옮길 수도 있어요.";
+            DockPanel.SetDock(label, Dock.Right);
+            tools.Children.Add(label);
         }
         var summary = Label(state.Profiles.Count == 1 ? $"바로가기 {active.GroupCount}개" :
             $"{order+1} / {state.Profiles.Count}  ·  바로가기 {active.GroupCount}개", 11, "HabitMuted");
@@ -314,9 +327,6 @@ internal sealed partial class QuickLauncherView
                 pick.Content=face;poses.Children.Add(pick);
             }
         }
-        form.Children.Add(Option(appearance.ReuseApps ? "✓ 열린 앱은 앞으로 가져오기" : "열린 앱은 앞으로 가져오기",
-            "QuickLauncherReuseApps", LauncherGroupChoice.ReuseHint,
-            ()=>SetAppearance(appearance with { ReuseApps = !appearance.ReuseApps },"QuickLauncherReuseApps"),appearance.ReuseApps));
         knobProbe=null;
         const string knobKey="QuickLauncherKnob";
         var dial=Section("노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐"),
@@ -438,6 +448,28 @@ internal sealed partial class QuickLauncherView
                 row.Children.Add(label);links.Children.Add(row);
             }
         }
+        Heading("실행 그룹");
+        const string reuseKey = "QuickLauncherReuseApps";
+        const string reuseLabel = "열린 앱은 앞으로 가져오기";
+        var reuse = Identify(new ToggleButton
+        {
+            Content = reuseLabel, IsChecked = appearance.ReuseApps, ToolTip = LauncherGroupChoice.ReuseHint
+        }, reuseKey, reuseLabel);
+        reuse.SetResourceReference(StyleProperty, "LauncherReuseSwitch");
+        AutomationProperties.SetHelpText(reuse, LauncherGroupChoice.ReuseHint);
+        AutomationProperties.SetItemStatus(reuse, appearance.ReuseApps ? "켜짐" : "꺼짐");
+        void ReuseChanged(object sender, RoutedEventArgs args)
+        {
+            if (!Valid(at) || !showingConfiguration || !form.IsAncestorOf(reuse) || reuse.IsChecked == appearance.ReuseApps) return;
+            SetAppearance(appearance with { ReuseApps = reuse.IsChecked == true }, reuseKey);
+            // A failed write leaves the old form in place. Show its actual saved state.
+            if (form.IsAncestorOf(reuse)) reuse.IsChecked = appearance.ReuseApps;
+        }
+        reuse.Checked += ReuseChanged;
+        reuse.Unchecked += ReuseChanged;
+        ids[reuseKey] = reuse;
+        form.Children.Add(reuse);
+        Hint("인자 없는 일반 앱만 적용돼요. 문서·폴더·웹은 새로 엽니다.");
         var manage=Section("프로필 백업 · 가져오기","QuickLauncherConfigManagement",managingProfile,on=>{
             managingProfile=on;if(on)creatingProfile=false;
         });

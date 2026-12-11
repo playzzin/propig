@@ -16,7 +16,9 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
 
 internal sealed class GeuttunDeckSnapshots
 {
-    private const int Limit = 5;
+    // Shared by XL and the launcher. Only timestamped JSON files count toward this
+    // limit; the original .v<version>.bak saved on promotion is never rotated.
+    internal const int Limit = 20;
     private static readonly TimeSpan TemporaryLifetime = TimeSpan.FromMinutes(5);
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'.'fffffff'Z'";
     private static readonly ConcurrentDictionary<string, Session> Sessions = new(StringComparer.OrdinalIgnoreCase);

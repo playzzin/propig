@@ -197,6 +197,10 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <Grid>
+              <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
               <Border x:Name="Chassis" BorderThickness="1" CornerRadius="12" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
                   <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
                       <GradientStop Offset="0" Color="{DynamicResource GeuttunColorSurfaceHover}"/>
@@ -208,6 +212,14 @@
               <Grid x:Name="DeckBody" Margin="5" KeyboardNavigation.DirectionalNavigation="Contained">
                   <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
               </Grid>
+              <Viewbox x:Name="ScreenOnlyLegend" Grid.Row="1" Visibility="Collapsed" Margin="6,4,6,0"
+                       HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly" IsHitTestVisible="False">
+                  <StackPanel Orientation="Horizontal">
+                      <Border Background="{DynamicResource GeuttunBrushAccent}" Width="5" Height="5" CornerRadius="3" Margin="0,0,6,0"/>
+                      <TextBlock Text="33번부터는 화면 전용 키예요. 실물 XL(32키)에는 없어요." FontSize="11.5"
+                                 TextWrapping="NoWrap" Foreground="{DynamicResource HabitMuted}"/>
+                  </StackPanel>
+              </Viewbox>
               <ScrollViewer x:Name="WidgetCatalog" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                             Style="{DynamicResource HabitScrollViewer}" Margin="8" Focusable="False">
                   <StackPanel>

@@ -386,6 +386,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         PaintXLNavigation();
         PaintGroupLocation();
         PaintWidgetMode();
+        ScreenOnlyLegend.Visibility = editing && !InWidgetSettings && buttons.Count > GeuttunDeckGrid.Default.Capacity
+            ? Visibility.Visible : Visibility.Collapsed;
         var turn = visible.Count > 1;
         Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";

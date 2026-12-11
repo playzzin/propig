@@ -256,10 +256,24 @@ internal static class GeuttunDeckEditorFlowChecks
             view.ReloadProfiles(); Pump();
             view.OpenEditor(); Pump();
             Capture(view,"xl-grid-add.png");
-            Check(AutomationProperties.GetName((Button)keys.Children[32]).Contains("화면 전용 키") &&
-                !AutomationProperties.GetName((Button)keys.Children[31]).Contains("화면 전용 키") &&
-                Id<Viewbox>((Button)keys.Children[49],"XLScreenOnly").IsVisible,
-                "Slots above the physical XL capacity are visibly marked, including unassigned keys.");
+            var legend = (Viewbox)view.FindName("ScreenOnlyLegend");
+            Check(legend.IsVisible && Visuals<TextBlock>(legend).Single().Text == "33번부터는 화면 전용 키예요. 실물 XL(32키)에는 없어요." &&
+                !Visuals<TextBlock>(keys).Any(t => t.Text.Contains("화면 전용 키")),
+                "A single legend replaces all repeated labels in the key grid.");
+            for (int slot = 0; slot < 50; slot++)
+            {
+                var keyButton = (Button)keys.Children[slot];
+                var dots = Visuals<Border>(keyButton).Where(d => AutomationProperties.GetAutomationId(d) == "XLScreenOnly").ToArray();
+                Check(dots.Length == (slot >= 32 ? 1 : 0) && dots.All(d => d.IsVisible && !d.IsHitTestVisible && d.Width <= 6) &&
+                    AutomationProperties.GetName(keyButton).Contains("화면 전용 키") == (slot >= 32) &&
+                    (keyButton.ToolTip?.ToString()?.Contains("화면 전용 키") == true) == (slot >= 32),
+                    $"Slot {slot+1} must retain the right screen-only mark, tooltip and accessible name.");
+            }
+            ChooseGrid(8,4);
+            Check(!legend.IsVisible, "The physical grid has no screen-only legend.");
+            ChooseGrid(10,5);
+            Check(legend.IsVisible, "Restore the legend when returning to a larger grid in edit mode.");
+            Console.WriteLine("PASS XL 10x5 screen-only indicators: 18 dots, one legend, 18 tooltips and 18 accessible names.");
             var launcher=store.LinkedLauncher;
             var connected=launcher.Add(0,null,"도구",[new LauncherItem("샘플","web","https://example.invalid/")]);
             Press(Id<Button>(view,"XLFirstFreeLauncher")); Pump();

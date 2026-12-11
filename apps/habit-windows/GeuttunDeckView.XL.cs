@@ -478,15 +478,13 @@ internal sealed partial class GeuttunDeckView
         {
             if (!SystemParameters.HighContrast)
                 foreach (UIElement child in grid.Children) child.Opacity *= .64;
-            var badge = new TextBlock { Text = "화면 전용 키", FontSize = 10, FontWeight = FontWeights.SemiBold };
-            if (ink != null) badge.Foreground = ink;
-            else badge.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-            var box = new Viewbox { Child = badge, MaxHeight = 13, StretchDirection = StretchDirection.DownOnly,
-                Margin = new(2,0,2,1), IsHitTestVisible = false };
-            AutomationProperties.SetAutomationId(box, "XLScreenOnly");
-            Grid.SetRow(box, grid.RowDefinitions.Count);
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.Children.Add(box);
+            var dot = new Border { Width = 5, Height = 5, CornerRadius = new(3), Margin = new(3,0,0,3),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false };
+            if (ink != null) dot.Background = ink;
+            else dot.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccent");
+            AutomationProperties.SetAutomationId(dot, "XLScreenOnly");
+            grid.Children.Add(dot);
         }
         bool missingTarget = disconnected || key?.KeyWarning() != null;
         bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);

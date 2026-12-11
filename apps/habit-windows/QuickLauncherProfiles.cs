@@ -203,9 +203,11 @@ internal sealed partial class QuickLauncherStore
     {
         var profile = Profile(data, id);
         var profiles = data.Profiles!;
-        int from = profiles.IndexOf(profile), to = from + Math.Sign(delta);
-        if (from == to || to < 0 || to >= profiles.Count) return false;
-        (profiles[from], profiles[to]) = (profiles[to], profiles[from]);
+        int from = profiles.IndexOf(profile);
+        if (delta == 0 || delta < -from || delta >= profiles.Count - from) return false;
+        // Dragging across several chips is a single revision, just like a one-step arrow.
+        profiles.RemoveAt(from);
+        profiles.Insert(from + delta, profile);
         return true;
     });
 

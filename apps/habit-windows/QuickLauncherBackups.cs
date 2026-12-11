@@ -105,7 +105,7 @@ internal sealed partial class QuickLauncherView
                     profiles.Items.Add(new ComboBoxItem { Tag=profile.Id,Content=$"{profile.Name}  ·  그룹 {profile.GroupCount}개" });
                 profiles.SelectedIndex=0;
                 restore.IsEnabled=state!.Profiles.Count < QuickLauncherStore.MaxProfiles;
-                hint.Text=restore.IsEnabled ? "이 PC의 최근 백업 20개까지 보관합니다. 기존 프로필은 그대로 남습니다." :
+                hint.Text=restore.IsEnabled ? $"이 PC의 최근 백업 {GeuttunDeckSnapshots.Limit}개까지 보관합니다. 기존 프로필은 그대로 남습니다." :
                     "프로필이 가득 찼어요. 빈자리를 만든 후 복원하세요.";
             }
             catch (Exception error) when (Expected(error))

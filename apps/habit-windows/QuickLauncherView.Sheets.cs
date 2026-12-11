@@ -314,6 +314,35 @@ internal sealed partial class QuickLauncherView
 
     private const string LauncherSheetXaml = """
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Style x:Key="LauncherReuseSwitch" TargetType="ToggleButton">
+  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/>
+  <Setter Property="FontSize" Value="12"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
+   <Border x:Name="Frame" BorderThickness="1" BorderBrush="Transparent" CornerRadius="6" Background="Transparent" Padding="2,4">
+    <DockPanel>
+     <Border x:Name="Track" DockPanel.Dock="Right" Width="36" Height="20" CornerRadius="10"
+             Background="{DynamicResource QrSlot}" BorderBrush="{DynamicResource QrDim}" BorderThickness="1">
+      <Ellipse x:Name="Thumb" Width="12" Height="12" Margin="3,0" Fill="{DynamicResource QrInk}" HorizontalAlignment="Left"/>
+     </Border>
+     <TextBlock DockPanel.Dock="Right" x:Name="State" Text="꺼짐" Foreground="{DynamicResource QrDim}" Margin="6,0,8,0" VerticalAlignment="Center"/>
+     <ContentPresenter VerticalAlignment="Center"/>
+    </DockPanel>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsChecked" Value="True">
+     <Setter TargetName="Track" Property="Background" Value="{DynamicResource QrAccent}"/>
+     <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource QrAccent}"/>
+     <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+     <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource QrOnAccent}"/>
+     <Setter TargetName="State" Property="Text" Value="켜짐"/>
+     <Setter TargetName="State" Property="Foreground" Value="{DynamicResource QrInk}"/>
+    </Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource QrHover}"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource QrAccent}"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style x:Key="WidgetManagerButton" TargetType="Button">
   <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="Background" Value="{DynamicResource QrSlot}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource QrEdge}"/><Setter Property="BorderThickness" Value="1"/>

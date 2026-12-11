@@ -130,6 +130,11 @@ internal static partial class QuickLauncherChecks
 
     private static void CheckBackupProfiles(string root)
     {
+        var retention = new QuickLauncherStore(root, "retention-launcher");
+        SeedDock(retention, 2);
+        var initial = retention.Read();
+        SnapshotRetentionChecks.CheckExisting17(retention.FilePath, initial.Version, number =>
+            retention.SetButtonCount(retention.Read().Revision, number % 2 == 0 ? 6 : 4));
         var store = new QuickLauncherStore(root,"launcher-backup");
         var data = store.Add(0,null,"도구",[Web(FirstUrl)]);
         var id = data.Groups.Single().Id;
@@ -347,6 +352,7 @@ internal static partial class QuickLauncherChecks
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileEarlier"));
             Until(()=>store.Read().Profiles.First().Id==copy);
             Check(store.Read().Profiles.First().Apps.Count==0, "A manually selected copy never inherits a link.");
+            CheckProfileReorder(view, sheet, store);
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-multiple-profiles.png");
             sheet.Close();Pump();
             Foreground("other.exe");
@@ -403,6 +409,47 @@ internal static partial class QuickLauncherChecks
         Console.WriteLine("PASS launcher foreground switching, manual return, editor protection, copy, order and hook lifetime.");
     }
 
+    private static void CheckProfileReorder(QuickLauncherView view, Window sheet, QuickLauncherStore store)
+    {
+        var baseline = store.Read();
+        var order = baseline.Profiles.Select(p => p.Id).ToArray();
+        Check(order.Length == 3 && order[0] == baseline.ActiveProfileId &&
+            Find<Button>(sheet,"QuickLauncherProfileLater").ToolTip?.ToString()?.Contains("프로필 순서 바꾸기") == true,
+            "Ordering arrows are labeled separately from profile navigation.");
+        Button Chip(string id) => Find<Button>(sheet, "QuickLauncherProfileSelect-" + id);
+        void Drag(string from, string target, bool after, bool cancel)
+        {
+            var origin = Chip(from);
+            var destination = Chip(target);
+            var guide = Find<Border>(sheet, "QuickLauncherInsertProfile-" + target);
+            bool entered = false;
+            view.DragProfile(origin, payload =>
+            {
+                entered = true;
+                var side = after ? .8 : .2;
+                Check(Hit(destination, payload, DragDrop.DragOverEvent, .5, DragDropEffects.Move, side) == DragDropEffects.Move &&
+                    guide.IsVisible && guide.HorizontalAlignment == (after ? HorizontalAlignment.Right : HorizontalAlignment.Left),
+                    "The insertion line must match the drop position.");
+                return cancel ? DragDropEffects.None : Hit(destination, payload, DragDrop.DropEvent, .5, DragDropEffects.Move, side);
+            });
+            Pump();
+            Check(entered && !guide.IsVisible && origin.Opacity == 1, "Cancel and drop both clear the drag preview.");
+        }
+        var bytes = File.ReadAllBytes(store.FilePath);
+        Drag(order[2], order[0], false, true);
+        Check(File.ReadAllBytes(store.FilePath).SequenceEqual(bytes), "Cancel must not write or select the dragged chip.");
+        Drag(order[2], order[0], false, false);
+        var reordered = store.Read();
+        Check(reordered.Revision == baseline.Revision + 1 && reordered.ActiveProfileId == baseline.ActiveProfileId &&
+            reordered.Profiles.Select(p => p.Id).SequenceEqual([order[2],order[0],order[1]]),
+            "Move across two chips in one revision and preserve the current profile.");
+        Drag(order[2], order[1], true, false);
+        var restored = store.Read();
+        Check(restored.Revision == baseline.Revision + 2 && restored.ActiveProfileId == baseline.ActiveProfileId &&
+            restored.Profiles.Select(p => p.Id).SequenceEqual(order), "Drop after the last chip to restore order.");
+        Console.WriteLine("PASS launcher profile chip drag: before, after, cancel, one revision per drop and no unintended activation.");
+    }
+
     private static void CheckLayoutConfig(string root)
     {
         var store = new QuickLauncherStore(root, "layout-config");
@@ -419,6 +466,26 @@ internal static partial class QuickLauncherChecks
             var oldButton = Find<ButtonBase>(view, "QuickLauncherRun-" + group);
             ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherConfigLayout-square");
+            ToggleButton ReuseSwitch() => Find<ToggleButton>(sheet, "QuickLauncherReuseApps");
+            void CheckReuse(bool enabled)
+            {
+                var control = ReuseSwitch();
+                var label = enabled ? "켜짐" : "꺼짐";
+                Check(control.IsVisible && control.IsChecked == enabled && store.ReadAppearance().ReuseApps == enabled &&
+                    AutomationProperties.GetItemStatus(control) == label &&
+                    control.Template.FindName("State", control) is TextBlock stateText && stateText.Text == label,
+                    "The switch, visible state, accessible state and saved setting must agree.");
+            }
+            CheckReuse(false);
+            var oldSwitch = ReuseSwitch();
+            oldSwitch.IsChecked = true; Pump();
+            CheckReuse(true);
+            oldSwitch.IsChecked = false; Pump();
+            CheckReuse(true);
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-reuse-apps.png");
+            ReuseSwitch().IsChecked = false; Pump();
+            CheckReuse(false);
+            Console.WriteLine("PASS launcher reuse switch: off/on/off, persisted state, accessibility and stale control rejection.");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-profiles.png");
             Click(Find<ButtonBase>(sheet, "QuickLauncherConfigLayout-square"));
             Until(() => store.Read().Layout == "square");
