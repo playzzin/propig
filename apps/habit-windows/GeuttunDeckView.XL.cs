@@ -474,6 +474,20 @@ internal sealed partial class GeuttunDeckView
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
         }
+        if (editing && slot >= GeuttunDeckGrid.Default.Capacity)
+        {
+            if (!SystemParameters.HighContrast)
+                foreach (UIElement child in grid.Children) child.Opacity *= .64;
+            var badge = new TextBlock { Text = "화면 전용 키", FontSize = 10, FontWeight = FontWeights.SemiBold };
+            if (ink != null) badge.Foreground = ink;
+            else badge.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+            var box = new Viewbox { Child = badge, MaxHeight = 13, StretchDirection = StretchDirection.DownOnly,
+                Margin = new(2,0,2,1), IsHitTestVisible = false };
+            AutomationProperties.SetAutomationId(box, "XLScreenOnly");
+            Grid.SetRow(box, grid.RowDefinitions.Count);
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.Children.Add(box);
+        }
         bool missingTarget = disconnected || key?.KeyWarning() != null;
         bool missingArt = key?.Image is { } picture && !GeuttunDeckArtwork.IsThumbnail(picture);
         if (missingTarget || missingArt)

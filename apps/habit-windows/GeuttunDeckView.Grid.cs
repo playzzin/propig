@@ -112,6 +112,9 @@ internal sealed partial class GeuttunDeckView
             int hidden = state.Pages.Sum(p => p.Keys.Keys.Count(i => i >= grid.Capacity &&
                 !(pin && i == from && GeuttunDeckGrid.MovesNext(p, from, to))));
             var description = conflict ?? (hidden == 0 ? help : $"숨겨지는 키 {hidden}개는 보관돼요. 배열을 늘리면 다시 보여요.");
+            var notice = grid.DeviceNotice(active, pin && state.Pages.Any(p => GeuttunDeckGrid.MovesNext(p, from, to)));
+            if (notice.Length != 0) description += "\n" + notice;
+            AutomationProperties.SetHelpText(button, description);
             button.ToolTip = description;
             button.MouseEnter += (_,_) => GridNote.Text = description;
             button.GotKeyboardFocus += (_,_) => GridNote.Text = description;
@@ -129,7 +132,7 @@ internal sealed partial class GeuttunDeckView
             };
             GridChoices.Children.Add(button);
         }
-        GridNote.Text=help;
+        GridNote.Text = focus?.ToolTip?.ToString() ?? help;
         GridPicker.IsOpen=true;
         focus?.Focus();
     }

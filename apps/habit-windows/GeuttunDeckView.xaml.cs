@@ -388,6 +388,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             var empty = editing && page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가" : " · 빈 자리";
             var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
+            if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);
             var gestures = "";
             if (!editing && key?.Hold != null)

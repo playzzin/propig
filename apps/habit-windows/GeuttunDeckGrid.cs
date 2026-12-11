@@ -11,6 +11,18 @@ internal readonly record struct GeuttunDeckGrid(int Columns, int Rows)
     internal const int Maximum = 50;
     internal int Capacity => Columns * Rows;
     internal string Label => $"{Columns}×{Rows}";
+    internal string DeviceNotice(GeuttunDeckGrid previous, bool moveCorner)
+    {
+        var lines = new List<string>();
+        if (Capacity > Default.Capacity) lines.Add($"33~{Capacity}번은 화면 전용 키예요.");
+        if (previous.Columns != Columns)
+            lines.Add("번호로 연결한 키 폴더는 번호가 유지되고 9~32번의 화면 위치가 달라져요.");
+        else if (Columns != Default.Columns)
+            lines.Add("9~32번의 화면 위치는 실물 XL과 달라요.");
+        if (moveCorner && Capacity != previous.Capacity)
+            lines.Add($"‘다음 페이지’는 {previous.Capacity}번에서 {Capacity}번으로 옮겨요.");
+        return string.Join(" ", lines);
+    }
     internal static GeuttunDeckGrid For(GeuttunDeckState state) =>
         state.Profiles?.FirstOrDefault(p => p?.Id == state.ActiveProfileId)?.Grid ?? Default;
     internal static bool Pinned(GeuttunDeckState state) =>

@@ -202,6 +202,9 @@ internal static class GeuttunDeckEditorFlowChecks
             Press((Button)view.FindName("ModelPitch")); Pump();
             var popup=(Popup)view.FindName("GridPicker");
             Check(popup.IsOpen,"Array popup opened");
+            if (keys.Columns == 8 && cols == 10)
+                Check(Id<Button>(popup.Child, "XLGrid-10x4").ToolTip?.ToString()?.Contains("9~32번") == true,
+                    "A column change previews the numbered device positions before applying.");
             if(cols==10 && rows==5) Capture((FrameworkElement)popup.Child,"xl-grid-presets.png");
             Press(Id<Button>(popup.Child,$"XLGrid-{cols}x{rows}")); Pump();
             Check(!popup.IsOpen && keys.Columns==cols && keys.Rows==rows && keys.Children.Count==cols*rows &&
@@ -253,6 +256,10 @@ internal static class GeuttunDeckEditorFlowChecks
             view.ReloadProfiles(); Pump();
             view.OpenEditor(); Pump();
             Capture(view,"xl-grid-add.png");
+            Check(AutomationProperties.GetName((Button)keys.Children[32]).Contains("화면 전용 키") &&
+                !AutomationProperties.GetName((Button)keys.Children[31]).Contains("화면 전용 키") &&
+                Id<Viewbox>((Button)keys.Children[49],"XLScreenOnly").IsVisible,
+                "Slots above the physical XL capacity are visibly marked, including unassigned keys.");
             var launcher=store.LinkedLauncher;
             var connected=launcher.Add(0,null,"도구",[new LauncherItem("샘플","web","https://example.invalid/")]);
             Press(Id<Button>(view,"XLFirstFreeLauncher")); Pump();
