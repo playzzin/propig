@@ -219,7 +219,59 @@ internal static partial class QuickLauncherChecks
             Reject(()=>store.AddSeparately(store.Read().Revision,[Web(FirstUrl),Web(SecondUrl)],23));
             Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Overflow never wraps or partially registers.");
             Console.WriteLine($"PASS launcher {layout} native shortcut drop: numbered preview, exact slot 16, batch gaps, group and restart.");
+            CheckLauncherClear(root, layout, view, store, keep);
         }
         finally { host.Close(); Pump(); }
+    }
+
+    private static void CheckLauncherClear(string root, string layout, QuickLauncherView view, QuickLauncherStore store, string keep)
+    {
+        var initial = store.Read();
+        var shortcut = initial.Groups.Single(g => g.Slot == 15);
+        ButtonBase Action(string id)
+        {
+            var sheet = Manager(view, id);
+            var button = Find<ButtonBase>(sheet, id);
+            sheet.UpdateLayout();
+            var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), sheet);
+            Check(button.IsEnabled && TargetButton(sheet, center) == button, "Visible and clickable launcher control " + id);
+            return button;
+        }
+        void Edit(string id)
+        {
+            view.RevealDockGroup(id);
+            Check(PressDock(Find<ButtonBase>(view, "QuickLauncherRun-" + id), Key.F2), "F2 opens the group editor.");
+        }
+        void Member(string id, int index) => Click(Action($"QuickLauncherMemberRemove-{id}-{index}"));
+
+        Edit(shortcut.Id);
+        Member(shortcut.Id, 0);
+        var stale = Action("QuickLauncherClearSlot");
+        if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(view.ManagerWindow!, "launcher-clear-slot.png");
+        Click(Action("QuickLauncherCancel"));
+        Click(stale);
+        Check(store.Read().Revision == initial.Revision, "Cancel and an obsolete clear button cannot alter the group.");
+        Member(shortcut.Id, 0);
+        Click(Action("QuickLauncherClearSlot"));
+        Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-16")?.IsVisible == true);
+        var reopened = new QuickLauncherStore(root, "desktop-" + layout).Read();
+        Check(reopened.Revision == initial.Revision + 1 && reopened.Groups.Count == initial.Groups.Count - 1 &&
+            reopened.Groups.All(g => g.Slot != 15 && initial.Groups.Any(old => old.Id == g.Id && old.Slot == g.Slot &&
+                old.Items.SequenceEqual(g.Items))), "Clearing the slot must preserve the exact locations and contents of every neighbour.");
+
+        Edit(keep);
+        Member(keep, 1);
+        var remove = Action("QuickLauncherConfirm");
+        Check(Locate<ButtonBase>(view.ManagerWindow!, "QuickLauncherClearSlot") == null, "No group deletion when removing one of several members.");
+        Click(remove);
+        Check(store.Read().Groups.Single(g => g.Id == keep).Items is [{ Target: FirstUrl }], "Only the requested member is removed.");
+        Member(keep, 0);
+        Click(Action("QuickLauncherConfirm"));
+        Check(store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "An empty group can explicitly retain its ID and slot.");
+        Click(Action("QuickLauncherClearEmpty-" + keep));
+        Click(Action("QuickLauncherConfirm"));
+        Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-13")?.IsVisible == true);
+        Check(store.Read().Groups.All(g => g.Id != keep), "An existing empty group can be cleared from its editor.");
+        Console.WriteLine($"PASS launcher {layout}: clear shortcut, cancel, stale guard, remove member, retain and clear empty group.");
     }
 }

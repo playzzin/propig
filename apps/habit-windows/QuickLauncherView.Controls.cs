@@ -485,12 +485,35 @@ internal sealed partial class QuickLauncherView
     {
         if (busy || !Valid(at)) return;
         var all = index == null;
-        BeginForm(all ? $"‘{group.Name}’ 그룹을 런처에서 삭제할까요?" :
+        var last = !all && group.Items.Count == 1;
+        BeginForm(all ? $"‘{group.Name}’ 칸을 비울까요?" :
+            last ? $"‘{group.Name}’ 마지막 항목을 지울까요?" :
             $"‘{group.Items[index!.Value].Title}’ 항목을 그룹에서 제거할까요?", group.Id);
+        if (all || last)
+        {
+            var hint = Label("칸을 비우면 실행 그룹과 XL 연결이 사라져요.\n원본 파일은 그대로 남아요.", 11, "HabitMuted");
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.TextTrimming = TextTrimming.None;
+            form.Children.Add(hint);
+        }
         var actions = FormActions();
-        AddTo(actions, Command(all ? "그룹 삭제" : "항목 제거", "QuickLauncherConfirm", "런처 목록에서 제거 확인", () =>
-            Save(at, () => store.Remove(at.Revision, group.Id, index), all ? "그룹을 삭제했습니다." : "그룹에서 항목을 제거했습니다.",
-                all ? null : group.Id)));
+        void Remove(bool clearSlot)
+        {
+            if (!form.Children.Contains(actions)) return;
+            Save(at, () =>
+            {
+                var saved = store.Remove(at.Revision, group.Id, clearSlot ? null : index);
+                if (clearSlot && sheetGroup == group.Id) standaloneForm = true;
+                return saved;
+            }, clearSlot ? "칸을 비웠습니다." : last ? "빈 실행 그룹을 남겼습니다." : "그룹에서 항목을 제거했습니다.",
+                clearSlot ? null : group.Id);
+        }
+        if (all || last)
+            AddTo(actions, Command("칸 비우기", all ? "QuickLauncherConfirm" : "QuickLauncherClearSlot",
+                "실행 그룹을 삭제하고 칸 비우기", () => Remove(true)));
+        if (!all)
+            AddTo(actions, Command(last ? "빈 그룹 유지" : "항목 제거", "QuickLauncherConfirm",
+                last ? "마지막 항목만 제거하고 빈 실행 그룹 유지" : "실행 그룹에서 이 항목만 제거", () => Remove(false)));
         AddCancel(actions);
         actions.Children.OfType<Button>().Last().Focus();
     }
