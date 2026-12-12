@@ -38,76 +38,67 @@ internal sealed partial class QuickLauncherView
         if (groupButtons.TryGetValue(group.Id, out var run)) { run.BringIntoView(); run.Focus(); }
     }
 
-    private void ShowDockMenu()
+    private void ShowDockMenu(bool atPointer = false)
     {
         if (!Live || busy || dockFolded || dockMenu == null) return;
-        var options = new ContextMenu { PlacementTarget = dockMenu, Placement = PlacementMode.Right };
-        MenuItem Entry(string id, string name, Action action)
+        if (menu != null) menu.IsOpen = false;
+        var options = new ContextMenu
+        {
+            PlacementTarget = dockMenu, Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Right
+        };
+        var ticket = Position();
+        MenuItem Entry(string id, string name, Action action, string? icon = null)
         {
             var item = Identify(new MenuItem { Header = name }, id, name);
-            item.Click += (_, _) => { if (Live && !busy && !dockFolded) action(); };
+            if (icon != null)
+            {
+                var glyph = GlyphLabel(icon, 13);
+                glyph.Foreground = Colors.SheetInk;
+                item.Icon = glyph;
+            }
+            item.Click += (_, _) =>
+            {
+                if (!busy && Live && !dockFolded && ReferenceEquals(dockMenu.ContextMenu, options) && Position() == ticket)
+                    action();
+            };
             return item;
         }
-        var add=Entry("QuickLauncherMenuAdd", "+ 바로가기 추가…", () => { if(Position() is {} at) OpenFirstEmpty(at); });
-        add.IsEnabled=FirstFreeInView()!=null;
-        options.Items.Add(add);
-        var arrange=Entry("QuickLauncherLayoutEdit",editingLayout?"배치 편집 완료":"배치 편집",()=>SetLayoutEditing(!editingLayout));
-        arrange.IsCheckable=true;arrange.IsChecked=editingLayout;
-        arrange.ToolTip="이동할 칸을 선택하고 바로가기를 편집하거나 삭제합니다.";
-        options.Items.Add(arrange);
-        options.Items.Add(Entry("QuickLauncherConfigure", "배치 · 프로필…", ShowLauncherConfiguration));
-        if (state is { Profiles.Count: > 1 } visible && Position() is { } profilePosition)
-        {
-            var chooser = new MenuItem { Header = "프로필 전환" };
-            foreach (var profile in visible.Profiles)
-            {
-                string label = $"{profile.Name}  ·  {Arrangements.First(x => x.Id == profile.Layout).Label}  ·  {profile.GroupCount}개";
-                var choice = Entry("QuickLauncherChoose-" + profile.Id, label, () =>
-                    ChangeConfiguration(profilePosition, () => store.SelectProfile(profilePosition.Revision, profile.Id),
-                        $"‘{profile.Name}’ 프로필을 열었습니다.", false));
-                choice.IsChecked = profile.Id == visible.ActiveProfileId;
-                chooser.Items.Add(choice);
-            }
-            options.Items.Add(chooser);
-        }
-        AddLauncherSizeMenu(options);
-        if (Window.GetWindow(this) is ProPigWindow host)
-        {
-            options.Items.Add(host.BuildWidgetTransparencyMenu());
-            host.AddDockPlacementActions(options);
-        }
-        if(QuickLauncherArrangement.IsStrip(arrangement.Layout) && PageCount()>1)
-        {
-            var pages=new MenuItem { Header=$"버튼 페이지 {dockPage+1} / {PageCount()}" };
-            var back=Entry("QuickLauncherMenuPagePrevious","이전 버튼 페이지",()=>ChangePage(-1,false));
-            var next=Entry("QuickLauncherMenuPageNext","다음 버튼 페이지",()=>ChangePage(1,false));
-            back.IsEnabled=dockPage>0;next.IsEnabled=dockPage+1<PageCount();
-            pages.Items.Add(back);pages.Items.Add(next);options.Items.Add(pages);
-        }
-        options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager));
-        options.Items.Add(Entry("QuickLauncherImportWindows", "현재 열린 항목 가져오기…", () =>
+
+        var settings = Entry("QuickLauncherConfigure", "런처 설정…", () => ShowLauncherConfiguration(), "\uE713");
+        settings.ToolTip = "버튼 수와 모양, 그뚠이, 프로필";
+        options.Items.Add(settings);
+        options.Items.Add(Entry("QuickLauncherLayoutEdit", editingLayout ? "배치 편집 완료" : "배치 편집",
+            () => SetLayoutEditing(!editingLayout), editingLayout ? "\uE73E" : "\uE70F"));
+        options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager, "\uE8FD"));
+        options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
         {
             if (Position() is { } at) _ = ImportWindows(at);
-        }));
+        }, "\uE8B5"));
         options.Items.Add(new Separator());
-        AddSkinMenu(options, "QuickLauncherTheme", "테마", appearance.Theme, QuickLauncherSkins.Themes,
-            id => appearance with { Theme = id });
-        AddSkinMenu(options, "QuickLauncherTint", "색", QuickLauncherSkins.TintId(appearance.Tint), QuickLauncherSkins.Tints,
-            id => appearance with { Tint = id });
-        AddSkinMenu(options, "QuickLauncherMascotChoice", "캐릭터", appearance.Mascot, QuickLauncherSkins.Mascots,
-            id => appearance with { Mascot = id });
-        options.Items.Add(new Separator());
-        options.Items.Add(Entry("QuickLauncherSettings", "위젯 설정…", () => settingsHost?.Invoke()));
+        var screen = GlyphLabel("\uE7F4", 13);
+        screen.Foreground = Colors.SheetInk;
+        var window = Identify(new MenuItem { Header = "창 관리", Icon = screen }, "QuickLauncherWindow", "창 관리");
+        if (Window.GetWindow(this) is ProPigWindow host)
+        {
+            window.Items.Add(host.BuildWidgetTransparencyMenu());
+            host.AddDockPlacementActions(window);
+            window.Items.Add(Entry("QuickLauncherCenter", "화면 가운데로", () => centerHost?.Invoke()));
+            window.Items.Add(new Separator());
+            window.Items.Add(Entry("QuickLauncherSettings", "창 동작 설정…", () => settingsHost?.Invoke()));
+            window.Items.Add(new MenuItem { Header = "위젯 관리…", Command = ProPigWindow.ManageWidgetsCommand, CommandTarget = host });
+        }
         var packaged = DesktopShortcut.CurrentApplicationId() != null;
-        var startup = WidgetStartup.CreateMenuItem(packaged);
-        if (!packaged) startup.Header = "로그인 시 시작 · 설치본 전용";
-        startup.SetResourceReference(ForegroundProperty, "QrDim");
-        startup.SetResourceReference(MenuItem.HeaderTemplateProperty, "QuickStartupHeader");
-        options.Items.Add(startup);
-        _ = WidgetStartup.RefreshAsync(startup, packaged);
-        options.Items.Add(Entry("QuickLauncherMenuFold", "런처 접기", () => RequestFold(true)));
-        options.Items.Add(Entry("QuickLauncherCenter", "화면 가운데로", () => centerHost?.Invoke()));
-        options.Items.Add(Entry("QuickLauncherClose", "런처 닫기", () => closeHost?.Invoke()));
+        if (packaged)
+        {
+            var startup = WidgetStartup.CreateMenuItem(true);
+            startup.SetResourceReference(ForegroundProperty, "QrDim");
+            startup.SetResourceReference(MenuItem.HeaderTemplateProperty, "QuickStartupHeader");
+            window.Items.Add(startup);
+            _ = WidgetStartup.RefreshAsync(startup, true);
+        }
+        if (window.HasItems) options.Items.Add(window);
+        options.Items.Add(Entry("QuickLauncherMenuFold", "런처 접기", () => RequestFold(true), "\uE70E"));
+        options.Items.Add(Entry("QuickLauncherClose", "런처 닫기", () => closeHost?.Invoke(), "\uE711"));
         options.Opened += (_, _) => menu = options;
         options.Closed += (_, _) => { if (ReferenceEquals(menu, options)) menu = null; };
         DecorateLauncherMenu(options);

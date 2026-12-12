@@ -115,7 +115,7 @@ internal static partial class QuickLauncherChecks
                 }
                 if (pages)
                 {
-                    ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherMenuAdd");
+                    Click(Usable("QuickLauncherDrop"));
                     var editor = Manager(view, "QuickLauncherInput");
                     Check(Find<ButtonBase>(editor, "QuickLauncherSubmit").IsVisible, "A completely filled visible page still provides an add action.");
                     CloseManager(view);
@@ -142,6 +142,7 @@ internal static partial class QuickLauncherChecks
                     var next = Usable("QuickLauncherEmpty-2");
                     Check(key.Handled && (next.IsKeyboardFocused || next.IsFocused), "The arrow key focuses the next visual strip slot.");
                     Click(profile);
+                    SwitchTab(Manager(view, "QuickLauncherConfigMascot-geuttun-basic"), "Buttons");
                     Manager(view, "QuickLauncherConfigLayout-" + mode);
                     CloseManager(view);
                     ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherMenuFold");

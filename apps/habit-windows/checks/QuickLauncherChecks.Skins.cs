@@ -151,22 +151,19 @@ internal static partial class QuickLauncherChecks
 
     private static void SelectSkin(QuickLauncherView view, string category, string id, bool expectSelected = false)
     {
-        var trigger = Find<ButtonBase>(view, "QuickLauncherDockMenu");
-        Click(trigger);
-        Until(() => trigger.ContextMenu?.IsOpen == true, "open options for " + category);
-        var options = trigger.ContextMenu!;
-        var parent = options.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == category);
-        parent.Focus();
-        parent.IsSubmenuOpen = true;
-        var pickId = category + "-" + id;
-        var choice = parent.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == pickId);
-        Until(() => choice.IsVisible && choice.IsEnabled && PresentationSource.FromVisual(choice) != null, "visible skin choice " + pickId);
-        Check(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(choice)), "Skin choices have a readable accessible name.");
-        if (expectSelected) Check(choice.IsChecked, "The restored skin choice is checked: " + pickId);
-        else choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choice));
-        parent.IsSubmenuOpen = false;
-        options.IsOpen = false;
-        Pump();
+        Click(Find<ButtonBase>(view, "QuickLauncherProfileName"));
+        var pickId = (category == "QuickLauncherMascotChoice" ? "QuickLauncherConfigMascot" : category) + "-" + id;
+        var sheet = Manager(view, pickId);
+        var choice = Find<ButtonBase>(sheet, pickId);
+        Check(choice.IsEnabled && choice.IsVisible && !string.IsNullOrWhiteSpace(AutomationProperties.GetName(choice)),
+            "Visible and named character choice " + pickId);
+        if (expectSelected) Check(AutomationProperties.GetItemStatus(choice) == "선택됨", "The restored choice is checked: " + pickId);
+        else
+        {
+            Click(choice);
+            Until(() => AutomationProperties.GetItemStatus(Find<ButtonBase>(sheet, pickId)) == "선택됨", pickId);
+        }
+        CloseManager(view);
     }
 
     private static FrameworkElement PaintedDock(QuickLauncherView view) => Find<FrameworkElement>(view, "QuickLauncherDock");

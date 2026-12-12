@@ -272,7 +272,7 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },
                     () => { if (SameWindow()) window.DragWidgetFromHandle(); },
-                    () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(null, window); },
+                    () => { if (Current()) ProPigWindow.WidgetSettingsCommand.Execute(WidgetSettingsTab.Behavior, window); },
                     () => { if (SameWindow()) window.RequestClose(); },
                     () => { if (SameWindow()) window.CenterLauncher(); }, _ => { }, extent: window.SetLauncherExtent);
                 void FoldStateChanged()

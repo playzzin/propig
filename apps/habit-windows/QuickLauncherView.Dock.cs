@@ -93,9 +93,22 @@ internal sealed partial class QuickLauncherView
         dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.FooterHeight) });
         expandedDock.Children.Add(dockBody);
 
-        dockMascot = DockButton("QuickLauncherMascot", "프로필 및 배치 설정 · 캐릭터를 끌어 이동", 64, 38);
+        dockMascot = DockButton("QuickLauncherMascot", "그뚠이 꾸미기 · 끌어서 이동 · 우클릭으로 런처 메뉴", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
-        dockMascot.Click += (_, _) => { if(Position()!=null) ShowLauncherConfiguration(); };
+        dockMascot.Click += (_, _) => ShowLauncherConfiguration(LauncherTab.Character);
+        // Slot handlers run first. All remaining surfaces use the same menu as the ellipsis.
+        expandedDock.MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Right) return;
+            e.Handled = true;
+            ShowDockMenu(atPointer: true);
+        };
+        expandedDock.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Apps && !(e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) return;
+            e.Handled = true;
+            ShowDockMenu();
+        };
         WireMove(dockMascot);
         expandedDock.Children.Add(dockMascot);
 
@@ -303,7 +316,7 @@ internal sealed partial class QuickLauncherView
         run.ToolTip = $"{absoluteSlot + 1}번 칸 · {group.Name}" + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
             $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
             "\n" + LauncherGroupChoice.ReuseHint);
-        AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
+        AutomationProperties.SetHelpText(run, "Enter로 열기, 우클릭 또는 F2로 편집, Delete로 비우기, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
             run.Cursor=Cursors.SizeAll;
@@ -321,10 +334,9 @@ internal sealed partial class QuickLauncherView
         run.PreviewKeyDown += (_, e) =>
         {
             if (busy || !Valid(at)) return;
-            if (e.Key == Key.F2) { EditGroup(at, group); e.Handled = true; }
-            else if (e.Key == Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
+            if (e.Key is Key.F2 or Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
             {
-                if (tile.ContextMenu != null) { tile.ContextMenu.PlacementTarget = run; tile.ContextMenu.IsOpen = true; }
+                EditGroup(at, group);
                 e.Handled = true;
             }
             else if (e.Key == Key.Delete) { ShowRemove(at, group, null); e.Handled = true; }
@@ -335,12 +347,7 @@ internal sealed partial class QuickLauncherView
             }
         };
         tile.PreviewMouseRightButtonUp += (_, e) => { if (Valid(at) && !busy) { e.Handled = true; EditGroup(at, group); } };
-        var equivalent = MakeMenu(at, group);
-        var editMenu = new MenuItem { Header = "실행 그룹 편집…" };
-        editMenu.Click += (_, _) => EditGroup(at, group);
-        equivalent.Items.Insert(0, editMenu);
-        DecorateLauncherMenu(equivalent);
-        tile.ContextMenu = equivalent;
+
         dockButtons[group.Id] = run;
         WireDrag(run, group.Id);
         grid.Children.Add(run);

@@ -10,6 +10,15 @@ using ProPig.Habits;
 
 internal static partial class QuickLauncherChecks
 {
+    private static void SwitchTab(Window sheet, string tab)
+    {
+        var id = "QuickLauncherTab-" + tab;
+        var button = Find<ButtonBase>(sheet, id);
+        Check(button.IsEnabled && button.IsVisible, "Settings section is reachable: " + tab);
+        Click(button);
+        Until(() => AutomationProperties.GetItemStatus(Find<ButtonBase>(sheet, id)) == "선택됨", "selected tab " + tab);
+    }
+
     private static void SelectConfigProfile(Window sheet,string id)
     {
         Click(Find<ButtonBase>(sheet,"QuickLauncherProfileSelect-" + id)); Pump();
@@ -47,9 +56,24 @@ internal static partial class QuickLauncherChecks
                 Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherDrop"),"A full last page exposes a direct add control without another page.");
                 Check(!Shows("QuickLauncherPageLabel") && !Shows("QuickLauncherPageNext") && !Shows("QuickLauncherPagePrevious") &&
                     !Shows("QuickLauncherProfileNext"), "A single page or profile must not spend visual space on inert navigation.");
+                if (layout == "square")
+                {
+                    Check(!Shows("QuickLauncherProfileName") && Shows("QuickLauncherMascot"),
+                        "A single profile leaves the square dock to the character and buttons.");
+                    GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view), "launcher-solo.png");
+                }
                 var plus=B("QuickLauncherDrop");
                 var center=plus.TranslatePoint(new(plus.ActualWidth/2,plus.ActualHeight/2),view);
                 Check(ReferenceEquals(TargetButton(view,center),plus),"The direct add affordance owns its actual center.");
+                if (layout == "square")
+                {
+                    var item = B("QuickLauncherRun-" + ids[0]);
+                    Check(PressDock(item, Key.Apps), "The keyboard context action goes to the same button editor.");
+                    var sheet = Manager(view, "QuickLauncherSlotLabel");
+                    Check(Find<TextBlock>(sheet, "QuickLauncherSlotLabel").Text == "1번 칸" && sent.IsEmpty,
+                        "No app launches while editing a button.");
+                    CloseManager(view);
+                }
                 Click(plus);var form=Manager(view,"QuickLauncherInput");
                 Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherRun-"+ids[3]),"Starting a next-slot draft does not navigate.");
                 Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();

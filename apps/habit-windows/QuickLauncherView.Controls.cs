@@ -278,7 +278,7 @@ internal sealed partial class QuickLauncherView
         return row;
     }
 
-    private ContextMenu MakeMenu(At at, LauncherGroup group)
+    private ContextMenu MakeMenu(At at, LauncherGroup group, bool focused = false)
     {
         var popup = new ContextMenu();
         popup.Opened += (_, _) => menu = popup;
@@ -297,8 +297,11 @@ internal sealed partial class QuickLauncherView
         popup.Opened += (_,_) => again.Visibility = retryGroup is {} retry && retry.At == at && retry.Group == group.Id
             ? Visibility.Visible : Visibility.Collapsed;
         popup.Items.Add(again);
-        popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
-        popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
+        if (!focused)
+        {
+            popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
+            popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
+        }
         var join = new MenuItem { Header = "다른 그룹에 합치기" };
         foreach (var other in state!.Groups.Where(g => g.Id != group.Id))
         {
@@ -306,13 +309,16 @@ internal sealed partial class QuickLauncherView
             dest.ToolTip = $"‘{other.Name}’에 합치기";
             join.Items.Add(dest);
         }
-        join.IsEnabled = join.Items.Count > 0;
-        popup.Items.Add(join);
+        if (join.HasItems) popup.Items.Add(join);
         var ungroup = Identify(Item("그룹 풀기…", () => ConfirmUngroup(at, group)),
             "QuickLauncherUngroup-" + group.Id, group.Name + " 그룹 풀기");
-        ungroup.IsEnabled = group.Items.Count >= 2;
-        popup.Items.Add(ungroup);
-        popup.Items.Add(new Separator());
+        if (!focused && group.Items.Count >= 2) popup.Items.Add(ungroup);
+        if (focused && group.Items.Count <= 1)
+        {
+            if (compact) DecorateLauncherMenu(popup);
+            return popup;
+        }
+        if (join.HasItems || !focused) popup.Items.Add(new Separator());
         popup.Items.Add(Identify(Item("칸 비우기…", () => ShowRemove(at, group, null)),
             "QuickLauncherClearGroup-" + group.Id, group.Name + " 칸 비우기"));
         if (compact) DecorateLauncherMenu(popup);
