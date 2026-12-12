@@ -1,0 +1,83 @@
+#quickSave, #profileAlbum, #library .shelfAction {
+  width: auto; font-size: 2.45rem; font-weight: 650; gap: 1.2rem; padding: 0 2rem;
+  background: #ffffff0e; border: .14rem solid #ffffff1f;
+}
+#quickSave svg, #profileAlbum svg { width: 3.1rem; }
+.top { min-width: 0; white-space: nowrap; }
+.top #source { min-width: 0; }
+#source span { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+.vertical .meter, .vertical #openAlbums span { display: none; }
+.vertical .utilities { gap: .8rem; }
+.vertical #openAlbums { padding: 0; }
+.vertical #source { font-size: 2.3rem; }
+.vertical #library .shelfHead:has(#albumBack:not([hidden])) { flex-wrap: nowrap; gap: .65rem; }
+#library #shelfTitle { min-width: 0; }
+.vertical #onlySaved { padding: 0 1.1rem; font-size: 2.2rem; }
+.vertical #library .shelfHead #shelfCount { font-size: 2rem; }
+#library .shelfHead button { white-space: nowrap; }
+
+#library .shelfAction { color: var(--accent); }
+#shelfModes { display: flex; gap: .4rem; border-radius: 5rem; background: #ffffff0b; padding: .5rem; }
+#library #shelfModes button { border: 0; padding: 0 2.4rem; color: var(--pale); background: none; font-size: 2.65rem; min-height: 6.4rem; }
+#library #shelfModes [aria-pressed=true] { background: var(--accent); color: #081219; font-weight: 750; }
+.albumTile { position: relative; }
+.pinTag { position: absolute; top: 1.4rem; left: calc((100% - var(--side)) / 2 + 1.5rem);
+  background: #0b1525e8; color: var(--accent); border-radius: 3rem; font-size: 2rem; padding: .6rem 1.4rem; }
+.songGroup { display: flex; align-items: center; gap: 1rem; border-bottom: .12rem solid #ffffff16; }
+.songGroup .trackRow { flex: 1; min-width: 0; border-bottom: none; }
+.songMore { background: #ffffff0e; color: var(--accent); font-size: 3rem; font-weight: 600; }
+.trackRow[aria-current=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.recentBadge { color: var(--accent); margin-left: auto; font-size: .8em; flex: none; }
+#quickSave[aria-disabled=true] { opacity: .52; }
+#collectionDialog {
+  width: min(90vw, 94rem); max-width: 95vw; color: #f5f9ff; background: #121b2a;
+  border: .15rem solid #ffffff2b; border-radius: 3.2rem; padding: 2.4rem 3.6rem 3.2rem;
+  box-shadow: 0 3rem 12rem #000a; font-size: 2.8rem; margin: auto;
+}
+#collectionDialog[open] { display: flex; flex-direction: column; gap: 2rem; max-height: min(93vh, 94rem); }
+#collectionDialog::backdrop { background: #040811be; backdrop-filter: blur(1rem); }
+.dialogTop, #dialogActions { display: flex; align-items: center; gap: 1.5rem; }
+#dialogTitle { flex: 1; font-size: 3.6rem; margin: 0; letter-spacing: -.1rem; }
+#collectionDialog button { background: #ffffff0f; padding: 0 2.4rem; font-size: 2.6rem; }
+#collectionDialog #cancelDialog { padding: 0; }
+#dialogBody { overflow: auto; min-height: 0; scrollbar-width: thin; touch-action: pan-y; }
+.dialogText { white-space: pre-line; overflow-wrap: anywhere; margin: 1rem 0; line-height: 1.5; }
+.dialogItem { overflow: hidden; min-width: 0; margin: 0 0 1.4rem; white-space: nowrap; text-overflow: ellipsis; color: var(--accent); }
+#dialogNotice { color: var(--pale); font-size: 2.3rem; white-space: pre-line; }
+#dialogNotice:empty, #dialogActions:empty { display: none; }
+#dialogActions { justify-content: end; }
+#collectionDialog .primary { color: #08171f; font-weight: 700; background: var(--accent); }
+#collectionDialog .danger { background: #ff9b95; color: #290b15; font-weight: 700; }
+#collectionDialog .warning { color: #ffb8b1; background: #f35c4f24; }
+#collectionDialog .pinChoice[aria-pressed=true] { color: var(--accent); background: #8cf1d51c; }
+#collectionDialog[aria-busy=true] #dialogActions { opacity: .45; }
+.choiceGrid, .profileFields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.5rem; }
+.profileFields .dialogItem, .pinChoice { grid-column: 1/-1; }
+.choiceGrid button, .profileFields button { border-radius: 1.8rem; min-height: 8.5rem; }
+#collectionDialog .listChoice { justify-content: start; gap: 1.6rem; padding: 1.3rem; }
+.listChoice img { width: 6.8rem; aspect-ratio: 1; object-fit: cover; border-radius: 1rem; }
+.listChoice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profileLayout { display: grid; align-items: center; gap: 2.6rem; grid-template-columns: 30% minmax(0,1fr); }
+.profilePreview { width: 100%; aspect-ratio: 1; border-radius: 2rem; object-fit: cover; }
+#collectionDialog .listName {
+  width: 100%; margin: .4rem 0; height: 9rem; padding: 0 2rem; font: inherit; border-radius: 1.4rem;
+  color: white; background: #0004; border: .16rem solid #ffffff40; touch-action: manipulation; user-select: text;
+}
+:is([data-size=m],[data-size=s],.vertical) :is(#quickSave,#profileAlbum) span { display: none; }
+:is([data-size=m],[data-size=s],.vertical) :is(#quickSave,#profileAlbum) { padding: 0; }
+:is([data-size=m],.vertical) #library #shelfModes button { padding: 0 1.3rem; font-size: 2.4rem; }
+[data-size=m]:not(.vertical) #findAlbum { width: 21rem; }
+[data-size=s] #library #shelfModes button { font-size: 2.15rem; min-height: 5.1rem; height: 5.1rem; padding: 0 1.6rem; }
+[data-size=s] #shelfModes { padding: .28rem; }
+[data-size=s] .songMore { min-width: 5.4rem; min-height: 5.4rem; font-size: 2.3rem; }
+[data-size=s] #library .shelfAction { padding: 0 1.4rem; }
+[data-size=s] .pinTag { font-size: 1.6rem; left: 15%; top: .6rem; }
+body:has([data-size=s]) #collectionDialog { width: 79rem; max-height: 97vh; padding: 1rem 2rem; gap: .65rem; border-radius: 2rem; }
+body:has([data-size=s]) #collectionDialog button { min-height: 5.4rem; padding: 0 1rem; font-size: 2rem; }
+body:has([data-size=s]) #dialogTitle { font-size: 2.6rem; }
+body:has([data-size=s]) #dialogNotice { font-size: 1.85rem; }
+body:has([data-size=s]) #dialogBody { font-size: 2.3rem; }
+body:has([data-size=s]) .profileLayout { grid-template-columns: 14rem minmax(0,1fr); }
+body:has([data-size=s]) :is(.profileFields,.choiceGrid) { gap: .6rem; }
+body:has([data-size=s]) .dialogItem { margin-bottom: .4rem; }
+body:has([data-size=s]) .listChoice img { width: 4rem; }
