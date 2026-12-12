@@ -26,7 +26,8 @@ internal sealed partial class QuickLauncherView
     private Border? dockShell;
     private Canvas? dockList;
     private Action<Size,Size>? extentHost;
-    private Button? dockMenu, dockAdd, dockFold, dockMascot, foldedMascot;
+    private Button? dockMascot, foldedMascot;
+    private Button? CharacterButton => stripActive ? profileName : dockMascot;
     private TextBlock? dockStatus;
     private Popup? notification;
     private DispatcherTimer? noticeTimer;
@@ -90,13 +91,14 @@ internal sealed partial class QuickLauncherView
         dockBody = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.HeaderHeight) });
         dockBody.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.FooterHeight) });
+        dockBody.RowDefinitions.Add(new() { Height = new(0) });
         expandedDock.Children.Add(dockBody);
 
-        dockMascot = DockButton("QuickLauncherMascot", "그뚠이 꾸미기 · 끌어서 이동 · 우클릭으로 런처 메뉴", 64, 38);
+        dockMascot = DockButton("QuickLauncherMascot", "그뚠이 · 바로가기 추가 및 런처 관리", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
         dockMascot.Click += (_, _) => ShowLauncherConfiguration(LauncherTab.Character);
-        // Slot handlers run first. All remaining surfaces use the same menu as the ellipsis.
+        WireDrop(dockMascot, null);
+        // A slot owns its right click. The character and the remaining surface share one menu.
         expandedDock.MouseUp += (_, e) =>
         {
             if (e.ChangedButton != MouseButton.Right) return;
@@ -223,16 +225,6 @@ internal sealed partial class QuickLauncherView
 
     private static FrameworkElement Mark(string kind, Brush ink)
     {
-        if (kind == "menu")
-        {
-            var dots = new Canvas { Width = 20, Height = 8, Opacity = .85 };
-            foreach (var x in new[] { 4, 10, 16 })
-            {
-                var dot = new Ellipse { Width = 3.2, Height = 3.2, Fill = ink };
-                Canvas.SetLeft(dot,x-1.6); Canvas.SetTop(dot,2.4); dots.Children.Add(dot);
-            }
-            return dots;
-        }
         return new System.Windows.Shapes.Path { Width = kind == "plus" ? 10.7 : 8.4, Height = kind == "plus" ? 10.7 : 5.0,
             Stretch = Stretch.Fill, Data = Geometry.Parse(kind switch { "plus" => "M7 1 V13 M1 7 H13", "up" => "M1 5 L5 1 9 5", _ => "M1 1 L5 5 9 1" }),
             Stroke = ink, StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round,
@@ -268,28 +260,13 @@ internal sealed partial class QuickLauncherView
         dockMascot.Visibility = skin ? Visibility.Visible : Visibility.Collapsed;
         dockShell.Background = foldedShell!.Background = Colors.Panel;
         ((Border)dockShell.Child).BorderBrush = ((Border)foldedShell.Child).BorderBrush = Colors.Ring;
-        dockMenu!.Content = Mark("menu", Colors.Dim);
-        dockFold!.Content = Mark("down", Colors.Dim);
         var handle = new Border { Width = 44, Height = 20, CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,0,7),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1), Child = Mark("up", Colors.Dim) };
         panelFoldHandle = handle; foldedMascot!.Content = handle;
         TintArrangementChrome();
-        PaintDockAdd();
         ArrangeDockArt();
         shapeHost?.Invoke(appearance.Mascot);
-    }
-
-    private void PaintDockAdd()
-    {
-        if (dockAdd == null) return;
-        dockAdd.ClearValue(BorderBrushProperty);
-        dockAdd.Background = Brushes.Transparent;
-        var face = new Grid { Width = 20, Height = 20, IsHitTestVisible = false };
-        face.Children.Add(new Rectangle { RadiusX = 6, RadiusY = 6, StrokeThickness = .8, Stroke = DockLine, Fill = DockTile });
-        var plus = Mark("plus", Colors.Dim);
-        face.Children.Add(plus);
-        dockAdd.Content = face;
     }
 
     private GroupCard MakeDockSlot(At at, LauncherGroup group, QuickLauncherArrangement.Cell cell, int absoluteSlot)

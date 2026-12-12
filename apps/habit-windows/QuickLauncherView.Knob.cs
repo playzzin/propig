@@ -71,7 +71,7 @@ internal sealed partial class QuickLauncherView
     {
         if (!compact || !appearance.KnobEnabled || !IsVisible || dockFolded || !Live || state == null ||
             Window.GetWindow(this) is not { IsEnabled:true, WindowState:not WindowState.Minimized } ||
-            busy || editingLayout || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true ||
+            busy || editingLayout || menu?.IsOpen == true ||
             importing != null || drag != null || highlighted != null || IsMouseCaptureWithin ||
             Mouse.LeftButton == MouseButtonState.Pressed || Position() is not {} at) return false;
         if (ManagerWindow != null)

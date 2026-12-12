@@ -59,6 +59,13 @@ internal sealed partial class GeuttunDeckView
         PageMenu.Style = (Style)FindResource("XlChip");
         PageMenu.MinHeight = 24;
         ProfileMenu.Click += (_, _) => ShowProfileMenu();
+        NewProfile.Click += (_, _) =>
+        {
+            if (current() && state != null && store.Profiles(state).Count < GeuttunDeckStore.MaxProfiles &&
+                Window.GetWindow(this) is { } owner)
+                EditProfileName(owner, store.ActiveProfile(state), "프로필 추가", "", store.AddProfile);
+        };
+        ProfileRail.SizeChanged += (_, e) => { if (e.WidthChanged) PaintProfiles(); };
         XlProfiles.SelectionChanged += (_, _) =>
         {
             if (!choosingXL && state != null && XlProfiles.SelectedItem is ComboBoxItem { Tag: string id } && store.ActiveProfile(state) != id)
@@ -188,8 +195,8 @@ internal sealed partial class GeuttunDeckView
     {
         if (Page is not { } page) return "";
         var hidden = page.Keys.Keys.Count(i => i >= buttons.Count);
-        if (hidden > 0) return $"키 {hidden}개 보관 중 · 왼쪽 위 배열을 키우면 다시 보여요.";
-        return page.Keys.Count == buttons.Count ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
+        if (hidden > 0) return $"키 {hidden}개 보관 중 · 배열을 키우면 다시 보여요.";
+        return "";
     }
 
     private void ExtinguishKey()

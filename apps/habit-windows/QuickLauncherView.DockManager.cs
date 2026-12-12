@@ -38,13 +38,14 @@ internal sealed partial class QuickLauncherView
         if (groupButtons.TryGetValue(group.Id, out var run)) { run.BringIntoView(); run.Focus(); }
     }
 
-    private void ShowDockMenu(bool atPointer = false)
+    private void ShowDockMenu(bool atPointer = false, Button? opener = null)
     {
-        if (!Live || busy || dockFolded || dockMenu == null) return;
+        if (!Live || busy || dockFolded || (opener ?? CharacterButton) is not { IsVisible: true } anchor) return;
         if (menu != null) menu.IsOpen = false;
         var options = new ContextMenu
         {
-            PlacementTarget = dockMenu, Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Right
+            PlacementTarget = anchor, Placement = atPointer ? PlacementMode.MousePoint :
+                opener == null ? PlacementMode.Right : PlacementMode.Bottom
         };
         var ticket = Position();
         MenuItem Entry(string id, string name, Action action, string? icon = null)
@@ -58,7 +59,7 @@ internal sealed partial class QuickLauncherView
             }
             item.Click += (_, _) =>
             {
-                if (!busy && Live && !dockFolded && ReferenceEquals(dockMenu.ContextMenu, options) && Position() == ticket)
+                if (!busy && Live && !dockFolded && anchor.IsVisible && ReferenceEquals(anchor.ContextMenu, options) && Position() == ticket)
                     action();
             };
             return item;
@@ -102,7 +103,7 @@ internal sealed partial class QuickLauncherView
         options.Opened += (_, _) => menu = options;
         options.Closed += (_, _) => { if (ReferenceEquals(menu, options)) menu = null; };
         DecorateLauncherMenu(options);
-        dockMenu.ContextMenu = options;
+        anchor.ContextMenu = options;
         options.IsOpen = true;
     }
 

@@ -104,7 +104,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         showDropHint = placement.IsVisible("drop-hint");
         dropHint.Visibility = showDropHint ? Visibility.Visible : Visibility.Collapsed;
         if (previousHint != showDropHint && compact && state?.Groups.Count == 0) RenderDock();
-        if (dockAdd != null) dockAdd.ToolTip = placement.IsVisible("drop-hint") ? "파일·폴더·웹 주소를 놓아 추가" : "바로가기 추가";
+        if (compact && previousHint != showDropHint) PaintLayoutMode();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -341,8 +341,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         busy = value;
         body.IsEnabled = !value;
         if (dockList != null) dockList.IsEnabled = !value;
-        if (dockAdd != null) dockAdd.IsEnabled = !value;
-        if (dockMenu != null) dockMenu.IsEnabled = !value;
+        RefreshNavigationAvailability();
     }
 
     private void FocusGroup(string? id)
@@ -350,7 +349,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         var ticket = lifetime;
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
-            if (ticket != lifetime || !Live || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true) return;
+            if (ticket != lifetime || !Live || menu?.IsOpen == true) return;
             if (compact && ManagerWindow == null)
             {
                 RevealDockGroup(id);
@@ -393,7 +392,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }
         if(compact && editingLayout && e.Key==Key.Escape && ManagerWindow==null && menu?.IsOpen!=true)
         {
-            if(moveSource!=null) { moveSource=null;RenderDock();dockMenu?.Focus();Say("이동 선택을 해제했습니다."); }
+            if(moveSource!=null) { moveSource=null;RenderDock();CharacterButton?.Focus();Say("이동 선택을 해제했습니다."); }
             else SetLayoutEditing(false);
             e.Handled=true;return;
         }

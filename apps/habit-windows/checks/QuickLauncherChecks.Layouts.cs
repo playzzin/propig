@@ -341,7 +341,7 @@ internal static partial class QuickLauncherChecks
             Until(()=>store.Read().ActiveProfileId == work.ActiveProfileId);
             Foreground("other.exe");
             Until(()=>store.Read().ActiveProfileId == original);
-            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherTab-Profiles");
             SwitchTab(sheet, "Profiles");
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCopyStart"));
@@ -393,7 +393,7 @@ internal static partial class QuickLauncherChecks
             xl.SetAutoProfilesLocked(false);
             Pump();
             Check(!source.IsWatching, "Unlock must not resume a disabled app switch.");
-            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             sheet = Manager(view,"QuickLauncherTab-Profiles");
             SwitchTab(sheet, "Profiles");
             Find<Expander>(sheet,"QuickLauncherProfileLinks").IsExpanded=true;Pump();
@@ -472,7 +472,7 @@ internal static partial class QuickLauncherChecks
             window.Show();
             Until(() => Locate<ButtonBase>(view, "QuickLauncherRun-" + group)?.IsVisible == true);
             var oldButton = Find<ButtonBase>(view, "QuickLauncherRun-" + group);
-            ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherConfigLayout-square");
             ToggleButton ReuseSwitch() => Find<ToggleButton>(sheet, "QuickLauncherReuseApps");
             void CheckReuse(bool enabled)

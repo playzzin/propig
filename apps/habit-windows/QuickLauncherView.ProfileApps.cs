@@ -103,7 +103,7 @@ internal sealed partial class QuickLauncherView
         { pendingPartner = null; return; }
         // Never replace an editor, an in-flight drop, or the target under a pressed pointer.
         if (busy || knobGroup != null || editingLayout || dockFolded || ManagerWindow != null || menu?.IsOpen == true ||
-            dockMenu?.ContextMenu?.IsOpen == true || drag != null || highlighted != null || importing != null ||
+            drag != null || highlighted != null || importing != null ||
             Mouse.LeftButton == MouseButtonState.Pressed || IsMouseCaptureWithin)
         {
             if (!dockFolded) appDelay?.Start();

@@ -243,6 +243,8 @@ internal sealed partial class ProPigWindow : Window
     {
         presentation = current;
         SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
+        if (IsXlCharacterEnabled && IsLoaded && Template?.FindName("SettingsButton", this) is WidgetCharacterButton face)
+            RefreshXlCharacter(face);
         if (IsLayoutLocked != current.Window.LockPosition)
         {
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);

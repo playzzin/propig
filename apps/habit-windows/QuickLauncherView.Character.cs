@@ -17,6 +17,20 @@ internal sealed partial class QuickLauncherView
             return row;
         }
 
+        // Keep registration and management beside the character, off the desktop surface.
+        var actions = Row(2);
+        actions.Margin = new Thickness(-2, 5, -2, 0);
+        int? slot = FirstFreeInView();
+        var add = option("＋ 바로가기 추가", "QuickLauncherCharacterAdd",
+            slot is int index ? $"{index + 1}번 빈칸에 바로가기 추가 (Ctrl+N)" : "모든 칸을 사용하고 있어요. 기존 그룹에 추가하거나 한 칸을 비워 주세요.",
+            () => { if (Position() is { } at) OpenFirstEmpty(at); }, false);
+        add.IsEnabled = slot.HasValue;
+        ToolTipService.SetShowOnDisabled(add, true);
+        actions.Children.Add(add);
+        Button? manage = null;
+        manage = option("런처 관리  ▾", "QuickLauncherCharacterMenu", "배치 편집, 바로가기와 창 관리",
+            () => ShowDockMenu(opener: manage), false);
+        actions.Children.Add(manage);
         heading("이 프로필의 그뚠이");
         var poses = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Mascots)

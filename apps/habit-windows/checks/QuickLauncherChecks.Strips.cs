@@ -71,7 +71,8 @@ internal static partial class QuickLauncherChecks
                     return button;
                 }
                 var profile = Usable("QuickLauncherProfileName");
-                Usable("QuickLauncherDockMenu");
+                Check(Locate<ButtonBase>(view,"QuickLauncherDockMenu") == null && Locate<ButtonBase>(view,"QuickLauncherDrop") == null,
+                    "Strips have no separate menu or addition cap.");
                 for (int i = 0; i < n; i++)
                 {
                     var slot = Usable(pages ? "QuickLauncherRun-" + state.Groups[i].Id : "QuickLauncherEmpty-" + (i+1));
@@ -101,7 +102,7 @@ internal static partial class QuickLauncherChecks
                         Math.Abs((left.Left+right.Right)/2-(face.Left+face.Width/2)) <= 1,
                         "The vertical dock centers the portrait first, then left/right arrows in one row, then its first launch button.");
                 }
-                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherDockMenu", "QuickLauncherDrop", "QuickLauncherProfilePrevious",
+                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherProfilePrevious",
                     "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
                     .Concat(Enumerable.Range(0,n).Select(i => pages ? "QuickLauncherRun-"+state.Groups[i].Id : "QuickLauncherEmpty-"+(i+1)))
                     .Select(id=>Locate<ButtonBase>(view,id)).Where(b=>b?.IsVisible==true)
@@ -115,7 +116,8 @@ internal static partial class QuickLauncherChecks
                 }
                 if (pages)
                 {
-                    Click(Usable("QuickLauncherDrop"));
+                    Click(profile);
+                    Click(Find<ButtonBase>(Manager(view,"QuickLauncherCharacterAdd"),"QuickLauncherCharacterAdd"));
                     var editor = Manager(view, "QuickLauncherInput");
                     Check(Find<ButtonBase>(editor, "QuickLauncherSubmit").IsVisible, "A completely filled visible page still provides an add action.");
                     CloseManager(view);
@@ -145,7 +147,7 @@ internal static partial class QuickLauncherChecks
                     SwitchTab(Manager(view, "QuickLauncherConfigMascot-geuttun-basic"), "Buttons");
                     Manager(view, "QuickLauncherConfigLayout-" + mode);
                     CloseManager(view);
-                    ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherMenuFold");
+                    ChooseDockMenu(view, "QuickLauncherMenuFold");
                     Until(() => host.IsWidgetCollapsed && Fits(QuickLauncherArrangement.Desired(mode,n,pet,true)));
                     Click(Usable("QuickLauncherCharacter"));
                     Until(() => !host.IsWidgetCollapsed && Fits(size));

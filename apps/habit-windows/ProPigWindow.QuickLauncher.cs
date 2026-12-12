@@ -102,6 +102,8 @@ internal sealed partial class ProPigWindow
         // intentional zoom across these known expanded shapes without guessing from width alone.
         launcherKnownOpenSizes = (from profile in new[] { false, true } from more in new[] { false, true }
             select QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, profile, more))
+            .Concat(new[] { false, true }.Select(profile =>
+                QuickLauncherArrangement.PreviousToolbarSize(layout, buttonCount, mascot, profile)))
             .Where(size => size != launcherOpen).Concat(PreviousLauncherStripSizes(layout, buttonCount, mascot)).Distinct().ToArray();
         WindowChrome.SetWindowChrome(this, null);
         WindowStyle = WindowStyle.None;

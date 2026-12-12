@@ -10,7 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ProPig.Habits;
 
-internal static class GeuttunDeckEditorFlowChecks
+internal static partial class GeuttunDeckEditorFlowChecks
 {
     internal static void Run(bool child)
     {
@@ -56,6 +56,7 @@ internal static class GeuttunDeckEditorFlowChecks
             host.Activate();
             Pump();
             CheckGridPicker(root.FullName);
+            CheckNavigationAndCharacter(root.FullName);
             host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");

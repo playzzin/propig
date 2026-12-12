@@ -30,7 +30,11 @@ internal sealed partial class ProPigWindow
             Loaded += (_, _) => FitToMonitorWorkArea();
         SetValue(HasWidgetSettingsProperty, true);
         CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, e) =>
-            configure(e.Parameter is WidgetSettingsTab tab ? tab : WidgetSettingsTab.Display)));
+        {
+            if (e.Parameter is WidgetCharacterButton face && IsXlCharacterEnabled)
+                ShowXlCharacterPicker(face, () => configure(WidgetSettingsTab.Display));
+            else configure(e.Parameter is WidgetSettingsTab tab ? tab : WidgetSettingsTab.Display);
+        }));
         CommandBindings.Add(new CommandBinding(ManageWidgetsCommand, (_, _) => manage()));
         CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => SetWidgetCollapsed(!IsWidgetCollapsed)));
         CommandBindings.Add(new CommandBinding(ToggleWidgetPinCommand, (_, _) => pin()));

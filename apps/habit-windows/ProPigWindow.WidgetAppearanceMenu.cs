@@ -78,6 +78,14 @@ internal sealed partial class ProPigWindow
 // Only the character handles this gesture. Editors, scroll areas and selection keep their normal input.
 internal sealed class WidgetCharacterButton : Button
 {
+    public WidgetCharacterButton()
+    {
+        Loaded += (_, _) =>
+        {
+            if (Window.GetWindow(this) is ProPigWindow host) host.RefreshXlCharacter(this);
+        };
+    }
+
     private Point? pressed;
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {

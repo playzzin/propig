@@ -19,10 +19,9 @@ internal sealed partial class QuickLauncherView
     {
         get
         {
-            if(!QuickLauncherArrangement.IsStrip(arrangement.Layout)) return dockAdd;
             if(entrySlot is {} selected && slotFocus.TryGetValue(selected,out var exact) && state?.Groups.All(g=>g.Slot!=selected)==true) return exact;
             if(FirstFreeInView() is {} first && slotFocus.TryGetValue(first,out var vacancy)) return vacancy;
-            return profileName;
+            return CharacterButton;
         }
     }
     private void BeginEmptySlot(At at,int slot)
@@ -57,7 +56,7 @@ internal sealed partial class QuickLauncherView
         profilePlate!.Visibility=pagePlate!.Visibility=Visibility.Collapsed;
         dockBody!.RowDefinitions[0].Height=new(1,GridUnitType.Star);
         dockBody.RowDefinitions[1].Height=dockBody.RowDefinitions[2].Height=new(0);
-        foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockList!,pagePrev!,pageNext!,dockMenu!,dockAdd!})
+        foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockList!,pagePrev!,pageNext!})
             ParentIn(child,stripLane);
     }
 
@@ -150,33 +149,17 @@ internal sealed partial class QuickLauncherView
             cursor += QuickLauncherArrangement.StripArrow;
         }
         else EndCap(profileName,profilePrev,profileNext!,multipleProfiles,QuickLauncherArrangement.StripProfile);
-        // Use the existing end padding and divider space for the second row. All slot and window sizes stay the same.
+        // In the vertical strip, trade a little padding for the profile arrows below the face.
         Divider(stripStartLine!,portraitAboveArrows ? 1 : QuickLauncherArrangement.StripSectionGap);
         var cellSpan=slotSide*CountPerPage+QuickLauncherArrangement.StripGap*(CountPerPage-1);
         Place(dockList!,cellSpan,slotSide);
-        Divider(stripEndLine!,portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
-        int first=dockPage*CountPerPage;
-        bool full=state!=null && state.Groups.Count<QuickLauncherStore.MaxGroups &&
-            Enumerable.Range(first,Math.Min(CountPerPage,QuickLauncherStore.MaxGroups-first)).All(n=>state.Groups.Any(g=>g.Slot==n));
-        dockAdd!.Visibility=full?Visibility.Visible:Visibility.Collapsed;
-        if(full)
+        stripEndLine!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+        if (overflow)
         {
-            // A direct + shares the existing end cap. No empty page or bigger window is needed to add a shortcut.
-            var plus=Mark("plus",Colors.Accent);
-            dockAdd.Content=plus;dockAdd.ToolTip="빈칸에 바로가기 추가 · 또는 여기에 파일이나 링크 놓기";
-            if(overflow)
-            {
-                double cap=QuickLauncherArrangement.StripSplit,half=cap/2;
-                At(dockMenu!,cursor,half,.5,25);At(dockAdd,cursor+half,half,.5,25);
-                At(pagePrev,cursor,half,26.5,17);At(pageNext,cursor+half,half,26.5,17);cursor+=cap;
-            }
-            else
-            {
-                double cap=QuickLauncherArrangement.StripMenu;
-                At(dockMenu!,cursor,cap,3,18);At(dockAdd,cursor,cap,23,18);cursor+=cap;
-            }
+            Divider(stripEndLine, portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
+            Place(pagePrev, QuickLauncherArrangement.StripArrow, slotSide);
+            Place(pageNext, QuickLauncherArrangement.StripArrow, slotSide);
         }
-        else EndCap(dockMenu!,pagePrev,pageNext,overflow,QuickLauncherArrangement.StripMenu);
     }
 
     private void EnsureStripPortrait()
@@ -202,7 +185,7 @@ internal sealed partial class QuickLauncherView
             }
             else
             {
-                var profile=GlyphLabel("\uE77B",folded?19:16);profile.Foreground=DockInk;
+                var profile=GlyphLabel(folded ? "\uE77B" : "\uE713",folded?19:16);profile.Foreground=DockInk;
                 box.Children.Add(new Border { Background=DockTile,CornerRadius=new(size/2),Padding=new(3),
                     BorderBrush=DockLine,BorderThickness=new(1),Child=profile });
             }
@@ -235,18 +218,15 @@ internal sealed partial class QuickLauncherView
         if(stripActive)
         {
             stripActive=false;
-            var header=(Grid)profilePlate!.Child;var footer=(Grid)pagePlate!.Child;
+            var header=(Grid)profilePlate!.Child;
             foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!}) ParentIn(child,header);
-            ParentIn(dockMenu!, footer);
-            ParentIn(dockAdd!,footer);dockAdd!.Width=22;dockAdd.Height=23;dockAdd.Visibility=Visibility.Visible;PaintDockAdd();
-            ParentIn(pagePrev!,footer);ParentIn(pageNext!,footer);ParentIn(dockList!,dockBody!);
+            ParentIn(pagePrev!,dockBody!);ParentIn(pageNext!,dockBody!);ParentIn(dockList!,dockBody!);
             stripLane!.Visibility=Visibility.Collapsed;
-            profilePlate.Visibility=pagePlate.Visibility=Visibility.Visible;
+            profilePlate.Visibility=Visibility.Visible;
             dockBody!.RowDefinitions[0].Height=new(QuickLauncherArrangement.HeaderHeight);
             dockBody.RowDefinitions[1].Height=GridLength.Auto;
-            dockBody.RowDefinitions[2].Height=new(QuickLauncherArrangement.FooterHeight);
             foreach(var (button,w,h) in new[]{(profilePrev!,22d,24d),(profileName!,double.NaN,24d),(profileNext!,22d,24d),
-                (dockMenu!,23d,24d),(pagePrev!,20d,23d),(pageNext!,20d,23d)})
+                (pagePrev!,20d,23d),(pageNext!,20d,23d)})
             {button.Width=w;button.Height=h;button.Visibility=Visibility.Visible;}
             pagePrev!.ToolTip="이전 버튼 페이지 (Page Up)";pageNext!.ToolTip="다음 버튼 페이지 (Page Down)";
             profilePrev!.ToolTip="이전 프로필 (Alt+←)";profileNext!.ToolTip="다음 프로필 (Alt+→)";
@@ -256,7 +236,7 @@ internal sealed partial class QuickLauncherView
         }
         foreach(var art in new[]{openArt,foldedArt})
             if(art!=null) art.Back.Visibility=art.Front.Visibility=Visibility.Visible;
-        dockMascot!.Visibility=QuickLauncherCompanion.Supports(appearance.Mascot)?Visibility.Visible:Visibility.Collapsed;
+        dockMascot!.Visibility=Visibility.Visible;
         foldedMascot!.Content=panelFoldHandle;
     }
 }

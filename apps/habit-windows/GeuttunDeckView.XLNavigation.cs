@@ -58,6 +58,7 @@ internal sealed partial class GeuttunDeckView
                 Feedback.Text = hint;
                 Feedback.ToolTip = hint;
                 FitStatusText();
+                SyncFooter();
             }
             autoProfileMessage = null;
         };
@@ -101,12 +102,14 @@ internal sealed partial class GeuttunDeckView
     private void FitXL()
     {
         FitStatusText();
-        var roomy = ActualWidth >= 450;
+        var roomy = ActualWidth >= 430;
+        GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
-        PageLabel.Visibility = ActualWidth >= 335 ? Visibility.Visible : Visibility.Collapsed;
+        PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
         MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";
         DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 3 : 6);
+        PaintProfiles();
         PaintPages();
         PaintScreens();
     }
@@ -116,12 +119,16 @@ internal sealed partial class GeuttunDeckView
         var text = new TextBlock { Text = (selected ? "✓ " : "") + caption, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             FontWeight = selected ? FontWeights.Bold : FontWeights.Normal };
-        var chip = new Button { Style = (Style)FindResource("XlChip"), Content = text, ToolTip = name, MaxWidth = maxWidth };
-        if (selected) chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+        var chip = new Button { Style = (Style)FindResource("XlNavigation"), Content = text, ToolTip = name, MaxWidth = maxWidth };
+        if (selected)
+        {
+            chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+            chip.SetResourceReference(BorderBrushProperty, "HabitMint");
+        }
         AutomationProperties.SetName(chip, name);
         AutomationProperties.SetAutomationId(chip, id);
         AutomationProperties.SetItemStatus(chip, selected ? "선택됨" : "");
-        chip.Click += (_, _) => click();
+        chip.Click += (_, _) => { if (chip.Parent != null && chip.IsEnabled) click(); };
         return chip;
     }
 
@@ -137,7 +144,7 @@ internal sealed partial class GeuttunDeckView
                 var active = store.ActiveProfile(state);
                 foreach (var (id, name) in store.Profiles(state))
                 {
-                    var choice = new ComboBoxItem { Tag = id, Content = name, ToolTip = name };
+                    var choice = new ComboBoxItem { Tag = id, Content = name, ToolTip = name, MinWidth = 140 };
                     XlProfiles.Items.Add(choice);
                     if (id == active) XlProfiles.SelectedItem = choice;
                 }
@@ -146,6 +153,46 @@ internal sealed partial class GeuttunDeckView
         }
         finally { choosingXL = false; }
         FitXL();
+    }
+
+    private void PaintProfiles()
+    {
+        if (InWidgetSettings || !IsLoaded) return;
+        bool hadFocus = ProfileChips.IsKeyboardFocusWithin;
+        ProfileChips.Children.Clear();
+        XlProfiles.Visibility = Visibility.Collapsed;
+        NewProfile.IsEnabled = false;
+        if (state == null) return;
+        var profiles = store.Profiles(state);
+        if (profiles.Count == 0) return;
+        var active = store.ActiveProfile(state);
+        int index = Math.Max(0, profiles.ToList().FindIndex(p => p.Id == active));
+        // Only the overflow arrow uses the full list. The selected profile stays a direct button.
+        double room = ProfileRail.ActualWidth;
+        bool add = room >= 160 && profiles.Count < GeuttunDeckStore.MaxProfiles;
+        NewProfile.IsEnabled = add;
+        NewProfile.Visibility = add ? Visibility.Visible : Visibility.Collapsed;
+        room = Math.Max(0, room - (add ? 60 : 30));
+        bool overflow = profiles.Count > 1 && room < profiles.Count * 90;
+        XlProfiles.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+        if (overflow) room = Math.Max(0, room - 29);
+        int count = overflow ? Math.Clamp((int)(room / 90), 1, profiles.Count) : profiles.Count;
+        int start = Math.Clamp(index - count / 2, 0, profiles.Count - count);
+        int width = (int)Math.Clamp(room / count - 4, 1, 154);
+        for (int i = start; i < start + count; i++)
+        {
+            var (id, name) = profiles[i];
+            bool selected = id == active;
+            var chip = Chip(name, $"{name} 프로필", "GeuttunXLProfile-" + id, selected, () =>
+            {
+                if (!current() || state == null || store.ActiveProfile(state) == id ||
+                    !store.Profiles(state).Any(p => p.Id == id)) return;
+                Change(() => store.SelectProfile(id));
+            }, width);
+            chip.Tag = id;
+            ProfileChips.Children.Add(chip);
+            if (selected && hadFocus) chip.Focus();
+        }
     }
 
     private void PaintPages()
@@ -159,6 +206,8 @@ internal sealed partial class GeuttunDeckView
         var count = pages.Count;
         var room = Math.Max(105, ActualWidth - (editing ? 260 : 186));
         var asChips = count > 0 && count <= Math.Clamp((int)(room / 71), 1, 5);
+        PageCounter.Visibility = !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        Previous.Visibility = Next.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
         PageChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
         Pages.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;
         if (!asChips || state == null) { if (chipHadFocus) Pages.Focus(); return; }
@@ -179,10 +228,7 @@ internal sealed partial class GeuttunDeckView
         var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
         var target = pages.FindIndex(p => p.Id == id);
         if (target < 0) return;
-        var message = showPageName
-            ? $"✓ {pages[target].Name} · {target + 1}/{pages.Count} 페이지"
-            : $"✓ {target + 1}/{pages.Count} 페이지";
-        ChangeLayout(() => store.SelectPage(id), message);
+        ChangeLayout(() => store.SelectPage(id), "");
     }
 
     private void ReadScreens()
@@ -248,7 +294,7 @@ internal sealed partial class GeuttunDeckView
                 if (selected) MonitorChoices.SelectedItem = choice;
                 if (!asChips) continue;
                 var chip = Chip(screen.Label, $"실행 화면 {description}", "GeuttunXLMonitor-" + (screen.Id ?? "auto"), selected,
-                    () => SelectScreen(screen), Math.Min(180, room / choices.Length));
+                    () => SelectScreen(screen), Math.Min(134, room / choices.Length - 3));
                 chip.IsEnabled = !screen.Missing;
                 MonitorChips.Children.Add(chip);
                 if (selected && hadFocus && !screen.Missing) chip.Focus();
@@ -262,7 +308,22 @@ internal sealed partial class GeuttunDeckView
     {
         if (target.Missing || state == null || !current() ||
             string.Equals(state.SelectedMonitorId, target.Id, StringComparison.OrdinalIgnoreCase)) return;
-        ApplyDeckChange(() => store.SetMonitor(target.Id), "✓ 실행 화면 · " + target.Label);
+        ApplyDeckChange(() => store.SetMonitor(target.Id), "");
+    }
+
+    private void EditProfileName(Window owner, string id, string title, string initial, Func<string, GeuttunDeckState> save)
+    {
+        if (!current()) return;
+        if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, initial, value =>
+        {
+            if (!current() || store.ActiveProfile(store.Read()) != id) throw new InvalidOperationException("프로필 또는 계정이 바뀌었습니다.");
+            state = save(value);
+        }, "프로필 이름")) && current())
+        {
+            moving = null;
+            Display();
+            Say("✓ 프로필을 저장했습니다.");
+        }
     }
 
     private void ShowProfileMenu()
@@ -275,27 +336,13 @@ internal sealed partial class GeuttunDeckView
         var menu = new ContextMenu { PlacementTarget = ProfileMenu, Placement = PlacementMode.Bottom };
         AddAutoProfileItems(menu, owner, snapshot, id, name);
         menu.Items.Add(new Separator());
-        void Name(string title, string initial, Func<string, GeuttunDeckState> save)
-        {
-            if (!current()) return;
-            if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, initial, value =>
-            {
-                if (!current() || store.ActiveProfile(store.Read()) != id) throw new InvalidOperationException("프로필 또는 계정이 바뀌었습니다.");
-                state = save(value);
-            }, "프로필 이름")) && current())
-            {
-                moving = null;
-                Display();
-                Say("✓ 프로필을 저장했습니다.");
-            }
-        }
-        AddMenuItem(menu, "프로필 추가…", () => Name("프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "프로필 추가…", () => EditProfileName(owner, id, "프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "빠른 작업 추가", () =>
         {
             if (current()) ChangeLayout(() => GeuttunXLStarter.Add(store), "✓ Windows · 브라우저 · OBS 빠른 작업을 새 프로필에 추가했습니다.");
         }, profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "프로필 이름 변경…", () => Name("프로필 이름 변경", name, value => store.RenameProfile(id, value)));
+        AddMenuItem(menu, "현재 프로필 복제…", () => EditProfileName(owner, id, "프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "프로필 이름 변경…", () => EditProfileName(owner, id, "프로필 이름 변경", name, value => store.RenameProfile(id, value)));
         menu.Items.Add(new Separator());
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });
         if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); });

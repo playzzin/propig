@@ -293,7 +293,7 @@ internal static partial class QuickLauncherChecks
             store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "Ctrl+Z restores even an intentionally empty group.");
         if (layout == "square")
         {
-            ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherManage");
+            ChooseDockMenu(view, "QuickLauncherManage");
             var manager = Manager(view, "QuickLauncherMenu-" + keep);
             ChooseMenu(manager, "QuickLauncherMenu-" + keep, "QuickLauncherClearGroup-" + keep);
             Click(Action("QuickLauncherConfirm"));
