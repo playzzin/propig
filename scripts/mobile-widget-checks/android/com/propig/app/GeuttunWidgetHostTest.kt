@@ -1,6 +1,7 @@
 package com.propig.app
 
 import android.app.Activity
+import android.app.Application
 import android.app.Instrumentation
 import android.app.KeyguardManager
 import android.appwidget.AppWidgetHost
@@ -79,6 +80,30 @@ class GeuttunWidgetHostTest {
     private val today = WidgetLogic.today()
     private lateinit var fixture: Fixture
 
+    /**
+     * Keeps the widgets on the live host activity. The emulator applies its display overlay a few seconds after
+     * sys.boot_completed; that changes the resource configuration and Android recreates the activity, sometimes in the
+     * middle of the first test. The widgets stayed in the destroyed window: drawn, but hidden and without list rows.
+     */
+    private val hostActivity = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(started: Activity) {
+            if (started !is HabitsActivity) return
+            activity = started
+            if (this@GeuttunWidgetHostTest::mount.isInitialized) showMount()
+        }
+        override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
+    private fun showMount() {
+        (mount.parent as? ViewGroup)?.removeView(mount)
+        activity.setContentView(mount)
+    }
+
     @Before fun setUp() {
         WidgetGraph.account = { "widget-qa" }
         val store = WidgetStore(context)
@@ -92,11 +117,12 @@ class GeuttunWidgetHostTest {
         // data changes, keeps that row's stable id at the top. A to-do that a push adds above it is laid out
         // off-screen, so the header shows the new count while the rows still start at the old first row.
         instrumentation.setInTouchMode(true)
-        activity = instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        mount = LinearLayout(activity)
+        (context.applicationContext as Application).registerActivityLifecycleCallbacks(hostActivity)
+        instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         instrumentation.runOnMainSync {
+            mount = LinearLayout(activity)
             mount.orientation = LinearLayout.VERTICAL
-            activity.setContentView(mount)
+            showMount()
             host.startListening()
         }
         var touchMode = false
@@ -150,6 +176,7 @@ class GeuttunWidgetHostTest {
 
     @After fun tearDown() {
         WidgetGraph.clock = realClock
+        (context.applicationContext as Application).unregisterActivityLifecycleCallbacks(hostActivity)
         instrumentation.runOnMainSync {
             host.stopListening()
             host.deleteHost()
@@ -169,7 +196,7 @@ class GeuttunWidgetHostTest {
         waitForText(todo, "오늘 할 일 · 4") // the tick shows before the write is sent
         val deadline = SystemClock.elapsedRealtime() + 30_000
         while (SystemClock.elapsedRealtime() < deadline && writes.none { it.startsWith("todo:t3:") }) SystemClock.sleep(200)
-        assertTrue("tap reached the store: $writes", writes.any { it == "todo:t3:$today:true" })
+        assertEquals("one tap reached the store once", listOf("todo:t3:$today:true"), writes.filter { it.startsWith("todo:t3:") })
 
         val monitor = instrumentation.addMonitor("com.propig.app.MainActivity", null, false)
         try {
@@ -618,14 +645,27 @@ class GeuttunWidgetHostTest {
         fail("Timed out waiting for '$text' in ${view.appWidgetInfo.provider.shortClassName}; showing: $seen")
     }
 
+    /**
+     * Taps [text] exactly once, when it is shown and its row takes taps, both checked in the same main-thread step as
+     * the tap. The text a caller waited for can be gone again by now: Android empties a placed widget until the next
+     * draw when its package changes (WorkManager enables its RescheduleReceiver on first use), and a list on API 30
+     * shows "Loading…" rows while it reloads. A row that stays without a tap action still fails.
+     */
     private fun click(view: AppWidgetHostView, text: String) {
-        var clicked = false
-        instrumentation.runOnMainSync {
-            var target: View? = texts(view).firstOrNull { it.text.toString().contains(text) }
-            while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
-            clicked = target?.performClick() == true
+        var tapped = false
+        var accepted = false
+        waitUntil("'$text' can be tapped", { "showing: ${shownTexts(view)}" }) {
+            instrumentation.runOnMainSync {
+                var target: View? = texts(view).firstOrNull { it.isShown && it.text.toString().contains(text) }
+                while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
+                if (target != null) {
+                    tapped = true
+                    accepted = target.performClick()
+                }
+            }
+            tapped
         }
-        assertTrue("clickable '$text'", clicked)
+        assertTrue("clickable '$text'", accepted)
     }
 
     private fun capture(view: View, file: File) {
