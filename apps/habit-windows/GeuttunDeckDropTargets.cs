@@ -38,10 +38,9 @@ internal static class GeuttunDeckDropTargets
         if (!IsLocalShape(path)) throw Bad("공유 경로, 명령문 또는 가상 경로 대신 이 PC의 파일이나 폴더를 선택해 주세요.");
         path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var ext = Path.GetExtension(path);
-        var target = WindowsLaunchTarget.ResolveDeckPath(path);
+        var target = WindowsLaunchTarget.ResolveRegistrationPath(path);
         if (target == null)
         {
-            if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) throw Bad("바로가기 대상을 확인할 수 없습니다. 인수가 없는 로컬 앱·폴더·파일 바로가기를 선택해 주세요.");
             if (ext.Equals(".url", StringComparison.OrdinalIgnoreCase)) throw Bad("인터넷 바로가기에서 유효한 HTTP(S) 주소를 읽지 못했습니다.");
             if (ActiveTypes.Contains(ext) && !ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && WindowsLaunchTarget.ResolveContainingFolder(path) != null)
                 return Draft(Path.GetFileName(path), "reveal", path);

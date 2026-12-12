@@ -43,7 +43,7 @@ internal static class QuickLauncherIcons
         finally { if (stock.Icon != IntPtr.Zero) DestroyIcon(stock.Icon); }
     }
 
-    // Only ask for the icon embedded in a validated local application. No favicon requests,
+    // Use the shortcut's verified local ICO or the icon embedded in its executable. No favicon requests,
     // remote shortcut icon paths, shell-extension previews or document thumbnails.
     internal static async Task<ImageSource?> LoadAsync(LauncherItem item)
     {
@@ -61,6 +61,7 @@ internal static class QuickLauncherIcons
             if (QuickLauncherRunner.Resolve(item) is not { Packaged: false } app ||
                 !GeuttunDeckDropTargets.IsLocalShape(app.Executable) ||
                 !Path.GetExtension(app.Executable).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+            if (GeuttunDeckArtwork.Preview(app.ShortcutArtwork()) is { } custom) return custom;
             var file = new FileInfo(app.Executable);
             if (!file.Exists) return null;
             var key = (file.FullName, file.LastWriteTimeUtc.Ticks);

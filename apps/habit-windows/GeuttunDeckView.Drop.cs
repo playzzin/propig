@@ -20,6 +20,11 @@ internal sealed partial class GeuttunDeckView
 
     private enum DropSource { External, Swap, Catalog }
 
+    public static readonly DependencyProperty DropCaptionProperty = DependencyProperty.RegisterAttached(
+        "DropCaption", typeof(string), typeof(GeuttunDeckView));
+    public static string? GetDropCaption(DependencyObject element) => element.GetValue(DropCaptionProperty) as string;
+    public static void SetDropCaption(DependencyObject element, string? value) => element.SetValue(DropCaptionProperty, value);
+
     public static readonly DependencyProperty DropHintProperty = DependencyProperty.RegisterAttached(
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
@@ -168,7 +173,13 @@ internal sealed partial class GeuttunDeckView
                 else PaintDropHint(button, "swap", "키 자리 바꾸기");
                 return;
             }
-            if (Page!.Keys.ContainsKey(slot)) PaintDropHint(button, "occupied", "놓으면 키 변경");
+            bool occupied = Page!.Keys.ContainsKey(slot);
+            if (source == DropSource.External)
+            {
+                var label = occupied ? $"{slot + 1}번 교체" : $"{slot + 1}번 등록";
+                PaintDropHint(button, occupied ? "occupied" : "add", label, label);
+            }
+            else if (occupied) PaintDropHint(button, "occupied", "놓으면 키 변경");
             else PaintDropHint(button, "add", "여기에 놓아 등록");
         }
         button.PreviewDragEnter += Over;
@@ -192,18 +203,24 @@ internal sealed partial class GeuttunDeckView
         };
     }
 
-    private void PaintDropHint(Button button, string hint, string message)
+    private void PaintDropHint(Button button, string hint, string message, string? caption = null)
     {
-        if (ReferenceEquals(dropOver, button) && GetDropHint(button) == hint) return;
+        caption ??= hint == "occupied" ? "↳" : "+";
+        if (ReferenceEquals(dropOver, button) && GetDropHint(button) == hint && GetDropCaption(button) == caption) return;
         ClearDropHint();
         dropOver = button;
+        SetDropCaption(button, caption);
         SetDropHint(button, hint);
         AutomationProperties.SetItemStatus(button, message);
     }
 
     private void ClearDropHint()
     {
-        if (dropOver != null) { SetDropHint(dropOver, null); AutomationProperties.SetItemStatus(dropOver, ""); dropOver = null; }
+        if (dropOver == null) return;
+        SetDropHint(dropOver, null);
+        dropOver.ClearValue(DropCaptionProperty);
+        AutomationProperties.SetItemStatus(dropOver, "");
+        dropOver = null;
     }
 
     private bool SameRegistrationLocation(RegisterAt at) => IsLoaded && current() && state != null &&

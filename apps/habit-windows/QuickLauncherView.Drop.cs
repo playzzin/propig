@@ -20,6 +20,7 @@ internal sealed partial class QuickLauncherView
     private GroupDrag? drag;
     private FrameworkElement? highlighted;
     private Border? insertionGuide;
+    private Viewbox? dropPosition;
 
     private string? CardUnder(DependencyObject source)
     {
@@ -34,7 +35,7 @@ internal sealed partial class QuickLauncherView
 
     private void Paste(At at, string? groupId, int? emptySlot = null) => Capture(at, groupId, readClipboard, emptySlot: emptySlot);
 
-    private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null, int? emptySlot = null)
+    private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null, int? emptySlot = null, bool directSlot = false)
     {
         if (busy || !Valid(at)) return;
         try
@@ -48,7 +49,7 @@ internal sealed partial class QuickLauncherView
             GeuttunDeckDropData.Entry[] items;
             try { items = GeuttunDeckDropData.Capture(data); }
             catch (ArgumentException) { Say("등록할 항목을 확인해 주세요. 파일 경로나 웹 주소를 한 줄에 하나씩 입력할 수 있습니다.", true); return; }
-            _ = Register(at, groupId, items, insertAfter, emptySlot: emptySlot);
+            _ = Register(at, groupId, items, insertAfter, emptySlot: emptySlot, directSlot: directSlot);
         }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
@@ -78,7 +79,8 @@ internal sealed partial class QuickLauncherView
             var hint = (emptySlot ?? (firstVacancy ? FirstFreeInView() : null)) is {} number ? $"{number+1}번 빈칸에 놓기" : edge.HasValue ? (edge.Value ? "이 바로가기 다음에 놓기" : "이 바로가기 앞에 놓기") :
                 e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
-            Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null);
+            Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null,
+                e.Effects == DragDropEffects.Move ? "이동" : "등록");
         }
         target.DragEnter += Over;
         target.DragOver += Over;
@@ -97,7 +99,8 @@ internal sealed partial class QuickLauncherView
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
             if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
-            else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (firstVacancy ? FirstFreeInView() : null));
+            else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (firstVacancy ? FirstFreeInView() : null),
+                directSlot: emptySlot.HasValue);
         };
     }
 
@@ -125,7 +128,7 @@ internal sealed partial class QuickLauncherView
         catch (Exception error) when (Expected(error)) { return DragDropEffects.None; }
     }
 
-    private void Highlight(FrameworkElement target, string hint, Border? guide)
+    private void Highlight(FrameworkElement target, string hint, Border? guide, string emptyAction)
     {
         if (ReferenceEquals(highlighted, target) && ReferenceEquals(insertionGuide, guide)) return;
         ClearHighlight();
@@ -145,6 +148,27 @@ internal sealed partial class QuickLauncherView
             target.SetResourceReference(border, "HabitMint");
             if (guide == null) target.SetResourceReference(fill, "GeuttunBrushChromeRowSelected");
         }
+        if (target.Parent is DockCellHost host)
+        {
+            var action = target is not GroupCard tile ? emptyAction :
+                guide == null ? "그룹 추가" : guide == tile.BeforeGuide ? "앞에 삽입" : "뒤에 삽입";
+            var caption = $"{host.Number + 1}번";
+            hint = $"{caption} · {action}";
+            dropPosition = new Viewbox
+            {
+                IsHitTestVisible = false, StretchDirection = StretchDirection.DownOnly,
+                Width = host.Width * .78, Height = host.Height * .70,
+                Child = new Border
+                {
+                    Background = Colors.Sheet, BorderBrush = Accent, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(4, 1, 4, 1),
+                    Child = new TextBlock { Text = caption + "\n" + action, TextAlignment = TextAlignment.Center,
+                        FontWeight = FontWeights.SemiBold, FontSize = 11, Foreground = Colors.SheetInk }
+                }
+            };
+            AutomationProperties.SetAutomationId(dropPosition, "QuickLauncherDropPosition");
+            host.Children.Add(dropPosition);
+        }
         AutomationProperties.SetItemStatus(target, hint);
     }
 
@@ -152,6 +176,8 @@ internal sealed partial class QuickLauncherView
     {
         if (highlighted is not { } target) return;
         highlighted = null;
+        if (dropPosition?.Parent is DockCellHost host) host.Children.Remove(dropPosition);
+        dropPosition = null;
         foreach(var paint in vacantPaint) paint();
         if (insertionGuide != null) insertionGuide.Visibility = Visibility.Hidden;
         insertionGuide = null;

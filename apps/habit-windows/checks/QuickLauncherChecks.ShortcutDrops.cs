@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using ProPig.Habits;
+using Ole = System.Runtime.InteropServices.ComTypes;
+
+internal static partial class QuickLauncherChecks
+{
+    // Ask Windows for the same native IDataObject as a file-system drag. No clipboard or desktop input.
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        void BindToHandler(nint context, in Guid handler, in Guid iid, [MarshalAs(UnmanagedType.Interface)] out Ole.IDataObject data);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(string path, nint context, in Guid iid, out IShellItem item);
+
+    private static void CheckShortcutDrops(string root)
+    {
+        var exe = Path.Combine(root, "chrome_proxy.exe");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "ProPig.WidgetChecks.exe"), exe);
+        var webApp = Path.Combine(root, "Web App.lnk");
+        var browser = Path.Combine(root, "Browser.lnk");
+        var art = Path.Combine(root, "Desktop.ico");
+        const string id = "--app-id=abcdefghijklmnopabcdefghijklmnop";
+        const string source = "--source-shortcut-location=desktop";
+        using (var stream = File.Create(art)) System.Drawing.SystemIcons.Information.Save(stream);
+        SaveLink(webApp, exe, "--profile-directory=\"Profile 1\" " + id, art);
+        SaveLink(browser, exe, source);
+        var original = File.ReadAllBytes(webApp);
+        var app = GeuttunDeckDropTargets.FromPath(webApp);
+        var item = QuickLauncherStore.FromEntry(new(true, webApp));
+        Check(app.Action == "app" && app.Target == webApp && item.Target == webApp &&
+            GeuttunDeckLauncher.CanUseTarget("app", webApp) && GeuttunDeckLauncher.CanUseTarget("app", browser),
+            "The two registration paths must retain the shortcut, not flatten web apps into their browser.");
+        var target = QuickLauncherRunner.Resolve(item)!;
+        Check(target.StartInfo() is { UseShellExecute: false, FileName: var file, ArgumentList: ["--profile-directory=Profile 1", id] } &&
+            file == exe && QuickLauncherRunner.Resolve(QuickLauncherStore.FromEntry(new(true, browser)))!.StartInfo().ArgumentList is [source],
+            "Dispatch the original approved arguments as individual values to the verified executable.");
+        Check(app.Image != null && app.Image == GeuttunDeckArtwork.Import(art, legacyFormats:true) &&
+            Complete(QuickLauncherIcons.LoadAsync(item)) is { IsFrozen:true }, "Use the local shortcut artwork on both surfaces.");
+
+        var invalid = Path.Combine(root, "Invalid.lnk");
+        foreach (var args in new[] { "--unused", "--profile-directory=../Default " + id, "--profile-directory=Default " + id + " " + id,
+            "--app-id=not-valid", id + " --extra", source + " --extra", "--source-shortcut-location=other" })
+        {
+            SaveLink(invalid, exe, args);
+            Reject(() => GeuttunDeckDropTargets.FromPath(invalid));
+            Reject(() => QuickLauncherStore.FromEntry(new(true, invalid)));
+            Check(WindowsLaunchTarget.Resolve(invalid)?.IsQuickLauncherTarget() != true, "Generic resolution must not grant launcher permission.");
+            Check(!GeuttunDeckLauncher.CanUseTarget("app", invalid), "Unsupported arguments must also fail at launch.");
+        }
+        SaveLink(invalid, Path.Combine(Environment.SystemDirectory, "cmd.exe"), source);
+        Reject(() => QuickLauncherStore.FromEntry(new(true, invalid)));
+        Reject(() => GeuttunDeckDropTargets.FromPath(invalid));
+        SaveLink(invalid, Path.Combine(AppContext.BaseDirectory, "ProPig.WidgetChecks.exe"), id);
+        Reject(() => GeuttunDeckDropTargets.FromPath(invalid));
+        SaveLink(invalid, exe, source, @"\\unavailable.invalid\never-read\icon.ico");
+        Check(WindowsLaunchTarget.ResolveDeckPath(invalid) is { ShortcutIcon: null }, "Ignore remote icon paths.");
+        Console.WriteLine("PASS desktop shortcuts: browser profile, web app identity, local ICO, exact launch options and rejected unsafe variants.");
+
+        SHCreateItemFromParsingName(webApp, 0, typeof(IShellItem).GUID, out var shell);
+        try
+        {
+            shell.BindToHandler(0, new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4"), typeof(Ole.IDataObject).GUID, out var native);
+            try
+            {
+                var payload = new DataObject(native);
+                Check(GeuttunDeckDropData.Capture(payload) is [{ IsPath:true, Value:var path }] && path == webApp,
+                    "Windows FileDrop must retain the .lnk path.");
+                CheckShortcutXL(root, payload, webApp, browser);
+                foreach (var layout in DockLayouts) CheckShortcutLauncher(root, layout, payload, webApp, browser, GeuttunDeckArtwork.Preview(app.Image)!);
+            }
+            finally { Marshal.ReleaseComObject(native); }
+        }
+        finally { Marshal.ReleaseComObject(shell); }
+        Check(File.ReadAllBytes(webApp).SequenceEqual(original), "The original file must never be moved or edited.");
+        var guard = new QuickLauncherStore(root, "shortcut-dispatch");
+        var saved = guard.AddAt(0, 7, null, [item]);
+        var requests = new List<ProcessStartInfo>();
+        LauncherRunResult Run() => Complete(QuickLauncherRunner.RunAsync(guard, saved, saved.Groups.Single().Id,
+            null, () => true, requests.Add, _ => throw new InvalidOperationException()));
+        Check(Run().Requested == 1 && requests.Single().ArgumentList is ["--profile-directory=Profile 1", id],
+            "A registered app keeps its exact profile and app id on launch.");
+        SaveLink(webApp, exe, "--unexpected");
+        Check(Run().Failed == 1 && requests.Count == 1 && !GeuttunDeckLauncher.CanUseTarget("app", webApp),
+            "Recheck the shortcut at dispatch, including after edits to the .lnk file.");
+        Console.WriteLine("PASS shortcut source intact, isolated dispatch, no execution on drop and changed-link rejection.");
+    }
+
+    private static void CheckShortcutXL(string root, IDataObject payload, string app, string browser)
+    {
+        var store = new GeuttunDeckStore(root, "desktop-xl", GeuttunDeckKind.XL);
+        var page = store.AddPage("Desktop");
+        store.SetGrid(store.ActiveProfile(page), new(10,5));
+        var neighbor = new GeuttunDeckKey("시계", "widget", "clock", "#244533", "clock");
+        store.SetKey(page.ActivePageId, 34, neighbor);
+        var view = new GeuttunDeckView(store, () => true, _ => throw new Exception("Unexpected panel."),
+            new GeuttunDeckLauncher(start:_ => throw new Exception("Unexpected launch.")));
+        var host = new Window { Width=760, Height=460, ShowInTaskbar=false, Content=view };
+        Button Slot(int i) => (Button)((UniformGrid)view.FindName("Keys")).Children[i];
+        GeuttunDeckKey? Read(int i) => store.Read().Pages.Single(p => p.Id==page.ActivePageId).Keys.GetValueOrDefault(i);
+        try
+        {
+            host.Show();
+            Until(() => Slot(49).IsVisible);
+            var destination = Slot(42);
+            Check(Drag(destination, payload, DragDrop.PreviewDragOverEvent) == DragDropEffects.Link &&
+                AutomationProperties.GetItemStatus(destination) == "43번 등록", "XL highlights the actual high-numbered cell.");
+            Pump();
+            Check(((TextBlock)destination.Template.FindName("DropMark",destination)).Text=="43번 등록", "Visible XL preview matches the key.");
+            GeuttunDeckEditorFlowChecks.Capture(view,"xl-shortcut-hover.png");
+            Drag(destination, payload, DragDrop.PreviewDragLeaveEvent);
+            Check(Read(42)==null && GeuttunDeckView.GetDropCaption(destination)==null, "Leaving a key makes no edit.");
+            Drag(destination, payload, DragDrop.PreviewDropEvent);
+            Until(() => Read(42)?.Target==app);
+            Check(Read(41)==null && Read(43)==null, "Single drop lands only on key 43.");
+            Drag(Slot(33), Explorer(browser,app), DragDrop.PreviewDropEvent);
+            Until(() => Read(35)?.Target==app);
+            Check(Read(33)?.Target==browser && Read(34)==neighbor && Read(42)?.Target==app,
+                "Multi-drop starts at key 34 and skips occupied key 35.");
+            Pump();
+            GeuttunDeckEditorFlowChecks.Capture(view,"xl-shortcut-saved.png");
+            var more = Explorer(browser);
+            Check(Drag(Slot(42),more,DragDrop.PreviewDragOverEvent)==DragDropEffects.Link &&
+                AutomationProperties.GetItemStatus(Slot(42))=="43번 교체", "Show replacement before touching a populated XL slot.");
+            Drag(Slot(42),more,DragDrop.PreviewDropEvent);
+            Until(()=>Read(42)?.Target==browser);
+            Click((Button)view.FindName("UndoNotice"));
+            Until(()=>Read(42)?.Target==app);
+            Check(Read(34)==neighbor, "Undo is scoped to the single replaced shortcut.");
+            Console.WriteLine("PASS XL shortcut drop: 10x5, exact slot 43, cancel, batch gaps, replacement and undo.");
+        }
+        finally { host.Close(); Pump(); }
+    }
+
+    private static void CheckShortcutLauncher(string root, string layout, IDataObject payload, string app, string browser, ImageSource expectedIcon)
+    {
+        var store = new QuickLauncherStore(root, "desktop-" + layout);
+        var data = store.SetButtonCount(0, 10);
+        data = store.SetLayout(data.Revision, layout);
+        data = store.AddAt(data.Revision, 12, "Keep", [Web(FirstUrl)]);
+        var keep = data.Groups.Single().Id;
+        using var view = new QuickLauncherView(store, () => true, _ => throw new Exception("Unexpected launch."),
+            _ => throw new InvalidOperationException("Unexpected activation."));
+        var host = new Window { Width=580, Height=640, ShowInTaskbar=false, WindowStyle=WindowStyle.None,
+            AllowsTransparency=true, Background=Brushes.Transparent, Content=view };
+        ButtonBase Empty(int n) => Find<ButtonBase>(view,"QuickLauncherEmpty-" + n);
+        LauncherItem? Read(int slot) => store.Read().Groups.FirstOrDefault(g=>g.Slot==slot)?.Items.FirstOrDefault();
+        const DragDropEffects allowed = DragDropEffects.Copy | DragDropEffects.Link | DragDropEffects.Move;
+        try
+        {
+            host.Show(); Pump();
+            view.RevealDockGroup(keep);
+            Until(()=>Locate<ButtonBase>(view,"QuickLauncherEmpty-16")?.IsVisible==true);
+            var empty = Empty(16);
+            Check(Hit(empty,payload,DragDrop.DragOverEvent,.5,allowed)==DragDropEffects.Link &&
+                AutomationProperties.GetItemStatus(empty)=="16번 · 등록", "Match the numbered preview to the exact second-page cell.");
+            Pump();
+            var overlay = Find<Viewbox>(view,"QuickLauncherDropPosition");
+            var area = overlay.TransformToAncestor(view).TransformBounds(new Rect(overlay.RenderSize));
+            var center = empty.TranslatePoint(new Point(empty.ActualWidth/2, empty.ActualHeight/2),view);
+            Check(!overlay.IsHitTestVisible && area.Width>0 && area.Height>0 && new Rect(view.RenderSize).Contains(area) &&
+                TargetButton(view,center)==empty, "The whole preview is visible and the slot owns its rendered center.");
+            GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view),"launcher-shortcut-"+layout+".png");
+            Hit(empty,payload,DragDrop.DragLeaveEvent,.5,allowed);
+            Check(Read(15)==null && Locate<Viewbox>(view,"QuickLauncherDropPosition")==null, "Cancel leaves no edit or preview.");
+            Hit(empty,payload,DragDrop.DropEvent,.5,allowed);
+            Until(()=>Read(15)?.Target==app);
+            Check(Read(10)==null && Read(14)==null && Read(16)==null && Read(12)?.Target==FirstUrl,
+                "Do not fill an earlier gap or change a neighbour.");
+            Hit(Empty(12), Explorer(browser,app),DragDrop.DropEvent,.5,allowed);
+            Until(()=>Read(13)?.Target==app);
+            var reloaded = new QuickLauncherStore(root,"desktop-"+layout).Read();
+            Check(Read(11)?.Target==browser && Read(12)?.Target==FirstUrl &&
+                reloaded.Groups.Select(g=>g.Slot).SequenceEqual([11,12,13,15]), "Batch placement skips occupied slots and survives reopen.");
+            if (!SystemParameters.HighContrast)
+            {
+                Until(() => Descendants(Find<FrameworkElement>(view, "QuickLauncherSlot-16"))
+                    .OfType<Image>().Any(i => i.IsVisible && i.Source == expectedIcon));
+            }
+            GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view),"launcher-shortcut-saved-"+layout+".png");
+            var target = Find<ButtonBase>(view, "QuickLauncherRun-" + keep);
+            Hit(target,payload,DragDrop.DragOverEvent,.5,allowed);
+            Check(AutomationProperties.GetItemStatus(Find<FrameworkElement>(view,"QuickLauncherGroup-"+keep))=="13번 · 그룹 추가",
+                "An occupied center announces grouping instead of a new cell.");
+            Hit(target,payload,DragDrop.DropEvent,.5,allowed);
+            Until(()=>store.Read().Groups.Single(g=>g.Id==keep).Items.Count==2);
+            var before = File.ReadAllBytes(store.FilePath);
+            Reject(()=>store.AddSeparately(store.Read().Revision,[Web(FirstUrl),Web(SecondUrl)],23));
+            Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Overflow never wraps or partially registers.");
+            Console.WriteLine($"PASS launcher {layout} native shortcut drop: numbered preview, exact slot 16, batch gaps, group and restart.");
+        }
+        finally { host.Close(); Pump(); }
+    }
+}

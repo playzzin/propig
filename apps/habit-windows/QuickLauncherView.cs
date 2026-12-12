@@ -260,7 +260,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Say(error.Message, true);
     }
 
-    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null)
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null, bool directSlot = false)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -277,7 +277,10 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (!Valid(at)) return;
             if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
             var before = state!;
-            state = emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
+            bool spread = directSlot && emptySlot.HasValue && groupId == null && items.Length > 1 &&
+                items.All(i => i.Action == "app" && i.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
+            state = spread ? store.AddSeparately(at.Revision, items, emptySlot) :
+                emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
                 insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
                 store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
             bool created = groupId == null || insertAfter.HasValue;
@@ -286,7 +289,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
             CloseForm();
             RenderGroups();
-            if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
+            if (spread) Say($"{saved.Slot + 1}번부터 빈칸에 바로가기 {state.Groups.Count - before.Groups.Count}개를 등록했어요.");
+            else if (created && compact) Say($"{saved.Slot + 1}번 칸에 ‘{saved.Name}’을 등록했어요.");
+            else if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
             else if (state.Revision == before.Revision) Say("이미 그룹에 등록된 항목입니다.");
             else Say($"‘{saved.Name}’에 항목을 추가했습니다.");
             if (restoreFocus) FocusGroup(saved.Id);

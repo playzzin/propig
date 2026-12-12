@@ -56,20 +56,20 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
     internal static WindowsLaunchTarget? ResolveDeckPath(string value) => GeuttunDeckDropTargets.IsLocalShape(value)
         ? ResolveCore(value, deck: true) : null;
 
-    private static WindowsLaunchTarget? ResolveCore(string? value, bool deck)
+    private static WindowsLaunchTarget? ResolveCore(string? value, bool deck, Action<string>? problem = null)
     {
         if (value is not { Length: > 0 and <= 2048 } || value.Any(char.IsControl)) return null;
         try
         {
             var expanded = deck ? value : Environment.ExpandEnvironmentVariables(value.Trim());
-            return AppIdFromPath(expanded) is { } app ? RegisteredApp(app) : ResolvePath(expanded, allowShortcut: true, deck);
+            return AppIdFromPath(expanded) is { } app ? RegisteredApp(app) : ResolvePath(expanded, allowShortcut: true, deck, problem);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
             COMException or InvalidOperationException or NotSupportedException or Win32Exception or System.Security.SecurityException or
             Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return null; }
     }
 
-    private static WindowsLaunchTarget? ResolvePath(string value, bool allowShortcut, bool deck = false)
+    private static WindowsLaunchTarget? ResolvePath(string value, bool allowShortcut, bool deck = false, Action<string>? problem = null)
     {
         if (deck && !GeuttunDeckDropTargets.IsLocalShape(value)) return null;
         var path = LocalPath(value, allowPercent: deck);
@@ -83,7 +83,7 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
         if (Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) && GetBinaryType(path, out var type) && type is 0 or 6)
             return new(path, null, null, null, null, Path.GetDirectoryName(path), identity);
         if (allowShortcut && Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
-            return ResolveShortcut(path, identity, deck);
+            return ResolveShortcut(path, identity, deck, problem);
         if (!deck) return null;
         if (Path.GetExtension(path).Equals(".url", StringComparison.OrdinalIgnoreCase))
             return ReadInternetShortcut(path, identity);
@@ -140,7 +140,7 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
         return true;
     }
 
-    private static WindowsLaunchTarget? ResolveShortcut(string path, FileIdentity identity, bool deck)
+    private static WindowsLaunchTarget? ResolveShortcut(string path, FileIdentity identity, bool deck, Action<string>? problem)
     {
         if (identity.Size is < 76 or > 1024 * 1024) return null;
         // Keep the file stable while Windows reads its metadata. The hash also fingerprints authored settings.
@@ -182,7 +182,12 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
                     args = [];
                 }
             }
-            if (target == null || (deck || target.Folder != null || target.Packaged) && args.Length != 0) return null;
+            if (target == null) return null;
+            if (args.Length != 0 && (target.Folder != null || target.Packaged || deck && !DesktopAppOptions(target, args)))
+            {
+                problem?.Invoke("이 바로가기의 실행 옵션은 지원하지 않아요. 원본 프로그램(.exe)을 놓아 주세요.");
+                return null;
+            }
             if (target.Folder == null && !target.Packaged && target.Document == null && target.InternetAddress == null && !target.ComputerFolder)
             {
                 buffer.Clear();
@@ -190,10 +195,15 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
                 if (buffer.Length > 0)
                 {
                     var working = ResolvePath(Environment.ExpandEnvironmentVariables(buffer.ToString()), allowShortcut: false);
-                    if (working?.Folder == null) return null;
+                    if (working?.Folder == null)
+                    {
+                        problem?.Invoke("바로가기의 ‘시작 위치’ 폴더를 찾을 수 없어요. 바로가기 속성을 확인해 주세요.");
+                        return null;
+                    }
                     target = target with { WorkingDirectory = working.Folder, WorkingIdentity = working.Identity };
                 }
-                target = target with { Arguments = args.Length == 0 ? null : rawArgs, AppId = WindowsLaunchMonitor.ShortcutAppId(path) };
+                target = target with { Arguments = args.Length == 0 ? null : rawArgs, AppId = WindowsLaunchMonitor.ShortcutAppId(path),
+                    ShortcutIcon = deck ? LocalShortcutIcon(link) : null };
             }
             return target with { Shortcut = path, ShortcutHash = hash, ShortcutIdentity = identity };
         }
@@ -312,6 +322,12 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
         void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length);
         void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
         void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder arguments, int length);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
+        void GetHotkey(out ushort key);
+        void SetHotkey(ushort key);
+        void GetShowCmd(out int command);
+        void SetShowCmd(int command);
+        [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length, out int index);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

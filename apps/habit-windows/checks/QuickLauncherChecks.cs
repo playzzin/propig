@@ -25,6 +25,8 @@ internal static partial class QuickLauncherChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--quick-launcher"]) Run();
+        else if (args is ["--desktop-shortcut-drop"]) RunShortcutDrop();
+        else if (args is ["--desktop-shortcut-drop-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, shortcuts: true));
         else if (args is ["--launcher-knob"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
         else if (args is ["--launcher-knob-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, knobOnly:true));
         else if (args is ["--quick-launcher-dock"]) RunDock();
@@ -41,12 +43,14 @@ internal static partial class QuickLauncherChecks
     internal static void Run()
     {
         DesktopLayerChecks.RunOnFixtureDesktop("--launcher-stability-child", 90_000);
+        RunShortcutDrop();
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
         RunDock();
         RunSkins();
         RunLayouts();
     }
 
+    private static void RunShortcutDrop() => DesktopLayerChecks.RunOnFixtureDesktop("--desktop-shortcut-drop-child", 90_000);
     private static void RunDock() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-dock-child");
 
     private static void RunSkins() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-skins-child");
@@ -56,7 +60,7 @@ internal static partial class QuickLauncherChecks
         DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
     }
 
-    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false)
+    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false, bool shortcuts = false)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "The launcher window requires a private desktop.");
         var fixture = Directory.CreateTempSubdirectory("propig-quick-launcher-");
@@ -69,6 +73,7 @@ internal static partial class QuickLauncherChecks
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
             _ = new WidgetThemeResources(app);
+            if (shortcuts) { CheckShortcutDrops(fixture.FullName); return; }
             if (knobOnly) { CheckKnob(fixture.FullName); return; }
             if (layouts)
             {
@@ -133,7 +138,7 @@ internal static partial class QuickLauncherChecks
         return new(exe, second, link, Directory.CreateDirectory(Path.Combine(root, "fixture folder")).FullName);
     }
 
-    private static void SaveLink(string path, string target, string arguments = "")
+    private static void SaveLink(string path, string target, string arguments = "", string? icon = null)
     {
         var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
         object? shortcut = null;
@@ -142,6 +147,7 @@ internal static partial class QuickLauncherChecks
             dynamic item = shortcut = ((dynamic)shell).CreateShortcut(path);
             item.TargetPath = target;
             item.Arguments = arguments;
+            if (icon != null) item.IconLocation = icon + ",0";
             item.Save();
         }
         finally
