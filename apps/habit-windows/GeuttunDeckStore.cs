@@ -107,7 +107,7 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false)
+        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false, bool switchingProfile = false)
     {
         lock (history)
         {
@@ -152,9 +152,12 @@ internal sealed partial class GeuttunDeckStore
                 // Refuse before replacing the file: a layout over the limit could not be opened again.
                 using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
                 snapshots.ProtectUpgrade(oldVersion, state.Version);
-                bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
-                    oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
-                snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
+                if (!switchingProfile)
+                {
+                    bool layoutChanged = ActiveProfile(state) == profile &&
+                        (oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
+                    snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot, layoutChanged);
+                }
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.
                 if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
@@ -254,7 +257,7 @@ internal sealed partial class GeuttunDeckStore
             if (compare && existing != expected) throw new InvalidOperationException(Changed);
             WriteSlot(state, keys, slot, existing, key, restoring: false);
             return KeyEditLabel(existing, keys.GetValueOrDefault(slot));
-        });
+        }, destructive: key == null);
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
@@ -281,7 +284,8 @@ internal sealed partial class GeuttunDeckStore
             foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
             // A selection batch names what the user asked for, even when some keys were already equal.
             return label ?? BatchLabel(kind, changes, keys);
-        }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup);
+        }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup,
+            destructive: changes.Count(c => c.Expected != null) > changes.Count(c => c.Value != null));
     }
 
     private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,
@@ -390,7 +394,7 @@ internal sealed partial class GeuttunDeckStore
                 remaining.Keys[slot] = key.WithoutPage(pageId);
         if (state.ActivePageId == pageId) state.ActivePageId = VisiblePages(state)[Math.Min(index, visible.Count - 2)].Id;
         return "페이지 삭제";
-    });
+    }, destructive: true);
 
     internal GeuttunDeckState SetMonitor(string? id)
     {

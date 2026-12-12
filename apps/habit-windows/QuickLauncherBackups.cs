@@ -10,28 +10,29 @@ internal sealed partial class QuickLauncherStore
     internal string WithBackupNotice(string message) => snapshots.TakeWarning()
         ? message + " 자동 백업에 실패했어요. 저장 공간과 권한을 확인하세요." : message;
 
+    internal BackupPoint[] BackupHistory() => snapshots.History();
     internal DateTimeOffset[] BackupDates() => snapshots.Dates();
     internal void OpenBackupFolder() => snapshots.OpenFolder();
 
-    private ProfilesFile ReadBackup(DateTimeOffset stamp)
+    private ProfilesFile ReadBackup(DateTimeOffset stamp, DateOnly? day)
     {
-        using var input = snapshots.Open(stamp);
+        using var input = snapshots.Open(stamp, day);
         if (input.Length is < 1 or > MaxFileBytes) throw BadProfiles();
         var data = JsonSerializer.Deserialize<ProfilesFile>(input) ?? throw BadProfiles();
         Prepare(data);
         return data;
     }
 
-    internal LauncherProfile[] BackupProfiles(DateTimeOffset stamp)
+    internal LauncherProfile[] BackupProfiles(DateTimeOffset stamp, DateOnly? day = null)
     {
-        var data = ReadBackup(stamp);
+        var data = ReadBackup(stamp, day);
         return data.Profiles!.OrderByDescending(p => p.Id == data.ActiveProfileId)
             .Select(p => new LauncherProfile(p.Id,p.Name) { GroupCount = p.Groups.Count }).ToArray();
     }
 
-    internal LauncherState RestoreBackup(long revision, DateTimeOffset stamp, string id)
+    internal LauncherState RestoreBackup(long revision, DateTimeOffset stamp, string id, DateOnly? day = null)
     {
-        var profile = Profile(ReadBackup(stamp),id);
+        var profile = Profile(ReadBackup(stamp, day),id);
         // Use a fresh identity for every restored group. Never reactivate a deleted XL link.
         return ImportProfile(revision,new(ProfileFormat,1,profile.Name,profile.Layout,profile.ButtonCount,
             profile.Mascot ?? ReadAppearance().Mascot,profile.Groups));
@@ -70,9 +71,9 @@ internal sealed partial class QuickLauncherView
         }));
         var restore = Command("새 프로필로 복원","LauncherBackupRestore","기존 프로필을 그대로 두고 복원",() =>
         {
-            if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag: DateTimeOffset stamp } ||
+            if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag: BackupPoint point } ||
                 profiles.SelectedItem is not ComboBoxItem { Tag: string id }) return;
-            ChangeConfiguration(at,()=>store.RestoreBackup(at.Revision,stamp,id),
+            ChangeConfiguration(at,()=>store.RestoreBackup(at.Revision,point.Stamp,id,point.Day),
                 "새 프로필로 복원했습니다. XL 키와 자동 전환 앱은 필요할 때 다시 연결하세요.",true);
         });
         restore.IsEnabled = false;
@@ -83,8 +84,8 @@ internal sealed partial class QuickLauncherView
             if (!Current() || dates.Items.Count > 0) return;
             try
             {
-                foreach (var stamp in store.BackupDates())
-                    dates.Items.Add(new ComboBoxItem { Content=stamp.ToLocalTime().ToString("yyyy-MM-dd  HH:mm:ss"), Tag=stamp });
+                foreach (var point in store.BackupHistory())
+                    dates.Items.Add(new ComboBoxItem { Content=point.Label, Tag=point });
                 if (dates.Items.Count == 0) hint.Text="아직 백업이 없어요. 프로필을 편집할 때 이 PC에 저장됩니다.";
                 else dates.SelectedIndex=0;
             }
@@ -95,17 +96,17 @@ internal sealed partial class QuickLauncherView
             var request=++ticket;
             profiles.Items.Clear();
             restore.IsEnabled=false;
-            if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag:DateTimeOffset stamp }) return;
+            if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag: BackupPoint point }) return;
             hint.Text="백업 확인 중…";
             try
             {
-                var choices = await Task.Run(()=>store.BackupProfiles(stamp));
+                var choices = await Task.Run(()=>store.BackupProfiles(point.Stamp,point.Day));
                 if (!Current() || request != ticket) return;
                 foreach (var profile in choices)
                     profiles.Items.Add(new ComboBoxItem { Tag=profile.Id,Content=$"{profile.Name}  ·  그룹 {profile.GroupCount}개" });
                 profiles.SelectedIndex=0;
                 restore.IsEnabled=state!.Profiles.Count < QuickLauncherStore.MaxProfiles;
-                hint.Text=restore.IsEnabled ? $"이 PC의 최근 백업 {GeuttunDeckSnapshots.Limit}개까지 보관합니다. 기존 프로필은 그대로 남습니다." :
+                hint.Text=restore.IsEnabled ? $"최근 {GeuttunDeckSnapshots.Limit}개와 일별 {GeuttunDeckSnapshots.DailyLimit}일치를 따로 보관합니다." :
                     "프로필이 가득 찼어요. 빈자리를 만든 후 복원하세요.";
             }
             catch (Exception error) when (Expected(error))

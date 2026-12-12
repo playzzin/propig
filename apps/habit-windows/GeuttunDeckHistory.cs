@@ -129,7 +129,7 @@ internal sealed partial class GeuttunDeckStore
         return new(HistoryChanged);
     }
 
-    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null)
+    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null, bool destructive = false)
     {
         GeuttunDeckHistory.Layout? before = null;
         string? label = null;
@@ -142,7 +142,7 @@ internal sealed partial class GeuttunDeckStore
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
-                GeuttunDeckHistory.Layout.Capture(state, before), registration, editGroup)));
+                GeuttunDeckHistory.Layout.Capture(state, before), registration, editGroup)), forceSnapshot: destructive);
     }
 
     internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>

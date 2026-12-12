@@ -66,7 +66,7 @@ internal sealed partial class QuickLauncherStore
                 data.ManualProfileId = null;
             }
             return true;
-        }, forceBackup: copy.Move);
+        });
     }
 
     // One-step undo only. A revision written by another window or a later user edit invalidates it.
@@ -79,6 +79,6 @@ internal sealed partial class QuickLauncherStore
             data.ActiveProfileId = before.ActiveProfileId;
             data.ManualProfileId = before.ManualProfileId;
             return true;
-        }, forceBackup: true);
+        });
     }
 }
