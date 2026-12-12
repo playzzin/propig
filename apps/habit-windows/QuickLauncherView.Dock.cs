@@ -300,14 +300,14 @@ internal sealed partial class QuickLauncherView
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
         run.MouseLeave += (_, _) => surface.Fill = DockTile;
         AttachSlotKeys(run,absoluteSlot);
-        run.ToolTip = group.Name + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
+        run.ToolTip = $"{absoluteSlot + 1}번 칸 · {group.Name}" + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
             $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
             "\n" + LauncherGroupChoice.ReuseHint);
         AutomationProperties.SetHelpText(run, "Enter로 열기, F2로 편집, Delete로 삭제, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
             run.Cursor=Cursors.SizeAll;
-            run.ToolTip=moveSource==null?group.Name+" · 끌거나 클릭하여 이동 선택":"선택한 바로가기를 이 버튼 앞에 놓기";
+            run.ToolTip=$"{absoluteSlot + 1}번 칸 · " + (moveSource==null?group.Name+" · 끌거나 클릭하여 이동 선택":"선택한 바로가기를 이 버튼 앞에 놓기");
             AutomationProperties.SetName(run,group.Name+" · 배치 편집");
             AutomationProperties.SetHelpText(run,"끌어서 이동하거나 Enter로 선택하고 놓을 칸을 누르세요. F2 편집, Delete 삭제 확인.");
             if(moveSource==group.Id) AutomationProperties.SetItemStatus(run,"이동할 바로가기");
@@ -347,7 +347,7 @@ internal sealed partial class QuickLauncherView
         if(editingLayout)
         {
             Side("QuickLauncherEdit-", "편집", "\uE70F", HorizontalAlignment.Left, () => EditGroup(at, group));
-            Side("QuickLauncherDelete-", "삭제", "\uE711", HorizontalAlignment.Right, () => ShowRemove(at, group, null));
+            Side("QuickLauncherDelete-", "칸 비우기", "\uE711", HorizontalAlignment.Right, () => ShowRemove(at, group, null));
         }
         Button Side(string id, string name, string symbol, HorizontalAlignment side, Action click)
         {
@@ -513,7 +513,9 @@ internal sealed partial class QuickLauncherView
             foreach (var image in openArt.Back.Children.OfType<Image>().Concat(openArt.Front.Children.OfType<Image>())) Pose(image);
     }
 
-    private void DockNotice(string message, bool warning)
+    private Action? undoClear;
+
+    private void DockNotice(string message, bool warning, LauncherGroup? cleared = null)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
         AnnounceStatus(dockStatus, message);
@@ -536,8 +538,23 @@ internal sealed partial class QuickLauncherView
                 amount.BeginAnimation(ScaleTransform.ScaleXProperty,
                     new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
         }
-        bool interactive = busy && warning && retryGroup != null;
-        if (interactive && retryGroup is {} retry)
+        if (cleared != null && Position() is { } at && state is { } after)
+        {
+            var profile = after.ActiveProfileId;
+            void Undo()
+            {
+                if (undoClear != Undo || !Valid(at) || busy || ManagerWindow != null || dockFolded) return;
+                StopNotice();
+                Save(at, () => store.RestoreCleared(at.Revision, profile, cleared), $"{cleared.Slot + 1}번 칸을 복원했어요", cleared.Id);
+            }
+            undoClear = Undo;
+            var restore = Command("실행 취소", "QuickLauncherUndoClear", $"{cleared.Name} 복원 (Ctrl+Z)", Undo);
+            AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
+            restore.Margin = new(0, 5, 0, 1);
+            content.Children.Add(restore);
+        }
+        bool interactive = undoClear != null || busy && warning && retryGroup != null;
+        if (busy && warning && retryGroup is {} retry)
         {
             var again = Command($"실패한 {retry.Failed.Length}개만 다시 열기","LauncherRetryFailed","실패한 항목만 재시도",() =>
             {
@@ -558,6 +575,7 @@ internal sealed partial class QuickLauncherView
 
     private void StopNotice()
     {
+        undoClear = null;
         restorePose?.Invoke();
         restorePose = null;
         noticeTimer?.Stop();

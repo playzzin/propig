@@ -49,6 +49,8 @@ internal static class GeuttunDeckInspectorChecks
         var panel = (GroupBox)view.FindName("InspectorHost");
         var edit = (Button)view.FindName("Edit");
         var grid = (UniformGrid)view.FindName("Keys");
+        var viewport = (ScrollViewer)view.FindName("KeyViewport");
+        var chip = (TextBlock)view.FindName("InspectorChip");
         var notice = (DockPanel)view.FindName("LayoutNotice");
         var noticeText = (TextBlock)view.FindName("LayoutNoticeText");
         var undoNotice = (Button)view.FindName("UndoNotice");
@@ -63,9 +65,11 @@ internal static class GeuttunDeckInspectorChecks
             Check(view.IsEditing && panel.IsVisible && GeuttunDeckView.GetInspectorSelected(Slot(index)) &&
                 !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
                 app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1, "선택한 키를 기존 창의 패널에서 편집합니다.");
-            var gridRight = grid.TransformToAncestor(view).Transform(new Point(grid.ActualWidth, 0)).X;
+            Check(chip.IsVisible && chip.Text == $"{index + 1}번 키", "편집 패널 상단에서 선택한 키 번호를 확인합니다.");
+            var gridRight = viewport.TransformToAncestor(view).Transform(new Point(viewport.ActualWidth, 0)).X;
             var panelLeft = panel.TransformToAncestor(view).Transform(new Point(0, 0)).X;
-            Check(grid.ActualWidth > 0 && gridRight <= panelLeft, "패널은 키 격자의 오른쪽에 있습니다.");
+            Check(viewport.ActualWidth > 0 && grid.ActualWidth >= grid.Columns * 36 - 1 && gridRight <= panelLeft,
+                "키의 너비를 확보하고 격자 표시 영역이 편집 패널과 겹치지 않습니다.");
         }
 
         try
@@ -99,6 +103,7 @@ internal static class GeuttunDeckInspectorChecks
                 !Advanced().IsExpanded && AutomationProperties.GetHelpText(Advanced()) == "길게: 폴더 열기 · 두 번: 동작 없음" &&
                 Visuals<TextBlock>(Advanced()).Any(t => t.IsVisible && t.Text == "길게: 폴더 열기 · 두 번: 동작 없음"),
                 "F2는 이름에 초점을 맞추며 고급 옵션은 설정 요약과 함께 접혀 있습니다.");
+            GeuttunDeckEditorFlowChecks.Capture(view, "xl-edit-target.png");
 
             var title = Title();
             title.Text = "집";
@@ -169,8 +174,16 @@ internal static class GeuttunDeckInspectorChecks
             Pump();
             Press(MenuAction(Slot(31), "32번 키 편집…"));
             CheckPanel(31);
+            var keyCenter = Slot(31).TranslatePoint(new Point(Slot(31).ActualWidth / 2, Slot(31).ActualHeight / 2), viewport);
+            Check(viewport.ScrollableWidth > 0 && keyCenter.X > 0 && keyCenter.X < viewport.ActualWidth,
+                "좁은 창에서는 선택한 마지막 키까지 자동으로 가로 스크롤합니다.");
             Check(!Command("다음 키 ›").IsEnabled && Command("이전 키 ‹").IsEnabled && Advanced().IsExpanded,
                 "창을 더 넓힐 수 없어도 오른쪽 패널과 이동 버튼을 유지합니다.");
+            for (int i = 0; i < 3; i++) Press(Command("이전 키 ‹"));
+            CheckPanel(28);
+            var movedCenter = Slot(28).TranslatePoint(new Point(Slot(28).ActualWidth / 2, 0), viewport);
+            Check(movedCenter.X > 0 && movedCenter.X < viewport.ActualWidth, "패널에서 키를 바꿀 때도 격자가 따라옵니다.");
+            for (int i = 0; i < 3; i++) Press(Command("다음 키 ›"));
             var search = Named<TextBox>(panel, "동작 또는 대상 검색");
             search.Focus();
             Check(SendKey(search, Key.Escape, imeProcessed: true) && search.IsKeyboardFocused,
@@ -180,6 +193,8 @@ internal static class GeuttunDeckInspectorChecks
             Check(SendKey(Slot(31), Key.Escape) && !view.IsEditing, "격자에서 Esc를 누르면 편집을 끝냅니다.");
             Press(MenuAction(Slot(8), "비우기 (Delete)"));
             Check(SavedKey(8) == null && notice.IsVisible, "실행 모드에서도 우클릭으로 키를 비울 수 있습니다.");
+            Check(!((DockPanel)view.FindName("Footer")).IsVisible, "실행 취소가 보이는 동안 기본 안내를 중복 표시하지 않습니다.");
+            GeuttunDeckEditorFlowChecks.Capture(view, "xl-cleared.png");
             Until(() => !notice.IsVisible, "약 5초 뒤 알림이 사라집니다.", seconds: 8);
             Check(Slot(8).Focus() && SendKey(Slot(8), Key.Z, ModifierKeys.Control) && SavedKey(8)?.Action == "web",
                 "알림이 사라진 뒤에도 변경은 실행 취소 기록에 남습니다.");
@@ -200,6 +215,14 @@ internal static class GeuttunDeckInspectorChecks
             Press(MenuAction(Slot(7), "자리 바꾸기"));
             Press(Slot(9));
             CheckPanel(9);
+            Check(((ScrollViewer)view.FindName("InspectorViewport")).VerticalOffset == 0,
+                "새 키로 옮긴 뒤 이전 편집 위치 대신 미리보기부터 보여 줍니다.");
+            var clear = (Button)view.FindName("InspectorClear");
+            Check(Math.Abs(clear.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1 &&
+                chip.ActualWidth >= 35, "좁은 패널에서도 키 번호와 비우기, 실행 취소가 한 줄에 들어갑니다.");
+            Check(AutomationProperties.GetHelpText((Button)view.FindName("InspectorClear")).Contains("10번 키"),
+                "이동 직후 비우기 대상도 새 위치를 따라갑니다.");
+            GeuttunDeckEditorFlowChecks.Capture(view, "xl-selected-narrow.png");
             Check(Slot(9).IsKeyboardFocused && !feedback.Text.Contains(pending) && SavedKey(7) == null && SavedKey(9) == original,
                 "이동한 키에 선택과 초점이 따라가고 이전 안내가 남지 않습니다.");
             Check(SendKey(Slot(9), Key.Delete) && SavedKey(9) == null && SavedKey(8)?.Action == "web",
@@ -219,6 +242,8 @@ internal static class GeuttunDeckInspectorChecks
             Pump();
             Check(SendKey(menu, Key.Delete) && !menu.IsOpen && SavedKey(8) == null && SavedKey(7) == original,
                 "우클릭 메뉴를 열어 둔 채 Delete를 누르면 메뉴를 연 키만 비웁니다.");
+            Press(MenuAction(Slot(7), "자리 바꾸기"));
+            Check(feedback.IsVisible && feedback.Text.Contains(pending), "비우기 알림이 다음 이동 안내를 가리지 않습니다.");
             Console.WriteLine("PASS XL 자리 바꾸기 대기 취소, 도착 키 선택과 비우기, 복원, 빈 키와 오래된 메뉴 보호");
             Console.WriteLine("PASS XL 오른쪽 패널, 창 복원, 입력 묶음 자동 저장, 실행 취소, 시험 실행, 비우기, 고급 옵션 및 미지정 대상");
         }

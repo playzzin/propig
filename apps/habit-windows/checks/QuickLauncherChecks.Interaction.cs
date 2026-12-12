@@ -100,6 +100,18 @@ internal static partial class QuickLauncherChecks
                 Click(oldEdit);Pump();Check(view.ManagerWindow==null,"A detached edit chip cannot reopen delete confirmation.");
                 Click(B("QuickLauncherRun-"+ids[0]));Until(()=>sent.Count==1);
                 Check(sent.Single().FileName==DockUrl(0),"Only a new normal-mode click dispatches the chosen item.");
+                Until(() => B("QuickLauncherDockMenu").IsEnabled, "launcher idle after dispatch");
+                ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherLayoutEdit");
+                view.RevealDockGroup(ids[0]);
+                Click(B("QuickLauncherRun-" + ids[0])); Pump();
+                Click(B("QuickLauncherDelete-" + ids[0]));
+                Click(Find<ButtonBase>(Manager(view, "QuickLauncherCancel"), "QuickLauncherCancel")); Pump();
+                Check(AutomationProperties.GetItemStatus(B("QuickLauncherRun-" + ids[0])) == "이동할 바로가기",
+                    "Cancelling a clear preserves the selected move.");
+                Click(B("QuickLauncherDelete-" + ids[0]));
+                Click(Find<ButtonBase>(Manager(view, "QuickLauncherConfirm"), "QuickLauncherConfirm")); Pump();
+                Click(B("QuickLauncherEmpty-7"));
+                Check(Manager(view, "QuickLauncherInput").IsVisible && sent.Count == 1, "After clearing the move source, a vacancy opens the add form.");
             }
             finally{view.ManagerWindow?.Close();host.Close();}
         }

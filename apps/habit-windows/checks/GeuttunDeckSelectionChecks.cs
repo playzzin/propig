@@ -170,6 +170,7 @@ internal static class GeuttunDeckSelectionChecks
             Selection(1, 2, 10);
             colorInput.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
+            Check(Equals(Find<Button>("MultiClear").Content, "2개 비우기"), "비우기 버튼은 선택한 빈칸을 제외한 개수를 표시합니다.");
 
             Check(Slot(10).Focus() && KeyAt(10, Key.Delete, imeProcessed: true) && notice.IsVisible,
                 "격자에서 Delete를 누르면 확인 없이 선택한 키를 비웁니다.");

@@ -92,12 +92,14 @@
                             <Setter TargetName="Sheen" Property="Background" Value="#22000000"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
-                        <Trigger Property="local:GeuttunDeckView.InspectorSelected" Value="True">
-                            <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
-                        </Trigger>
                         <Trigger Property="local:GeuttunDeckView.KeySelected" Value="True">
                             <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
                             <Setter TargetName="SelectionMark" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="local:GeuttunDeckView.InspectorSelected" Value="True">
+                            <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="SelectionMark" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="SelectedRing" Property="Margin" Value="1"/>
                         </Trigger>
                         <Trigger Property="local:GeuttunDeckView.KeyDragSource" Value="True">
                             <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
@@ -211,9 +213,46 @@
                   </LinearGradientBrush></Border.Background>
                   <Border Margin="2" CornerRadius="10" BorderBrush="{DynamicResource GeuttunBrushBorderSubtle}" BorderThickness="1"/>
               </Border>
-              <Grid x:Name="DeckBody" Margin="5" KeyboardNavigation.DirectionalNavigation="Contained">
-                  <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
-              </Grid>
+              <ScrollViewer x:Name="KeyViewport" Margin="5" HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Disabled" Focusable="False"
+                            AutomationProperties.Name="XL 키 격자">
+                  <ScrollViewer.Resources>
+                      <Style TargetType="ScrollBar">
+                          <Setter Property="Height" Value="12"/>
+                          <Setter Property="Template">
+                              <Setter.Value>
+                                  <ControlTemplate TargetType="ScrollBar">
+                                      <Grid Background="Transparent">
+                                          <Border Background="{DynamicResource GeuttunBrushChromeScrollTrack}" Margin="0,3" CornerRadius="3"/>
+                                          <Track x:Name="PART_Track" Orientation="Horizontal">
+                                              <Track.DecreaseRepeatButton>
+                                                  <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Style="{StaticResource HabitScrollPage}"/>
+                                              </Track.DecreaseRepeatButton>
+                                              <Track.Thumb>
+                                                  <Thumb Focusable="False" Cursor="Hand">
+                                                      <Thumb.Template>
+                                                          <ControlTemplate TargetType="Thumb">
+                                                              <Grid Background="Transparent">
+                                                                  <Border Margin="0,3" CornerRadius="3" Background="{DynamicResource GeuttunBrushChromeScrollThumb}"/>
+                                                              </Grid>
+                                                          </ControlTemplate>
+                                                      </Thumb.Template>
+                                                  </Thumb>
+                                              </Track.Thumb>
+                                              <Track.IncreaseRepeatButton>
+                                                  <RepeatButton Command="{x:Static ScrollBar.PageRightCommand}" Style="{StaticResource HabitScrollPage}"/>
+                                              </Track.IncreaseRepeatButton>
+                                          </Track>
+                                      </Grid>
+                                  </ControlTemplate>
+                              </Setter.Value>
+                          </Setter>
+                      </Style>
+                  </ScrollViewer.Resources>
+                  <Grid x:Name="DeckBody" KeyboardNavigation.DirectionalNavigation="Contained">
+                      <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
+                  </Grid>
+              </ScrollViewer>
               <Viewbox x:Name="ScreenOnlyLegend" Grid.Row="1" Visibility="Collapsed" Margin="6,4,6,0"
                        HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly" IsHitTestVisible="False">
                   <StackPanel Orientation="Horizontal">
@@ -252,16 +291,31 @@
                         </Border>
                     </ControlTemplate>
                 </GroupBox.Template>
-                <ScrollViewer x:Name="InspectorViewport" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                    <DockPanel>
-                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-                            <Button x:Name="InspectorUndo" Content="실행 취소" Style="{StaticResource XlChip}"
-                                    AutomationProperties.Name="실행 취소" AutomationProperties.AutomationId="XLInspectorUndo"/>
-                            <Button x:Name="InspectorRedo" Content="다시 실행" Style="{StaticResource XlChip}"
-                                    AutomationProperties.Name="다시 실행" AutomationProperties.AutomationId="XLInspectorRedo"/>
-                            <Button x:Name="InspectorClear" Content="키 비우기" Style="{StaticResource XlChip}" Visibility="Collapsed"
-                                    AutomationProperties.Name="키 비우기"/>
-                        </WrapPanel>
+                <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,1,0,5">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="InspectorUndo" Style="{StaticResource XlChip}" Width="26" Padding="2"
+                                        AutomationProperties.Name="실행 취소" AutomationProperties.AutomationId="XLInspectorUndo"
+                                        ToolTipService.ShowOnDisabled="True" AutomationProperties.AcceleratorKey="Ctrl+Z">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.5" StrokeLineJoin="Round" Data="M5,1 L1,5 L5,9 M1,5 H9 A4,4 0 1 1 9,13 H6"/>
+                                </Button>
+                                <Button x:Name="InspectorRedo" Style="{StaticResource XlChip}" Width="26" Margin="3,0,0,0" Padding="2"
+                                        AutomationProperties.Name="다시 실행" AutomationProperties.AutomationId="XLInspectorRedo"
+                                        ToolTipService.ShowOnDisabled="True" AutomationProperties.AcceleratorKey="Ctrl+Y">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.5" StrokeLineJoin="Round" Data="M9,1 L13,5 L9,9 M13,5 H5 A4,4 0 1 0 5,13 H8"/>
+                                </Button>
+                                <Button x:Name="InspectorClear" Content="비우기" Style="{StaticResource XlChip}" Margin="5,0,0,0" Padding="5,2"
+                                        Visibility="Collapsed" AutomationProperties.Name="키 비우기"/>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5" Padding="6,3" Margin="0,0,3,0"
+                                    Background="{DynamicResource HabitMint}">
+                                <TextBlock x:Name="InspectorChip" Foreground="{DynamicResource HabitInk}" TextTrimming="CharacterEllipsis"
+                                           FontSize="11" FontWeight="SemiBold" AutomationProperties.AutomationId="XLInspectorTarget"/>
+                            </Border>
+                        </DockPanel>
+                    <ScrollViewer x:Name="InspectorViewport" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                         <Grid>
                             <StackPanel Visibility="{Binding Visibility, ElementName=InspectorEmpty}" Margin="0,10,0,0">
                                 <TextBlock x:Name="InspectorEmpty" Text="편집할 키를 선택하세요." TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
@@ -300,8 +354,8 @@
                                 </ContentPresenter.Content>
                             </ContentPresenter>
                         </Grid>
-                    </DockPanel>
-                </ScrollViewer>
+                    </ScrollViewer>
+                </DockPanel>
             </GroupBox>
         </Grid>
         <Grid x:Name="MonitorRow" Grid.Row="4" Margin="3,5,3,1">
@@ -318,7 +372,7 @@
             <TextBlock x:Name="ScreenNotice" Grid.Column="2" Text="! 화면 분리됨" Margin="5,0,1,0" VerticalAlignment="Center"
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
-        <StackPanel Grid.Row="5">
+        <StackPanel Grid.Row="5" MinHeight="27">
         <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
             <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{StaticResource XlChip}"
                     AutomationProperties.Name="실행 취소"/>
