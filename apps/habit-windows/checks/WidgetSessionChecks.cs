@@ -726,7 +726,7 @@ internal static partial class WidgetSessionChecks
         var entry = WidgetEntry.ById(oldId)!;
         Check(entry.Id == id, "The old shortcut opens its matching local deck.");
         controller.ActivatePanel(oldId);
-        var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.Label} 위젯");
+        var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.WindowName} 위젯");
         var small = WidgetPresentation.Sizes(entry).Single(p => p.Label == "작게").Size;
         window.Width = small.Width;
         window.Height = small.Height;
@@ -746,7 +746,7 @@ internal static partial class WidgetSessionChecks
     private static async Task CheckManagerPresets(Application app, HabitApp controller, string directory)
     {
         ProPigWindow WindowFor(string id) => app.Windows.OfType<ProPigWindow>().Single(window =>
-            window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+            window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.WindowName} 위젯");
         controller.ActivatePanel("clock");
         var clock = WindowFor("clock");
         clock.SetWidgetSize(WidgetPresentation.Sizes(WidgetEntry.ById("clock")!).First().Size, clock.MonitorWorkArea());
@@ -941,7 +941,7 @@ internal static partial class WidgetSessionChecks
             foreach (var entry in entries) controller.ActivatePanel(entry.Id);
         }
         ProPigWindow Find(WidgetEntry entry) => app.Windows.OfType<ProPigWindow>()
-            .Single(window => window.Title == $"그뚠뎃 {entry.Label} 위젯");
+            .Single(window => window.Title == $"그뚠뎃 {entry.WindowName} 위젯");
         LocalPcWidgetView Local(string id) => Visuals<LocalPcWidgetView>(Find(WidgetEntry.ById(id)!)).Single();
         Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "geuttun-xl"]),
             "Exactly three resident windows use a native renderer.");
@@ -1264,7 +1264,7 @@ internal static partial class WidgetSessionChecks
         {
             var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
-            var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.Label} 위젯");
+            var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.WindowName} 위젯");
             Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
             window.Width = window.MinWidth;
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -1927,7 +1927,7 @@ internal static partial class WidgetSessionChecks
             {
                 var xl = WidgetEntry.ById("mirabox")!;
                 controller.ActivatePanel(xl.Id);
-                var deck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
+                var deck = (ProPigWindow)Find($"그뚠뎃 {xl.WindowName} 위젯")!;
                 var work = deck.MonitorWorkArea();
                 var expected = WidgetPresentation.FitSize(xl, new Size(818, 528), work.Size);
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
@@ -1961,7 +1961,7 @@ internal static partial class WidgetSessionChecks
                 deck.SetWidgetCollapsed(false);
                 deck.SetWidgetSize(new Size(452, 344), work);
                 controller.ActivatePanel("settings/mirabox");
-                var deckSettings = Find($"{xl.Label} · 위젯 설정")!;
+                var deckSettings = Find($"{xl.WindowName} · 위젯 설정")!;
                 SettingsTab(deckSettings, "창 동작");
                 var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
                 Press(defaults);
@@ -1971,7 +1971,7 @@ internal static partial class WidgetSessionChecks
                 var savedDeck = deck.WidgetBounds;
                 deck.RequestClose();
                 controller.ActivatePanel("mirabox");
-                var reopenedDeck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
+                var reopenedDeck = (ProPigWindow)Find($"그뚠뎃 {xl.WindowName} 위젯")!;
                 Check(reopenedDeck.WidgetBounds == savedDeck && !reopenedDeck.Topmost,
                     "MiraBox reopens at its saved custom bounds with pinning still off.");
                 reopenedDeck.RequestClose();
@@ -2051,21 +2051,21 @@ internal static partial class WidgetSessionChecks
                     list.UpdateLayout();
                     Check(everydayRow.IsVisible, "Account workspaces must be actionable in the app catalog.");
                     await InvokeRowAction(everydayRow, "설정");
-                    var everydaySettings = Find(entry.Label + " · 위젯 설정");
+                    var everydaySettings = Find(entry.WindowName + " · 위젯 설정");
                     Check(everydaySettings is { IsVisible: true } && everydaySettings.Owner == main,
                         "Closed everyday widgets can be configured from the catalog: " + entry.Id);
                     everydaySettings!.UpdateLayout();
                     var show = Visuals<Button>(everydaySettings).Single(b => Equals(b.Content, "열기"));
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
                     Press(show);
-                    var opened = Find($"그뚠뎃 {entry.Label} 위젯");
+                    var opened = Find($"그뚠뎃 {entry.WindowName} 위젯");
                     Check(opened is { IsVisible: true } && Equals(toggle.Content, "창 찾기") && Equals(show.Content, "창 찾기"),
                         "Opening from settings must update both controls: " + entry.Id);
                     list.UpdateLayout();
                     Press(toggle);
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
+                    Check(Find($"그뚠뎃 {entry.WindowName} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
                     ClickButton(NamedButton(everydayRow, entry.Label + " 닫기"));
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "열기"),
+                    Check(Find($"그뚠뎃 {entry.WindowName} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "열기"),
                         "Closing an everyday widget must update its row and settings: " + entry.Id);
                     everydaySettings.Close();
                 }
@@ -2239,7 +2239,7 @@ internal static partial class WidgetSessionChecks
 
                 foreach (var entry in listed)
                 {
-                    var title = entry.Surface == DesktopSurface.QuickLauncher ? "그뚠 런처 · 그뚠뎃" : $"그뚠뎃 {entry.Label} 위젯";
+                    var title = entry.Surface == DesktopSurface.QuickLauncher ? "그뚠 런처 · 그뚠뎃" : $"그뚠뎃 {entry.WindowName} 위젯";
                     Click(Item(entry.Label));
                     var window = Find(title);
                     Check(window is { IsVisible: true } && new WindowInteropHelper(window).Handle != 0, "No desktop window for " + entry.Id);

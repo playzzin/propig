@@ -506,7 +506,7 @@ internal static class WidgetInteractionChecks
     private static async Task Idle(Application app) => await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
     private static ProPigWindow Settings(Application app) => app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "위젯 설정");
     private static ProPigWindow Widget(Application app, string id) => app.Windows.OfType<ProPigWindow>().Single(window => window.Title == Title(id));
-    private static string Title(string id) => $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯";
+    private static string Title(string id) => $"그뚠뎃 {WidgetEntry.ById(id)!.WindowName} 위젯";
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
     private static nint Handle(Window window) => new WindowInteropHelper(window).Handle;
     private static nint NativeHit(Point point) => WindowFromPoint(new((int)point.X, (int)point.Y));

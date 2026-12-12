@@ -135,7 +135,7 @@ internal static partial class WidgetSessionChecks
             binder: null, types: [typeof(WidgetEntry), typeof(Window)], modifiers: null)!;
         settingsMethod.Invoke(controller, [WidgetEntry.ById("clock"), clock]);
         await Paint();
-        var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
+        var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.WindowName + " · 위젯 설정");
         var renderPanel = Visuals<WidgetSettingsPanel>(panel).Single();
         var compactView = Named<RadioButton>(renderPanel,"간편형");
         compactView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,compactView));
@@ -200,7 +200,7 @@ internal static partial class WidgetSessionChecks
         await CopyAndUndo(renderPanel);
         settingsMethod.Invoke(controller, [WidgetEntry.ById("clock"), clock]);
         await Paint();
-        var otherGear = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
+        var otherGear = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == WidgetEntry.ById("clock")!.WindowName + " · 위젯 설정");
         var otherPanel = Visuals<WidgetSettingsPanel>(otherGear).Single();
         otherPanel.SelectTab(WidgetSettingsTab.Appearance);
         await Paint();
