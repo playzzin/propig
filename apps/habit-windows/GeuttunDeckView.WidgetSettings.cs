@@ -117,7 +117,7 @@ internal sealed partial class GeuttunDeckView
         WidgetMode.SetResourceReference(StyleProperty, InWidgetSettings ? "HabitPrimaryButton" : "XlChip");
         AutomationProperties.SetItemStatus(KeyMode, InWidgetSettings ? "" : "선택됨");
         AutomationProperties.SetItemStatus(WidgetMode, InWidgetSettings ? "선택됨" : "");
-        AutomationProperties.SetName(InspectorHost, InWidgetSettings ? "XL 위젯 설정 패널" : "XL 키 편집 패널");
+        AutomationProperties.SetName(InspectorHost, InWidgetSettings ? "그뚠뎃 위젯 설정 패널" : "그뚠뎃 키 편집 패널");
     }
 
     private void SelectWidget(WidgetEntry entry)

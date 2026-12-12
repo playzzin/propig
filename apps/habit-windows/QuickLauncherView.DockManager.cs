@@ -163,7 +163,7 @@ internal sealed partial class QuickLauncherView
             row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
             form.Children.Add(row);
             var gallery = GeuttunDeckEditor.IconGallery((Style)FindResource("WidgetManagerButton"), id => Preview(id));
-            gallery.Header = "XL 아이콘 선택";
+            gallery.Header = "그뚠뎃 아이콘 선택";
             form.Children.Add(gallery);
         }
         var actions = FormActions();

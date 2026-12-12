@@ -46,30 +46,13 @@ internal sealed class GeuttunDeckSteps : IReadOnlyList<GeuttunDeckStep>, IEquata
 internal static class GeuttunDeckKeyLogic
 {
     // Actions a press variant or a sequence step may run. A sequence never contains another sequence.
-    internal static bool StepAction(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
-        "hotkey" or "layouts" or "page" or "next-page" or "previous-page" or "audio";
-
-    internal static bool RequiresTarget(string action) => action is "widget" or "web" or "app" or "folder" or "file" or "reveal" or
-        "hotkey" or "page" or "group" or "audio" or "launcher-group";
+    internal static bool StepAction(string action) => GeuttunDeckActions.Find(action)?.InSteps == true;
 
     internal static string? TargetHint(string action, string target)
     {
         if (action == "hotkey" && GeuttunDeckHotkey.IsBlocked(target)) return GeuttunDeckHotkey.BlockedShortcutWarning;
-        if (!RequiresTarget(action)) return null;
-        if (target.Length != 0)
-            return GeuttunDeckStore.ValidAction(action, target) ? null : action == "web"
-                ? "http:// 또는 https://로 시작하는 주소를 입력하면 실행할 수 있어요."
-                : "올바른 동작 대상을 지정하면 실행할 수 있어요.";
-        return action switch
-        {
-            "launcher-group" => "런처에서 항목을 등록한 그룹을 선택하세요.",
-            "web" => "주소를 입력하면 실행할 수 있어요.",
-            "hotkey" => "단축키를 지정하면 실행할 수 있어요.",
-            "app" => "앱 또는 바로가기를 선택하면 실행할 수 있어요.",
-            "folder" => "폴더를 선택하면 실행할 수 있어요.",
-            "file" or "reveal" => "파일을 선택하면 실행할 수 있어요.",
-            _ => "대상을 선택하면 실행할 수 있어요."
-        };
+        if (GeuttunDeckActions.Find(action) is not { NeedsTarget: true } kind) return null;
+        return target.Length == 0 ? kind.MissingHint : kind.Accepts(target) ? null : kind.InvalidHint;
     }
 
     internal static string? MissingTarget(this GeuttunDeckKey key)

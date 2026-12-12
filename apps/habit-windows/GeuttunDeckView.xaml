@@ -118,14 +118,14 @@
                        Foreground="{DynamicResource HabitMuted}" VerticalAlignment="Center"/>
             <DockPanel x:Name="ProfileRail" Grid.Column="1" LastChildFill="False">
                 <StackPanel x:Name="ProfileChips" Orientation="Horizontal" VerticalAlignment="Center"
-                            AutomationProperties.Name="XL 프로필" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                            AutomationProperties.Name="그뚠뎃 프로필" KeyboardNavigation.DirectionalNavigation="Contained"/>
                 <ComboBox x:Name="XlProfiles" Style="{DynamicResource XlList}" Width="25" MinHeight="26"
                           Visibility="Collapsed" Margin="0,0,4,0" VerticalAlignment="Center" MaxDropDownHeight="300"
-                          AutomationProperties.Name="XL 프로필 전체 목록" ToolTip="모든 프로필 보기"/>
+                          AutomationProperties.Name="그뚠뎃 프로필 전체 목록" ToolTip="모든 프로필 보기"/>
                 <Button x:Name="NewProfile" Content="＋" Width="27" FontSize="15" Padding="0" Style="{DynamicResource XlNavigation}"
-                        AutomationProperties.Name="XL 프로필 추가" ToolTip="새 프로필 추가"/>
+                        AutomationProperties.Name="그뚠뎃 프로필 추가" ToolTip="새 프로필 추가"/>
                 <Button x:Name="ProfileMenu" Content="⋯" Width="27" Padding="0" Style="{DynamicResource XlNavigation}"
-                        AutomationProperties.Name="XL 프로필 관리" ToolTip="프로필 관리 · 앱 연결과 백업"/>
+                        AutomationProperties.Name="그뚠뎃 프로필 관리" ToolTip="프로필 관리 · 앱 연결과 백업"/>
             </DockPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="ModelPitch" Style="{DynamicResource XlChip}" Margin="6,0,5,0" Padding="7,3" MinHeight="28"
@@ -159,7 +159,7 @@
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="PageLabel" Text="페이지" Width="48" Foreground="{DynamicResource HabitMuted}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
-            <UniformGrid x:Name="PageChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="XL 페이지"/>
+            <UniformGrid x:Name="PageChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="그뚠뎃 페이지"/>
             <TextBlock x:Name="PageCounter" Grid.Column="3" VerticalAlignment="Center" TextAlignment="Center" MinWidth="34" Margin="2,0"
                        FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource HabitMuted}"/>
             <Button x:Name="Previous" Grid.Column="2" Content="‹" Width="28" Padding="0" Style="{DynamicResource XlChip}" ToolTip="이전 페이지" AutomationProperties.Name="이전 페이지"/>
@@ -192,7 +192,7 @@
               </Grid.RowDefinitions>
               <ScrollViewer x:Name="KeyViewport" Margin="0,2" HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Disabled" Focusable="False"
-                            AutomationProperties.Name="XL 키 격자">
+                            AutomationProperties.Name="그뚠뎃 키 격자">
                   <ScrollViewer.Resources>
                       <Style TargetType="ScrollBar">
                           <Setter Property="Height" Value="12"/>
@@ -227,7 +227,7 @@
                       </Style>
                   </ScrollViewer.Resources>
                   <Grid x:Name="DeckBody" KeyboardNavigation.DirectionalNavigation="Contained">
-                      <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
+                      <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠뎃 키" />
                   </Grid>
               </ScrollViewer>
               <Viewbox x:Name="ScreenOnlyLegend" Grid.Row="1" Visibility="Collapsed" Margin="6,4,6,0"
@@ -259,7 +259,7 @@
                       Visibility="Collapsed" Focusable="True" IsTabStop="False"
                       Background="{DynamicResource GeuttunBrushSurfaceSunken}" Foreground="{DynamicResource HabitText}"
                       BorderBrush="{DynamicResource WidgetFlatEdge}" BorderThickness="1"
-                      AutomationProperties.Name="XL 키 편집 패널" AutomationProperties.AutomationId="XLKeyInspector">
+                      AutomationProperties.Name="그뚠뎃 키 편집 패널" AutomationProperties.AutomationId="XLKeyInspector">
                 <GroupBox.Template>
                     <ControlTemplate TargetType="GroupBox">
                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
@@ -343,7 +343,7 @@
                 <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.4" Data="M1,2 H17 V12 H1 Z M9,12 V16 M5,16 H13"/>
                 <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
             </StackPanel>
-            <UniformGrid x:Name="MonitorChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="XL 실행 화면"/>
+            <UniformGrid x:Name="MonitorChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="그뚠뎃 실행 화면"/>
             <ComboBox x:Name="MonitorChoices" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch" MinHeight="24"
                       Style="{DynamicResource XlList}" AutomationProperties.Name="실행 화면 선택"/>
             <TextBlock x:Name="ScreenNotice" Grid.Column="2" Text="! 화면 분리됨" Margin="5,0,1,0" VerticalAlignment="Center"

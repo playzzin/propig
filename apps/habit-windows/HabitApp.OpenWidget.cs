@@ -112,7 +112,8 @@ internal sealed partial class HabitApp
         var localRecords = entry.OpensCompactRecords(placement, uid);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var windowName = entry.WindowName == entry.Label ? surfaceName : entry.WindowName;
+        var window = new ProPigWindow($"그뚠뎃 {windowName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
         var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
         void NameMemo(string title)
         {
@@ -236,7 +237,7 @@ internal sealed partial class HabitApp
             {
                 if (!SessionRestored)
                 {
-                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠XL 키가 표시됩니다.", 15);
+                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠뎃 키가 표시됩니다.", 15);
                     status.HorizontalAlignment = HorizontalAlignment.Center;
                     status.VerticalAlignment = VerticalAlignment.Center;
                     status.Margin = new Thickness(18);

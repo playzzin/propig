@@ -14,7 +14,7 @@ internal static class PcWidgetWindows
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
         (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨·달력"),
         (DesktopSurface.Usage,"usage","AI 사용량"),
-        // Keep the released window titles (그뚠뎃 그뚠xl 위젯): Stream Dock workspace restore finds windows by title.
+        // The main deck carries the app's own name. Its window title stays as released (WidgetEntry.WindowName).
         (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
         (DesktopSurface.Market,"market",MarketWidget.Title)
     ];

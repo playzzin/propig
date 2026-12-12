@@ -47,7 +47,7 @@ internal sealed partial record GeuttunDeckHotkey(string Name, ushort Key, Geuttu
     internal static GeuttunDeckHotkey? Named(string? name) =>
         Supported.Values.FirstOrDefault(k => k.Name == name) ?? ParseChord(name);
 
-    internal const string OwnShortcutWarning = "그뚠 자신의 단축키예요. 누르면 그뚠XL이 다시 반응해요.";
+    internal const string OwnShortcutWarning = "그뚠 자신의 단축키예요. 누르면 그뚠뎃이 다시 반응해요.";
     internal const string BlockedShortcutWarning = "Windows가 막는 조합이라 실행되지 않아요.";
 
     internal bool IsOwnShortcut => Name == GeuttunXLSummonHotkey.Shortcut ||
@@ -201,13 +201,13 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
 
     internal string Run(GeuttunDeckHotkey key, Func<bool> current)
     {
-        if (source == null || source.IsDisposed) return "! 그뚠XL 창을 확인해 주세요.";
+        if (source == null || source.IsDisposed) return "! 그뚠뎃 창을 확인해 주세요.";
         if (!current()) return "! 계정이나 키가 바뀌어 취소했습니다.";
         if (GeuttunDeckHotkey.IsBlocked(key.Key, key.With)) return "! " + GeuttunDeckHotkey.BlockedShortcutWarning;
         if (key.NeedsConfirmation)
         {
             bool locking = key.Target == GeuttunDeckHotkey.Destination.WorkstationLock;
-            if (MessageBox.Show(owner, locking ? "지금 이 PC를 잠글까요?" : "이전에 사용하던 창에 닫기 단축키를 보낼까요?", locking ? "그뚠XL · PC 잠금" : "그뚠XL · 창 닫기",
+            if (MessageBox.Show(owner, locking ? "지금 이 PC를 잠글까요?" : "이전에 사용하던 창에 닫기 단축키를 보낼까요?", locking ? "그뚠뎃 · PC 잠금" : "그뚠뎃 · 창 닫기",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !current())
                 return "! 단축키 실행을 취소했습니다.";
         }

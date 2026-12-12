@@ -271,11 +271,11 @@ internal static partial class WidgetSessionChecks
             Check(XL() is {IsVisible:true} && !OpenFor(null),"A second visit to the closed XL must again be temporary.");
             var editingVisit = Visuals<GeuttunDeckView>(XL()!).Single();
             editingVisit.OpenEditor();
-            Check(editingVisit.IsEditing, "호출된 XL에서 오른쪽 편집 패널을 엽니다.");
+            Check(editingVisit.IsEditing, "호출된 그뚠뎃에서 오른쪽 편집 패널을 엽니다.");
             await SendManual();
             var kept = XL();
             Check(kept is {IsVisible:true} && !kept.Topmost && OpenFor(null) && editingVisit.IsEditing,
-                "편집 중 다시 실행하면 같은 XL과 편집 상태를 유지합니다.");
+                "편집 중 다시 실행하면 같은 그뚠뎃과 편집 상태를 유지합니다.");
             ClickButton((Button)editingVisit.FindName("Edit"));
             Check(kept != null && Near(Dips(kept), home), "편집 완료 후 호출 위치 대신 저장한 창 위치와 크기로 복원합니다.");
             Escape(kept!);

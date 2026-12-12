@@ -72,8 +72,9 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions").IsVisible && Key(7) == null,
                 "전체 목록에서 빠른 등록으로 돌아갑니다.");
             var action = Name<ComboBox>(panel, "키 동작");
-            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => g.Name).Distinct().Count() == 5,
-                "동작 선택기는 다섯 개의 분류를 보여 줍니다.");
+            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => (string)g.Name)
+                .SequenceEqual(["그뚠뎃", "파일·앱·웹", "키보드", "소리", "프로필·페이지", "기타"]) == true,
+                "동작 선택기는 여섯 개의 분류를 순서대로 보여 줍니다.");
             finder.Focus();
             finder.Text = "없는 동작 975";
             Pump();

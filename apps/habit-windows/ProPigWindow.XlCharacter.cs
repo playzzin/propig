@@ -19,7 +19,7 @@ internal sealed partial class ProPigWindow
         if (!IsXlCharacterEnabled) return;
         face.CommandParameter = face;
         face.ToolTip = "그뚠이 변경 · 위젯 설정";
-        AutomationProperties.SetName(face, "XL 그뚠이 변경 및 위젯 설정");
+        AutomationProperties.SetName(face, "그뚠이 변경 및 위젯 설정");
         AutomationProperties.SetHelpText(face, "클릭하면 표정을 고르고, 끌면 위젯을 이동합니다.");
         face.ApplyTemplate();
         if (face.Template?.FindName("Character", face) is Image image &&
@@ -38,7 +38,7 @@ internal sealed partial class ProPigWindow
         panel.Children.Add(surface);
         body.Margin = new Thickness(18);
         panel.Children.Add(body);
-        var title = new TextBlock { Text = "XL 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
+        var title = new TextBlock { Text = "제목줄 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
         body.Children.Add(title);
         var choices = new UniformGrid { Columns = 3 };

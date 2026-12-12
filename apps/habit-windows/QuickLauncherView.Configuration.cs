@@ -545,16 +545,16 @@ internal sealed partial class QuickLauncherView
                     form.Children.Add(bar);
                     message = null;
                 }
-                var links=Section("XL과 앱 자동 전환" + (routing?.SwitchingBlocked == true ? "  ·  정지" : ""),
+                var links=Section("그뚠뎃과 앱 자동 전환" + (routing?.SwitchingBlocked == true ? "  ·  정지" : ""),
                     "QuickLauncherProfileLinks",linkingApps,on=>linkingApps=on);
                 if (linkingApps)
                 {
                     const string linkKey = "QuickLauncherProfileLinks";
                     var deck = store.LinkedDeck;
                     var routes = routing?.Profiles?.Where(p => p.LauncherProfileId == active.Id).Select(p => p.Name).ToArray() ?? [];
-                    var info = Label(routing == null ? "XL 설정을 읽을 수 없습니다. XL 배치 파일을 확인해 주세요." :
-                        (routes.Length > 0 ? $"함께 전환할 XL 프로필 · {string.Join(", ", routes)}\n" : "") +
-                        "XL 프로필 메뉴에서 ‘앱 연결’과 ‘같이 바꿀 런처 프로필’을 선택하세요. 잠금과 자동 전환은 두 위젯에 함께 적용됩니다.",11,"HabitMuted");
+                    var info = Label(routing == null ? "그뚠뎃 설정을 읽을 수 없습니다. 그뚠뎃 배치 파일을 확인해 주세요." :
+                        (routes.Length > 0 ? $"함께 전환할 그뚠뎃 프로필 · {string.Join(", ", routes)}\n" : "") +
+                        "그뚠뎃 프로필 메뉴에서 ‘앱 연결’과 ‘같이 바꿀 런처 프로필’을 선택하세요. 잠금과 자동 전환은 두 위젯에 함께 적용됩니다.",11,"HabitMuted");
                     info.TextWrapping = TextWrapping.Wrap;
                     links.Children.Add(info);
                     if (routing is { } settings)
@@ -563,17 +563,17 @@ internal sealed partial class QuickLauncherView
                         {
                             routing = GeuttunDeckStore.RoutingOnly(save());
                             return store.Read();
-                        }, "XL과 런처의 자동 전환 설정을 변경했습니다.", linkKey);
+                        }, "그뚠뎃과 런처의 자동 전환 설정을 변경했습니다.", linkKey);
                         var actions = new WrapPanel();
                         links.Children.Add(actions);
                         actions.Children.Add(Option(settings.AutoProfilesLocked ? "프로필 잠금 풀기" : "지금 프로필 잠그기",
-                            "QuickLauncherLockSwitch", "현재 XL과 런처 프로필 유지", () =>
+                            "QuickLauncherLockSwitch", "현재 그뚠뎃과 런처 프로필 유지", () =>
                                 Update(() => deck.SetAutoProfilesLocked(!settings.AutoProfilesLocked))));
                         actions.Children.Add(Option(settings.AutoProfilesPaused == true ? "자동 전환 켜기" : "자동 전환 끄기",
-                            "QuickLauncherPauseSwitch", "앱에 따른 XL과 런처 전환", () =>
+                            "QuickLauncherPauseSwitch", "앱에 따른 그뚠뎃과 런처 전환", () =>
                                 Update(() => deck.SetAutoProfilesPaused(settings.AutoProfilesPaused != true))));
                     }
-                    if (active.Apps.Count != 0) links.Children.Add(Label("이전 런처 연결 · XL에 연결하지 않은 앱에만 적용",11,"HabitMuted"));
+                    if (active.Apps.Count != 0) links.Children.Add(Label("이전 런처 연결 · 그뚠뎃에 연결하지 않은 앱에만 적용",11,"HabitMuted"));
                     foreach(var app in active.Apps)
                     {
                         var row = new DockPanel();

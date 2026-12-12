@@ -143,7 +143,7 @@ internal static class QuickLauncherRunner
                 result.SetResult(new(requested, failed, true, "빠른 실행 목록을 확인할 수 없어 남은 요청을 중단했습니다."));
             }
             catch (Exception error) { result.SetException(error); }
-        }) { IsBackground = true, Name = "그뚠XL 빠른 실행" };
+        }) { IsBackground = true, Name = "그뚠뎃 빠른 실행" };
         worker.SetApartmentState(ApartmentState.STA);
         if (!Running.TryAdd(operation,0)) return Task.FromResult(new LauncherRunResult(0,0,true,"이미 실행 중인 그룹입니다."));
         return Observe();

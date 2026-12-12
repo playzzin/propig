@@ -97,7 +97,7 @@ internal sealed class GeuttunDeckHistory
 
 internal sealed partial class GeuttunDeckStore
 {
-    private const string HistoryChanged = "XL 배치 파일이 변경되어 되돌리기 기록을 지웠습니다. 최신 배치를 확인해 주세요.";
+    private const string HistoryChanged = "그뚠뎃 배치 파일이 변경되어 되돌리기 기록을 지웠습니다. 최신 배치를 확인해 주세요.";
     private readonly GeuttunDeckHistory history;
 
     private GeuttunDeckHistory.FileRevision? ReadHistoryRevision()
@@ -172,7 +172,7 @@ internal sealed partial class GeuttunDeckStore
                     loaded = true;
                     if (!expected.Matches(state)) throw StaleHistory();
                     if (visible != null && (ActiveProfile(visible) != ActiveProfile(state) || !expected.Matches(visible)))
-                        throw new InvalidOperationException("화면을 표시한 뒤 XL 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
+                        throw new InvalidOperationException("화면을 표시한 뒤 그뚠뎃 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
                     RestoreLayout(state, expected, target);
                 }, afterWrite: _ => history.Advance(redo), replayingHistory: true);
                 return (displayed = saved, entry.Label);
