@@ -65,7 +65,9 @@ internal sealed class QuickLauncherArrangement
 
     internal const double FrameMargin = 8, HeaderHeight = 35, FooterHeight = 33;
     internal double ShellWidth => Math.Max(138,Size.Width+16);
-    internal double ShellHeight => HeaderHeight+Size.Height+FooterHeight;
+    // A single profile needs no selector. Leave a small inset under the square dock's portrait.
+    internal double ProfileHeight(bool multiple) => multiple ? HeaderHeight : Centered ? 0 : 8;
+    internal double ShellHeight(bool multiple) => ProfileHeight(multiple) + Size.Height + FooterHeight;
 
     internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
         StripPadding = 5, StripProfile = 28, StripMenu = 21, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
@@ -93,7 +95,7 @@ internal sealed class QuickLauncherArrangement
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
         var dimensions=Create(layout,buttonCount);
         return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
-            dimensions.ShellHeight+FrameMargin*2+inset.Top+inset.Bottom);
+            dimensions.ShellHeight(multipleProfiles)+FrameMargin*2+inset.Top+inset.Bottom);
     }
 
     private QuickLauncherArrangement(string layout, List<Cell> slots)

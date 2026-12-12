@@ -29,7 +29,7 @@ internal sealed partial class QuickLauncherView
         dockMenu.ToolTip=editingLayout?"배치 편집 중 · 메뉴에서 완료 (Esc)":"런처 메뉴 · 이곳에 파일·폴더·링크를 놓아 추가";
         AutomationProperties.SetName(dockMenu,editingLayout?"배치 편집 중 · 런처 메뉴":"런처 메뉴");
         AutomationProperties.SetItemStatus(dockMenu,editingLayout?"배치 편집 중":"");
-        AutomationProperties.SetHelpText(dockMenu,"메뉴에서 바로가기를 추가하거나 배치 편집을 시작합니다. 파일이나 링크를 이 버튼에 놓아도 빈칸에 등록됩니다.");
+        AutomationProperties.SetHelpText(dockMenu,"런처 설정과 배치 편집을 엽니다. 파일이나 링크를 놓으면 빈칸에 추가됩니다.");
     }
     private void PickMoveSource(At at,LauncherGroup group)
     {

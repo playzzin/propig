@@ -287,14 +287,14 @@ internal static partial class QuickLauncherChecks
     private static void CheckDockEditor(QuickLauncherView dock, QuickLauncherStore store, string target, string removed)
     {
         var initial = store.Read();
-        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuAdd");
+        Click(Find<ButtonBase>(dock, "QuickLauncherEmpty-" + (initial.Groups.Count + 1)));
         var manager = Manager(dock, "QuickLauncherInput");
         const string newUrl = "https://added.invalid/manual";
         Find<TextBox>(manager, "QuickLauncherInput").Text = newUrl;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));
         Until(() => store.Read().Groups.Any(g => g.Items.Any(i => i.Target == newUrl)));
         CloseManager(dock);
-        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The compact menu opens the add editor and saves one new slot.");
+        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The empty slot opens the add editor and saves one new slot.");
 
         dock.RevealDockGroup(target);
         ChooseMenu(dock,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
@@ -311,7 +311,7 @@ internal static partial class QuickLauncherChecks
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));
         Until(() => store.Read().Groups.Single(g => g.Id == target).Items[1] == changed);
         var expanded = store.Read();
-        ChooseMenu(manager, "QuickLauncherMenu-" + target, "QuickLauncherUngroup-" + target);
+        Click(Find<ButtonBase>(manager, "QuickLauncherSplit-" + target));
         Check(store.Read().Revision == expanded.Revision, "Ungroup waits for confirmation before making new slots.");
         Click(Find<ButtonBase>(Manager(dock, "QuickLauncherConfirm"), "QuickLauncherConfirm"));
         Until(() => store.Read().Groups.Count == expanded.Groups.Count + 1);

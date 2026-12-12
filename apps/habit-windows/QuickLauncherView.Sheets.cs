@@ -165,8 +165,11 @@ internal sealed partial class QuickLauncherView
         var menuButton = Command("⋯", "QuickLauncherMenu-" + group.Id, group.Name + " 더보기", () => { });
         menuButton.MinWidth = 26;
         menuButton.Margin = new(5, 0, 0, 0);
-        var popup = MakeMenu(at, group);
-        card.ContextMenu = popup;
+        var popup = MakeMenu(at, group, focused: true);
+        // Single-item details already show rename, add and clear. Only offer extra actions when available.
+        menuButton.Visibility = group.Items.Count > 1 || state!.Groups.Count > 1 ||
+            retryGroup is { } retry && retry.Group == group.Id ? Visibility.Visible : Visibility.Collapsed;
+        if (menuButton.Visibility == Visibility.Visible) card.ContextMenu = popup;
         menuButton.ContextMenu = popup;
         menuButton.Click += (_, _) => { if (!busy && Valid(at)) { popup.PlacementTarget = menuButton; popup.Placement = PlacementMode.Bottom; popup.IsOpen = true; } };
         DockPanel.SetDock(menuButton, Dock.Right); header.Children.Add(menuButton);
@@ -214,7 +217,7 @@ internal sealed partial class QuickLauncherView
             "빈 실행 그룹을 삭제하고 칸 비우기", () => ShowRemove(at, group, null)));
         if (group.Items.Count >= 2) AddTo(footer, Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
         list.Children.Add(footer);
-        if (group.Items.Count > 0)
+        if (group.Items.Count > 1)
         {
             var reuse = Label(appearance.ReuseApps ? "인자 없는 앱은 열린 창을 사용해요.\n문서·폴더·웹은 새로 열어요." :
                 "열린 앱 재사용 꺼짐 · 모두 새로 열어요.", 11, "HabitMuted");
@@ -234,65 +237,6 @@ internal sealed partial class QuickLauncherView
         var icon = ItemPicture(item, 19); icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon); row.Children.Add(Label(item.Title, 12));
         return row;
-    }
-
-    private void AddSkinMenu(ContextMenu options, string id, string label, string selected, (string Id,string Text)[] catalog,
-        Func<string,LauncherAppearance> next)
-    {
-        var ticket=Position();
-        bool CurrentChoice() => ticket is {} at && Valid(at) && !busy && !dockFolded;
-        var main = Identify(new MenuItem(), id, label);
-        var line = new DockPanel { LastChildFill = true, MinWidth = 178 };
-        var tag = Label(label, 11, "HabitMuted"); tag.Width = 48; DockPanel.SetDock(tag, Dock.Left); line.Children.Add(tag);
-        var preview = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        line.Children.Add(preview);
-        main.Header = line;
-        foreach (var choice in catalog)
-        {
-            bool chosen = choice.Id == selected;
-            var option = Identify(new MenuItem { Header = choice.Text, IsCheckable = true, IsChecked = chosen },
-                id + "-" + choice.Id, choice.Text);
-            if (id == "QuickLauncherTint")
-            {
-                option.Icon = ColorDot(choice.Id, 12);
-                var dot = ColorDot(choice.Id, 14);
-                var chip = ChoiceChip(dot, choice.Id, choice.Text, chosen);
-                preview.Children.Add(chip);
-            }
-            else if (id == "QuickLauncherTheme")
-            {
-                var shortLabel = choice.Id switch { "system" => "자동", "midnight" => "어둡게", _ => "밝게" };
-                var chip = ChoiceChip(shortLabel, choice.Id, choice.Text, chosen);
-                preview.Children.Add(chip);
-            }
-            else
-            {
-                if (QuickLauncherCompanion.Portrait(choice.Id) is {} portrait)
-                {
-                    option.Icon = new Image { Source = portrait, Width = 22, Height = 23 };
-                    if (chosen) preview.Children.Add(new Image { Source = portrait, Width = 25, Height = 25, Margin = new Thickness(0,0,5,0) });
-                }
-                if (chosen) preview.Children.Add(Label(choice.Text, 12));
-            }
-            option.Click += (_, _) => { if (CurrentChoice()) SetAppearance(next(choice.Id)); };
-            main.Items.Add(option);
-        }
-        AutomationProperties.SetHelpText(main, "현재 선택 " + (catalog.FirstOrDefault(c => c.Id == selected).Text ?? ""));
-        options.Items.Add(main);
-
-        Button ChoiceChip(object face, string value, string name, bool chosen)
-        {
-            var chip = Identify(new Button { Content = face, Padding = new Thickness(id == "QuickLauncherTint" ? 1 : 3, 1, id == "QuickLauncherTint" ? 1 : 3, 1),
-                Margin = new Thickness(1, 0, 0, 0), FontSize = 10.5, Background = chosen ? Colors.Hover : Brushes.Transparent,
-                BorderBrush = chosen ? Colors.Accent : Brushes.Transparent, BorderThickness = new Thickness(1),
-                MinWidth = id == "QuickLauncherTint" ? 17 : 30, MinHeight = 21, Focusable = false, ToolTip = name },
-                id + "Inline-" + value, name + (chosen ? " 선택됨" : ""));
-            chip.SetResourceReference(StyleProperty, "WidgetManagerButton");
-            chip.Click += (_, e) => { e.Handled = true; if (!CurrentChoice()) return; options.IsOpen = false; SetAppearance(next(value)); };
-            return chip;
-        }
-        Border ColorDot(string value, double size) => new() { Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),
-            Background = QuickLauncherSkins.Swatch(value), BorderBrush = Colors.SheetEdge, BorderThickness = new Thickness(1) };
     }
 
     private void DecorateLauncherMenu(ContextMenu popup)
@@ -391,7 +335,7 @@ internal sealed partial class QuickLauncherView
  </Style>
  <DataTemplate x:Key="QuickStartupHeader"><TextBlock Text="{Binding}" MaxWidth="174" TextTrimming="CharacterEllipsis"/></DataTemplate>
  <Style x:Key="QuickSheetMenu" TargetType="ContextMenu">
-  <Setter Property="MinWidth" Value="242"/>
+  <Setter Property="MinWidth" Value="188"/>
   <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="FontSize" Value="12"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
    <Border CornerRadius="11" Background="{DynamicResource QrSheet}" BorderBrush="{DynamicResource QrEdge}" BorderThickness="1" Padding="5">
@@ -399,7 +343,7 @@ internal sealed partial class QuickLauncherView
    </Border></ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style x:Key="QuickSheetMenuItem" TargetType="MenuItem">
-  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="MinHeight" Value="25"/><Setter Property="FontSize" Value="12"/>
+  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="MinHeight" Value="30"/><Setter Property="FontSize" Value="12"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
    <Border x:Name="B" Background="Transparent" Padding="4,2" CornerRadius="5"><Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="17"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/></Grid.ColumnDefinitions>

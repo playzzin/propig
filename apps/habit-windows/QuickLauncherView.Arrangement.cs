@@ -43,12 +43,13 @@ internal sealed partial class QuickLauncherView
         }
         profilePlate=Section(header,0,248);pagePlate=Section(footer,2,187);
         profilePrev=DockButton("QuickLauncherProfilePrevious","이전 프로필 (Alt+←)",22,24);
-        profileName=DockButton("QuickLauncherProfileName","프로필 및 배치 설정",double.NaN,24);
+        profileName=DockButton("QuickLauncherProfileName","프로필 전환",double.NaN,24);
         profileName.HorizontalAlignment = HorizontalAlignment.Stretch;
         profileNext=DockButton("QuickLauncherProfileNext","다음 프로필 (Alt+→)",22,24);
         profilePrev.Click+=(_,_)=>StepProfileFromDock(-1);
         profileNext.Click+=(_,_)=>StepProfileFromDock(1);
-        profileName.Click+=(_,_)=>{if(Position()!=null) ShowLauncherConfiguration();};
+        profileName.Click += (_, _) => ShowLauncherConfiguration(
+            QuickLauncherArrangement.IsStrip(arrangement.Layout) ? LauncherTab.Character : LauncherTab.Profiles);
         WireMove(profileName,()=>QuickLauncherArrangement.IsStrip(arrangement.Layout));
         Add(header,profilePrev,0); Add(header,profileName,1); Add(header,profileNext,2);
         dockMenu=DockButton("QuickLauncherDockMenu","런처 메뉴",23,24);
@@ -264,7 +265,10 @@ internal sealed partial class QuickLauncherView
         pagePrev!.Visibility = pageNext!.Visibility = dockFold!.Visibility = Visibility.Collapsed;
         pageLabel!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         profilePrev!.Visibility = profileNext!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
-        var headerGrid = (Grid)profilePlate!.Child;
+        var headerHeight = arrangement.ProfileHeight(multipleProfiles);
+        dockBody.RowDefinitions[0].Height = new(headerHeight);
+        profilePlate!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
+        var headerGrid = (Grid)profilePlate.Child;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
         var footerGrid = (Grid)pagePlate!.Child;
         headerGrid.ColumnDefinitions[3].Width = new(0);
@@ -282,7 +286,7 @@ internal sealed partial class QuickLauncherView
             if(plate!=null) { plate.Background=shaped?Colors.Panel:Brushes.Transparent;
                 plate.BorderBrush=shaped?Colors.Ring:Brushes.Transparent; }
         dockShell.Width=dockBody.Width=arrangement.ShellWidth;
-        dockShell.Height=dockBody.Height=arrangement.ShellHeight;
+        dockShell.Height=dockBody.Height=arrangement.ShellHeight(multipleProfiles);
         dockShell.Margin=dockBody.Margin=new(x,y,0,0);
         if(shaped)
         {
@@ -290,7 +294,7 @@ internal sealed partial class QuickLauncherView
             var size=arrangement.HubDiameter;
             dockMascot!.Visibility=Visibility.Visible;
             dockMascot.Width=dockMascot.Height=size;
-            dockMascot.Margin=new(0,y+QuickLauncherArrangement.HeaderHeight+(arrangement.Size.Height-size)/2,0,0);
+            dockMascot.Margin=new(0,y+headerHeight+(arrangement.Size.Height-size)/2,0,0);
             dockMascot.Clip=new EllipseGeometry(new Point(size/2,size/2),size/2,size/2);
             dockMascot.Content=CenterControl(size);
         }
@@ -382,9 +386,11 @@ internal sealed partial class QuickLauncherView
         var caption=new TextBlock { Text=name, Foreground=DockInk, FontSize=11,FontWeight=FontWeights.SemiBold,
             TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=TextAlignment.Center };
         if(!QuickLauncherArrangement.IsStrip(arrangement.Layout)) profileName.Content=caption;
-        profileName.ToolTip=name+" · 프로필 및 배치 설정"+(QuickLauncherArrangement.IsStrip(arrangement.Layout)?" · 끌어서 이동":"");
-        AutomationProperties.SetName(profileName,name+" 프로필 · 배치 설정");
-        AutomationProperties.SetHelpText(profileName,QuickLauncherArrangement.IsStrip(arrangement.Layout)?"클릭하면 프로필과 배치 설정을 엽니다. 끌어서 런처를 이동합니다.":"현재 프로필의 버튼 수, 모양과 배치를 변경합니다.");
+        string hint = QuickLauncherArrangement.IsStrip(arrangement.Layout)
+            ? "그뚠이 꾸미기 · 끌어서 이동 · 우클릭으로 런처 메뉴" : "프로필 전환 및 관리";
+        profileName.ToolTip = name + " · " + hint;
+        AutomationProperties.SetName(profileName, name + " 프로필 · " + hint);
+        AutomationProperties.SetHelpText(profileName, hint);
         RefreshNavigationAvailability();
         int pages=PageCount();
         pageLabel!.Text = string.Concat(Enumerable.Range(DotStart(pages, dockPage), Math.Min(pages, 5))
@@ -485,6 +491,12 @@ internal sealed partial class QuickLauncherView
             button.ToolTip=$"선택한 바로가기를 {absolute+1}번 칸에 놓기";
         }
         button.Click+=(_,_)=>{if(!PlaceSelectionInVacancy(at,absolute)) BeginEmptySlot(at,absolute);};
+        button.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (moveSource == null) BeginEmptySlot(at, absolute);
+            else ShowDockMenu(atPointer: true);
+        };
         void Paint()
         {
             bool over=button.IsMouseOver||button.IsKeyboardFocused||ReferenceEquals(highlighted,button);

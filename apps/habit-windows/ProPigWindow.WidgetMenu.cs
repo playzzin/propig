@@ -14,6 +14,7 @@ internal sealed partial class ProPigWindow
     public bool IsLayoutLocked => (bool)GetValue(IsLayoutLockedProperty);
     internal event Action<ProPigWindow>? SizeMoveStarted;
     internal static readonly RoutedCommand WidgetSizePresetCommand = new();
+    internal static readonly RoutedCommand ManageWidgetsCommand = new();
     internal (Func<bool> Compact, Action Toggle)? RecordViewSwitch { get; set; }
 
     internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action<WidgetSettingsTab> configure, Action pin,
@@ -28,7 +29,9 @@ internal sealed partial class ProPigWindow
         if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))
             Loaded += (_, _) => FitToMonitorWorkArea();
         SetValue(HasWidgetSettingsProperty, true);
-        CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure(WidgetSettingsTab.Display)));
+        CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, e) =>
+            configure(e.Parameter is WidgetSettingsTab tab ? tab : WidgetSettingsTab.Display)));
+        CommandBindings.Add(new CommandBinding(ManageWidgetsCommand, (_, _) => manage()));
         CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => SetWidgetCollapsed(!IsWidgetCollapsed)));
         CommandBindings.Add(new CommandBinding(ToggleWidgetPinCommand, (_, _) => pin()));
         CommandBindings.Add(new CommandBinding(ToggleLayoutLockCommand, (_, _) => toggleLock()));

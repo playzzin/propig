@@ -33,8 +33,9 @@ internal static partial class QuickLauncherChecks
             {
                 host.Show();Pump();
                 Check(!view.HandleKnob(1),"Knob input must be opt-in.");
-                Click(Find<ButtonBase>(view,layout is "radial" or "honeycomb" ? "QuickLauncherMascot" : "QuickLauncherProfileName"));
-                var sheet=Manager(view,"QuickLauncherConfigProfile");
+                Click(Find<ButtonBase>(view, QuickLauncherArrangement.IsStrip(layout) ? "QuickLauncherProfileName" : "QuickLauncherMascot"));
+                var sheet = Manager(view, "QuickLauncherConfigMascot-geuttun-basic");
+                SwitchTab(sheet, "Buttons");
                 Find<Expander>(sheet,"QuickLauncherKnob").IsExpanded=true;Pump();
                 Click(Find<ButtonBase>(sheet,"QuickLauncherKnobToggle")); Pump();
                 Check(store.ReadAppearance().KnobEnabled,"The opt-in survives a fresh read.");
