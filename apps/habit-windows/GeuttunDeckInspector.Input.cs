@@ -49,11 +49,20 @@ internal sealed partial class GeuttunDeckView
     private void HandleSelectionKey(KeyEventArgs e)
     {
         var source = e.OriginalSource as DependencyObject;
-        if (!CanSelectKeys || InputAncestor<TextBox>(source) != null || InputComboBox(source)?.IsDropDownOpen == true ||
+        if (e.Handled || InputAncestor<TextBox>(source) != null || InputComboBox(source)?.IsDropDownOpen == true ||
             InputAncestor<GeuttunDeckShortcutField>(source) != null) return;
-        var slot = InputAncestor<SlotButton>(source)?.Tag as int?;
+        var button = InputAncestor<SlotButton>(source);
+        var slot = button?.Tag as int?;
         var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         var modifiers = Keyboard.Modifiers;
+        if (key == Key.Delete && modifiers == ModifierKeys.None && slot is int focused)
+        {
+            if (button?.IsKeyboardFocused != true || InWidgetSettings || IsBackSlot(focused)) return;
+            e.Handled = true;
+            if (!e.IsRepeat) ClearSelection(HasMultiSelection ? null : focused);
+            return;
+        }
+        if (!CanSelectKeys) return;
         if (selectedSlots.Count != 0 && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
         {
             e.Handled = true;

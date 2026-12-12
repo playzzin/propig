@@ -324,7 +324,8 @@ internal sealed partial class GeuttunDeckView
             var keys = await ResolveEntries(entries, pending.Token);
             if (!SameRegistration(at) || pending.IsCancellationRequested) return;
             var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys);
-            OfferRegistration(at, changes);
+            if (OfferRegistration(at, changes) && kind == GeuttunDeckBatchKind.Registration)
+                FollowPlacedKey(changes[0].Slot);
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
         catch (Exception error) when (RegistrationError(error))
@@ -363,23 +364,24 @@ internal sealed partial class GeuttunDeckView
         return result.Task;
     }
 
-    private void OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false, string? label = null,
+    private bool OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false, string? label = null,
         IReadOnlyList<GeuttunDeckPage>? addedGroups = null)
     {
-        if (!SameRegistration(at)) return;
+        if (!SameRegistration(at)) return false;
         if (changes.All(change => change.Expected == change.Value))
         {
             Say("이미 같은 키가 등록되어 있습니다.");
-            return;
+            return false;
         }
         var before = state;
-        if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return;
+        if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return false;
         var locations = changes.Count(c => c.Value?.Action == "reveal");
         var feedback = changes.Length == 1
             ? $"{SlotName(changes[0].Slot)}를 {(changes[0].Expected == null ? "등록했어요" : "바꿨어요")}"
             : $"키 {changes.Length}개를 {(at.Kind == GeuttunDeckBatchKind.Paste ? "붙여넣었어요" : "등록했어요")}";
         if (locations > 0) feedback += changes.Length == 1 ? " · 파일 위치 열기" : $" · 파일 위치 열기 {locations}개";
         ShowLayoutNotice(RemovedGroupsNotice(before, state) ?? feedback);
+        return true;
     }
 
     private bool CommitSlotChanges(RegisterAt at, GeuttunDeckSlotChange[] changes, bool restoring, string? label = null,
@@ -391,7 +393,9 @@ internal sealed partial class GeuttunDeckView
             state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label, addedGroups: addedGroups);
             moving = null;
             Display();
-            return changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected);
+            if (!changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected)) return false;
+            Say("", announce: false);
+            return true;
         }
         catch (Exception error) when (RegistrationError(error))
         {

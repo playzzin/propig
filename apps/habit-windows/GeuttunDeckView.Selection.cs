@@ -98,6 +98,14 @@ internal sealed partial class GeuttunDeckView
 
     private void AnnounceKeySelection() => Say($"키 {selectedSlots.Count}개 선택");
 
+    private void FollowPlacedKey(int slot)
+    {
+        if (InWidgetSettings || (uint)slot >= (uint)buttons.Count) return;
+        if (editing && !SelectKeys([slot], slot, slot)) return;
+        // A shell drop can arrive while Explorer still owns the foreground.
+        if (IsKeyboardFocusWithin || Window.GetWindow(this)?.IsActive == true) buttons[slot].Focus();
+    }
+
     private void ToggleKeySelection(int slot)
     {
         var slots = selectedSlots.Contains(slot) ? selectedSlots.Where(index => index != slot).ToArray() : [.. selectedSlots, slot];
