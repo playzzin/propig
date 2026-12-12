@@ -25,7 +25,10 @@ internal sealed partial class GeuttunDeckView
         }
         if (!ReferenceEquals(InspectorContent.Content, MultiInspector)) InspectorContent.Content = MultiInspector;
         MultiSelectionTitle.Text = $"{selectedSlots.Count}개 선택";
-        var hasKeys = Page is { } page && selectedSlots.Any(page.Keys.ContainsKey);
+        var count = Page is { } page ? selectedSlots.Count(page.Keys.ContainsKey) : 0;
+        var hasKeys = count != 0;
+        MultiClear.Content = hasKeys ? $"{count}개 비우기" : "비우기";
+        MultiClear.ToolTip = $"선택 {selectedSlots.Count}개 · 빈칸을 제외하고 {count}개 비우기 (Delete)";
         MultiColor.IsEnabled = MultiApplyColor.IsEnabled = MultiCopy.IsEnabled = MultiClear.IsEnabled = hasKeys;
         MultiIconPicker.IsEnabled = hasKeys;
     }

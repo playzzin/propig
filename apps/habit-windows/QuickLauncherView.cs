@@ -212,18 +212,25 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }
     }
 
-    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false)
+    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false,
+        LauncherGroup? cleared = null)
     {
         if (busy || !Valid(at)) return;
         try
         {
             var previous=state!;
             state = write();
+            if (cleared != null)
+            {
+                moveSource = null;
+                // Return to the dock for the same undo action from either editor or management list.
+                if (compact) standaloneForm = true;
+            }
             if(showCreated && compact && state.Groups.FirstOrDefault(g=>previous.Groups.All(old=>old.Id!=g.Id)) is {} created)
             { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
             CloseForm();
             RenderGroups();
-            Say(message);
+            Say(message, cleared: cleared);
             FocusGroup(focus);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
@@ -355,7 +362,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }));
     }
 
-    private void Say(string message, bool warning = false)
+    private void Say(string message, bool warning = false, LauncherGroup? cleared = null)
     {
         message = store.WithBackupNotice(message);
         status.Text = message;
@@ -363,7 +370,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
         AutomationProperties.SetName(status, message);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        if (compact && ManagerWindow == null && !TryRefreshNotice(message, warning)) DockNotice(message, warning);
+        if (compact && ManagerWindow == null && (cleared != null || !TryRefreshNotice(message, warning)))
+            DockNotice(message, warning, cleared);
     }
 
     private static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -373,6 +381,13 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
+            ManagerWindow == null && undoClear is { } undo)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) undo();
+            return;
+        }
         if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
             Keyboard.FocusedElement is not TextBox)
         { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }

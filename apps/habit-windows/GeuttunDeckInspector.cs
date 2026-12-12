@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace ProPig.Habits;
@@ -7,6 +9,7 @@ namespace ProPig.Habits;
 internal sealed partial class GeuttunDeckView
 {
     private const double InspectorWidth = 326, InspectorGap = 8, ComfortableEditingWidth = 900;
+    private const int MinimumKeyPitch = 36;
     private sealed record InspectorSlot(string Profile, string PageId, int Index, GeuttunDeckKey? Expected,
         (string Id, string Name)[] Pages, bool? GroupKeepOpen, GeuttunDeckEditor.KeyForm Form);
     private sealed record InspectorPlacement(Window Window, Rect Bounds, WidgetMonitorAnchor? Monitor);
@@ -26,6 +29,13 @@ internal sealed partial class GeuttunDeckView
     private void ConfigureInspector()
     {
         SizeChanged += (_, _) => FitInspector();
+        KeyViewport.SizeChanged += (_, _) => FitKeyViewport();
+        KeyViewport.PreviewMouseWheel += (_, e) =>
+        {
+            if (KeyViewport.ScrollableWidth <= 0 || Keyboard.Modifiers != ModifierKeys.None) return;
+            KeyViewport.ScrollToHorizontalOffset(KeyViewport.HorizontalOffset - Math.Sign(e.Delta) * 2 * MinimumKeyPitch);
+            e.Handled = true;
+        };
         InspectorHost.SizeChanged += (_, _) => FitInspectorScroll();
         ConfigureInspectorInput();
         ConfigureMultiInspector();
@@ -94,7 +104,12 @@ internal sealed partial class GeuttunDeckView
     private void FitInspector()
     {
         if (editing)
-            InspectorHost.Width = Math.Min(InspectorWidth, Math.Max(100, ActualWidth - 112));
+        {
+            // Leave room for three columns, or two in very small windows.
+            var minPanel = Math.Clamp(ActualWidth - 86, 100, 194);
+            InspectorHost.Width = Math.Clamp(ActualWidth - 128, minPanel, InspectorWidth);
+        }
+        FitKeyViewport();
         var visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         if (InspectorHost.Visibility == visibility) return;
         var restoreFocus = !editing && InspectorHost.IsKeyboardFocusWithin;
@@ -103,10 +118,35 @@ internal sealed partial class GeuttunDeckView
         if (restoreFocus) FocusInspectorDeck();
     }
 
+    // Keep a usable key pitch when the inspector cannot expand to the side of the deck.
+    private void FitKeyViewport()
+    {
+        var minimum = Keys.Columns * MinimumKeyPitch;
+        bool scroll = editing && !InWidgetSettings && KeyViewport.ActualWidth < minimum;
+        var width = scroll ? minimum : double.NaN;
+        if (DeckBody.Width.Equals(width)) return;
+        DeckBody.Width = width;
+        KeyViewport.PanningMode = scroll ? PanningMode.HorizontalOnly : PanningMode.None;
+        KeyViewport.HorizontalScrollBarVisibility = scroll ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        if (scroll) RevealSelection();
+        else KeyViewport.ScrollToLeftEnd();
+    }
+
+    private void RevealSelection()
+    {
+        if (KeyViewport.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto)
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (editing && !InWidgetSettings && selectionLead is int slot && slot < buttons.Count)
+                    buttons[slot].BringIntoView();
+            }, DispatcherPriority.Loaded);
+    }
+
     private void FitInspectorScroll()
     {
-        // At short heights the history and form footer scroll with the fields.
+        // Keep the toolbar pinned. At short heights the form footer scrolls with the fields.
         var wholePanel = InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 200;
+        InspectorViewport.Style = wholePanel ? (Style)FindResource("HabitScrollViewer") : null;
         InspectorViewport.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (inspector is { } selected)
             selected.Form.Scroll.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
@@ -180,6 +220,8 @@ internal sealed partial class GeuttunDeckView
             GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);
         InspectorContent.Content = form.Content;
         FitInspectorScroll();
+        InspectorViewport.ScrollToTop();
+        RevealSelection();
     }
 
     private void FocusInspectorName()
@@ -212,6 +254,8 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshInspector()
     {
+        InspectorChip.Text = InWidgetSettings ? "위젯" : HasMultiSelection ? $"{selectedSlots.Count}개 선택" :
+            selectionLead is int selected ? SlotName(selected) : "키 선택";
         if (InWidgetSettings)
         {
             RefreshWidgetTab();
@@ -233,6 +277,9 @@ internal sealed partial class GeuttunDeckView
         }
         else CloseInspector();
         InspectorClear.Visibility = inspector?.Expected != null ? Visibility.Visible : Visibility.Collapsed;
+        var clearTarget = inspector is { Expected: { } key } active ? $"{SlotName(active.Index)} · {key.Title} 비우기 (Delete)" : "";
+        InspectorClear.ToolTip = clearTarget;
+        AutomationProperties.SetHelpText(InspectorClear, clearTarget);
         PaintMultiInspector();
         FitInspector();
         FitInspectorScroll();

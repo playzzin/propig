@@ -245,6 +245,10 @@ internal static partial class QuickLauncherChecks
         void Member(string id, int index) => Click(Action($"QuickLauncherMemberRemove-{id}-{index}"));
 
         Edit(shortcut.Id);
+        var sheet = Manager(view, "QuickLauncherSlotLabel");
+        Check(Find<TextBlock>(sheet, "QuickLauncherSlotLabel").Text == "16번 칸" &&
+            Equals(Action("QuickLauncherRun-" + shortcut.Id).Content, "열기"), "The editor distinguishes a single shortcut and its absolute slot.");
+        if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-slot-editor.png");
         Member(shortcut.Id, 0);
         var stale = Action("QuickLauncherClearSlot");
         if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(view.ManagerWindow!, "launcher-clear-slot.png");
@@ -259,7 +263,19 @@ internal static partial class QuickLauncherChecks
             reopened.Groups.All(g => g.Slot != 15 && initial.Groups.Any(old => old.Id == g.Id && old.Slot == g.Slot &&
                 old.Items.SequenceEqual(g.Items))), "Clearing the slot must preserve the exact locations and contents of every neighbour.");
 
+        Until(() => FromPopup<ButtonBase>("QuickLauncherUndoClear")?.IsVisible == true);
+        var undo = FromPopup<ButtonBase>("QuickLauncherUndoClear")!;
+        if (layout == "square") GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)PresentationSource.FromVisual(undo)!.RootVisual, "launcher-undo.png");
+        Click(undo);
+        Until(() => store.Read().Groups.Any(g => g.Id == shortcut.Id && g.Slot == 15 && g.Items.SequenceEqual(shortcut.Items)));
+        Check(store.GroupChoices().Any(c => c.Target == initial.ActiveProfileId + "/" + shortcut.Id), "Undo reconnects the same XL group.");
+        var afterUndo = store.Read();
+        Click(undo);
+        Check(store.Read().Revision == afterUndo.Revision, "Undo is single-use.");
+        Reject(() => store.RestoreCleared(reopened.Revision, initial.ActiveProfileId, shortcut));
+        Reject(() => store.RestoreCleared(afterUndo.Revision, initial.ActiveProfileId, shortcut));
         Edit(keep);
+        if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(Manager(view, "QuickLauncherSlotLabel"), "launcher-group-editor.png");
         Member(keep, 1);
         var remove = Action("QuickLauncherConfirm");
         Check(Locate<ButtonBase>(view.ManagerWindow!, "QuickLauncherClearSlot") == null, "No group deletion when removing one of several members.");
@@ -272,6 +288,20 @@ internal static partial class QuickLauncherChecks
         Click(Action("QuickLauncherConfirm"));
         Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-13")?.IsVisible == true);
         Check(store.Read().Groups.All(g => g.Id != keep), "An existing empty group can be cleared from its editor.");
-        Console.WriteLine($"PASS launcher {layout}: clear shortcut, cancel, stale guard, remove member, retain and clear empty group.");
+        var vacancy = Find<ButtonBase>(view, "QuickLauncherEmpty-13");
+        Check(vacancy.Focus() && GeuttunDeckInspectorChecks.SendKey(vacancy, Key.Z, ModifierKeys.Control) &&
+            store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "Ctrl+Z restores even an intentionally empty group.");
+        if (layout == "square")
+        {
+            ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherManage");
+            var manager = Manager(view, "QuickLauncherMenu-" + keep);
+            ChooseMenu(manager, "QuickLauncherMenu-" + keep, "QuickLauncherClearGroup-" + keep);
+            Click(Action("QuickLauncherConfirm"));
+            Until(() => view.ManagerWindow == null && FromPopup<ButtonBase>("QuickLauncherUndoClear")?.IsVisible == true);
+            Click(FromPopup<ButtonBase>("QuickLauncherUndoClear")!);
+            Check(store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 },
+                "Clearing through the management list offers the same undo as the slot editor.");
+        }
+        Console.WriteLine($"PASS launcher {layout}: clear shortcut, cancel, stale guard, remove member, retain and clear empty group, undo.");
     }
 }

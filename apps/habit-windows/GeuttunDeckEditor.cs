@@ -218,12 +218,17 @@ internal static partial class GeuttunDeckEditor
         ToolTipService.SetShowOnDisabled(run, true);
         var preview = new KeyPreview(slot, run);
         var search = new StackPanel();
-        form.Children.Add(search);
+        if (original == null) form.Children.Add(search);
         form.Children.Add(preview);
         var nameLabel = Label(form, "키 이름");
         var title = Field("키 이름", original?.Title ?? "", GeuttunDeckTargets.LabelLimit, autoSave: true);
         AutomationProperties.SetLabeledBy(title, nameLabel);
         form.Children.Add(title);
+        if (original != null)
+        {
+            search.Margin = new Thickness(0, 10, 0, 0);
+            form.Children.Add(search);
+        }
         var actionLabel = Label(form, "누를 때 실행할 동작");
         var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
             shortcutReferences: shortcutReferences, launcherChoices: launcherChoices);

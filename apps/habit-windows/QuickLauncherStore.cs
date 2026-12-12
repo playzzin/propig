@@ -275,6 +275,18 @@ internal sealed partial class QuickLauncherStore
         return true;
     }, destructive:true);
 
+    // Only the clear notice holds the original group. Restore its ID so that XL links work again.
+    internal LauncherState RestoreCleared(long revision, string profile, LauncherGroup group) => ProfilesAccess(revision, doc =>
+    {
+        var active = Active(doc);
+        if (active.Id != profile || group.Slot is not int slot || active.Groups.Any(g => g.Id == group.Id))
+            throw new InvalidOperationException(Stale);
+        RequireEmpty(active.Groups, slot);
+        active.Groups.Add(group);
+        SortGroups(active.Groups);
+        return true;
+    });
+
     internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
     {
         var from = Find(groups, fromGroup);

@@ -340,7 +340,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         FitStatusText();
         Feedback.ToolTip = message;
         Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
-        Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SyncFooter();
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
         if (announce && message.Length > 0)
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
@@ -373,6 +373,13 @@ internal sealed partial class GeuttunDeckView : UserControl
             linksLoaded = false;
             if (Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true) Display();
         });
+    }
+
+    private void SyncFooter()
+    {
+        var priority = feedbackWarning || moving != null || launching || RegistrationInProgress || SequenceProgress != null;
+        Footer.Visibility = Feedback.Text.Length > 0 && (priority || LayoutNotice.Visibility != Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Display()

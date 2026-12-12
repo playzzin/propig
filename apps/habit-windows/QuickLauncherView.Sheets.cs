@@ -21,6 +21,7 @@ internal sealed partial class QuickLauncherView
 
     private void EnsureSheet()
     {
+        if (undoClear != null) StopNotice();
         ClearKnobSelection();
         if (!compact || dockFolded || !Live) return;
         if (ManagerWindow is { } existing) { existing.Activate(); return; }
@@ -163,6 +164,7 @@ internal sealed partial class QuickLauncherView
         var header = new DockPanel { Margin = new Thickness(0, 0, 23, 6) };
         var menuButton = Command("⋯", "QuickLauncherMenu-" + group.Id, group.Name + " 더보기", () => { });
         menuButton.MinWidth = 26;
+        menuButton.Margin = new(5, 0, 0, 0);
         var popup = MakeMenu(at, group);
         card.ContextMenu = popup;
         menuButton.ContextMenu = popup;
@@ -187,20 +189,23 @@ internal sealed partial class QuickLauncherView
         name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
-        var caption = Label($"바로가기 {group.Items.Count}개", 10.5, "HabitMuted");
-        caption.Margin = new Thickness(3, 0, 0, 3); list.Children.Add(caption);
-        var reuse = Label(LauncherGroupChoice.ReuseHint, 11, "HabitMuted");
-        reuse.TextWrapping = TextWrapping.Wrap;
-        reuse.TextTrimming = TextTrimming.None;
-        reuse.Margin = new(3, 0, 0, 6);
-        list.Children.Add(reuse);
+        var info = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(1, 1, 0, 7) };
+        var position = Identify(Label($"{group.Slot + 1}번 칸", 11, "QrOnAccent"), "QuickLauncherSlotLabel", "편집 중인 칸");
+        position.FontWeight = FontWeights.SemiBold;
+        var badge = new Border { Child = position, CornerRadius = new(5), Padding = new(6, 2, 6, 2), Margin = new(0, 0, 7, 0) };
+        badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
+        info.Children.Add(badge);
+        info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
+        list.Children.Add(info);
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };
         rule.SetResourceReference(Border.BackgroundProperty, "QrEdge"); list.Children.Add(rule);
         var footer = new WrapPanel();
-        var run = Command("모두 열기", "QuickLauncherRun-" + group.Id, group.Name + " 모두 열기",
-            () => { if (Valid(at)) _ = Run(at, group.Id, null); });
+        var open = group.Items.Count > 1 ? "모두 열기" : "열기";
+        var run = Command(open, "QuickLauncherRun-" + group.Id, group.Name + " " + open,
+            () => { if (Valid(at)) _ = Run(at, group.Id, null); }, primary: true);
+        run.MinWidth = 60;
         var append = Command("+ 추가", "QuickLauncherGroupAppend-" + group.Id, "이 그룹에 항목 추가", () => ShowInput(at, group.Id));
         groupButtons[group.Id] = group.Items.Count > 0 ? run : append;
         if (group.Items.Count > 0) AddTo(footer, run);
@@ -208,7 +213,18 @@ internal sealed partial class QuickLauncherView
         if (group.Items.Count == 0) AddTo(footer, Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id,
             "빈 실행 그룹을 삭제하고 칸 비우기", () => ShowRemove(at, group, null)));
         if (group.Items.Count >= 2) AddTo(footer, Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
-        list.Children.Add(footer); WireDrop(card, group.Id);
+        list.Children.Add(footer);
+        if (group.Items.Count > 0)
+        {
+            var reuse = Label(appearance.ReuseApps ? "인자 없는 앱은 열린 창을 사용해요.\n문서·폴더·웹은 새로 열어요." :
+                "열린 앱 재사용 꺼짐 · 모두 새로 열어요.", 11, "HabitMuted");
+            reuse.ToolTip = LauncherGroupChoice.ReuseHint;
+            reuse.TextWrapping = TextWrapping.Wrap;
+            reuse.TextTrimming = TextTrimming.None;
+            reuse.Margin = new(3, 6, 0, 0);
+            list.Children.Add(reuse);
+        }
+        WireDrop(card, group.Id);
         return card;
     }
 

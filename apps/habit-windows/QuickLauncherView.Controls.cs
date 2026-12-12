@@ -235,7 +235,7 @@ internal sealed partial class QuickLauncherView
     private Grid MakeMember(At at, LauncherGroup group, int index)
     {
         var item = group.Items[index];
-        var row = new Grid { Margin = new Thickness(8, 1, 1, 1) };
+        var row = new Grid { Margin = new Thickness(1, 2, 1, 2) };
         row.ColumnDefinitions.Add(new());
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -253,15 +253,24 @@ internal sealed partial class QuickLauncherView
         face.Children.Add(icon);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Label(item.Title));
-        text.Children.Add(Label(item.Target, 10.5, "HabitMuted"));
+        var detail = item.Action switch
+        {
+            "app" => "앱", "folder" => "폴더", "file" => "파일",
+            "web" when Uri.TryCreate(item.Target, UriKind.Absolute, out var url) =>
+                string.Equals(url.Host, item.Title, StringComparison.OrdinalIgnoreCase) ? "웹 링크" : url.Host,
+            _ => item.Target
+        };
+        text.Children.Add(Label(detail, 10.5, "HabitMuted"));
         face.Children.Add(text);
         row.Children.Add(face);
-        var edit = Command("✎", $"QuickLauncherItemEdit-{group.Id}-{index}", item.Title + " 편집",
+        var edit = Command("편집", $"QuickLauncherItemEdit-{group.Id}-{index}", item.Title + " 편집",
             () => EditMember(at, group, index));
+        edit.Margin = new Thickness(2, 0, 3, 0);
         edit.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(edit, 1);
         row.Children.Add(edit);
-        var remove = Command("×", $"QuickLauncherMemberRemove-{group.Id}-{index}", item.Title + " 그룹에서 제거",
+        var remove = Command(group.Items.Count == 1 ? "비우기" : "제거", $"QuickLauncherMemberRemove-{group.Id}-{index}",
+            item.Title + (group.Items.Count == 1 ? " · 칸 비우기 또는 빈 그룹 유지" : " · 이 항목만 제거"),
             () => ShowRemove(at, group, index));
         remove.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(remove, 2);
@@ -304,7 +313,8 @@ internal sealed partial class QuickLauncherView
         ungroup.IsEnabled = group.Items.Count >= 2;
         popup.Items.Add(ungroup);
         popup.Items.Add(new Separator());
-        popup.Items.Add(Item("그룹 삭제…", () => ShowRemove(at, group, null)));
+        popup.Items.Add(Identify(Item("칸 비우기…", () => ShowRemove(at, group, null)),
+            "QuickLauncherClearGroup-" + group.Id, group.Name + " 칸 비우기"));
         if (compact) DecorateLauncherMenu(popup);
         return popup;
     }
@@ -500,13 +510,9 @@ internal sealed partial class QuickLauncherView
         void Remove(bool clearSlot)
         {
             if (!form.Children.Contains(actions)) return;
-            Save(at, () =>
-            {
-                var saved = store.Remove(at.Revision, group.Id, clearSlot ? null : index);
-                if (clearSlot && sheetGroup == group.Id) standaloneForm = true;
-                return saved;
-            }, clearSlot ? "칸을 비웠습니다." : last ? "빈 실행 그룹을 남겼습니다." : "그룹에서 항목을 제거했습니다.",
-                clearSlot ? null : group.Id);
+            Save(at, () => store.Remove(at.Revision, group.Id, clearSlot ? null : index),
+                clearSlot ? $"{group.Slot + 1}번 칸을 비웠어요" : last ? "빈 실행 그룹을 남겼습니다." : "그룹에서 항목을 제거했습니다.",
+                clearSlot ? null : group.Id, cleared: clearSlot ? group : null);
         }
         if (all || last)
             AddTo(actions, Command("칸 비우기", all ? "QuickLauncherConfirm" : "QuickLauncherClearSlot",

@@ -22,6 +22,7 @@ internal static partial class GeuttunDeckEditor
             Padding=new Thickness(7);Margin=new Thickness(0,3,0,5);CornerRadius=new CornerRadius(8);BorderThickness=new Thickness(1);
             SetResourceReference(BackgroundProperty,"GeuttunBrushSurfaceRaised");SetResourceReference(BorderBrushProperty,"HabitControlLine");
             AutomationProperties.SetName(this,"키 미리보기"); AutomationProperties.SetAutomationId(this,"XLKeyPreview");
+            AutomationProperties.SetHelpText(this, slot);
             var row=new Grid();row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});row.ColumnDefinitions.Add(new());
             row.RowDefinitions.Add(new() { Height = GridLength.Auto });
             row.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -36,8 +37,6 @@ internal static partial class GeuttunDeckEditor
             AutomationProperties.SetAutomationId(title,"XLKeyPreviewTitle");
             Grid.SetRow(title,1);layout.Children.Add(title);row.Children.Add(key);
             var detail=new StackPanel{Margin=new Thickness(8,0,1,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(detail,1);row.Children.Add(detail);
-            var heading=new TextBlock{Text=slot+" · 미리보기",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
-            heading.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");detail.Children.Add(heading);
             action=new TextBlock{FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,2,0,1),TextTrimming=TextTrimming.CharacterEllipsis};
             target=new TextBlock{FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.Wrap,MaxHeight=32};
             target.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");

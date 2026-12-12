@@ -454,6 +454,7 @@ internal sealed partial class GeuttunDeckView
         UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {label}";
         AutomationProperties.SetHelpText(UndoNotice, label);
         LayoutNotice.Visibility = Visibility.Visible;
+        SyncFooter();
         UIElementAutomationPeer.CreatePeerForElement(LayoutNoticeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         noticeTimer.Stop();
         noticeTimer.Start();
@@ -465,6 +466,7 @@ internal sealed partial class GeuttunDeckView
         noticeEntry = null;
         widgetNotice = null;
         LayoutNotice.Visibility = Visibility.Collapsed;
+        SyncFooter();
     }
 
     private void RefreshRegistration()
@@ -496,7 +498,7 @@ internal sealed partial class GeuttunDeckView
     {
         var label = EditHistoryLabel(redo);
         button.IsEnabled = label != null;
-        button.ToolTip = label == null ? null : $"{shortcut} · {label}";
+        button.ToolTip = label == null ? shortcut : $"{shortcut} · {label}";
         AutomationProperties.SetHelpText(button, label ?? "");
     }
 
