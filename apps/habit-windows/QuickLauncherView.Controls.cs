@@ -114,6 +114,7 @@ internal sealed partial class QuickLauncherView
 
     private void RenderGroups()
     {
+        if (lastEdit?.Revision != state?.Revision) lastEdit = null;
         if (compact) RenderDock();
         groupButtons.Clear();
         groups.Children.Clear();
@@ -354,6 +355,7 @@ internal sealed partial class QuickLauncherView
     {
         var wasForm = formFrame.Visibility == Visibility.Visible;
         showingConfiguration = false;
+        profileActionPending = false;
         profileDraftField = null;
         form.Children.Clear();
         StopImport();
@@ -418,6 +420,14 @@ internal sealed partial class QuickLauncherView
         sources.HorizontalAlignment = HorizontalAlignment.Left;
         AddTo(sources, Command("파일 선택", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false, field)));
         AddTo(sources, Command("폴더 선택", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true, field)));
+        if (emptySlot is {} destination)
+        {
+            var paste = Command("붙여넣기", "QuickLauncherPasteHere", $"{destination+1}번 칸에 버튼·파일·링크 붙여넣기", () =>
+            {
+                if (form.IsAncestorOf(field)) Paste(at, null, destination, slotOnly: true);
+            });
+            AddTo(sources, paste);
+        }
         form.Children.Add(Label("이름 (선택)", 11, "HabitMuted"));
         var title = Field("이름을 비워 두면 자동으로 정합니다.");
         Identify(title, "QuickLauncherOptionalName", "바로가기 이름 (선택)");
@@ -446,7 +456,13 @@ internal sealed partial class QuickLauncherView
         field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key == Key.V && emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
+            {
+                e.Handled = !e.IsRepeat && form.IsAncestorOf(field) && PasteIntoBlank(at, slot);
+                return;
+            }
+            if (e.Key != Key.Enter) return;
             e.Handled = true;
             Submit();
         };

@@ -33,7 +33,6 @@ internal sealed partial class QuickLauncherView
         return null;
     }
 
-    private void Paste(At at, string? groupId, int? emptySlot = null) => Capture(at, groupId, readClipboard, emptySlot: emptySlot);
 
     private void Capture(At at, string? groupId, Func<IDataObject?> getData, bool? insertAfter = null, int? emptySlot = null, bool directSlot = false)
     {

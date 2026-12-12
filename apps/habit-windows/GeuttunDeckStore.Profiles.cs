@@ -69,6 +69,9 @@ internal sealed partial class GeuttunDeckStore
     private static IEnumerable<GeuttunDeckKey> PageKeys(IEnumerable<GeuttunDeckPage> pages) =>
         pages.Where(page => page?.Keys != null).SelectMany(page => page.Keys.Values).Where(key => key != null);
 
+    internal bool UsesLauncherGroup(string target) =>
+        PageKeys(LayoutPages(Read())).Any(key => key.Action == "launcher-group" && key.Target == target);
+
     internal static bool HasAnimatedIcons(IEnumerable<GeuttunDeckPage> pages) =>
         PageKeys(pages).Any(key => GeuttunDeckArtwork.IsAnimatedIcon(key.Image));
 

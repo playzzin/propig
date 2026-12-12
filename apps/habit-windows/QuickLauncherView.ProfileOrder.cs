@@ -97,8 +97,8 @@ internal sealed partial class QuickLauncherView
             chip.Opacity = .55;
             if (performDrag(data) != DragDropEffects.Move || move.Destination is not { } to ||
                 !Valid(at) || !showingConfiguration || !form.IsAncestorOf(chip) || ManagerWindow?.IsVisible != true) return;
-            ChangeConfiguration(at, () => store.MoveProfile(at.Revision, id, to - source), "프로필 순서를 변경했습니다.",
-                true, profileDraftField?.Text ?? "", "QuickLauncherProfileSelect-" + id);
+            ChangeProfile(at, () => store.MoveProfile(at.Revision, id, to - source), "프로필 순서를 변경했습니다.",
+                "QuickLauncherProfileSelect-" + id);
         }
         catch (Exception error) when (Expected(error)) { if (Valid(at)) Say(error.Message, true); }
         finally

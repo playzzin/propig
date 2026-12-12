@@ -192,11 +192,25 @@ internal sealed partial class QuickLauncherView
         name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
-        var info = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(1, 1, 0, 7) };
+        var info = new DockPanel { Margin = new(1, 1, 0, 7) };
+        foreach (bool move in new[] { false, true })
+        {
+            var pick = Command(move ? "이동" : "복사", move ? "QuickLauncherMoveButton" : "QuickLauncherCopyButton",
+                move ? "프로필과 빈칸을 골라 이동 (Ctrl+X → Ctrl+V)" : "프로필과 빈칸을 골라 복사 (Ctrl+C → Ctrl+V)", () =>
+                {
+                    if (Valid(at) && !busy && groups.IsAncestorOf(card))
+                        ChooseDestination(at, CopyOf(state!, group, move), state!.ActiveProfileId);
+                });
+            pick.Padding = new(6, 2, 6, 2);
+            pick.Margin = new(3, 0, 0, 0);
+            DockPanel.SetDock(pick, Dock.Right);
+            info.Children.Add(pick);
+        }
         var position = Identify(Label($"{group.Slot + 1}번 칸", 11, "QrOnAccent"), "QuickLauncherSlotLabel", "편집 중인 칸");
         position.FontWeight = FontWeights.SemiBold;
         var badge = new Border { Child = position, CornerRadius = new(5), Padding = new(6, 2, 6, 2), Margin = new(0, 0, 7, 0) };
         badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
+        badge.VerticalAlignment = VerticalAlignment.Center;
         info.Children.Add(badge);
         info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);

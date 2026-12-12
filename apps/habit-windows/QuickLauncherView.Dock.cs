@@ -293,7 +293,7 @@ internal sealed partial class QuickLauncherView
         run.ToolTip = $"{absoluteSlot + 1}번 칸 · {group.Name}" + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
             $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
             "\n" + LauncherGroupChoice.ReuseHint);
-        AutomationProperties.SetHelpText(run, "Enter로 열기, 우클릭 또는 F2로 편집, Delete로 비우기, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
+        AutomationProperties.SetHelpText(run, "Enter로 열기, 우클릭 또는 F2로 편집, Delete로 비우기, Ctrl+C로 복사, Ctrl+X로 이동, 빈칸에서 Ctrl+V로 붙여넣기, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
             run.Cursor=Cursors.SizeAll;
@@ -499,7 +499,7 @@ internal sealed partial class QuickLauncherView
 
     private Action? undoClear;
 
-    private void DockNotice(string message, bool warning, LauncherGroup? cleared = null)
+    private void DockNotice(string message, bool warning, LauncherGroup? cleared = null, bool offerUndo = false)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
         AnnounceStatus(dockStatus, message);
@@ -534,6 +534,17 @@ internal sealed partial class QuickLauncherView
             undoClear = Undo;
             var restore = Command("실행 취소", "QuickLauncherUndoClear", $"{cleared.Name} 복원 (Ctrl+Z)", Undo);
             AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
+            restore.Margin = new(0, 5, 0, 1);
+            content.Children.Add(restore);
+        }
+        else if (offerUndo && Position() is { } afterEdit && lastEdit?.Revision == afterEdit.Revision)
+        {
+            void Undo()
+            {
+                if (undoClear == Undo && !dockFolded && ManagerWindow == null) UndoEdit(afterEdit);
+            }
+            undoClear = Undo;
+            var restore = Command("실행 취소", "QuickLauncherUndoEdit", "마지막 변경 되돌리기 (Ctrl+Z)", Undo);
             restore.Margin = new(0, 5, 0, 1);
             content.Children.Add(restore);
         }

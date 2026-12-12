@@ -48,7 +48,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
         Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
         Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null,
-        IGeuttunDeckForegroundSource? profileSource = null)
+        IGeuttunDeckForegroundSource? profileSource = null, Action<IDataObject>? writeClipboard = null)
     {
         this.store = store;
         this.profileSource = profileSource ?? new GeuttunDeckWindowsForegroundSource();
@@ -58,6 +58,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         this.start = start;
         this.activate = activate;
         this.readClipboard = readClipboard ?? Clipboard.GetDataObject;
+        this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, false));
         SetResourceReference(FontFamilyProperty, "GeuttunFontSans");
         SetResourceReference(ForegroundProperty, "HabitText");
         AutomationProperties.SetName(this, "그뚠 런처");
@@ -140,7 +141,12 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     internal void RefreshSession()
     {
-        if (!readAttempted && IsVisible && Live) Reload();
+        if (!Live)
+        {
+            if (readAttempted) Leave();
+            return;
+        }
+        if (!readAttempted && IsVisible) Reload();
     }
 
     private void Leave()
@@ -150,6 +156,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         routing = null;
         StopAppSwitch();
         rememberedPages.Clear();
+        clip = null;
+        lastEdit = null;
         lifetime++;
         ClearLayoutEditing(); CloseDockWindows();
         if (menu != null) menu.IsOpen = false;
@@ -361,7 +369,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }));
     }
 
-    private void Say(string message, bool warning = false, LauncherGroup? cleared = null)
+    private void Say(string message, bool warning = false, LauncherGroup? cleared = null, bool offerUndo = false)
     {
         message = store.WithBackupNotice(message);
         status.Text = message;
@@ -369,8 +377,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
         AutomationProperties.SetName(status, message);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        if (compact && ManagerWindow == null && (cleared != null || !TryRefreshNotice(message, warning)))
-            DockNotice(message, warning, cleared);
+        if (compact && ManagerWindow == null && (offerUndo || cleared != null || !TryRefreshNotice(message, warning)))
+            DockNotice(message, warning, cleared, offerUndo);
     }
 
     private static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -380,6 +388,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
+            HandleTransferKey(e.Key, e.OriginalSource as DependencyObject, e.IsRepeat))
+        { e.Handled = true; return; }
         if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
             ManagerWindow == null && undoClear is { } undo)
         {
@@ -410,12 +421,6 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if(compact) OpenFirstEmpty(at); else ShowInput(at,null);
             e.Handled = true;
         }
-        if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
-            Position() is not { } position) return;
-        string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
-        var slot = groupId == null ? SlotUnder(e.OriginalSource as DependencyObject) : -1;
-        Paste(position, groupId, slot >= 0 ? slot : compact && groupId==null ? FirstFreeInView() : null);
-        e.Handled = true;
     }
 
     private static T Identify<T>(T control, string id, string name) where T : DependencyObject
