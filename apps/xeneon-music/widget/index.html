@@ -7,6 +7,7 @@
   <title>tr('Edge Music')</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="widget.css" />
+  <link rel="stylesheet" href="albums.css" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -22,6 +23,11 @@
       <path id="i-queue" d="M3 5h18M3 11h11M3 17h9m5-3 5 3-5 3z"/>
       <path id="i-lyrics" d="M5 3h14q2 0 2 2v12q0 2-2 2H9l-5 3v-3q-1 0-1-2V5q0-2 2-2Zm3 6h8m-8 5h5"/>
       <path id="i-close" d="m6 6 12 12M6 18 18 6"/>
+      <g id="i-albums"><rect x="4" y="3" width="16" height="15" rx="2.5"/><circle cx="12" cy="10.5" r="3.6"/><path d="M6 21h12"/></g>
+      <path id="i-refresh" d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/>
+      <path id="i-arrow" d="m9 5 7 7-7 7"/>
+      <path id="i-sort" d="M4 6h12M4 12h8M4 18h4m11-9v11m-4-4 4 4 4-4"/>
+      <g id="i-search"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></g>
     </defs>
   </svg>
   <div id="backdrop"></div>
@@ -30,6 +36,7 @@
       <button id="source" aria-label="연결 상태"><svg><use href="#i-mark"/></svg><span>Edge Music</span></button>
       <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <div class="utilities">
+        <button id="openAlbums" aria-label="내 앨범" aria-controls="library" aria-expanded="false"><svg><use href="#i-albums"/></svg><span>내 앨범</span></button>
         <button id="words" aria-label="가사"><svg><use href="#i-lyrics"/></svg></button>
         <button id="list" aria-label="다음 곡 목록"><svg><use href="#i-queue"/></svg></button>
         <button data-action="like" aria-label="좋아요"><svg><use href="#i-like"/></svg></button>
@@ -72,6 +79,32 @@
       <button id="mute" aria-label="음소거"><svg><use href="#i-sound"/></svg></button>
       <input type="range" id="volume" aria-label="유튜브 뮤직 볼륨" min="0" max="1" step="0.01" value="0" />
     </div>
+    <section id="library" aria-label="내 앨범" hidden>
+      <div class="shelfHead">
+        <button id="albumBack" class="reverse" aria-label="앨범 목록으로" hidden><svg><use href="#i-arrow"/></svg></button>
+        <h2 id="shelfTitle">내 앨범</h2><span id="shelfCount"></span>
+        <div id="shelfTools">
+          <label id="findAlbum"><svg><use href="#i-search"/></svg>
+            <input id="albumSearch" type="search" placeholder="앨범 · 가수" aria-label="앨범명 또는 가수 검색" autocomplete="off" />
+          </label>
+          <button id="sortAlbums" aria-label="정렬 순서 변경"><svg><use href="#i-sort"/></svg><span>보관함순</span></button>
+        </div>
+        <button id="onlySaved" aria-pressed="false" hidden>저장한 곡</button>
+        <button id="refreshAlbums" aria-label="새로고침"><svg><use href="#i-refresh"/></svg></button>
+        <button id="closeAlbums" aria-label="플레이어로 돌아가기"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div id="shelfBody"></div>
+      <footer>
+        <button id="miniToggle" aria-label="재생"><svg><use href="#i-play"/></svg></button>
+        <button id="miniSong" aria-label="현재 곡 보기"></button>
+        <span id="shelfHint" role="status"></span>
+        <div id="pager">
+          <button id="prevAlbums" class="reverse" aria-label="이전 앨범 페이지"><svg><use href="#i-arrow"/></svg></button>
+          <span id="albumPage"></span>
+          <button id="nextAlbums" aria-label="다음 앨범 페이지"><svg><use href="#i-arrow"/></svg></button>
+        </div>
+      </footer>
+    </section>
     <div id="status" hidden>
       <button id="dismiss" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
       <h2>연결 상태</h2>
@@ -79,6 +112,7 @@
     </div>
     <div id="toast" role="status" hidden></div>
   </main>
+  <script src="albums.js"></script>
   <script src="player.js"></script>
 </body>
 </html>

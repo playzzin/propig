@@ -75,6 +75,37 @@ test('commands are handed to one poll, confirmed by matching acknowledgement and
   assert.deepEqual(await sync(), {});
 });
 
+test('album queries work without playback, bound to one worker, with no arbitrary URLs or stale results', async t => {
+  const post = await start(t);
+  assert.equal((await post('library', { action: 'albums' }, playerKey)).status, 403);
+  assert.equal((await post('library-result', {})).status, 403);
+  assert.equal((await post('library', { action: 'tracks', album: 'https://example.invalid' })).status, 400);
+  assert.equal((await post('library', { action: 'albums', offset: -1 })).status, 400);
+  assert.equal((await (await post('library', { action: 'albums' })).json()).error, 'offline');
+  const poll = post('sync', { library: true, session: 'one', state: null }, playerKey).then(r => r.json());
+  for (let i = 0; i < 25 && !(await (await post('state')).json()).library; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const waiting = post('library', { action: 'albums', ignored: 'other' }).then(r => r.json());
+  const { library } = await poll;
+  assert.equal(library.action, 'albums');
+  assert.equal(library.ignored, undefined);
+  assert.equal((await (await post('library', { action: 'albums' })).json()).error, 'busy');
+  const reply = { session: 'one', nonce: library.nonce, items: [
+    { id: 'MPREb123', title: 'A', art: 'https://unrelated.invalid/cover', video: 'internal' },
+    { id: 'https://example.invalid/', title: 'B' }
+  ] };
+  const answer = data => post('library-result', data, playerKey).then(r => r.status);
+  assert.equal(await answer({ ...reply, session: 'two' }), 409);
+  assert.equal(await answer({ ...reply, nonce: 'expired' }), 409);
+  assert.equal(await answer(reply), 200);
+  const { items } = await waiting;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].art, '');
+  assert.equal(items[0].video, undefined);
+  assert.equal(await answer(reply), 409);
+});
+
 test('LRC supports millisecond, multi-time, CRLF, empty and invalid lines', () => {
   assert.deepEqual(parseLrc('[ar:none]\r\n[01:01.09][00:04.5]가사\n[01:18.011]끝\n[00:70]bad\n[00:05]'), [
     { at: 4.5, text: '가사' }, { at: 61.09, text: '가사' }, { at: 78.011, text: '끝' }

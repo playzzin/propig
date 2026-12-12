@@ -8,6 +8,7 @@
   const basic = { playPause: 'triggerPlayPause', next: 'triggerNextTrack', previous: 'triggerPreviousTrack' };
   let media, windowsState, remote, current;
   let connected = false;
+  let libraryAvailable = false;
   let queueKey, trackKey, artKey, toastTimeout, dragging, previousVolume = .7;
   let includePlayed = false;
   let allowLyrics = !!demo;
@@ -49,7 +50,7 @@
     const response = await fetch('http://127.0.0.1:17832/' + path, {
       method: 'POST', credentials: 'omit', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'X-Edge-Key': key },
-      body: JSON.stringify(data), signal: AbortSignal.timeout(path === 'lyrics' ? 10000 : 3200)
+      body: JSON.stringify(data), signal: AbortSignal.timeout(path === 'library' ? 17500 : path === 'lyrics' ? 10000 : 3200)
     });
     if (!response.ok) throw new Error('Unavailable');
     return response.json();
@@ -288,6 +289,7 @@
     $('mute').setAttribute('aria-pressed', String(s.volume === 0));
     artwork(s.art || '');
     showQueue();
+    albums.update(s, can('playPause'), connected && libraryAvailable);
     tick();
   }
 
@@ -298,6 +300,7 @@
       const response = await request('state');
       if (serial !== received) return;
       remote = response.state;
+      libraryAvailable = response.library === true;
       connected = true;
     } catch {
       if (serial !== received) return;
@@ -354,11 +357,14 @@
     $('report').textContent = demo ? '미리보기 · 예시 음악과 가사' :
       [media ? 'iCUE 미디어 연결됨' : 'iCUE 미디어 대기 중',
         connected ? 'PC 연결 프로그램 실행 중' : 'PC 연결 프로그램을 실행하세요.',
-        remote ? 'YouTube Music 연결됨' : 'Chrome 확장을 켜고 YouTube Music에서 곡을 재생하세요.'].join('\n');
+        remote ? 'YouTube Music 연결됨' : 'Chrome 확장을 켜고 YouTube Music에서 곡을 재생하세요.',
+        connected && libraryAvailable ? '내 앨범 연결됨' : '내 앨범은 Chrome 확장 1.1 이상이 필요합니다.'].join('\n');
     $('status').hidden = false;
   };
   $('dismiss').onclick = () => { $('status').hidden = true; };
+  const albums = window.createAlbumBrowser({ $, request, sync, act, note, element, toast });
   addEventListener('resize', layout);
+  addEventListener('resize', albums.resize);
   layout();
   bindMedia();
   render();

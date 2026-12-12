@@ -29,9 +29,39 @@
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art);
   }
 
-  const songs = ['파도 너머', '여름의 끝', '초록빛 순간', '달이 머문 자리', '유리 정원', '늦은 오후'].map((title, i) => ({
+  let songs = ['파도 너머', '여름의 끝', '초록빛 순간', '달이 머문 자리', '유리 정원', '늦은 오후'].map((title, i) => ({
     id: String(i), title, artist: ['서하', '온유리', '모래시계', '서하', '윤슬', '밤산책'][i],
     art: cover(i), duration: 225 + i * 7, liked: false
+  }));
+  function print(i, name) {
+    const [dark, mid, light] = palette[i % palette.length];
+    const shapes = [
+      '<circle cx="300" cy="291" r="213" fill="url(#fade)"/><path d="M20 340L515 56L348 476Z" fill="#fff" opacity=".6"/>',
+      Array.from({ length: 12 }, (_, n) => '<ellipse cx="300" cy="290" rx="91" ry="220" transform="rotate(' +
+        n * 15 + ' 300 290)" fill="none" stroke="' + light + '" stroke-width="2.8"/>').join('') +
+        '<circle cx="300" cy="290" r="56" fill="' + light + '"/>',
+      Array.from({ length: 10 }, (_, n) => '<path d="M-40 ' + (130 + n * 43) + 'q190 -185 350 -54t350 -5v330H-40Z" fill="url(#fade)"/>').join(''),
+      '<rect x="146" y="90" width="308" height="401" rx="155" fill="url(#fade)"/><circle cx="300" cy="215" r="58" fill="#fff8d9"/>' +
+        Array.from({ length: 14 }, (_, n) => '<path stroke="' + dark + '" stroke-width="' + (.8 * n + 1) + '" d="M100 ' + (310 + 14 * n) + 'h400"/>').join(''),
+      Array.from({ length: 9 }, (_, n) => '<rect x="91" y="74" width="418" height="418" rx="20" fill="url(#fade)" transform="translate(300 285) rotate(' +
+        (12 * n) + ') scale(' + (1 - n * .09) + ') translate(-300 -285)"/>').join('')
+    ];
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600">' +
+      '<defs><linearGradient id="fade" x1="0" y1="0" x2="0.3" y2="1"><stop stop-color="' + light + '"/><stop offset="1" stop-color="' + mid +
+      '"/></linearGradient></defs><rect width="600" height="600" fill="' + dark + '"/>' + shapes[(i - 1) % 5] +
+      '<text x="300" y="560" font-family="Georgia" font-size="34" letter-spacing="8" text-anchor="middle" fill="white">' + name + '</text></svg>');
+  }
+  const albums = [
+    ['파도의 선', '서하', 'TIDELINE'], ['한여름의 기록', '온유리', 'SOLSTICE'], ['작은 궤도', '모래시계', 'ORBIT'],
+    ['노을 사이로', '서하', 'EMBERS'], ['창가의 밤', '윤슬', 'MIDNIGHT'], ['서울의 잔상', '밤산책', 'REWIND'],
+    ['빛의 속도', '모래시계', 'VELOCITY'], ['산책자의 노트', '윤슬', 'FIELD NOTES'], ['다음 계절', '시온', 'MOMENTS']
+  ].map(([title, artist, label], index) => ({
+    id: String(index), title, artist, savedCount: index % 3 === 2 ? 0 : 2, art: index ? print(index, label) : songs[0].art
+  }));
+  const titles = [...songs.map(s => s.title), '밤의 끝', '메아리', '작은 빛', '고요한 마음', '한 걸음', '다시, 우리'];
+  const tracks = album => Array.from({ length: 8 }, (_, i) => ({
+    id: String(i), title: titles[(i + Number(album.id)) % titles.length], artist: album.artist,
+    album: album.title, duration: 216 + i * 4, art: album.art, saved: !!album.savedCount && (i === 1 || i === 4)
   }));
   const verse = ['푸른 저녁에 발을 담그고', '멈춘 시계는 그냥 놓아둘래', '멀리 번지는 너의 웃음이',
     '파도 너머로 나를 데려가', '우리 둘만 아는 작은 섬으로', '빛이 닿을 때까지 천천히', '오늘을 조금 더 걷자'];
@@ -42,11 +72,25 @@
     pos = 0;
   };
   window.edgeDemo = {
-    async request(path, { action, value }) {
+    async request(path, { action, value, album, song }) {
       const now = Date.now();
       pos += playing ? (now - sampled) / 1000 : 0;
       sampled = now;
       if (pos >= songs[current].duration) skip(repeat === 'one' ? 0 : 1);
+      if (path === 'library') {
+        if (action === 'albums') return { items: albums };
+        const record = albums.find(a => a.id === album);
+        if (action === 'tracks') return { items: tracks(record).map(t => ({
+          ...t, duration: Math.floor(t.duration / 60) + ':' + String(t.duration % 60).padStart(2, '0')
+        })) };
+        if (action === 'play') {
+          songs = tracks(record);
+          current = Number(song);
+          pos = 0;
+          playing = true;
+          return { ok: true };
+        }
+      }
       if (path === 'lyrics') return { lines: Array.from({ length: 46 }, (_, i) => ({ at: i * 5, text: verse[(i + 1) % verse.length] })) };
       if (path === 'command') {
         if (action === 'playPause') playing = !playing;
@@ -60,7 +104,7 @@
         if (action === 'seek') pos = value;
         return { ok: true };
       }
-      return { state: { ...songs[current], position: pos, volume, shuffle, repeat, playing, sampled,
+      return { library: true, state: { ...songs[current], position: pos, volume, shuffle, repeat, playing, sampled,
         queue: songs.slice(current + 1).concat(songs.slice(0, current)), history: [{ ...songs[current], current: true }],
         capabilities: ['previous', 'playPause', 'next', 'repeat', 'shuffle', 'like', 'queue', 'volume', 'seek'] } };
     }

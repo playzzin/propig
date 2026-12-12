@@ -42,6 +42,33 @@ function validCommand({ action, value }, state) {
   }
 }
 
+// The widget can only select opaque IDs from the worker's last collection.
+// Navigation targets and DOM handles never cross the loopback connection.
+function libraryQuery({ action, album, song, offset = 0 }) {
+  if (!Number.isInteger(offset) || !bounded(offset, 2000)) return;
+  if (action === 'albums') return { action, offset };
+  if (typeof album !== 'string' || !/^[\w-]{5,150}$/.test(album)) return;
+  if (action === 'tracks') return { action, album, offset };
+  if (action === 'play' && typeof song === 'string' && /^[\w-]{1,150}$/.test(song)) {
+    return { action, album, song };
+  }
+}
+
+function libraryReply(query, result) {
+  if (result.error) {
+    const codes = ['login', 'unavailable', 'stale', 'timeout', 'busy', 'offline', 'unplayable'];
+    return { error: codes.includes(result.error) ? result.error : 'unavailable' };
+  }
+  if (query.action === 'play') return result.ok === true ? { ok: true } : { error: 'unplayable' };
+  if (!Array.isArray(result.items) || result.items.length > 40) return { error: 'unavailable' };
+  const items = result.items.map(row => ({
+    id: string(row?.id), title: string(row?.title), artist: string(row?.artist),
+    art: artwork(row?.art), duration: string(row?.duration).slice(0, 12), disabled: row?.disabled === true,
+    saved: row?.saved === true, savedCount: Number.isInteger(row?.savedCount) && bounded(row.savedCount, 2000) ? row.savedCount : 0
+  })).filter(row => /^[\w-]{1,150}$/.test(row.id) && row.title);
+  return { items, more: result.more === true && items.length > 0, partial: result.partial === true };
+}
+
 async function body(req) {
   let bytes = 0;
   const chunks = [];
@@ -65,12 +92,20 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
   let poll;
   let pending;
   let lyrics;
+  let hasLibrary = false;
+  let libraryJob;
+  const libraryOnline = () => hasLibrary && Date.now() - updated < 5000;
   const fresh = () => state && Date.now() - updated < 5000;
 
   function dispatch() {
-    if (!poll || !pending || pending.sent) return;
-    pending.sent = true;
-    poll({ command: pending.command });
+    if (!poll) return;
+    if (pending && !pending.sent) {
+      pending.sent = true;
+      poll({ command: pending.command });
+    } else if (libraryJob && !libraryJob.sent) {
+      libraryJob.sent = true;
+      poll({ library: libraryJob.query });
+    }
   }
 
   return createServer({ requestTimeout: 6000, headersTimeout: 5000 }, async (req, res) => {
@@ -88,7 +123,8 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Edge-Key');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
     if (req.method === 'OPTIONS') return send(204);
-    if (req.method !== 'POST' || key !== (req.url === '/sync' ? playerKey : widgetKey)) return send(403);
+    const fromPlayer = req.url === '/sync' || req.url === '/library-result';
+    if (req.method !== 'POST' || key !== (fromPlayer ? playerKey : widgetKey)) return send(403);
     if (!req.headers['content-type']?.startsWith('application/json')) return send(415);
 
     let data;
@@ -98,8 +134,11 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
       if (activeSession && activeSession !== data.session) {
         if (Date.now() - updated < 5000) return send(409);
         pending?.finish(false);
+        libraryJob?.finish({ error: 'offline' });
+        lyrics = null;
       }
       activeSession = data.session;
+      hasLibrary = data.library === true;
       state = normalize(data.state);
       updated = Date.now();
       if (pending) {
@@ -120,7 +159,31 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
       return;
     }
     if (req.url === '/state') {
-      return send(200, { state: fresh() ? { ...state, sampled: updated } : null });
+      return send(200, { state: fresh() ? { ...state, sampled: updated } : null, library: libraryOnline() });
+    }
+    if (req.url === '/library-result') {
+      if (!libraryJob?.sent || data.session !== activeSession || data.nonce !== libraryJob.query.nonce) return send(409);
+      libraryJob.finish(libraryReply(libraryJob.query, data));
+      return send(200);
+    }
+    if (req.url === '/library') {
+      const query = libraryQuery(data);
+      if (!query) return send(400);
+      if (!libraryOnline()) return send(200, { error: 'offline' });
+      if (libraryJob) return send(200, { error: 'busy' });
+      query.nonce = randomUUID();
+      query.expires = Date.now() + (query.action === 'play' ? 9500 : 15500);
+      const finish = result => {
+        if (libraryJob?.query !== query) return;
+        clearTimeout(timer);
+        libraryJob = null;
+        send(200, result);
+      };
+      const timer = setTimeout(() => finish({ error: 'timeout' }), query.expires - Date.now());
+      res.once('close', () => finish({ error: 'offline' }));
+      libraryJob = { query, finish };
+      dispatch();
+      return;
     }
     if (!fresh() || data.id !== state.id) return send(409);
     if (req.url === '/command') {

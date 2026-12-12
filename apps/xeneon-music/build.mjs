@@ -22,7 +22,8 @@ if (![keys.playerKey, keys.widgetKey].every(k => /^[a-f0-9]{64}$/.test(k)) || ke
 }
 put('pair.json', JSON.stringify(keys));
 for (const path of [
-  'extension/manifest.json', 'extension/youtube.js', 'bridge.mjs', 'lyrics.mjs', 'startup.ps1',
+  'extension/manifest.json', 'extension/youtube.js', 'extension/albums.js', 'bridge.mjs', 'lyrics.mjs', 'startup.ps1',
+  'widget/albums.js', 'widget/albums.css',
   'widget/index.html', 'widget/icon.svg', 'widget/translation.json', 'widget/widget.css', 'widget/manifest.json'
 ]) copyFileSync(join(src, path), join(out, path));
 put('extension/worker.js', get('extension/worker.js').replace('__PLAYER_KEY__', keys.playerKey));
@@ -40,6 +41,8 @@ execFileSync(process.execPath, [cli, 'package', join(out, 'widget'), '-o', join(
 const icon = 'data:image/svg+xml;base64,' + Buffer.from(get('widget/icon.svg')).toString('base64');
 const preview = get('widget/index.html')
   .replace('<link rel="stylesheet" href="widget.css" />', () => '<style>' + get('widget/widget.css') + '</style>')
+  .replace('<link rel="stylesheet" href="albums.css" />', () => '<style>' + get('widget/albums.css') + '</style>')
+  .replace('<script src="albums.js"></script>', () => '<script>' + get('widget/albums.js') + '</script>')
   .replace('<script src="player.js"></script>', () => '<script>' + get('preview.js') + '\n' + get('widget/player.js') + '</script>')
   .replaceAll('icon.svg', icon);
 const escaped = preview.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');

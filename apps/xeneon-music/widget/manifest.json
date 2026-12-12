@@ -3,7 +3,7 @@
   "name": "Edge Music",
   "author": "ProPig",
   "description": "Touch player for YouTube Music and Windows media on XENEON EDGE",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "preview_icon": "icon.svg",
   "min_app_version": "5.54",
   "min_framework_version": "1.10.0",
