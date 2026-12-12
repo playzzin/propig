@@ -109,7 +109,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (!GeuttunDeckDropTargets.IsLocalShape(value)) throw InvalidTarget();
         var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
-        var local = WindowsLaunchTarget.ResolveDeckPath(path);
+        var local = WindowsLaunchTarget.ResolveRegistrationPath(path);
         if (local == null || !local.IsQuickLauncherTarget()) throw InvalidTarget();
         var label = local.Shortcut != null || local.InternetAddress != null || local.DeckAction == "app"
             ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path);
@@ -168,7 +168,7 @@ internal sealed partial class QuickLauncherStore
     internal LauncherState Add(long revision, string? groupId, string? newName, IReadOnlyList<LauncherItem> items) =>
         AddAtCore(revision, groupId, newName, items, null, false);
 
-    internal LauncherState AddSeparately(long revision, IReadOnlyList<LauncherItem> items)
+    internal LauncherState AddSeparately(long revision, IReadOnlyList<LauncherItem> items, int? startSlot = null)
     {
         if (items == null || items.Count is < 1 or > MaxGroups) throw new ArgumentException("추가할 항목 수를 확인해 주세요.");
         var candidates = new List<LauncherItem>();
@@ -184,7 +184,18 @@ internal sealed partial class QuickLauncherStore
         {
             if (groups.Count + candidates.Count > MaxGroups)
                 throw new ArgumentException($"바로가기는 {MaxGroups}개까지 만들 수 있습니다.");
-            var slots = FreeInOrder(groups, candidates.Count);
+            int[] slots;
+            if (startSlot is { } first)
+            {
+                VerifySlot(first);
+                RequireEmpty(groups, first);
+                // Follow the same display order as XL. Never wrap to an earlier page or move a neighbour.
+                var used = groups.Select(g => g.Slot!.Value).ToHashSet();
+                slots = Enumerable.Range(first, MaxGroups - first).Where(i => !used.Contains(i)).Take(candidates.Count).ToArray();
+                if (slots.Length < candidates.Count)
+                    throw new ArgumentException($"{first + 1}번부터 빈칸이 {slots.Length}개예요. 더 앞쪽 빈칸에 놓아 주세요.");
+            }
+            else slots = FreeInOrder(groups, candidates.Count);
             for (int i = 0; i < candidates.Count; i++)
                 groups.Add(new(Guid.NewGuid().ToString("N"), candidates[i].Title, [candidates[i]]) { Slot = slots[i] });
             SortGroups(groups);

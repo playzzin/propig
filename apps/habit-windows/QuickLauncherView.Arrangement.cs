@@ -489,7 +489,8 @@ internal sealed partial class QuickLauncherView
         {
             bool over=button.IsMouseOver||button.IsKeyboardFocused||ReferenceEquals(highlighted,button);
             bool show=over||editingLayout||highlighted!=null||SystemParameters.HighContrast;
-            face.Fill=over?Colors.Hover:first?Colors.Slot:Brushes.Transparent;
+            // A fully transparent pixel on a layered window can pass Explorer's drag through to the desktop.
+            face.Fill = over ? Colors.Hover : Colors.Slot;
             face.Opacity=show||first?1:.38;
             plus.Opacity=first?0:show?1:.25;
         }

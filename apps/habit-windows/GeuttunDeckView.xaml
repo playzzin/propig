@@ -75,7 +75,9 @@
                                 BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}" Background="{DynamicResource GeuttunBrushAccentSoft}">
                             <Border HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="3" Padding="3,0"
                                     Background="{DynamicResource GeuttunBrushChromeChoiceSelected}">
-                                <TextBlock x:Name="DropMark" TextWrapping="Wrap" TextAlignment="Center" FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource HabitText}"/>
+                                <Viewbox StretchDirection="DownOnly" MaxHeight="19">
+                                    <TextBlock x:Name="DropMark" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource HabitText}"/>
+                                </Viewbox>
                             </Border>
                         </Border>
                         <Border x:Name="Result" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="4"
@@ -101,8 +103,8 @@
                             <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
                             <Setter TargetName="DragSourceMark" Property="Visibility" Value="Visible"/>
                         </Trigger>
-                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="add"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="+"/></Trigger>
-                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="occupied"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↳"/></Trigger>
+                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="add"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="{Binding Path=(local:GeuttunDeckView.DropCaption), RelativeSource={RelativeSource TemplatedParent}}"/></Trigger>
+                        <Trigger Property="local:GeuttunDeckView.DropHint" Value="occupied"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="{Binding Path=(local:GeuttunDeckView.DropCaption), RelativeSource={RelativeSource TemplatedParent}}"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="group"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="키 폴더 만들기"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="swap"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↔"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.KeyFeedback" Value="busy">

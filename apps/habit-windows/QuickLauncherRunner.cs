@@ -171,6 +171,7 @@ internal static class QuickLauncherRunner
 internal sealed partial record WindowsLaunchTarget
 {
     internal static bool IsLauncherInterpreter(string path) => Interpreter(Path.GetFileNameWithoutExtension(path));
-    internal bool IsQuickLauncherTarget() => Arguments == null && (DeckAction != "app" ||
+    internal bool IsQuickLauncherTarget() =>
+        (Arguments == null || Shortcut != null && DesktopAppOptions(this, ParseArguments(Arguments))) && (DeckAction != "app" ||
         !IsLauncherInterpreter(Executable) && (Alias == null || !IsLauncherInterpreter(Alias)) && (!Packaged || AppId != null));
 }
