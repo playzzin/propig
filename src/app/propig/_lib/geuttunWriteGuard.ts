@@ -112,7 +112,7 @@ export const GEUTTUN_COLLECTIONS = new Set([
   'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator', 'marketAccount',
 ]);
 /** 그뚠 fields on the `users/{uid}` document itself (GEUTTUN_USER_ROOT_FIELDS). */
-export const GEUTTUN_USER_FIELDS = ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'];
+export const GEUTTUN_USER_FIELDS = ['stickyNotesTagColors', 'memoCategoryNames', 'geuttunGen', 'geuttunGenAt'];
 
 /**
  * The 그뚠 collections whose creates and updates firestore.rules checks against the account's reset generation
@@ -128,8 +128,8 @@ export const GEUTTUN_GENERATION_COLLECTIONS = new Set([
 ]);
 export const GENERATION_FIELD = 'geuttunGen';
 export const GENERATION_AT_FIELD = 'geuttunGenAt';
-/** The 그뚠 user field whose writes carry the generation (the generation fields themselves are in GEUTTUN_USER_FIELDS). */
-const GENERATION_USER_FIELDS = ['stickyNotesTagColors'];
+/** The 그뚠 user fields whose writes carry the generation (the generation fields themselves are in GEUTTUN_USER_FIELDS). */
+const GENERATION_USER_FIELDS = ['stickyNotesTagColors', 'memoCategoryNames'];
 
 const rootField = (field: unknown) => (typeof field === 'string' ? field.split('.')[0] : null);
 

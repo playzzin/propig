@@ -67,6 +67,7 @@ import { createHabitWorkspaceRef, saveHabitRecordPatch, saveHabitWorkspaceFields
 import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
+import { memoCategoryName } from '@/utils/memoCategories';
 import {
   TODO_ANYTIME_COMPLETION_KEY,
   todoListService,
@@ -220,15 +221,6 @@ interface MemoColorOption {
   count: number;
   color: string;
 }
-
-const MEMO_COLOR_LABELS: Record<StickyNoteColor, string> = {
-  sun: '노랑',
-  lime: '라임',
-  sky: '하늘',
-  rose: '로즈',
-  violet: '보라',
-  slate: '회색',
-};
 
 const MEMO_COLOR_VALUES: Record<StickyNoteColor, string> = {
   sun: '#ffd76a',
@@ -983,7 +975,8 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const { notes, storageError, createNote, updateNote, deleteNote } = useStickyNotes();
+  const { notes, storageError, createNote, updateNote, deleteNote, categoryNames } = useStickyNotes();
+  const memoColorLabels = useMemo(() => Object.fromEntries(TAG_COLOR_ORDER.map((color) => [color, memoCategoryName(color, categoryNames)])) as Record<StickyNoteColor, string>, [categoryNames]);
   const todo = useTodoWidget(uid, todoDateKey);
   const habit = useHabitWidget(uid, habitDateKey);
 
@@ -1047,12 +1040,12 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
       { id: MEMO_ALL_COLORS, label: '전체', count: memoBaseNotes.length, color: '#2dd4bf' },
       ...TAG_COLOR_ORDER.map((color) => ({
         id: color,
-        label: MEMO_COLOR_LABELS[color],
+        label: memoColorLabels[color],
         count: memoBaseNotes.filter((note) => note.color === color).length,
         color: MEMO_COLOR_VALUES[color],
       })),
     ],
-    [memoBaseNotes],
+    [memoBaseNotes, memoColorLabels],
   );
 
   useEffect(() => {
@@ -1589,8 +1582,8 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                     $active={memoColorDraft === color}
                     onClick={() => setMemoColorDraft(color)}
                     aria-pressed={memoColorDraft === color}
-                    aria-label={`${MEMO_COLOR_LABELS[color]} 색상 선택`}
-                    title={MEMO_COLOR_LABELS[color]}
+                    aria-label={`${memoColorLabels[color]} 색상 선택`}
+                    title={memoColorLabels[color]}
                   />
                 ))}
               </MemoColorSwatches>
@@ -1649,12 +1642,12 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                         toggleMemoAccordion(note.id);
                       }}
                     >
-                      <MemoColorDot $color={colorValue} title={MEMO_COLOR_LABELS[note.color]} aria-hidden="true" />
+                      <MemoColorDot $color={colorValue} title={memoColorLabels[note.color]} aria-hidden="true" />
                       <RowMain>
                         <RowTitle>{getMemoTitle(note.content)}</RowTitle>
                         <RowMeta>
                           {formatMemoUpdatedAt(note.updatedAt)}
-                          <span>{MEMO_COLOR_LABELS[note.color]}</span>
+                          <span>{memoColorLabels[note.color]}</span>
                           {note.tags.length > 0 ? (
                             note.tags.slice(0, 2).map((tag) => <MemoTag key={tag}>{tag}</MemoTag>)
                           ) : (
@@ -1698,8 +1691,8 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                                 $active={note.color === color}
                                 onClick={() => updateNote(note.id, { color })}
                                 aria-pressed={note.color === color}
-                                aria-label={`${MEMO_COLOR_LABELS[color]}로 변경`}
-                                title={MEMO_COLOR_LABELS[color]}
+                                aria-label={`${memoColorLabels[color]}로 변경`}
+                                title={memoColorLabels[color]}
                               />
                             ))}
                           </MemoInlineSwatches>

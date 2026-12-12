@@ -126,6 +126,8 @@ const targets = [
     .map((name) => ({ name, path: (uid) => ['users', uid, name, 'gen-doc'], create: () => ({ value: 1 }), update: () => ({ value: 2 }) })),
   { name: 'users/{uid} tag colours', path: (uid) => ['users', uid], create: () => ({ stickyNotesTagColors: { work: 'sun' } }),
     update: () => ({ stickyNotesTagColors: { work: 'mint' } }), root: true },
+  { name: 'users/{uid} memo category names', path: (uid) => ['users', uid], create: () => ({ memoCategoryNames: { sky: '업무' } }),
+    update: () => ({ memoCategoryNames: { sky: '팀' } }), root: true },
   { name: 'geuttunSettings/theme', path: (uid) => ['users', uid, 'geuttunSettings', 'theme'],
     create: () => ({ theme: 'paper', updatedAt: client.serverTimestamp() }), update: () => ({ theme: 'calm', updatedAt: client.serverTimestamp() }) },
   { name: 'geuttunPresets/{id}', path: (uid) => ['users', uid, 'geuttunPresets', 'preset1'],
@@ -219,7 +221,8 @@ function expected(strict) {
     }
     if (name === 'preset widget') continue;
     answers[`${name} create current+lock`] = 'denied';
-    if (name !== 'users/{uid} tag colours') {
+    // users/{uid} itself is never deleted from a device, so root fields have no delete cells.
+    if (!targets.some((target) => target.root && target.name === name)) {
       answers[`${name} delete`] = 'ok';
       answers[`${name} delete+lock`] = 'denied';
     }

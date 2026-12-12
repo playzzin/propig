@@ -5,10 +5,11 @@ import { Archive, ArchiveRestore, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw,
 import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
-import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes, watchMemoGeneration } from '@/hooks/useStickyNotes';
+import { saveStickyNoteText, startStickyNoteText, subscribeMemoCategoryNames, subscribeStickyNotes, watchMemoGeneration } from '@/hooks/useStickyNotes';
 import { recordGeuttunHeld } from '@/app/propig/_lib/deletedAccounts';
 import { holdLocalValue, holdStorageKeys } from '@/app/propig/_lib/geuttunLocalData';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
+import { memoCategoryName, type MemoCategoryNames } from '@/utils/memoCategories';
 import { MAX_MEMO_LENGTH, splitMemo } from '@/utils/smartMemo';
 import { applyPinnedAndSort } from '@/utils/stickyNoteUtils';
 import { cacheRemoteMemos, changeLocalMemo, hasLocalMemo, importLegacyMemoDrafts, memoJournalChanged, newLocalMemo,
@@ -37,9 +38,15 @@ type MemoSaveStatus = 'ok' | 'local' | 'attention';
 const legacyStorage = { ok: 'ok', local: 'local-only', attention: 'needs-check' } as const;
 const memoSaveWarnings = { local: '이 PC에만 저장됨', attention: '저장 확인 필요' } as const;
 
-const colors: Record<StickyNoteColor, string> = {
-  slate: '회색', sun: '노랑', lime: '연두', sky: '하늘색', rose: '분홍', violet: '보라',
-};
+// A memo's colour is its category: the palette shows the names chosen on the memo screen (read only here).
+const paletteOrder: StickyNoteColor[] = ['slate', 'sun', 'lime', 'sky', 'rose', 'violet'];
+function useCategoryPalette(uid: string | null): [StickyNoteColor, string][] {
+  const [names, setNames] = useState<MemoCategoryNames>({});
+  useEffect(() => subscribeMemoCategoryNames(uid, setNames), [uid]);
+  return paletteOrder.map(color => [color, memoCategoryName(color, names)]);
+}
+const paletteName = (palette: [StickyNoteColor, string][], color: StickyNoteColor) =>
+  palette.find(([id]) => id === color)?.[1] ?? memoCategoryName(color, {});
 const autosaveDelay = 500;
 const localDraftChanged = 'geuttun-memo-draft-change';
 const widgetClass = `${shared.surface} ${styles.widget}`;
@@ -595,7 +602,7 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
       <ul className={styles.notes} aria-label="메모 목록">
         {notes.map(note => {
           const draft = drafts.get(note.id);
-          const { title, body } = splitMemo(draft?.content ?? note.content);
+          const { title } = splitMemo(draft?.content ?? note.content);
           const label = title.trim() || '제목 없는 메모';
           const checklist = note.memoType === 'checklist';
           const showPin = !showArchive && note.isPinned !== undefined && isDesktopMemoId(note.id);
@@ -609,13 +616,11 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
                   else choose({ id: note.id, creation: !!draft && draft.previousContent === undefined });
                 }}>
                 <span className={styles.noteDetails}>
-                  <strong className={styles.noteTitle}><span>{label}</span></strong>
-                  {checklist ? (
-                    <span className={styles.preview}>
-                      <span data-widget-part="memo-checklist">{items.filter(item => item.isChecked).length}/{items.length} 완료 · </span>
-                      메모장 전체에서 편집
-                    </span>
-                  ) : <span className={styles.preview} data-widget-part="memo-body">{body.trim() || '내용 없음'}</span>}
+                  {/* Titles only (the first line); a checklist shows its progress beside the title. */}
+                  <strong className={styles.noteTitle}><span>{label}</span>
+                    {checklist && <small className={styles.count} data-widget-part="memo-checklist" title="메모장 전체에서 편집">
+                      {items.filter(item => item.isChecked).length}/{items.length}</small>}
+                  </strong>
                   {draft ? <span className={styles.pending}>{memoSaveWarnings.local}</span> : null}
                   {local && rows?.find(row => row.note.id === note.id)?.conflict &&
                     <span className={styles.pending}>이 PC의 변경 · 확인 필요</span>}
@@ -649,6 +654,7 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
   const [message, setMessage] = useState('');
   const [showRecovery, setShowRecovery] = useState(false);
   const [showColors, setShowColors] = useState(false);
+  const palette = useCategoryPalette(uid || null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [closing, setClosing] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -831,13 +837,13 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
       {onList && <button className={styles.secondary} type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" /> 목록</button>}
       <button className={styles.secondary} type="button" aria-expanded={showColors} disabled={closing}
         data-widget-part={detached ? 'memo-editor-color' : undefined} onClick={() => setShowColors(!showColors)}>
-        <span className={styles.currentColor} aria-hidden="true" /> 색상</button>
+        <span className={styles.currentColor} aria-hidden="true" /> 색상 · {paletteName(palette, note.color)}</button>
       {row && <button type="button" className={styles.icon} aria-label="메모 보관" disabled={closing || writing}
         onClick={() => setConfirmArchive(true)}><Archive size={16} aria-hidden="true" /></button>}
     </header>
     {showColors && <div className={styles.palette} role="group" aria-label="메모 색상" data-widget-part={detached ? 'memo-editor-color' : undefined}>
-      {(Object.entries(colors) as [StickyNoteColor, string][]).map(([id, label]) => <button type="button" className={styles.swatch}
-        key={id} data-color={id} aria-label={label} aria-pressed={note.color === id} disabled={closing}
+      {palette.map(([id, label]) => <button type="button" className={styles.swatch}
+        key={id} data-color={id} aria-label={label} title={label} aria-pressed={note.color === id} disabled={closing}
         onClick={() => { void persist({ color: id }); editor.current?.focus(); }} />)}
     </div>}
     {confirmArchive && <div className={styles.message}><p>이 메모를 보관함으로 옮길까요?</p>
@@ -914,6 +920,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const [archiving, setArchiving] = useState(false);
   const [archived, setArchived] = useState(false);
   const [showColors, setShowColors] = useState(false);
+  const palette = useCategoryPalette(uid);
   const [durable, setDurable] = useState(true);
   const [closing, setClosing] = useState(false);
   const [recovery, setRecovery] = useState('');
@@ -1166,7 +1173,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
         </button> : null}
         <button className={styles.secondary} type="button" aria-expanded={showColors} disabled={closing}
           data-widget-part={inline ? undefined : 'memo-editor-color'} onClick={() => setShowColors(value => !value)}>
-          <span className={styles.currentColor} aria-hidden="true" /> 색상
+          <span className={styles.currentColor} aria-hidden="true" /> 색상 · {paletteName(palette, color)}
         </button>
         {draft.previousContent !== undefined && !note?.isArchived ? (
           <button className={styles.icon} type="button" aria-label="메모 보관" disabled={closing || changed || saving || !connected}
@@ -1175,8 +1182,8 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
       </header>
       {showColors ? <div className={styles.palette} role="group" aria-label="메모 색상"
         data-widget-part={inline ? undefined : 'memo-editor-color'}>
-        {(Object.entries(colors) as [StickyNoteColor, string][]).map(([id, label]) => (
-          <button className={styles.swatch} key={id} type="button" data-color={id} aria-label={label}
+        {palette.map(([id, label]) => (
+          <button className={styles.swatch} key={id} type="button" data-color={id} aria-label={label} title={label}
             aria-pressed={color === id} disabled={closing}
             onClick={() => { setFailure(''); edit({ color: id }); editor.current?.focus(); }} />
         ))}

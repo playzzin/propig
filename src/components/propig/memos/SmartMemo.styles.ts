@@ -1,8 +1,9 @@
 import styled from 'styled-components';
+import { MEMO_CATEGORY_COLORS } from '@/utils/memoCategories';
 
 export const Workspace = styled.section<{ $editing?: boolean }>`
   height: 100%; min-height: 0; min-width: 0; display: flex; flex-direction: column;
-  border: 1px solid var(--border-subtle); border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--border-subtle); border-radius: 12px; overflow: hidden;
   background: var(--bg-card); color: var(--text-main);
   button, input, select, textarea { font: inherit; }
   button { touch-action: manipulation; }
@@ -11,41 +12,70 @@ export const Workspace = styled.section<{ $editing?: boolean }>`
   }
   button:disabled { cursor: not-allowed; opacity: .5; }
   input, textarea, select { color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; min-width: 0; }
-  input, select { min-height: 40px; padding: 8px 10px; }
+  input, select { min-height: 34px; padding: 5px 9px; }
   option { background: var(--bg-card); }
   input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: .9; }
   @media(max-width: 720px) {
     > [data-memo-controls] { display: ${({ $editing }) => $editing ? 'none' : undefined}; }
   }
 `;
+/** The one row above the list: new memo, search, checklist, options. */
 export const Toolbar = styled.div`
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px;
-  border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
-  input[type='search'] { flex: 1 1 180px; width: 180px; }
-  select { max-width: 180px; }
-  @media(max-width: 720px) { padding: 10px; gap: 6px; select { flex: 1; max-width: none; } }
+  display: flex; align-items: center; gap: 6px; padding: 7px 8px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  @media(max-width: 720px) { padding: 6px; }
+`;
+export const Search = styled.label`
+  flex: 1 1 140px; min-width: 0; position: relative; display: flex; align-items: center;
+  > svg { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
+  input { width: 100%; padding-left: 30px; }
 `;
 export const Button = styled.button<{ $primary?: boolean; $danger?: boolean }>`
-  min-height: 40px; padding: 8px 11px; border-radius: 8px; display: inline-flex;
-  gap: 6px; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
-  border: 1px solid var(--border-subtle); font-size: .84rem !important; font-weight: 700 !important;
+  min-height: 34px; padding: 5px 10px; border-radius: 8px; display: inline-flex;
+  gap: 5px; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  border: 1px solid ${({ $primary }) => $primary ? 'var(--primary-light)' : 'var(--border-subtle)'}; font-size: .82rem !important; font-weight: 700 !important;
   color: ${({ $primary, $danger }) => $primary ? 'var(--bg-card)' : $danger ? 'var(--danger, #ef4444)' : 'var(--text-main)'};
   background: ${({ $primary }) => $primary ? 'var(--primary-light)' : 'transparent'};
   &:hover { filter: brightness(1.12); border-color: var(--primary-light); }
-  &[aria-pressed='true'] { border-color: var(--primary-light); color: var(--primary-light); background: var(--bg-card); }
+  &[aria-pressed='true'], &[aria-expanded='true'] { border-color: var(--primary-light); color: var(--primary-light); background: var(--bg-card); }
 `;
-export const QuickForm = styled.form`
-  display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
-  input { width: 100%; flex: 1; }
+export const IconButton = styled(Button)`
+  width: 34px; padding: 0;
 `;
-export const FilterBar = styled.div`
-  display: flex; gap: 6px; align-items: center; padding: 8px 12px; overflow-x: auto; flex-shrink: 0;
-  border-bottom: 1px solid var(--border-subtle);
-  button { white-space: nowrap; min-height: 34px; }
-  span { color: var(--text-muted); font-size: .8rem; white-space: nowrap; }
+/** List options (sort, type, pinned, tags, multi-select), folded away until asked for. */
+export const Options = styled.div`
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle); background: var(--bg-main, var(--bg-card));
+  select { max-width: 160px; }
+  @media(max-width: 720px) { select { flex: 1; max-width: none; } }
+`;
+/** Category chips: a memo's colour is its category. */
+export const Categories = styled.div`
+  display: flex; gap: 4px; align-items: center; padding: 5px 8px; overflow-x: auto; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle); scrollbar-width: thin;
+`;
+export const Chip = styled.button`
+  min-height: 28px; padding: 2px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px;
+  flex-shrink: 0; white-space: nowrap; cursor: pointer; font-size: .78rem !important; font-weight: 700 !important;
+  border: 1px solid transparent; background: transparent; color: var(--text-main);
+  small { color: var(--text-muted); font-size: .72rem; font-weight: 600; }
+  &:hover { background: var(--bg-main, var(--bg-card)); }
+  &[aria-pressed='true'] { border-color: var(--primary-light); background: var(--bg-main, var(--bg-card)); }
+`;
+export const Dot = styled.span<{ $color: string; $size?: number }>`
+  width: ${({ $size }) => $size ?? 9}px; height: ${({ $size }) => $size ?? 9}px; border-radius: 50%; flex-shrink: 0;
+  background: ${({ $color }) => $color}; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12);
+`;
+export const CategoryEditor = styled.div`
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 10px; padding: 8px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle); background: var(--bg-main, var(--bg-card));
+  label { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  input { flex: 1; width: 0; }
+  > p { grid-column: 1 / -1; margin: 0; display: flex; align-items: center; gap: 8px; font-size: .76rem; color: var(--text-muted); }
+  > p span { flex: 1; }
 `;
 export const Body = styled.div<{ $editing: boolean }>`
-  display: grid; grid-template-columns: minmax(250px, 32%) minmax(0, 1fr); flex: 1; min-height: 0;
+  display: grid; grid-template-columns: minmax(220px, 30%) minmax(0, 1fr); flex: 1; min-height: 0;
   @media(max-width: 720px) {
     display: flex; flex-direction: column;
     > [data-smart-memo-list] { display: ${({ $editing }) => $editing ? 'none' : 'flex'}; }
@@ -54,51 +84,63 @@ export const Body = styled.div<{ $editing: boolean }>`
 `;
 export const List = styled.div`
   min-width: 0; overflow-y: auto; border-right: 1px solid var(--border-subtle);
-  display: flex; flex-direction: column; padding: 8px; gap: 5px;
+  display: flex; flex-direction: column; padding: 4px; gap: 1px;
+  > button { margin: 2px 2px 4px; align-self: flex-start; min-height: 28px; }
   @media(max-width: 720px) { border-right: 0; flex: 1; }
 `;
-export const ListRow = styled.div<{ $active: boolean; $color: string }>`
-  flex-shrink: 0; display: flex; gap: 6px; align-items: flex-start; padding: 8px;
-  content-visibility: auto; contain-intrinsic-size: auto 96px;
-  border: 1px solid ${({ $active }) => $active ? 'var(--primary-light)' : 'transparent'};
-  border-left: 4px solid ${({ $color }) => $color}; border-radius: 9px;
+/** One line per memo: category dot, title (the first line), pin. */
+export const ListRow = styled.div<{ $active: boolean }>`
+  flex-shrink: 0; display: flex; gap: 4px; align-items: center; padding: 0 4px; min-height: 34px;
+  content-visibility: auto; contain-intrinsic-size: auto 34px; border-radius: 7px;
   background: ${({ $active }) => $active ? 'var(--bg-main, var(--bg-card))' : 'transparent'};
+  box-shadow: ${({ $active }) => $active ? 'inset 0 0 0 1px var(--primary-light)' : 'none'};
   &:hover { background: var(--bg-main, var(--bg-card)); }
-  input { min-height: 20px; width: 18px; height: 18px; margin: 7px 0; accent-color: var(--primary-light); }
-  button { min-width: 0; flex: 1; text-align: left; background: none; color: inherit; border: 0; cursor: pointer; padding: 3px; }
-  strong { display: block; font-size: .93rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  strong svg { display: inline-block; vertical-align: middle; }
-  p { margin: 5px 0; font-size: .81rem; line-height: 1.5; color: var(--text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-  small { display: flex; flex-wrap: wrap; gap: 5px; color: var(--text-muted); font-size: .72rem; overflow-wrap: anywhere; }
+  input { min-height: 18px; width: 16px; height: 16px; margin: 0 2px; padding: 0; accent-color: var(--primary-light); }
+  > button { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px;
+    text-align: left; background: none; color: inherit; border: 0; cursor: pointer; }
+  > button > strong { flex: 1; min-width: 0; font-size: .88rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  > button > svg { flex-shrink: 0; color: var(--text-muted); }
+  > button > small { flex-shrink: 0; color: var(--text-muted); font-size: .72rem; }
+  @media(max-width: 720px) { min-height: 42px; > button { min-height: 42px; } > button > strong { font-size: .95rem; } }
 `;
 export const Editor = styled.div`
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto;
-  padding: 18px 22px; gap: 14px; flex: 1;
-  @media(max-width: 720px) { padding: 12px; }
+  padding: 10px 16px 12px; gap: 10px; flex: 1;
+  @media(max-width: 720px) { padding: 8px 10px; }
 `;
 export const EditorHeader = styled.div`
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  small { color: var(--text-muted); font-size: .75rem; margin-right: auto; }
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  > small { color: var(--text-muted); font-size: .74rem; margin-right: auto; }
+`;
+export const Swatches = styled.div`
+  display: flex; align-items: center; gap: 2px; margin-right: auto; flex-wrap: wrap;
+`;
+export const Swatch = styled.button<{ $color: string }>`
+  width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer;
+  background: transparent; display: inline-flex; align-items: center; justify-content: center;
+  &::before { content: ''; width: 16px; height: 16px; border-radius: 50%; background: ${({ $color }) => $color}; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
+  &[aria-pressed='true'] { border-color: ${({ $color }) => $color}; }
+  &:hover::before { transform: scale(1.12); }
 `;
 export const BackButton = styled(Button)`
   display: none; @media(max-width: 720px) { display: inline-flex; }
 `;
 export const Title = styled.input`
-  width: 100%; font-size: 1.3rem !important; font-weight: 800 !important; padding: 10px 0 !important;
+  width: 100%; font-size: 1.15rem !important; font-weight: 800 !important; padding: 6px 0 !important;
   border: 0 !important; border-radius: 0 !important; border-bottom: 1px solid var(--border-subtle) !important;
 `;
 export const Content = styled.textarea`
-  width: 100%; min-height: 260px; resize: vertical; padding: 12px; line-height: 1.8; flex: 1;
+  width: 100%; min-height: 260px; resize: none; padding: 10px 12px; line-height: 1.75; flex: 1;
   @media(max-width: 720px) { min-height: 220px; }
 `;
 export const Meta = styled.div`
-  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border-radius: 8px;
+  border: 1px solid var(--border-subtle);
   label { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--text-muted); }
-  input { flex: 1; width: 160px; }
 `;
 export const Tags = styled.div`
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  button { min-height: 34px; max-width: 100%; overflow-wrap: anywhere; }
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 260px;
+  button { min-height: 30px; max-width: 100%; overflow-wrap: anywhere; }
   form { display: flex; flex: 1 1 160px; gap: 6px; }
   input { width: 130px; flex: 1; }
 `;
@@ -114,7 +156,7 @@ export const CheckRow = styled.div`
   display: flex; align-items: center; gap: 6px;
   input[type='checkbox'] { width: 20px; height: 20px; min-height: 20px; accent-color: var(--primary-light); flex-shrink: 0; }
   input[type='text'] { width: 0; flex: 1; }
-  button { width: 36px; min-height: 38px; padding: 5px; }
+  button { width: 34px; min-height: 34px; padding: 5px; }
 `;
 export const CommentArea = styled.div`
   margin: 5px 0 10px 28px; padding-left: 10px; border-left: 2px solid var(--border-subtle);
@@ -123,13 +165,13 @@ export const CommentArea = styled.div`
   form { display: flex; gap: 6px; } input { width: 0; flex: 1; }
 `;
 export const Notice = styled.div`
-  padding: 10px 12px; font-size: .82rem; line-height: 1.6; color: var(--text-muted);
-  border-bottom: 1px solid var(--border-subtle); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  span { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
+  padding: 6px 10px; font-size: .8rem; line-height: 1.5; color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle); display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  span { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
 `;
 export const Empty = styled.div`
-  display: flex; flex: 1; min-height: 200px; flex-direction: column; align-items: center; justify-content: center;
-  gap: 10px; padding: 24px; text-align: center; color: var(--text-muted);
+  display: flex; flex: 1; min-height: 180px; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 20px; text-align: center; color: var(--text-muted);
   strong { color: var(--text-main); } p { margin: 0; font-size: .85rem; line-height: 1.6; }
 `;
-export const COLORS = { sun: '#d6aa39', lime: '#78af42', sky: '#56a6d4', rose: '#d57890', violet: '#a38bd0', slate: '#909cab' };
+export const COLORS = MEMO_CATEGORY_COLORS;
