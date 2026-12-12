@@ -10,7 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ProPig.Habits;
 
-internal static class GeuttunDeckEditorFlowChecks
+internal static partial class GeuttunDeckEditorFlowChecks
 {
     internal static void Run(bool child)
     {
@@ -19,7 +19,7 @@ internal static class GeuttunDeckEditorFlowChecks
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-        _=new WidgetThemeResources(app);
+        var themes = new WidgetThemeResources(app);
         var root=Directory.CreateTempSubdirectory("xl-editor-flow-");
         var runs=0;
         var store=new GeuttunDeckStore(root.FullName,null,GeuttunDeckKind.XL){SendHotkey=(_,_)=>{runs++;return "✓";}};
@@ -56,6 +56,7 @@ internal static class GeuttunDeckEditorFlowChecks
             host.Activate();
             Pump();
             CheckGridPicker(root.FullName);
+            CheckNavigationAndCharacter(root.FullName, themes);
             host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");

@@ -96,7 +96,8 @@ internal sealed partial class QuickLauncherStore
     }
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
-        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false)
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
+        Action<ProfilesFile>? inspect = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -128,6 +129,7 @@ internal sealed partial class QuickLauncherStore
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed);
             if (changed) GroupsChanged?.Invoke(FilePath);
+            inspect?.Invoke(saved);
             if (collect != null)
                 foreach (var profile in saved.Profiles!)
                     foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
@@ -180,24 +182,27 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState CopyProfile(long revision, string id, string name, string effectiveMascot) => ProfilesAccess(revision, data =>
+    internal LauncherState CopyProfile(long revision, string id, string name, string effectiveMascot) =>
+        ProfilesAccess(revision, data => InsertCopy(data, Profile(data, id), name, effectiveMascot, id));
+
+    private static bool InsertCopy(ProfilesFile data, ProfileData source, string name, string effectiveMascot, string? after)
     {
-        var source = Profile(data, id);
         var title = ProfileName(name);
         UniqueName(data, title);
-        if (data.Profiles!.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
-        // Preserve extension fields and sparse slots, but never steal a foreground app binding.
+        var profiles = data.Profiles!;
+        if (profiles.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
+        // Preserve extensions and sparse slots, but never steal a foreground app binding.
         var copy = NewProfile(Guid.NewGuid().ToString("N"), title, source.Groups.Select(group =>
             group with { Id = Guid.NewGuid().ToString("N"), Items = [.. group.Items] }).ToList());
         copy.Layout = source.Layout;
         copy.ButtonCount = source.ButtonCount;
         copy.Mascot = source.Mascot ?? effectiveMascot;
         copy.Extra = source.Extra;
-        data.Profiles.Insert(data.Profiles.IndexOf(source) + 1, copy);
+        profiles.Insert(after == null ? profiles.Count : profiles.IndexOf(Profile(data, after)) + 1, copy);
         data.ActiveProfileId = copy.Id;
         data.ManualProfileId = null;
         return true;
-    });
+    }
 
     internal LauncherState MoveProfile(long revision, string id, int delta) => ProfilesAccess(revision, data =>
     {

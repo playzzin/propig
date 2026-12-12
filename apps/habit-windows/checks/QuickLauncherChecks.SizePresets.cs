@@ -37,8 +37,7 @@ internal static partial class QuickLauncherChecks
             var sizes=WidgetPresentation.Sizes(WidgetEntry.QuickLauncher);
             Until(()=>received.SequenceEqual([sizes[0].Size]) && AutomationProperties.GetItemStatus(Find<ButtonBase>(sheet,"QuickLauncherSize-small"))=="선택됨");
             CloseManager(dock);
-            var trigger = Find<Button>(dock,"QuickLauncherDockMenu");
-            Click(trigger);
+            var trigger = OpenCharacterMenu(dock);
             Until(() => trigger.ContextMenu is { IsOpen: true });
             string[] Entries() => trigger.ContextMenu!.Items.OfType<MenuItem>().Select(AutomationProperties.GetAutomationId).ToArray();
             var entries = Entries();
@@ -59,15 +58,19 @@ internal static partial class QuickLauncherChecks
             windowMenu.IsSubmenuOpen = false;
             trigger.ContextMenu.IsOpen = false;
             Pump();
-            var face = Find<ButtonBase>(dock,"QuickLauncherProfileName");
-            var right = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
-                Environment.TickCount, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.MouseUpEvent };
-            face.RaiseEvent(right);
+            Click(CharacterHandle(dock));
+            sheet = Manager(dock, "QuickLauncherCharacterMenu");
+            var management = Find<Button>(sheet, "QuickLauncherCharacterMenu");
+            Click(management);
+            Until(() => management.ContextMenu is { IsOpen: true });
+            Check(entries.SequenceEqual(management.ContextMenu!.Items.OfType<MenuItem>().Select(AutomationProperties.GetAutomationId)),
+                "The character sheet and right-click offer the same commands.");
+            management.ContextMenu.IsOpen = false;
             Pump();
-            Check(right.Handled && trigger.ContextMenu is { IsOpen: true } && entries.SequenceEqual(Entries()),
-                "Right-click on the character opens the same menu as the ellipsis.");
-            trigger.ContextMenu.IsOpen = false;
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherConfigure");
+            ChooseMenu(sheet, "QuickLauncherCharacterMenu", "QuickLauncherLayoutEdit");
+            Until(() => dock.ManagerWindow == null && AutomationProperties.GetItemStatus(trigger) == "배치 편집 중");
+            ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
+            ChooseDockMenu(dock, "QuickLauncherConfigure");
             sheet = Manager(dock, "QuickLauncherSize-wide");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-buttons.png");
             Click(Find<ButtonBase>(sheet, "QuickLauncherSize-wide"));
@@ -75,7 +78,7 @@ internal static partial class QuickLauncherChecks
             CloseManager(dock);
             var command = ProPigWindow.WidgetSizePresetCommand;
             win.ApplyPresentation(new DesktopWidgetPlacement {Window=new(LockPosition:true)});
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherConfigure");
+            ChooseDockMenu(dock, "QuickLauncherConfigure");
             sheet = Manager(dock, "QuickLauncherSize-small");
             Check(!Find<ButtonBase>(sheet, "QuickLauncherSize-small").IsEnabled && !command.CanExecute(sizes[0].Size,win),
                 "The settings sheet and command honor the layout lock.");

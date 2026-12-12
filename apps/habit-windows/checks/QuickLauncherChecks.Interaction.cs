@@ -53,7 +53,8 @@ internal static partial class QuickLauncherChecks
                 ButtonBase B(string id)=>Find<ButtonBase>(view,id);
                 bool Shows(string id)=>Locate<FrameworkElement>(view,id)?.IsVisible==true;
                 var before=File.ReadAllBytes(store.FilePath);
-                Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherDrop"),"A full last page exposes a direct add control without another page.");
+                Check(!B("QuickLauncherPageNext").IsEnabled && !Shows("QuickLauncherDrop") && !Shows("QuickLauncherDockMenu"),
+                    "A full page has no permanent menu or add button.");
                 Check(!Shows("QuickLauncherPageLabel") && !Shows("QuickLauncherPageNext") && !Shows("QuickLauncherPagePrevious") &&
                     !Shows("QuickLauncherProfileNext"), "A single page or profile must not spend visual space on inert navigation.");
                 if (layout == "square")
@@ -62,9 +63,9 @@ internal static partial class QuickLauncherChecks
                         "A single profile leaves the square dock to the character and buttons.");
                     GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view), "launcher-solo.png");
                 }
-                var plus=B("QuickLauncherDrop");
-                var center=plus.TranslatePoint(new(plus.ActualWidth/2,plus.ActualHeight/2),view);
-                Check(ReferenceEquals(TargetButton(view,center),plus),"The direct add affordance owns its actual center.");
+                var menu = CharacterHandle(view);
+                var center = menu.TranslatePoint(new(menu.ActualWidth / 2, menu.ActualHeight / 2), view);
+                Check(ReferenceEquals(TargetButton(view, center), menu), "The character owns its actual center.");
                 if (layout == "square")
                 {
                     var item = B("QuickLauncherRun-" + ids[0]);
@@ -74,14 +75,16 @@ internal static partial class QuickLauncherChecks
                         "No app launches while editing a button.");
                     CloseManager(view);
                 }
-                Click(plus);var form=Manager(view,"QuickLauncherInput");
+                Click(menu);
+                var options = Manager(view,"QuickLauncherCharacterAdd");
+                Click(Find<ButtonBase>(options,"QuickLauncherCharacterAdd"));
+                var form=Manager(view,"QuickLauncherInput");
                 Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherRun-"+ids[3]),"Starting a next-slot draft does not navigate.");
                 Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();
                 Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath))&&!B("QuickLauncherPageNext").IsEnabled,"Cancel leaves the data and page unchanged.");
-                var menu=B("QuickLauncherDockMenu");
                 Check(Drag(menu,Browser(),DragDrop.DragOverEvent)!=DragDropEffects.None&&File.ReadAllBytes(store.FilePath).SequenceEqual(before),
-                    "Menu hover resolves a destination but never writes or dispatches.");
-                Check(Drag(menu,Browser(),DragDrop.DropEvent)!=DragDropEffects.None,"A full page accepts files/links on its menu.");
+                    "Character hover resolves a destination but never writes or dispatches.");
+                Check(Drag(menu,Browser(),DragDrop.DropEvent)!=DragDropEffects.None,"A full page accepts files/links on its character.");
                 Until(()=>store.Read().Groups.Count==5&&Shows("QuickLauncherEmpty-6"));
                 var newGroup=store.Read().Groups.Single(g=>g.Slot==4);
                 Check(Shows("QuickLauncherRun-"+newGroup.Id)&&store.Read().Revision==state.Revision+1&&newGroup.Items.Count==2&&sent.IsEmpty,
@@ -90,12 +93,12 @@ internal static partial class QuickLauncherChecks
                 {
                     var dots = Find<TextBlock>(view, "QuickLauncherPageLabel");
                     Check(dots.Text == "○●" && dots.IsVisible && !Shows("QuickLauncherPageNext") &&
-                        !Shows("QuickLauncherDockFold") && Shows("QuickLauncherDockMenu") && Shows("QuickLauncherDrop"),
-                        "Panel footer uses page dots, add and menu.");
+                        !Shows("QuickLauncherDockFold") && !Shows("QuickLauncherDockMenu") && !Shows("QuickLauncherDrop"),
+                        "Only the page dots remain when there are multiple pages.");
                     Check(QuickLauncherView.PageGesture(4, 26, 32, 2, 1) == -1 &&
                         QuickLauncherView.PageGesture(29, 4, 32, 2, 0) == 1 &&
                         QuickLauncherView.PageGesture(25, 25, 32, 2, 0) == 1, "Drag either way or select a dot.");
-                    PressDock(B("QuickLauncherDrop"), Key.PageUp);
+                    PressDock(menu, Key.PageUp);
                 }
                 else Click(B("QuickLauncherPagePrevious"));
                 Pump();
@@ -104,14 +107,14 @@ internal static partial class QuickLauncherChecks
                 Check(PressDock(launch,Key.F2),"F2 opens the ordinary editor");
                 Check(Manager(view,"QuickLauncherGroupAppend-"+ids[0]).IsVisible,"The existing editor is accessible without layout mode.");
                 CloseManager(view);
-                ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+                ChooseDockMenu(view, "QuickLauncherLayoutEdit");
                 Check(Shows("QuickLauncherEdit-"+ids[0])&&Shows("QuickLauncherDelete-"+ids[0])&&
-                    AutomationProperties.GetItemStatus(B("QuickLauncherDockMenu"))=="배치 편집 중","Only an explicit mode shows editing controls and announces it.");
+                    AutomationProperties.GetItemStatus(CharacterHandle(view))=="배치 편집 중","Only an explicit mode shows editing controls and announces it.");
                 var oldEdit=B("QuickLauncherDelete-"+ids[0]);
                 var revision=store.Read().Revision;
                 Click(B("QuickLauncherRun-"+ids[0]));Pump();
                 Check(sent.IsEmpty&&store.Read().Revision==revision,"Selecting an item to move never runs or changes it.");
-                if (layout == "square") PressDock(B("QuickLauncherDrop"), Key.PageDown);
+                if (layout == "square") PressDock(menu, Key.PageDown);
                 else Click(B("QuickLauncherPageNext"));
                 Pump();Click(B("QuickLauncherEmpty-7"));
                 Until(()=>store.Read().Groups.Single(g=>g.Id==ids[0]).Slot==6);
@@ -119,13 +122,13 @@ internal static partial class QuickLauncherChecks
                 Click(B("QuickLauncherDelete-"+ids[0]));form=Manager(view,"QuickLauncherConfirm");
                 Check(store.Read().Groups.Any(g=>g.Id==ids[0]),"Delete waits for explicit confirmation in edit mode.");
                 Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();
-                ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+                ChooseDockMenu(view, "QuickLauncherLayoutEdit");
                 Check(!Shows("QuickLauncherEdit-"+ids[0])&&!Shows("QuickLauncherDelete-"+ids[0]),"Finishing restores a clean launch tile.");
                 Click(oldEdit);Pump();Check(view.ManagerWindow==null,"A detached edit chip cannot reopen delete confirmation.");
                 Click(B("QuickLauncherRun-"+ids[0]));Until(()=>sent.Count==1);
                 Check(sent.Single().FileName==DockUrl(0),"Only a new normal-mode click dispatches the chosen item.");
-                Until(() => B("QuickLauncherDockMenu").IsEnabled, "launcher idle after dispatch");
-                ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherLayoutEdit");
+                Until(() => CharacterHandle(view).IsEnabled, "launcher idle after dispatch");
+                ChooseDockMenu(view, "QuickLauncherLayoutEdit");
                 view.RevealDockGroup(ids[0]);
                 Click(B("QuickLauncherRun-" + ids[0])); Pump();
                 Click(B("QuickLauncherDelete-" + ids[0]));

@@ -80,7 +80,7 @@ internal static partial class QuickLauncherChecks
             const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
             var notice = typeof(QuickLauncherView).GetMethod("Say", members)!;
             Popup? Bubble() => (Popup?)typeof(QuickLauncherView).GetField("notification",members)!.GetValue(view);
-            void PassiveNotice(int tick) => notice.Invoke(view, [tick.ToString(), false, null]);
+            void PassiveNotice(int tick) => notice.Invoke(view, [tick.ToString(), false, null, false]);
             PassiveNotice(1);
             var bubble = Bubble();
             for (int tick=2;tick<=100;tick++) PassiveNotice(tick);

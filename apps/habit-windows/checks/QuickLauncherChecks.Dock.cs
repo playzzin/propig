@@ -133,7 +133,7 @@ internal static partial class QuickLauncherChecks
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0]) != null);
             var viewport = Find<Canvas>(dock, "QuickLauncherDockSlots");
             var slot = Slot(dock, names[0]);
-            var menuButton = Find<ButtonBase>(dock, "QuickLauncherDockMenu");
+            var menuButton = CharacterHandle(dock);
             double Span() => slot.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 100)).Width;
             var initialSpan = Span();
             dock.ApplyPresentation(new() { ScalePercent = 85 });
@@ -150,7 +150,7 @@ internal static partial class QuickLauncherChecks
                 "The seventh saved group is reachable on the next page without changing the old file.");
             Click(Find<ButtonBase>(dock, "QuickLauncherPagePrevious"));
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0])?.IsVisible == true);
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuFold");
+            ChooseDockMenu(dock, "QuickLauncherMenuFold");
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherCharacter")?.IsVisible == true);
             Check(Locate<FrameworkElement>(dock, "QuickLauncherRun-" + names[0])?.IsVisible != true,
                 "Folding replaces the running slots with a single accessible character.");
@@ -252,10 +252,32 @@ internal static partial class QuickLauncherChecks
         return null;
     }
 
+    private static Button CharacterHandle(DependencyObject tree) =>
+        Locate<Button>(tree, "QuickLauncherMascot") is { IsVisible: true } face
+            ? face : Find<Button>(tree, "QuickLauncherProfileName");
+
+    private static Button OpenCharacterMenu(DependencyObject tree)
+    {
+        var button = CharacterHandle(tree);
+        var right = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+            Environment.TickCount, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.MouseUpEvent };
+        button.RaiseEvent(right);
+        Until(() => right.Handled && button.ContextMenu is { IsOpen: true });
+        return button;
+    }
+
+    private static void ChooseDockMenu(DependencyObject tree, string command) =>
+        ChooseOpenedMenu(OpenCharacterMenu(tree), command);
+
     private static void ChooseMenu(DependencyObject tree, string trigger, string command)
     {
         var button = Find<ButtonBase>(tree, trigger);
         Click(button);
+        ChooseOpenedMenu(button, command);
+    }
+
+    private static void ChooseOpenedMenu(ButtonBase button, string command)
+    {
         // Multiple fixtures reuse the same command IDs. Only the menu opened by this button can act on its window.
         MenuItem? Selected()
         {
@@ -297,7 +319,7 @@ internal static partial class QuickLauncherChecks
         Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The empty slot opens the add editor and saves one new slot.");
 
         dock.RevealDockGroup(target);
-        ChooseMenu(dock,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+        ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
         Click(Find<ButtonBase>(dock, "QuickLauncherEdit-" + target));
         var member = $"QuickLauncherItemEdit-{target}-1";
         manager = Manager(dock, member);
@@ -346,7 +368,7 @@ internal static partial class QuickLauncherChecks
             dock.ReadOpenWindows = () => Task.FromResult<IReadOnlyList<LauncherItem>>(
                 ++reads == 1 || stillOpen ? [folder, ignored] : [ignored]);
             var saved = File.ReadAllBytes(store.FilePath);
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
+            ChooseDockMenu(dock, "QuickLauncherImportWindows");
             var manager = Manager(dock, "QuickLauncherWindowCandidate-0");
             Check(Find<RadioButton>(manager, "QuickLauncherImportGroup").IsChecked == true,
                 "The redesigned chooser initially offers one group for the selected windows.");
@@ -368,7 +390,7 @@ internal static partial class QuickLauncherChecks
         var pair = new[] { Web("https://separate-one.invalid/"), Web("https://separate-two.invalid/") };
         dock.ReadOpenWindows = () => Task.FromResult<IReadOnlyList<LauncherItem>>(pair);
         var previous = store.Read();
-        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
+        ChooseDockMenu(dock, "QuickLauncherImportWindows");
         var picker = Manager(dock, "QuickLauncherWindowCandidate-0");
         Find<RadioButton>(picker, "QuickLauncherImportSeparate").IsChecked = true;
         for (int n = 0; n < pair.Length; n++) Find<ToggleButton>(picker, "QuickLauncherWindowCandidate-" + n).IsChecked = true;

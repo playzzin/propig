@@ -341,9 +341,10 @@ internal static partial class QuickLauncherChecks
             Until(()=>store.Read().ActiveProfileId == work.ActiveProfileId);
             Foreground("other.exe");
             Until(()=>store.Read().ActiveProfileId == original);
-            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherTab-Profiles");
             SwitchTab(sheet, "Profiles");
+            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCopyStart"));
             Find<TextBox>(sheet,"QuickLauncherProfileNameInput").Text = "디자인";
             Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
@@ -393,7 +394,7 @@ internal static partial class QuickLauncherChecks
             xl.SetAutoProfilesLocked(false);
             Pump();
             Check(!source.IsWatching, "Unlock must not resume a disabled app switch.");
-            ChooseMenu(view,"QuickLauncherDockMenu","QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             sheet = Manager(view,"QuickLauncherTab-Profiles");
             SwitchTab(sheet, "Profiles");
             Find<Expander>(sheet,"QuickLauncherProfileLinks").IsExpanded=true;Pump();
@@ -472,7 +473,7 @@ internal static partial class QuickLauncherChecks
             window.Show();
             Until(() => Locate<ButtonBase>(view, "QuickLauncherRun-" + group)?.IsVisible == true);
             var oldButton = Find<ButtonBase>(view, "QuickLauncherRun-" + group);
-            ChooseMenu(view, "QuickLauncherDockMenu", "QuickLauncherConfigure");
+            ChooseDockMenu(view, "QuickLauncherConfigure");
             var sheet = Manager(view, "QuickLauncherConfigLayout-square");
             ToggleButton ReuseSwitch() => Find<ToggleButton>(sheet, "QuickLauncherReuseApps");
             void CheckReuse(bool enabled)
@@ -553,7 +554,9 @@ internal static partial class QuickLauncherChecks
             var secondary = Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second).ContextMenu!;
             secondary.IsOpen = true;
             Pump();
-            Check(secondary.Items.Count == 2 && Locate<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete") == null,
+            Check(secondary.Items.OfType<MenuItem>().Select(i => i.InputGestureText)
+                .ToHashSet().IsSupersetOf(["Ctrl+C", "Ctrl+X", "Ctrl+V", "F2", "Delete"]) &&
+                Locate<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete") == null,
                 "Opening the context menu offers rename and deletion without immediately entering the destructive flow.");
             var removeProfile = secondary.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "프로필 삭제…"));
             secondary.IsOpen = false;

@@ -104,7 +104,6 @@ internal sealed partial class GeuttunDeckView
             AutomationProperties.SetAutomationId(button,$"XLGrid-{grid.Columns}x{grid.Rows}");
             if (selected)
             {
-                button.SetResourceReference(BorderBrushProperty,"GeuttunBrushAccentBorder");
                 button.SetResourceReference(BackgroundProperty,"GeuttunBrushAccentSoft");
                 AutomationProperties.SetItemStatus(button,"선택됨");
                 focus = button;

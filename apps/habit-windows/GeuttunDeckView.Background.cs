@@ -137,9 +137,9 @@ internal sealed partial class GeuttunDeckView
     private void AddPageBackgroundItems(ContextMenu menu, Window owner, GeuttunDeckPage page)
     {
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, page.Background == null ? "페이지 배경 그림…" : "배경 그림 바꾸기…", () => _ = ChoosePageBackground(owner, page));
+        AddMenuItem(menu, page.Background == null ? "페이지 배경 그림…" : "배경 그림 바꾸기…", () => _ = ChoosePageBackground(owner, page), icon: "\uE91B");
         if (page.Background is not { } background) return;
-        var dim = new MenuItem { Header = "배경 어둡게" };
+        var dim = new MenuItem { Header = "배경 어둡게", Icon = WidgetFlyout.Icon("\uE708") };
         foreach (var choice in DimChoices)
         {
             var item = new MenuItem { Header = choice == 0 ? "원본 밝기" : $"{choice * 100:0}% 어둡게", IsCheckable = true,

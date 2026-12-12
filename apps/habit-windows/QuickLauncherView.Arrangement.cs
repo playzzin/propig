@@ -31,9 +31,8 @@ internal sealed partial class QuickLauncherView
     {
         // Kept in separate rows so a wide horizontal strip, hexagon or ring never intercepts menu/slot input.
         var header = new Grid { Margin = new(5,5,5,4), MaxWidth = 244, HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach(var w in new[]{22d,-1,22,23}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
+        foreach(var w in new[]{22d,-1,22}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
         var footer = new Grid { Margin = new(4,1,4,2), MaxWidth = 130, HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach(var w in new[]{20d,-1,20,23,22}) footer.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
         void Add(Grid row, UIElement item,int col) { Grid.SetColumn(item,col); row.Children.Add(item); }
         Border Section(Grid section,int row,double cap)
         {
@@ -52,15 +51,13 @@ internal sealed partial class QuickLauncherView
             QuickLauncherArrangement.IsStrip(arrangement.Layout) ? LauncherTab.Character : LauncherTab.Profiles);
         WireMove(profileName,()=>QuickLauncherArrangement.IsStrip(arrangement.Layout));
         Add(header,profilePrev,0); Add(header,profileName,1); Add(header,profileNext,2);
-        dockMenu=DockButton("QuickLauncherDockMenu","런처 메뉴",23,24);
-        dockMenu.Click+=(_,_)=>ShowDockMenu();
-        WireMove(dockMenu); WireDrop(dockMenu,null);
-        Add(header,dockMenu,3);
+        WireDrop(profileName,null);
 
         pagePrev=DockButton("QuickLauncherPagePrevious","이전 버튼 페이지 (Page Up)",20,23);
         pageNext=DockButton("QuickLauncherPageNext","다음 버튼 페이지 (Page Down)",20,23);
         pagePrev.Click+=(_,_)=>ChangePage(-1,false); pageNext.Click+=(_,_)=>ChangePage(1,false);
-        Add(footer,pagePrev,0); Add(footer,pageNext,2);
+        pagePrev.Visibility = pageNext.Visibility = Visibility.Collapsed;
+        dockBody!.Children.Add(pagePrev); dockBody.Children.Add(pageNext);
         pageLabel=Identify(new TextBlock { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Center,
             FontFamily=new("Segoe UI Symbol"), FontSize=11, Cursor=Cursors.Hand, Background=Brushes.Transparent,
             Padding = new(3,4,3,4) },"QuickLauncherPageLabel","버튼 페이지");
@@ -81,16 +78,9 @@ internal sealed partial class QuickLauncherView
             if (delta != 0) ChangePage(delta, false);
         };
         pageLabel.LostMouseCapture += (_, _) => start = null;
-        Add(footer,pageLabel,1);
-        dockAdd=DockButton("QuickLauncherDrop","첫 빈칸에 바로가기 추가",22,23);
-        dockAdd.Click+=(_,_)=>{ if(Position() is {} at) OpenFirstEmpty(at); };
-        WireDrop(dockAdd,null);
-        Add(footer,dockAdd,3);
-        dockFold=DockButton("QuickLauncherDockFold","런처 접기",22,23);
-        dockFold.Click+=(_,_)=>RequestFold(true);
-        Add(footer,dockFold,4);
-        dockBody!.PreviewKeyDown+=NavigationKeys;
-        dockBody.PreviewMouseWheel+=(_,e)=>
+        footer.Children.Add(pageLabel);
+        expandedDock!.PreviewKeyDown+=NavigationKeys;
+        expandedDock.PreviewMouseWheel+=(_,e)=>
         {
             if (busy || dockFolded || !Live || e.Delta==0 || e.Handled) return;
             if (appearance.KnobEnabled && Keyboard.Modifiers==ModifierKeys.None && dockList?.IsMouseOver==true)
@@ -100,7 +90,7 @@ internal sealed partial class QuickLauncherView
             }
             if(ChangePage(e.Delta < 0 ? 1 : -1,false)) e.Handled=true;
         };
-        dockBody.PreviewMouseDown+=(_,e)=>
+        expandedDock.PreviewMouseDown+=(_,e)=>
         {
             if (e.ChangedButton==MouseButton.Middle && dockList?.IsMouseOver==true && appearance.KnobEnabled)
                 e.Handled=HandleKnob(0);
@@ -232,6 +222,7 @@ internal sealed partial class QuickLauncherView
         bool ready=state!=null && !busy && !dockFolded;
         bool several=(state?.Profiles.Count ?? 0)>1;
         profileName.IsEnabled=ready;
+        if (dockMascot != null) dockMascot.IsEnabled=ready;
         profilePrev.IsEnabled=profileNext.IsEnabled=ready&&several;
         pagePrev.IsEnabled=ready&&dockPage>0;
         pageNext.IsEnabled=ready&&dockPage+1<PageCount();
@@ -250,7 +241,7 @@ internal sealed partial class QuickLauncherView
         var open=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,false,multipleProfiles,overflow);
         var folded=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,true);
         bool shaped = layout is "honeycomb" or "radial";
-        var oi=shaped ? new Thickness() : QuickLauncherCompanion.Insets(appearance.Mascot,false);
+        var oi=QuickLauncherArrangement.OpenInsets(layout,appearance.Mascot);
         var fi=QuickLauncherCompanion.Insets(appearance.Mascot,true);
         double x=8+oi.Left, y=8+oi.Top;
         var natural=dockFolded ? folded : open;
@@ -262,7 +253,7 @@ internal sealed partial class QuickLauncherView
             return;
         }
         RestorePanelChrome();
-        pagePrev!.Visibility = pageNext!.Visibility = dockFold!.Visibility = Visibility.Collapsed;
+        pagePrev!.Visibility = pageNext!.Visibility = Visibility.Collapsed;
         pageLabel!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         profilePrev!.Visibility = profileNext!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
         var headerHeight = arrangement.ProfileHeight(multipleProfiles);
@@ -270,13 +261,8 @@ internal sealed partial class QuickLauncherView
         profilePlate!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
         var headerGrid = (Grid)profilePlate.Child;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
-        var footerGrid = (Grid)pagePlate!.Child;
-        headerGrid.ColumnDefinitions[3].Width = new(0);
-        ParentIn(dockMenu!, footerGrid);
-        Grid.SetColumn(dockMenu!, 4);
-        footerGrid.ColumnDefinitions[0].Width = footerGrid.ColumnDefinitions[2].Width = new(0);
-        footerGrid.ColumnDefinitions[1].Width = GridLength.Auto;
-        footerGrid.ColumnDefinitions[4].Width = new(24);
+        dockBody.RowDefinitions[2].Height = new(arrangement.BottomHeight(overflow));
+        pagePlate!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         pagePlate.HorizontalAlignment = HorizontalAlignment.Center;
         // Keep the bounds of the shell alive for accessible status popups in every arrangement.
         dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
@@ -286,7 +272,7 @@ internal sealed partial class QuickLauncherView
             if(plate!=null) { plate.Background=shaped?Colors.Panel:Brushes.Transparent;
                 plate.BorderBrush=shaped?Colors.Ring:Brushes.Transparent; }
         dockShell.Width=dockBody.Width=arrangement.ShellWidth;
-        dockShell.Height=dockBody.Height=arrangement.ShellHeight(multipleProfiles);
+        dockShell.Height=dockBody.Height=arrangement.ShellHeight(multipleProfiles,overflow);
         dockShell.Margin=dockBody.Margin=new(x,y,0,0);
         if(shaped)
         {
@@ -300,9 +286,11 @@ internal sealed partial class QuickLauncherView
         }
         else
         {
-            dockMascot!.Content=null; dockMascot.Clip=null;
-            dockMascot.Height=Math.Max(1,oi.Top); dockMascot.Margin=new(0,8,0,0);
-            dockMascot.Width=65;
+            bool hasArt = QuickLauncherCompanion.Supports(appearance.Mascot);
+            dockMascot!.Clip=null;
+            dockMascot.Height=oi.Top; dockMascot.Margin=new(0,8,0,0);
+            dockMascot.Width=hasArt ? 65 : oi.Top;
+            dockMascot.Content=hasArt ? null : CenterControl(oi.Top);
         }
         foldedShell.Width=58; foldedShell.Height=34;
         foldedShell.Margin=new(8+fi.Left,8+fi.Top,0,0);
@@ -386,11 +374,14 @@ internal sealed partial class QuickLauncherView
         var caption=new TextBlock { Text=name, Foreground=DockInk, FontSize=11,FontWeight=FontWeights.SemiBold,
             TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=TextAlignment.Center };
         if(!QuickLauncherArrangement.IsStrip(arrangement.Layout)) profileName.Content=caption;
-        string hint = QuickLauncherArrangement.IsStrip(arrangement.Layout)
-            ? "그뚠이 꾸미기 · 끌어서 이동 · 우클릭으로 런처 메뉴" : "프로필 전환 및 관리";
-        profileName.ToolTip = name + " · " + hint;
-        AutomationProperties.SetName(profileName, name + " 프로필 · " + hint);
-        AutomationProperties.SetHelpText(profileName, hint);
+        if (!QuickLauncherArrangement.IsStrip(arrangement.Layout))
+        {
+            profileName.ToolTip = name + " · 프로필 전환 및 관리";
+            AutomationProperties.SetName(profileName, name + " 프로필 · 프로필 전환 및 관리");
+            AutomationProperties.SetHelpText(profileName, "프로필 전환 및 관리");
+            AutomationProperties.SetItemStatus(profileName, "");
+            profileName.Background = Brushes.Transparent;
+        }
         RefreshNavigationAvailability();
         int pages=PageCount();
         pageLabel!.Text = string.Concat(Enumerable.Range(DotStart(pages, dockPage), Math.Min(pages, 5))

@@ -79,7 +79,7 @@ internal sealed partial class GeuttunDeckView
 
     private void AddRegistrationMenu(ContextMenu menu, int slot)
     {
-        var add = new MenuItem { Header = "직접 등록" };
+        var add = new MenuItem { Header = "직접 등록", Icon = WidgetFlyout.Icon("\uE710") };
         foreach (var (title, action) in new[] { ("파일 등록…", "file"), ("폴더 등록…", "folder"),
             ("앱 열기", "app"), ("웹 열기", "web") })
         {
@@ -89,10 +89,10 @@ internal sealed partial class GeuttunDeckView
             add.Items.Add(item);
         }
         menu.Items.Add(add);
-        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"));
+        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"), icon: "\uE765");
         if (Page?.Keys.ContainsKey(slot) == true)
-            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot));
-        AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard));
+            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot), icon: "\uE8C8");
+        AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard), icon: "\uE77F");
         menu.Items.Add(new Separator());
     }
 

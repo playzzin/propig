@@ -6,6 +6,7 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Themes/Geuttun.NeonGlass.xaml" />
         <ResourceDictionary Source="Themes/QuickLauncher.Chrome.xaml" />
+        <ResourceDictionary Source="Themes/WidgetFlyout.xaml" />
     </ResourceDictionary.MergedDictionaries>
     <SolidColorBrush x:Key="HabitMint" Color="{StaticResource GeuttunColorAccent}" />
     <SolidColorBrush x:Key="HabitInk" Color="{StaticResource GeuttunColorOnAccent}" />
@@ -659,6 +660,10 @@
                         </MultiTrigger>
                         <Trigger Property="WidgetActionLabel" Value="{x:Null}">
                             <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="HasXlFrame" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource WidgetFlatEdge}" />
                         </Trigger>
                         <Trigger Property="HasMiraSkinFrame" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WidgetDeviceSkinSurface}" />

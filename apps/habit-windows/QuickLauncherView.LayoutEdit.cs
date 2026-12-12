@@ -13,23 +13,26 @@ internal sealed partial class QuickLauncherView
     private void SetLayoutEditing(bool edit)
     {
         if(Position()==null || dockFolded) return;
+        if (KeepProfileDraft()) return;
+        if (showingConfiguration) ManagerWindow?.Close();
         editingLayout=edit;moveSource=null;drag=null;ClearHighlight();
         RenderDock();
         Say(edit?"배치 편집 중 · 바로가기를 끌거나, 이동할 버튼과 놓을 칸을 차례로 누르세요.":"배치 편집을 마쳤습니다.");
-        dockMenu?.Focus();
+        CharacterButton?.Focus();
     }
     private void PaintLayoutMode()
     {
-        if(dockMenu==null) return;
-        var mark=editingLayout ? GlyphLabel("\uE70F",13) : Mark("menu",Colors.Dim);
-        dockMenu.Content=!editingLayout && stripActive && dockAdd?.IsVisible==true
-            ? new Viewbox {Width=14,Height=7,Child=mark,IsHitTestVisible=false} : mark;
-        if(editingLayout && dockMenu.Content is TextBlock pencil) pencil.Foreground=Accent;
-        dockMenu.Background=editingLayout?Colors.Hover:Brushes.Transparent;
-        dockMenu.ToolTip=editingLayout?"배치 편집 중 · 메뉴에서 완료 (Esc)":"런처 메뉴 · 이곳에 파일·폴더·링크를 놓아 추가";
-        AutomationProperties.SetName(dockMenu,editingLayout?"배치 편집 중 · 런처 메뉴":"런처 메뉴");
-        AutomationProperties.SetItemStatus(dockMenu,editingLayout?"배치 편집 중":"");
-        AutomationProperties.SetHelpText(dockMenu,"런처 설정과 배치 편집을 엽니다. 파일이나 링크를 놓으면 빈칸에 추가됩니다.");
+        if (CharacterButton is not { } handle) return;
+        string title = QuickLauncherCompanion.Supports(appearance.Mascot) ? "그뚠이" : "런처 설정";
+        string prefix = stripActive ? (state?.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId)?.Name ?? "기본") + " · " : "";
+        string action = editingLayout ? "배치 편집 중 · 메뉴에서 완료 (Esc)" : "클릭하면 바로가기 추가와 런처 관리";
+        string help = "끌어서 이동 · 우클릭으로 메뉴" + (showDropHint ? " · 파일이나 링크를 놓아 등록" : "");
+        handle.ToolTip = $"{prefix}{title} · {action}\n{help}";
+        handle.Background = editingLayout ? Colors.Hover : Brushes.Transparent;
+        handle.ClearValue(BorderBrushProperty);
+        AutomationProperties.SetName(handle, $"{prefix}{title} · 바로가기 추가 및 런처 관리");
+        AutomationProperties.SetItemStatus(handle, editingLayout ? "배치 편집 중" : "");
+        AutomationProperties.SetHelpText(handle, action + " · " + help);
     }
     private void PickMoveSource(At at,LauncherGroup group)
     {

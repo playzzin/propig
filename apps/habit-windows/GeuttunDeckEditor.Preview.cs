@@ -20,7 +20,7 @@ internal static partial class GeuttunDeckEditor
         internal KeyPreview(string slot, Button run)
         {
             Padding=new Thickness(7);Margin=new Thickness(0,3,0,5);CornerRadius=new CornerRadius(8);BorderThickness=new Thickness(1);
-            SetResourceReference(BackgroundProperty,"GeuttunBrushSurfaceRaised");SetResourceReference(BorderBrushProperty,"HabitControlLine");
+            SetResourceReference(BackgroundProperty,"GeuttunBrushSurfaceRaised");SetResourceReference(BorderBrushProperty,"WidgetFlatEdge");
             AutomationProperties.SetName(this,"키 미리보기"); AutomationProperties.SetAutomationId(this,"XLKeyPreview");
             AutomationProperties.SetHelpText(this, slot);
             var row=new Grid();row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});row.ColumnDefinitions.Add(new());

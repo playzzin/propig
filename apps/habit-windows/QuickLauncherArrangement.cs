@@ -63,14 +63,22 @@ internal sealed class QuickLauncherArrangement
     internal bool Centered => Layout is "radial" or "honeycomb";
     internal double HubDiameter => Layout == "radial" ? Math.Clamp(Size.Width - 110, 44, 76) : 44;
 
-    internal const double FrameMargin = 8, HeaderHeight = 35, FooterHeight = 33;
+    internal const double FrameMargin = 8, HeaderHeight = 35, PageHeight = 28, SettingsHeight = 28;
     internal double ShellWidth => Math.Max(138,Size.Width+16);
     // A single profile needs no selector. Leave a small inset under the square dock's portrait.
     internal double ProfileHeight(bool multiple) => multiple ? HeaderHeight : Centered ? 0 : 8;
-    internal double ShellHeight(bool multiple) => ProfileHeight(multiple) + Size.Height + FooterHeight;
+    internal double BottomHeight(bool overflow) => overflow ? PageHeight : Centered ? 0 : 8;
+    internal double ShellHeight(bool multiple, bool overflow) => ProfileHeight(multiple) + Size.Height + BottomHeight(overflow);
+
+    internal static Thickness OpenInsets(string layout, string? mascot)
+    {
+        if (layout != "square") return new Thickness();
+        return QuickLauncherCompanion.Supports(mascot) ? QuickLauncherCompanion.Insets(mascot, false)
+            : new Thickness(0, SettingsHeight, 0, 0);
+    }
 
     internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
-        StripPadding = 5, StripProfile = 28, StripMenu = 21, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
+        StripPadding = 5, StripProfile = 28, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
     internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
     internal static int PagesFor(LauncherState? state)
     {
@@ -87,15 +95,27 @@ internal sealed class QuickLauncherArrangement
         {
             if(folded) return new(StripBreadth,StripBreadth);
             int n=Math.Clamp(buttonCount,1,12);
-            double length=n*StripCell+(n-1)*StripGap+2*StripPadding+2*StripSectionGap+
-                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSplit:StripMenu);
+            double length=n*StripCell+(n-1)*StripGap+2*StripPadding+StripSectionGap+
+                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSectionGap+StripSplit:0);
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }
-        var inset = !folded && layout is "radial" or "honeycomb" ? new Thickness() : QuickLauncherCompanion.Insets(mascot,folded);
+        var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
         var dimensions=Create(layout,buttonCount);
         return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
-            dimensions.ShellHeight(multipleProfiles)+FrameMargin*2+inset.Top+inset.Bottom);
+            dimensions.ShellHeight(multipleProfiles,overflow)+FrameMargin*2+inset.Top+inset.Bottom);
+    }
+
+    // Before the character took over the toolbar, a strip ended in a 21 DIP menu and
+    // a panel reserved 33 DIPs even on page one. Preserve zoom without reserving that space.
+    internal static Size PreviousToolbarSize(string layout, int count, string mascot, bool multiple)
+    {
+        var current = Desired(layout, count, mascot, multipleProfiles: multiple);
+        if (layout == "vertical") return new(current.Width, current.Height + StripSectionGap + 21);
+        if (layout == "horizontal") return new(current.Width + StripSectionGap + 21, current.Height);
+        var panel = Create(layout, count);
+        double removed = layout == "square" && !QuickLauncherCompanion.Supports(mascot) ? SettingsHeight : 0;
+        return new(current.Width, current.Height + 33 - panel.BottomHeight(false) - removed);
     }
 
     private QuickLauncherArrangement(string layout, List<Cell> slots)

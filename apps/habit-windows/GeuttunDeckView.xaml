@@ -2,54 +2,32 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:ProPig.Habits" FontFamily="{DynamicResource GeuttunFontSans}" Foreground="{DynamicResource HabitText}"
-    Background="{DynamicResource HabitWidgetSurface}" Focusable="False"
+    Focusable="False"
     SnapsToDevicePixels="True" UseLayoutRounding="True">
-    <UserControl.Resources>
-        <!-- The XL plate uses the active Windows theme. The translucent rim adds depth without repainting key art or labels. -->
-        <Style x:Key="XlChip" TargetType="Button">
-            <Setter Property="Cursor" Value="Hand"/><Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{DynamicResource HabitText}"/>
-            <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceRaised}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}"/>
-            <Setter Property="Margin" Value="0,0,3,0"/><Setter Property="Padding" Value="7,2"/>
-            <Setter Property="MinHeight" Value="24"/><Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Template"><Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid>
-                        <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" RecognizesAccessKey="False"/>
-                        </Border>
-                        <Border x:Name="Ring" Margin="1" CornerRadius="4" Visibility="Hidden" IsHitTestVisible="False"
-                                BorderThickness="2" BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}"/>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource GeuttunBrushTextSecondary}"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Visibility" Value="Visible"/></Trigger>
-                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource GeuttunBrushSurfacePressed}"/></Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value></Setter>
+    <UserControl.Style>
+        <Style TargetType="UserControl">
+            <Setter Property="Background" Value="{DynamicResource HabitWidgetSurface}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasXlFrame, RelativeSource={RelativeSource AncestorType={x:Type local:ProPigWindow}}}" Value="True">
+                    <Setter Property="Background" Value="Transparent"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
+    </UserControl.Style>
+    <UserControl.Resources>
         <Style x:Key="XlSlot" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/><Setter Property="AllowDrop" Value="True"/>
             <Setter Property="Margin" Value="2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Foreground" Value="{DynamicResource HabitText}"/><Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}"/>
+            <Setter Property="Foreground" Value="{DynamicResource HabitText}"/><Setter Property="BorderBrush" Value="{DynamicResource WidgetFlatEdge}"/>
             <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceSunken}"/>
             <Setter Property="Template"><Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="Socket" Background="{DynamicResource GeuttunBrushBackground}" CornerRadius="9"/>
-                        <Border x:Name="Cap" Margin="0,0,0,2" Background="{TemplateBinding Background}"
+                        <Border x:Name="Socket" Margin="2" Background="{DynamicResource GeuttunBrushBackground}" CornerRadius="9"/>
+                        <Border x:Name="Cap" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9">
                             <Grid>
-                                <Border x:Name="Sheen" IsHitTestVisible="False" CornerRadius="8">
-                                    <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".24,1">
-                                        <GradientStop Color="#0EFFFFFF"/><GradientStop Color="#02FFFFFF" Offset=".42"/>
-                                        <GradientStop Color="#04000000" Offset=".81"/><GradientStop Color="#0C000000" Offset="1"/>
-                                    </LinearGradientBrush></Border.Background>
-                                </Border>
+                                <Border x:Name="Sheen" IsHitTestVisible="False" CornerRadius="8"/>
                                 <ContentPresenter Margin="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                             </Grid>
                         </Border>
@@ -86,9 +64,9 @@
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cap" Property="BorderBrush" Value="{DynamicResource GeuttunBrushTextSecondary}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Sheen" Property="Background" Value="#15FFFFFF"/></Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Cap" Property="Margin" Value="2,3,2,1"/>
+                            <Setter TargetName="Cap" Property="Margin" Value="1"/>
                             <Setter TargetName="Sheen" Property="Background" Value="#22000000"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
@@ -126,32 +104,44 @@
             </Setter.Value></Setter>
         </Style>
     </UserControl.Resources>
-    <Grid Margin="8,5,8,6" x:Name="Layout">
+    <Grid Margin="8,3,8,6" x:Name="Layout">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Grid x:Name="XlHeader" Margin="3,0,3,5" MinHeight="30">
+        <Grid x:Name="XlHeader" Margin="3,0,3,3" MinHeight="30">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MaxWidth="300"/>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Padding="6,1,6,2" CornerRadius="4" Background="{DynamicResource GeuttunBrushSurfacePressed}" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}" BorderThickness="1">
-                    <TextBlock Text="XL" FontSize="15" FontWeight="Bold" FontFamily="Segoe UI" AutomationProperties.Name="그뚠 XL"/>
-                </Border>
-                <Button x:Name="ModelPitch" Style="{StaticResource XlChip}" Margin="5,0,5,0" Padding="7,3" MinHeight="28"
+            <TextBlock x:Name="ProfileLabel" Text="프로필" Width="48" FontWeight="SemiBold" FontSize="12"
+                       Foreground="{DynamicResource HabitMuted}" VerticalAlignment="Center"/>
+            <DockPanel x:Name="ProfileRail" Grid.Column="1" LastChildFill="False">
+                <StackPanel x:Name="ProfileChips" Orientation="Horizontal" VerticalAlignment="Center"
+                            AutomationProperties.Name="XL 프로필" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                <ComboBox x:Name="XlProfiles" Style="{DynamicResource XlList}" Width="25" MinHeight="26"
+                          Visibility="Collapsed" Margin="0,0,4,0" VerticalAlignment="Center" MaxDropDownHeight="300"
+                          AutomationProperties.Name="XL 프로필 전체 목록" ToolTip="모든 프로필 보기"/>
+                <Button x:Name="NewProfile" Content="＋" Width="27" FontSize="15" Padding="0" Style="{DynamicResource XlNavigation}"
+                        AutomationProperties.Name="XL 프로필 추가" ToolTip="새 프로필 추가"/>
+                <Button x:Name="ProfileMenu" Content="⋯" Width="27" Padding="0" Style="{DynamicResource XlNavigation}"
+                        AutomationProperties.Name="XL 프로필 관리" ToolTip="프로필 관리 · 앱 연결과 백업"/>
+            </DockPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ModelPitch" Style="{DynamicResource XlChip}" Margin="6,0,5,0" Padding="7,3" MinHeight="28"
                         AutomationProperties.AutomationId="XLGridPicker" ToolTip="현재 프로필의 키 배열 변경">
                     <StackPanel Orientation="Horizontal">
+                        <Path x:Name="GridSymbol" Data="M0,0 H5 V5 H0 Z M7,0 H12 V5 H7 Z M0,7 H5 V12 H0 Z M7,7 H12 V12 H7 Z"
+                              Fill="{DynamicResource HabitMuted}" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="GridLabel" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Text="8×4" />
                         <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE70D;" FontSize="10" VerticalAlignment="Center" Margin="6,0,0,0"/>
                     </StackPanel>
                 </Button>
                 <Popup x:Name="GridPicker" PlacementTarget="{Binding ElementName=ModelPitch}" Placement="Bottom" VerticalOffset="4"
                        AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
-                    <Border Background="{DynamicResource GeuttunBrushSurface}" CornerRadius="12" Padding="12" BorderThickness="1"
-                            BorderBrush="{DynamicResource GeuttunBrushBorderStrong}" TextElement.Foreground="{DynamicResource HabitText}">
-                        <StackPanel Width="236" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
+                    <Grid TextElement.Foreground="{DynamicResource HabitText}">
+                        <Border Margin="7" Style="{DynamicResource WidgetFlyoutSurface}"/>
+                        <StackPanel Margin="20" Width="236" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
                             <TextBlock Text="이 프로필의 키 배열" FontWeight="SemiBold" FontSize="14" Margin="3,0,0,7"/>
                             <UniformGrid x:Name="GridChoices" Columns="2" Rows="2"/>
                             <CheckBox x:Name="GridPinNext" Content="우하단 ‘다음 페이지’ 위치 유지"
@@ -159,38 +149,33 @@
                                       Foreground="{DynamicResource HabitText}" Margin="4,9,0,0"/>
                             <TextBlock x:Name="GridNote" Foreground="{DynamicResource HabitMuted}" FontSize="11.5" TextWrapping="Wrap" Margin="3,7,3,0"/>
                         </StackPanel>
-                    </Border>
+                    </Grid>
                 </Popup>
             </StackPanel>
-            <TextBlock x:Name="ProfileLabel" Grid.Column="1" Text="프로필" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="5,0,5,0"/>
-            <ComboBox x:Name="XlProfiles" Grid.Column="2" Style="{DynamicResource WidgetWeatherCities}" MinWidth="46" MinHeight="28"
-                      AutomationProperties.Name="XL 프로필 선택" ToolTip="XL 프로필 선택"/>
-            <Button x:Name="ProfileMenu" Grid.Column="3" Content="⋯" Width="28" Margin="3,0,0,0" Padding="0" Style="{StaticResource XlChip}"
-                    AutomationProperties.Name="XL 프로필 관리" ToolTip="프로필 추가, 복제, 이름 변경 및 삭제"/>
-            <Button x:Name="Edit" Grid.Column="5" Padding="8,3" Content="키 편집" Style="{DynamicResource HabitButton}"/>
+            <Button x:Name="Edit" Grid.Column="3" Padding="9,3" MinHeight="28" Content="키 편집" Style="{DynamicResource XlAction}"/>
         </Grid>
         <Grid x:Name="XlPager" Grid.Row="1" Margin="3,0,3,5">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="PageLabel" Text="페이지" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="1,0,7,0"/>
+            <TextBlock x:Name="PageLabel" Text="페이지" Width="48" Foreground="{DynamicResource HabitMuted}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
             <UniformGrid x:Name="PageChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="XL 페이지"/>
             <TextBlock x:Name="PageCounter" Grid.Column="3" VerticalAlignment="Center" TextAlignment="Center" MinWidth="34" Margin="2,0"
                        FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource HabitMuted}"/>
-            <Button x:Name="Previous" Grid.Column="2" Content="‹" Width="28" Padding="0" Style="{StaticResource XlChip}" ToolTip="이전 페이지" AutomationProperties.Name="이전 페이지"/>
-            <ComboBox x:Name="Pages" Grid.Column="1" MinWidth="48" MinHeight="24" Style="{DynamicResource WidgetWeatherCities}" ToolTip="페이지 선택" AutomationProperties.Name="페이지 선택"/>
-            <Button x:Name="Next" Grid.Column="4" Content="›" Width="28" Padding="0" Style="{StaticResource XlChip}" ToolTip="다음 페이지" AutomationProperties.Name="다음 페이지"/>
-            <Button x:Name="PageMenu" Grid.Column="5" Margin="4,0,0,0" Padding="8,3" Content="페이지 ⋯" Visibility="Collapsed" Style="{StaticResource XlChip}"
+            <Button x:Name="Previous" Grid.Column="2" Content="‹" Width="28" Padding="0" Style="{DynamicResource XlChip}" ToolTip="이전 페이지" AutomationProperties.Name="이전 페이지"/>
+            <ComboBox x:Name="Pages" Grid.Column="1" MinWidth="48" MinHeight="24" Style="{DynamicResource XlList}" ToolTip="페이지 선택" AutomationProperties.Name="페이지 선택"/>
+            <Button x:Name="Next" Grid.Column="4" Content="›" Width="28" Padding="0" Style="{DynamicResource XlChip}" ToolTip="다음 페이지" AutomationProperties.Name="다음 페이지"/>
+            <Button x:Name="PageMenu" Grid.Column="5" Margin="4,0,0,0" Padding="8,3" Content="페이지 ⋯" Visibility="Collapsed" Style="{DynamicResource XlChip}"
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
         <StackPanel Grid.Row="2">
         <WrapPanel x:Name="EditorModes" Margin="3,0,3,4" Visibility="Collapsed">
-            <Button x:Name="KeyMode" Content="키" Style="{StaticResource XlChip}" AutomationProperties.Name="키 편집 탭"/>
-            <Button x:Name="WidgetMode" Content="위젯" Style="{StaticResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
+            <Button x:Name="KeyMode" Content="키" Style="{DynamicResource XlChip}" AutomationProperties.Name="키 편집 탭"/>
+            <Button x:Name="WidgetMode" Content="위젯" Style="{DynamicResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
         </WrapPanel>
         <DockPanel x:Name="GroupLocation" Margin="3,0,3,3" Visibility="Collapsed">
-            <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{StaticResource XlChip}" AutomationProperties.Name="키 폴더 나가기"/>
-            <Button x:Name="GroupParent" DockPanel.Dock="Left" MaxWidth="130" Style="{StaticResource XlChip}" AutomationProperties.HelpText="원래 페이지로 돌아갑니다."/>
+            <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{DynamicResource XlChip}" AutomationProperties.Name="키 폴더 나가기"/>
+            <Button x:Name="GroupParent" DockPanel.Dock="Left" MaxWidth="130" Style="{DynamicResource XlChip}" AutomationProperties.HelpText="원래 페이지로 돌아갑니다."/>
             <TextBlock x:Name="GroupLocationName" VerticalAlignment="Center" Margin="5,0,5,0" TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource HabitText}"/>
         </DockPanel>
@@ -205,15 +190,7 @@
                   <RowDefinition Height="*"/>
                   <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
-              <Border x:Name="Chassis" BorderThickness="1" CornerRadius="12" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
-                  <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
-                      <GradientStop Offset="0" Color="{DynamicResource GeuttunColorSurfaceHover}"/>
-                      <GradientStop Offset=".25" Color="{DynamicResource GeuttunColorSurface}"/>
-                      <GradientStop Offset="1" Color="{DynamicResource GeuttunColorBackground}"/>
-                  </LinearGradientBrush></Border.Background>
-                  <Border Margin="2" CornerRadius="10" BorderBrush="{DynamicResource GeuttunBrushBorderSubtle}" BorderThickness="1"/>
-              </Border>
-              <ScrollViewer x:Name="KeyViewport" Margin="5" HorizontalScrollBarVisibility="Disabled"
+              <ScrollViewer x:Name="KeyViewport" Margin="0,2" HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Disabled" Focusable="False"
                             AutomationProperties.Name="XL 키 격자">
                   <ScrollViewer.Resources>
@@ -264,8 +241,8 @@
               <ScrollViewer x:Name="WidgetCatalog" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                             Style="{DynamicResource HabitScrollViewer}" Margin="8" Focusable="False">
                   <StackPanel>
-                      <Button x:Name="AddWidget" Content="+ 위젯 추가" Style="{StaticResource XlChip}" HorizontalAlignment="Left"/>
-                      <ComboBox x:Name="WidgetChoices" MaxDropDownHeight="230" Visibility="Collapsed" Style="{DynamicResource WidgetWeatherCities}"
+                      <Button x:Name="AddWidget" Content="+ 위젯 추가" Style="{DynamicResource XlChip}" HorizontalAlignment="Left"/>
+                      <ComboBox x:Name="WidgetChoices" MaxDropDownHeight="230" Visibility="Collapsed" Style="{DynamicResource XlList}"
                                 AutomationProperties.Name="열 위젯 선택"/>
                       <WrapPanel x:Name="WidgetCards" Margin="0,4,0,0" AutomationProperties.Name="위젯 목록"/>
                       <TextBlock Text="모니터" Foreground="{DynamicResource HabitText}" FontWeight="SemiBold" Margin="0,7,0,4"/>
@@ -274,14 +251,14 @@
                       </Viewbox>
                       <TextBlock Text="저장한 배치" Foreground="{DynamicResource HabitText}" FontWeight="SemiBold" Margin="0,7,0,4"/>
                       <WrapPanel x:Name="WidgetLayouts" AutomationProperties.Name="저장한 위젯 배치"/>
-                      <Button x:Name="SaveWidgetLayout" Content="+ 지금 배치 저장" Style="{StaticResource XlChip}" HorizontalAlignment="Left"/>
+                      <Button x:Name="SaveWidgetLayout" Content="+ 지금 배치 저장" Style="{DynamicResource XlChip}" HorizontalAlignment="Left"/>
                   </StackPanel>
               </ScrollViewer>
             </Grid>
             <GroupBox x:Name="InspectorHost" Grid.Column="1" Width="326" Margin="8,0,0,0" Padding="10,5,10,6"
                       Visibility="Collapsed" Focusable="True" IsTabStop="False"
-                      Background="{DynamicResource GeuttunBrushSurface}" Foreground="{DynamicResource HabitText}"
-                      BorderBrush="{DynamicResource GeuttunBrushBorderStrong}" BorderThickness="1"
+                      Background="{DynamicResource GeuttunBrushSurfaceSunken}" Foreground="{DynamicResource HabitText}"
+                      BorderBrush="{DynamicResource WidgetFlatEdge}" BorderThickness="1"
                       AutomationProperties.Name="XL 키 편집 패널" AutomationProperties.AutomationId="XLKeyInspector">
                 <GroupBox.Template>
                     <ControlTemplate TargetType="GroupBox">
@@ -294,19 +271,19 @@
                 <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,1,0,5">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button x:Name="InspectorUndo" Style="{StaticResource XlChip}" Width="26" Padding="2"
+                                <Button x:Name="InspectorUndo" Style="{DynamicResource XlChip}" Width="26" Padding="2"
                                         AutomationProperties.Name="실행 취소" AutomationProperties.AutomationId="XLInspectorUndo"
                                         ToolTipService.ShowOnDisabled="True" AutomationProperties.AcceleratorKey="Ctrl+Z">
                                     <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.5" StrokeLineJoin="Round" Data="M5,1 L1,5 L5,9 M1,5 H9 A4,4 0 1 1 9,13 H6"/>
                                 </Button>
-                                <Button x:Name="InspectorRedo" Style="{StaticResource XlChip}" Width="26" Margin="3,0,0,0" Padding="2"
+                                <Button x:Name="InspectorRedo" Style="{DynamicResource XlChip}" Width="26" Margin="3,0,0,0" Padding="2"
                                         AutomationProperties.Name="다시 실행" AutomationProperties.AutomationId="XLInspectorRedo"
                                         ToolTipService.ShowOnDisabled="True" AutomationProperties.AcceleratorKey="Ctrl+Y">
                                     <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.5" StrokeLineJoin="Round" Data="M9,1 L13,5 L9,9 M13,5 H5 A4,4 0 1 0 5,13 H8"/>
                                 </Button>
-                                <Button x:Name="InspectorClear" Content="비우기" Style="{StaticResource XlChip}" Margin="5,0,0,0" Padding="5,2"
+                                <Button x:Name="InspectorClear" Content="비우기" Style="{DynamicResource XlChip}" Margin="5,0,0,0" Padding="5,2"
                                         Visibility="Collapsed" AutomationProperties.Name="키 비우기"/>
                             </StackPanel>
                             <Border HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5" Padding="6,3" Margin="0,0,3,0"
@@ -337,15 +314,15 @@
                                             <TextBox x:Name="MultiColor" Width="88" MaxLength="7" Margin="0,0,4,0"
                                                      Text="#79E4B5" AutomationProperties.Name="선택한 키 색상 코드"
                                                      AutomationProperties.LabeledBy="{Binding ElementName=MultiColorLabel}"/>
-                                            <Button x:Name="MultiApplyColor" Content="색상 적용" Style="{StaticResource XlChip}"
+                                            <Button x:Name="MultiApplyColor" Content="색상 적용" Style="{DynamicResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 색상 적용"/>
                                         </WrapPanel>
                                         <ContentControl x:Name="MultiIconPicker" HorizontalContentAlignment="Stretch"/>
                                         <WrapPanel Margin="0,0,0,7">
-                                            <Button x:Name="MultiClear" Content="비우기" Style="{StaticResource XlChip}"
+                                            <Button x:Name="MultiClear" Content="비우기" Style="{DynamicResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 비우기"/>
-                                            <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed" Style="{StaticResource XlChip}"/>
-                                            <Button x:Name="MultiCopy" Content="복사" Style="{StaticResource XlChip}"
+                                            <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed" Style="{DynamicResource XlChip}"/>
+                                            <Button x:Name="MultiCopy" Content="복사" Style="{DynamicResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 복사"/>
                                         </WrapPanel>
                                         <TextBlock Text="Ctrl+C 복사 · Ctrl+V 붙여넣기 · Delete 비우기&#x0a;Shift+방향키 범위 선택 · Ctrl+A 전체 선택"
@@ -358,23 +335,23 @@
                 </DockPanel>
             </GroupBox>
         </Grid>
-        <Grid x:Name="MonitorRow" Grid.Row="4" Margin="3,5,3,1">
+        <Grid x:Name="MonitorRow" Grid.Row="4" Margin="3,5,3,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="앱을 열 화면">
                 <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.4" Data="M1,2 H17 V12 H1 Z M9,12 V16 M5,16 H13"/>
-                <TextBlock x:Name="MonitorLabel" Text="실행 화면" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
+                <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
             </StackPanel>
             <UniformGrid x:Name="MonitorChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="XL 실행 화면"/>
             <ComboBox x:Name="MonitorChoices" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch" MinHeight="24"
-                      Style="{DynamicResource WidgetWeatherCities}" AutomationProperties.Name="실행 화면 선택"/>
+                      Style="{DynamicResource XlList}" AutomationProperties.Name="실행 화면 선택"/>
             <TextBlock x:Name="ScreenNotice" Grid.Column="2" Text="! 화면 분리됨" Margin="5,0,1,0" VerticalAlignment="Center"
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
-        <StackPanel Grid.Row="5" MinHeight="27">
+        <StackPanel Grid.Row="5">
         <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
-            <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{StaticResource XlChip}"
+            <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{DynamicResource XlChip}"
                     AutomationProperties.Name="실행 취소"/>
             <TextBlock x:Name="LayoutNoticeText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,0,4,0"
                        Foreground="{DynamicResource GeuttunBrushStatusApplied}" AutomationProperties.LiveSetting="Polite"/>

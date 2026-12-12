@@ -69,9 +69,7 @@ internal sealed partial class QuickLauncherStore
     {
         ValidatePortable(input);
         if (data.Profiles!.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
-        string title = ProfileName(input.Name);
-        for (int n = 2; data.Profiles.Any(p => p.Name.Equals(title,StringComparison.OrdinalIgnoreCase)); n++)
-            title = ShortName(input.Name.Trim(), $" ({n})");
+        string title = AvailableName(data, input.Name);
         var imported = NewProfile(Guid.NewGuid().ToString("N"), title, PortableGroups(input.Groups));
         SortGroups(imported.Groups);
         imported.Mascot = input.Mascot;
@@ -86,7 +84,7 @@ internal sealed partial class QuickLauncherStore
 
 internal sealed partial class QuickLauncherView
 {
-    private async Task TransferProfile(At at, bool export)
+    private async Task TransferProfile(At at, bool export, string? path = null)
     {
         if (ManagerWindow is not { } owner || !Valid(at) || busy) return;
         bool Current() => Valid(at) && ManagerWindow == owner && showingConfiguration && owner.IsVisible;
@@ -102,9 +100,12 @@ internal sealed partial class QuickLauncherView
                 Say("현재 프로필을 파일에 저장했습니다.");
                 return;
             }
-            var open = new OpenFileDialog { Title = "런처 프로필 가져오기", Filter = filter, CheckFileExists = true };
-            if (open.ShowDialog(owner) != true || !Current()) return;
-            string path = open.FileName;
+            if (path == null)
+            {
+                var open = new OpenFileDialog { Title = "런처 프로필 가져오기", Filter = filter, CheckFileExists = true };
+                if (open.ShowDialog(owner) != true || !Current()) return;
+                path = open.FileName;
+            }
             var incoming = await Task.Run(() => QuickLauncherStore.InspectProfile(path));
             if (!Current()) return;
             string shape = Arrangements.Single(x => x.Id == incoming.Layout).Label;
@@ -114,7 +115,7 @@ internal sealed partial class QuickLauncherView
                 "\n\n새 프로필에 추가합니다. 기존 프로필은 유지됩니다.\n신뢰하는 파일만 가져오고 실행 전에 등록 대상을 확인하세요.";
             if (MessageBox.Show(owner, question,"런처 프로필 가져오기",MessageBoxButton.OKCancel,
                 MessageBoxImage.Information,MessageBoxResult.Cancel)!=MessageBoxResult.OK || !Current()) return;
-            ChangeConfiguration(at, () => store.ImportProfile(at.Revision, incoming), "새 프로필을 가져왔습니다.", true);
+            ChangeProfile(at, () => store.ImportProfile(at.Revision, incoming), "새 프로필을 가져왔습니다.");
         }
         catch (Exception error) when (Expected(error))
         {

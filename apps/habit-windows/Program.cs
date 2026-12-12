@@ -101,7 +101,8 @@ internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClearWhenActive = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideHeaderCharacter = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CompactRecords = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimWhenIdle = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimWhenIdle = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XlCharacter = null);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
 

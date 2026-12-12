@@ -47,7 +47,7 @@ internal sealed partial class GeuttunDeckView
     {
         foreach (var arrow in new[] { Previous, Next })
         {
-            arrow.Style = (Style)FindResource("XlChip");
+            arrow.Style = (Style)FindResource("XlNavigation");
             arrow.FontFamily = new FontFamily("Segoe UI");
             arrow.FontSize = 17;
             arrow.Margin = new Thickness(1,0,1,0);
@@ -59,6 +59,13 @@ internal sealed partial class GeuttunDeckView
         PageMenu.Style = (Style)FindResource("XlChip");
         PageMenu.MinHeight = 24;
         ProfileMenu.Click += (_, _) => ShowProfileMenu();
+        NewProfile.Click += (_, _) =>
+        {
+            if (current() && state != null && store.Profiles(state).Count < GeuttunDeckStore.MaxProfiles &&
+                Window.GetWindow(this) is { } owner)
+                EditProfileName(owner, store.ActiveProfile(state), "프로필 추가", "", store.AddProfile);
+        };
+        ProfileRail.SizeChanged += (_, e) => { if (e.WidthChanged) PaintProfiles(); };
         XlProfiles.SelectionChanged += (_, _) =>
         {
             if (!choosingXL && state != null && XlProfiles.SelectedItem is ComboBoxItem { Tag: string id } && store.ActiveProfile(state) != id)
@@ -188,8 +195,8 @@ internal sealed partial class GeuttunDeckView
     {
         if (Page is not { } page) return "";
         var hidden = page.Keys.Keys.Count(i => i >= buttons.Count);
-        if (hidden > 0) return $"키 {hidden}개 보관 중 · 왼쪽 위 배열을 키우면 다시 보여요.";
-        return page.Keys.Count == buttons.Count ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
+        if (hidden > 0) return $"키 {hidden}개 보관 중 · 배열을 키우면 다시 보여요.";
+        return "";
     }
 
     private void ExtinguishKey()
@@ -432,7 +439,7 @@ internal sealed partial class GeuttunDeckView
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.TextAlignment = TextAlignment.Center;
             }
-            else if (editing && !SystemParameters.HighContrast) empty.Opacity = .52;
+            else if (!SystemParameters.HighContrast) empty.Opacity = editing ? .65 : .48;
             empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(empty);
         }
@@ -459,7 +466,7 @@ internal sealed partial class GeuttunDeckView
                 liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
-                var caption = new TextBlock { Text = LinkedCaption(key, small ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                var caption = new TextBlock { Text = LinkedCaption(key, small || key.Title.EndsWith(" 전체 보기", StringComparison.Ordinal) ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
                     TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };

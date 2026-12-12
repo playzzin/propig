@@ -242,7 +242,7 @@ internal static partial class QuickLauncherChecks
                 squares.Select(i => i.TranslatePoint(new Point(i.ActualWidth / 2, i.ActualHeight / 2), mosaic))
                     .Select(point => (point.X > mosaic.ActualWidth / 2, point.Y > mosaic.ActualHeight / 2)).Distinct().Count() == 4 &&
                 store.Read().Groups.Single().Items.Count == 5, "Four distinct quadrants represent a five-item group without losing its fifth member.");
-            ChooseMenu(restored,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+            ChooseDockMenu(restored, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(restored, "QuickLauncherEdit-" + group.Id));
             var manager = Manager(restored, $"QuickLauncherItemEdit-{group.Id}-4");
             Check(Find<ButtonBase>(manager, $"QuickLauncherMemberRun-{group.Id}-4").IsEnabled,
@@ -254,5 +254,23 @@ internal static partial class QuickLauncherChecks
                 "Choosing no character keeps profile access and the saved group available.");
         }
         finally { restored.ManagerWindow?.Close(); next.Close(); }
+
+        store.SetLayout(store.Read().Revision, "square");
+        using var square = NewView();
+        var squareHost = Show(square);
+        try
+        {
+            Until(() => Locate<ButtonBase>(square, "QuickLauncherMascot")?.IsVisible == true);
+            var gear = Find<ButtonBase>(square, "QuickLauncherMascot");
+            Check(gear.IsEnabled && !QuickLauncherCompanion.Supports(store.ReadAppearance().Mascot) &&
+                Find<ButtonBase>(square, "QuickLauncherRun-" + group.Id).IsVisible,
+                "A square dock without artwork still has a settings target and a launch target.");
+            Click(gear);
+            var panel = Manager(square, "QuickLauncherCharacterMenu");
+            Check(Find<ButtonBase>(panel, "QuickLauncherCharacterAdd").IsEnabled &&
+                Find<ButtonBase>(panel, "QuickLauncherConfigMascot-geuttun-wave").IsVisible,
+                "The gear restores direct access to add, management and character choices without a footer.");
+        }
+        finally { square.ManagerWindow?.Close(); squareHost.Close(); }
     }
 }

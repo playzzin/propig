@@ -133,7 +133,7 @@ internal sealed partial class QuickLauncherView
             var surfaceBounds = ProPigWindow.WidgetScreenBounds(surface);
             if (surfaceBounds.IsEmpty) return;
             FrameworkElement? anchor = (formGroup ?? sheetGroup) is {} id && dockButtons.TryGetValue(id, out var tile)
-                ? tile : formFrame.Visibility == Visibility.Visible && standaloneForm ? DockEntryAnchor : dockMenu;
+                ? tile : !showingConfiguration && formFrame.Visibility == Visibility.Visible && standaloneForm ? DockEntryAnchor : CharacterButton;
             var y = bounds.Top;
             if (anchor is { IsLoaded: true }) y = Math.Clamp(anchor.PointToScreen(new Point()).Y, bounds.Top, bounds.Bottom);
             var target = SheetBounds(bounds, surfaceBounds.Size, work, gap, y);
@@ -192,11 +192,25 @@ internal sealed partial class QuickLauncherView
         name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
-        var info = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(1, 1, 0, 7) };
+        var info = new DockPanel { Margin = new(1, 1, 0, 7) };
+        foreach (bool move in new[] { false, true })
+        {
+            var pick = Command(move ? "이동" : "복사", move ? "QuickLauncherMoveButton" : "QuickLauncherCopyButton",
+                move ? "프로필과 빈칸을 골라 이동 (Ctrl+X → Ctrl+V)" : "프로필과 빈칸을 골라 복사 (Ctrl+C → Ctrl+V)", () =>
+                {
+                    if (Valid(at) && !busy && groups.IsAncestorOf(card))
+                        ChooseDestination(at, CopyOf(state!, group, move), state!.ActiveProfileId);
+                });
+            pick.Padding = new(6, 2, 6, 2);
+            pick.Margin = new(3, 0, 0, 0);
+            DockPanel.SetDock(pick, Dock.Right);
+            info.Children.Add(pick);
+        }
         var position = Identify(Label($"{group.Slot + 1}번 칸", 11, "QrOnAccent"), "QuickLauncherSlotLabel", "편집 중인 칸");
         position.FontWeight = FontWeights.SemiBold;
         var badge = new Border { Child = position, CornerRadius = new(5), Padding = new(6, 2, 6, 2), Margin = new(0, 0, 7, 0) };
         badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
+        badge.VerticalAlignment = VerticalAlignment.Center;
         info.Children.Add(badge);
         info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
@@ -244,31 +258,8 @@ internal sealed partial class QuickLauncherView
         var styles = StyleSheet();
         if (!popup.Resources.MergedDictionaries.Contains(styles)) popup.Resources.MergedDictionaries.Add(styles);
         PaintSheetResources(popup.Resources);
-        popup.SetResourceReference(StyleProperty, "QuickSheetMenu");
-        foreach (var node in popup.Items.OfType<MenuItem>()) StyleItem(node);
-        static void StyleItem(MenuItem item)
-        {
-            item.SetResourceReference(StyleProperty, "QuickSheetMenuItem");
-            if (item.HasItems)
-            {
-                item.RemoveHandler(Keyboard.KeyDownEvent, OpenLauncherSubmenu);
-                item.AddHandler(Keyboard.KeyDownEvent, OpenLauncherSubmenu, true);
-            }
-            foreach (var child in item.Items.OfType<MenuItem>()) StyleItem(child);
-        }
+        WidgetFlyout.Attach(popup);
     }
-
-    private static readonly KeyEventHandler OpenLauncherSubmenu = (sender, e) =>
-    {
-        if (sender is not MenuItem item || e.Key is not (Key.Right or Key.Enter or Key.Space) ||
-            !ReferenceEquals(e.OriginalSource, item) || !item.IsEnabled) return;
-        item.IsSubmenuOpen = true;
-        e.Handled = true;
-        item.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
-        {
-            if (item.IsSubmenuOpen && item.IsKeyboardFocused) item.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsEnabled && m.IsVisible)?.Focus();
-        }));
-    };
 
     // Templates are the same for every slot/menu. Brush values stay local to the window or popup.
     private static readonly ConditionalWeakTable<Dispatcher,ResourceDictionary> SheetStyleCache = new();
@@ -334,34 +325,6 @@ internal sealed partial class QuickLauncherView
    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
  </Style>
  <DataTemplate x:Key="QuickStartupHeader"><TextBlock Text="{Binding}" MaxWidth="174" TextTrimming="CharacterEllipsis"/></DataTemplate>
- <Style x:Key="QuickSheetMenu" TargetType="ContextMenu">
-  <Setter Property="MinWidth" Value="188"/>
-  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="FontSize" Value="12"/>
-  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-   <Border CornerRadius="11" Background="{DynamicResource QrSheet}" BorderBrush="{DynamicResource QrEdge}" BorderThickness="1" Padding="5">
-    <ScrollViewer MaxHeight="450" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
-   </Border></ControlTemplate></Setter.Value></Setter>
- </Style>
- <Style x:Key="QuickSheetMenuItem" TargetType="MenuItem">
-  <Setter Property="Foreground" Value="{DynamicResource QrInk}"/><Setter Property="MinHeight" Value="30"/><Setter Property="FontSize" Value="12"/>
-  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
-   <Border x:Name="B" Background="Transparent" Padding="4,2" CornerRadius="5"><Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="17"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/></Grid.ColumnDefinitions>
-    <ContentPresenter ContentSource="Icon" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    <TextBlock x:Name="Tick" Text="✓" Foreground="{DynamicResource QrInk}" FontWeight="Bold" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    <ContentPresenter Grid.Column="1" Margin="2,0,4,0" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
-    <TextBlock Grid.Column="2" x:Name="Arrow" Text="›" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-    <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" AllowsTransparency="True" Focusable="False">
-     <Border Background="{DynamicResource QrSheet}" BorderBrush="{DynamicResource QrEdge}" MinWidth="104" CornerRadius="9" BorderThickness="1" Padding="4">
-      <ScrollViewer MaxHeight="400" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Cycle"/></ScrollViewer>
-     </Border></Popup>
-   </Grid></Border>
-   <ControlTemplate.Triggers><Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
-    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Tick" Property="Visibility" Value="Visible"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
-    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource QrHover}"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value=".52"/></Trigger>
-   </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
- </Style>
 </ResourceDictionary>
 """;
 }

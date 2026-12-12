@@ -165,7 +165,7 @@ internal static partial class GeuttunDeckEditor
             {
                 bool current = currentAction() == id;
                 button.SetResourceReference(Control.BackgroundProperty, current ? "GeuttunBrushAccentSoft" : "GeuttunBrushSurfaceRaised");
-                button.SetResourceReference(Control.BorderBrushProperty, current ? "HabitMint" : "HabitControlLine");
+                button.SetResourceReference(Control.BorderBrushProperty, current ? "HabitMint" : "WidgetFlatEdge");
                 AutomationProperties.SetItemStatus(button, current ? "현재 동작" : "");
             }
         }
