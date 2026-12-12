@@ -142,7 +142,7 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
+        if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -154,9 +154,8 @@ internal sealed partial class HabitApp
         if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
-            window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
-            window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher));
-            window.AddWidgetAction("위젯 관리", ShowManager);
+            window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor(), "\uE70F");
+            window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher), "\uE8FD");
         }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>

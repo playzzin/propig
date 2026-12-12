@@ -47,7 +47,7 @@ internal sealed partial class GeuttunDeckView
     {
         foreach (var arrow in new[] { Previous, Next })
         {
-            arrow.Style = (Style)FindResource("XlChip");
+            arrow.Style = (Style)FindResource("XlNavigation");
             arrow.FontFamily = new FontFamily("Segoe UI");
             arrow.FontSize = 17;
             arrow.Margin = new Thickness(1,0,1,0);
@@ -439,7 +439,7 @@ internal sealed partial class GeuttunDeckView
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.TextAlignment = TextAlignment.Center;
             }
-            else if (editing && !SystemParameters.HighContrast) empty.Opacity = .52;
+            else if (!SystemParameters.HighContrast) empty.Opacity = editing ? .65 : .48;
             empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(empty);
         }
@@ -466,7 +466,7 @@ internal sealed partial class GeuttunDeckView
                 liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
-                var caption = new TextBlock { Text = LinkedCaption(key, small ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                var caption = new TextBlock { Text = LinkedCaption(key, small || key.Title.EndsWith(" 전체 보기", StringComparison.Ordinal) ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
                     TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };

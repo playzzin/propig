@@ -108,7 +108,7 @@ internal sealed partial class GeuttunDeckView
         ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
         MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";
-        DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 3 : 6);
+        DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
         PaintProfiles();
         PaintPages();
         PaintScreens();
@@ -123,7 +123,6 @@ internal sealed partial class GeuttunDeckView
         if (selected)
         {
             chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
-            chip.SetResourceReference(BorderBrushProperty, "HabitMint");
         }
         AutomationProperties.SetName(chip, name);
         AutomationProperties.SetAutomationId(chip, id);
@@ -336,31 +335,32 @@ internal sealed partial class GeuttunDeckView
         var menu = new ContextMenu { PlacementTarget = ProfileMenu, Placement = PlacementMode.Bottom };
         AddAutoProfileItems(menu, owner, snapshot, id, name);
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, "프로필 추가…", () => EditProfileName(owner, id, "프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "프로필 추가…", () => EditProfileName(owner, id, "프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles, "\uE710");
         AddMenuItem(menu, "빠른 작업 추가", () =>
         {
             if (current()) ChangeLayout(() => GeuttunXLStarter.Add(store), "✓ Windows · 브라우저 · OBS 빠른 작업을 새 프로필에 추가했습니다.");
-        }, profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "현재 프로필 복제…", () => EditProfileName(owner, id, "프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "프로필 이름 변경…", () => EditProfileName(owner, id, "프로필 이름 변경", name, value => store.RenameProfile(id, value)));
+        }, profiles.Count < GeuttunDeckStore.MaxProfiles, "\uE734");
+        AddMenuItem(menu, "현재 프로필 복제…", () => EditProfileName(owner, id, "프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles, "\uE8C8");
+        AddMenuItem(menu, "프로필 이름 변경…", () => EditProfileName(owner, id, "프로필 이름 변경", name, value => store.RenameProfile(id, value)), icon: "\uE70F");
         menu.Items.Add(new Separator());
-        if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });
-        if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); });
-        AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner));
+        if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); }, icon: "\uE896");
+        if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); }, icon: "\uE898");
+        AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner), icon: "\uE81C");
         AddMenuItem(menu, "백업 폴더 열기", () =>
         {
             if (!current()) return;
             try { store.OpenBackupFolder(); }
             catch (Exception e) when (ExpectedError(e) || e is System.ComponentModel.Win32Exception)
             { Say("백업 폴더를 열 수 없어요. 저장 위치와 권한을 확인해 주세요."); }
-        });
+        }, icon: "\uE8B7");
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "프로필 삭제…", () =>
         {
             if (current() && MessageBox.Show(owner, $"‘{name}’ 프로필과 안에 있는 페이지 및 키를 삭제할까요?", "프로필 삭제",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && current())
                 ChangeLayout(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
-        }, profiles.Count > 1);
+        }, profiles.Count > 1, "\uE74D");
+        WidgetFlyout.Attach(menu);
         ProfileMenu.ContextMenu = menu;
         menu.Closed += (_, _) =>
         {
@@ -371,8 +371,8 @@ internal sealed partial class GeuttunDeckView
 
     private void AddAutoProfileItems(ContextMenu menu, Window owner, GeuttunDeckState snapshot, string id, string name)
     {
-        AddMenuItem(menu, "앱 연결…", () => EditProfileApps(owner, id, name));
-        var partners = new MenuItem { Header = "같이 바꿀 런처 프로필" };
+        AddMenuItem(menu, "앱 연결…", () => EditProfileApps(owner, id, name), icon: "\uE71B");
+        var partners = new MenuItem { Header = "같이 바꿀 런처 프로필", Icon = WidgetFlyout.Icon("\uE8FD") };
         AutomationProperties.SetAutomationId(partners, "XLLauncherPartner");
         var selected = snapshot.Profiles?.FirstOrDefault(p => p.Id == id)?.LauncherProfileId;
         void AddPartner(string? target, string title)
@@ -402,7 +402,7 @@ internal sealed partial class GeuttunDeckView
         catch (Exception error) when (ExpectedError(error))
         { partners.Items.Add(new MenuItem { Header = "런처 프로필을 읽을 수 없습니다.", IsEnabled = false }); }
         menu.Items.Add(partners);
-        var pin = new MenuItem { Header = "지금 프로필 잠그기", IsCheckable = true, IsChecked = snapshot.AutoProfilesLocked,
+        var pin = new MenuItem { Header = "지금 프로필 잠그기", Icon = WidgetFlyout.Icon("\uE72E"), IsCheckable = true, IsChecked = snapshot.AutoProfilesLocked,
             ToolTip = "XL과 런처의 자동 전환을 함께 잠급니다. 직접 선택은 가능합니다." };
         AutomationProperties.SetAutomationId(pin, "XLProfileLock");
         pin.Click += (_, _) =>
@@ -416,7 +416,7 @@ internal sealed partial class GeuttunDeckView
             });
         };
         menu.Items.Add(pin);
-        var toggle = new MenuItem { Header = "앱별 자동 전환", IsCheckable = true, IsChecked = snapshot.AutoProfilesPaused != true };
+        var toggle = new MenuItem { Header = "앱별 자동 전환", Icon = WidgetFlyout.Icon("\uE895"), IsCheckable = true, IsChecked = snapshot.AutoProfilesPaused != true };
         AutomationProperties.SetAutomationId(toggle, "XLProfileAutoSwitch");
         toggle.Click += (_, _) =>
         {
@@ -431,7 +431,7 @@ internal sealed partial class GeuttunDeckView
         menu.Items.Add(toggle);
 
         var profiles = store.Profiles(snapshot);
-        var mappings = new MenuItem { Header = "프로필별 연결 앱" };
+        var mappings = new MenuItem { Header = "프로필별 연결 앱", Icon = WidgetFlyout.Icon("\uE71D") };
         AutomationProperties.SetAutomationId(mappings, "XLProfileAppMappings");
         foreach (var profile in profiles)
         {

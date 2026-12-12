@@ -5,11 +5,12 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using ProPig.Habits;
 
 internal static partial class GeuttunDeckEditorFlowChecks
 {
-    private static void CheckNavigationAndCharacter(string root)
+    private static void CheckNavigationAndCharacter(string root, WidgetThemeResources themes)
     {
         var store = new GeuttunDeckStore(root, "navigation", GeuttunDeckKind.XL);
         var first = store.ActiveProfile(store.Read());
@@ -59,7 +60,52 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 AutomationProperties.GetItemStatus(Id<Button>(view, "GeuttunXLMonitor-" + displays[1].Id)) == "선택됨",
                 "Choose a display by stable ID without a second row of text.");
             Capture(host, "xl-navigation.png");
+            var frame = (Border)host.Template.FindName("Frame",host);
+            var title = (Border)host.Template.FindName("TitleBar",host);
+            var key = (Button)((UniformGrid)view.FindName("Keys")).Children[0];
+            static bool Clear(Brush brush) => brush is SolidColorBrush { Color.A: 0 };
+            if (!SystemParameters.HighContrast)
+            {
+                Check(host.HasXlFrame && Clear(frame.BorderBrush) && Clear(title.Background) && Clear(view.Background) &&
+                    Clear(Profile(first).BorderBrush) && Clear(key.BorderBrush) && view.FindName("Chassis") == null,
+                    "The XL title, deck, active profile and keys share a borderless surface.");
+                host.IsEditingLayout = true; Pump();
+                Check(!Clear(frame.BorderBrush), "Layout editing still has a visible active outline.");
+                host.IsEditingLayout = false; Pump();
+                Check(Clear(frame.BorderBrush), "Leaving layout editing removes its temporary outline.");
+            }
             var unchanged = File.ReadAllBytes(store.FilePath);
+            void InspectMenu(ContextMenu menu, string capture)
+            {
+                if (!menu.IsOpen) menu.IsOpen = true;
+                Pump(); menu.UpdateLayout();
+                Check(menu.IsVisible && menu.ActualHeight > 35 && menu.Template.FindName("Surface", menu) is Border &&
+                    menu.Items.OfType<MenuItem>().All(item => item.Style == host.FindResource("WidgetFlyoutItem")),
+                    "Window, profile and keyboard menus use the launcher's menu surface.");
+                Capture(menu, capture);
+            }
+            var windowMenu = host.ContextMenu!;
+            windowMenu.PlacementTarget = host;
+            InspectMenu(windowMenu, "xl-window-menu.png");
+            var transparency = windowMenu.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) == "WidgetTransparencyMenu");
+            transparency.Focus();
+            transparency.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(transparency)!, 0, Key.Right)
+                { RoutedEvent = Keyboard.KeyDownEvent });
+            Pump();
+            Check(transparency.IsSubmenuOpen && transparency.Items.OfType<MenuItem>().Any(i => i.IsVisible && i.IsChecked),
+                "Right opens the transparency submenu and the saved selection stays visible.");
+            transparency.IsSubmenuOpen = false;
+            windowMenu.IsOpen = false; Pump();
+            var profileMenu = (Button)view.FindName("ProfileMenu");
+            Press(profileMenu); Pump();
+            InspectMenu(profileMenu.ContextMenu!, "xl-profile-menu.png");
+            profileMenu.ContextMenu!.IsOpen = false; Pump();
+            key.ContextMenu!.PlacementTarget = key;
+            InspectMenu(key.ContextMenu, "xl-key-menu.png");
+            Check(key.ContextMenu.Items.OfType<MenuItem>().Any(i => i.InputGestureText == "F2" && i.IsVisible),
+                "The dynamically rebuilt key menu keeps its edit gesture.");
+            key.ContextMenu.IsOpen = false; Pump();
+            host.Activate(); Pump();
             var face = (WidgetCharacterButton)host.Template.FindName("SettingsButton",host);
             var image = (Image)face.Template.FindName("Character",face);
             var gear = (FrameworkElement)face.Template.FindName("Gear",face);
@@ -95,6 +141,19 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Visible(Profile(meeting));
             Check(store.ActiveProfile(store.Read()) == meeting, "The overflow list reveals its selected profile.");
             Capture(host, "xl-navigation-compact.png");
+            list.IsDropDownOpen = true; Pump();
+            var popup = (Popup)list.Template.FindName("PART_Popup", list);
+            Check(popup.IsOpen && list.Items.OfType<ComboBoxItem>().All(i => i.IsVisible && i.ActualWidth >= 140),
+                "Narrow navigation opens a list wide enough for the profile names.");
+            list.IsDropDownOpen = false; Pump();
+            themes.Apply(WidgetTheme.Paper); Pump();
+            Capture(host, "xl-paper.png");
+            themes.UpdateSystemColors(new WidgetSystemColors(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black));
+            Pump();
+            Check(!Clear(frame.BorderBrush) && !Clear(Profile(meeting).BorderBrush) && !Clear(key.BorderBrush),
+                "High contrast restores visible controls without replacing the window.");
+            themes.Apply(WidgetTheme.NeonGlass); Pump();
+            Console.WriteLine("PASS XL flat frame, editing and high contrast edges, launcher-style flyouts, keyboard submenu and compact list.");
             Console.WriteLine("PASS XL profile buttons and overflow, selected monitor, idle footer, title poses, hidden gear, settings and stale guard.");
         }
         finally { host.Close(); Pump(); }

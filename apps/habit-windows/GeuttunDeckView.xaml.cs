@@ -189,15 +189,15 @@ internal sealed partial class GeuttunDeckView : UserControl
             menu.Items.Clear();
             if (IsBackSlot(slot))
             {
-                AddMenuItem(menu, BackCaption, () => LeaveCurrentGroup());
+                AddMenuItem(menu, BackCaption, () => LeaveCurrentGroup(), icon: "\uE72B");
                 return;
             }
-            var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot));
+            var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot), icon: "\uE70F");
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
-            if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup);
+            if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup, icon: "\uE8B7");
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
-                AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot));
+                AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot), icon: "\uE8B7");
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
@@ -207,10 +207,11 @@ internal sealed partial class GeuttunDeckView : UserControl
                     if (revision == openedAt) ClearSelection(slot);
                     else Say("! 배치가 바뀌었습니다. 비울 키를 다시 선택해 주세요.", warning: true);
                 };
-                AddMenuItem(menu, "비우기 (Delete)", clearFromMenu);
-                AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot));
+                AddMenuItem(menu, "비우기 (Delete)", clearFromMenu, icon: "\uE74D");
+                AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot), icon: "\uE8AB");
             }
         };
+        WidgetFlyout.Attach(menu);
         button.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (editing && e.ClickCount == 2 && Keyboard.Modifiers == ModifierKeys.None && OpenSelectedGroup(slot))
@@ -418,7 +419,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         var turn = visible.Count > 1;
         Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";
-        Edit.SetResourceReference(StyleProperty, editing ? "HabitPrimaryButton" : "HabitButton");
+        Edit.SetResourceReference(StyleProperty, editing ? "HabitPrimaryButton" : "XlAction");
         AutomationProperties.SetName(Edit, (string)Edit.Content);
         Edit.IsEnabled = PageMenu.IsEnabled = page != null;
         PageMenu.Visibility = editing && page?.IsGroup != true ? Visibility.Visible : Visibility.Collapsed;
@@ -457,7 +458,7 @@ internal sealed partial class GeuttunDeckView : UserControl
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
                 : help + " " + warning);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" :
-                key == null && !back && !SystemParameters.HighContrast ? "GeuttunBrushBorderSubtle" : "HabitControlLine");
+                "WidgetFlatEdge");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
@@ -474,9 +475,9 @@ internal sealed partial class GeuttunDeckView : UserControl
         SelectPageFromView(GeuttunDeckStore.CyclePage(saved, saved.ActivePageId, delta));
     }
 
-    private static MenuItem AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true)
+    private static MenuItem AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true, string? icon = null)
     {
-        var item = new MenuItem { Header = name, IsEnabled = enabled };
+        var item = new MenuItem { Header = name, IsEnabled = enabled, Icon = WidgetFlyout.Icon(icon) };
         item.Click += (_, _) => click();
         menu.Items.Add(item);
         return item;
@@ -487,15 +488,16 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (!current() || Page is not { IsGroup: false } page || state == null || Window.GetWindow(this) is not { } owner) return;
         var count = GeuttunDeckStore.VisiblePages(state).Count;
         var menu = new ContextMenu { PlacementTarget = PageMenu, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null), count < GeuttunDeckStore.MaxPages);
-        AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page));
+        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null), count < GeuttunDeckStore.MaxPages, "\uE710");
+        AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page), icon: "\uE70F");
         AddMenuItem(menu, "페이지 삭제…", () =>
         {
             if (current() && MessageBox.Show(owner, $"‘{page.Name}’ 페이지와 이 페이지의 키를 삭제할까요?", "페이지 삭제",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                 ChangeLayout(() => store.RemovePage(page.Id), "✓ 페이지를 삭제했습니다.");
-        }, count > 1);
+        }, count > 1, "\uE74D");
         AddPageBackgroundItems(menu, owner, page);
+        WidgetFlyout.Attach(menu);
         menu.IsOpen = true;
     }
 

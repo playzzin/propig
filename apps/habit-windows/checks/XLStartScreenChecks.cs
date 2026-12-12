@@ -390,7 +390,7 @@ internal static partial class WidgetSessionChecks
             xl.WindowState=WindowState.Minimized;
             await SendManual();
             Check(ReferenceEquals(xl,XL()) && xl.WindowState!=WindowState.Minimized,"A minimized XL must also be revealed.");
-            var manage=xl.ContextMenu!.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,"위젯 관리…"));
+            var manage=xl.ContextMenu!.Items.OfType<MenuItem>().Single(i=>i.Header is "위젯 관리" or "위젯 관리…");
             manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,manage));
             Check(app.MainWindow.IsVisible && Preference().SelectedIndex==0,"XL must offer a direct route to the manager.");
             SetActiveWindow(new WindowInteropHelper(app.MainWindow).Handle);

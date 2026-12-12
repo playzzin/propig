@@ -32,13 +32,12 @@ internal sealed partial class ProPigWindow
         if (XlCharacterPicker is { IsOpen: true } open) { open.IsOpen = false; return; }
         if (!IsLoaded || !face.IsVisible || Window.GetWindow(face) != this) return;
         var body = new StackPanel { Width = 248 };
-        var panel = new Border
-        {
-            Child = body, Padding = new Thickness(10), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12)
-        };
-        panel.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurface");
-        panel.SetResourceReference(Border.BorderBrushProperty, "GeuttunBrushBorderStrong");
+        var panel = new Grid();
+        var surface = new Border { Margin = new Thickness(7) };
+        surface.SetResourceReference(StyleProperty, "WidgetFlyoutSurface");
+        panel.Children.Add(surface);
+        body.Margin = new Thickness(18);
+        panel.Children.Add(body);
         var title = new TextBlock { Text = "XL 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
         body.Children.Add(title);
@@ -57,7 +56,7 @@ internal sealed partial class ProPigWindow
         {
             bool selected = id == active;
             var option = new Button { Margin = new Thickness(2), Padding = new Thickness(2,4,2,5), ToolTip = label };
-            option.SetResourceReference(StyleProperty, "HabitButton");
+            option.SetResourceReference(StyleProperty, "XlChip");
             var stack = new StackPanel();
             if (QuickLauncherCompanion.Portrait(id) is { } portrait)
             {
@@ -77,7 +76,6 @@ internal sealed partial class ProPigWindow
             {
                 focus = option;
                 option.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
-                option.SetResourceReference(BorderBrushProperty, "HabitMint");
                 AutomationProperties.SetItemStatus(option, "선택됨");
             }
             option.Click += (_, _) =>
@@ -92,7 +90,7 @@ internal sealed partial class ProPigWindow
             choices.Children.Add(option);
         }
         var configure = new Button { Content = "위젯 설정", Margin = new Thickness(2,7,2,1) };
-        configure.SetResourceReference(StyleProperty, "HabitButton");
+        configure.SetResourceReference(StyleProperty, "XlChip");
         AutomationProperties.SetAutomationId(configure, "XLCharacterSettings");
         configure.Click += (_, _) =>
         {

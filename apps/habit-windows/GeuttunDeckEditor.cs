@@ -59,7 +59,7 @@ internal static partial class GeuttunDeckEditor
     {
         var button = new Button { Content = label, Margin = new Thickness(2), Padding = new Thickness(8, 4, 8, 4) };
         if (!primary && secondaryStyle != null) button.Style = secondaryStyle;
-        else button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "HabitButton");
+        else button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "XlChip");
         AutomationProperties.SetName(button, label);
         if (run != null) button.Click += (_, _) => run();
         return button;
@@ -70,6 +70,7 @@ internal static partial class GeuttunDeckEditor
         var field = new TextBox { Text = value, MaxLength = max, MinHeight = 30, Padding = new Thickness(7, 4, 7, 4) };
         field.IsUndoEnabled = !autoSave;
         field.SetResourceReference(FrameworkElement.StyleProperty, "WidgetManagerSearch");
+        field.SetResourceReference(Control.BorderBrushProperty, "WidgetFlatEdge");
         AutomationProperties.SetName(field, name);
         return field;
     }
@@ -77,7 +78,7 @@ internal static partial class GeuttunDeckEditor
     private static ComboBox Choices(string name, IEnumerable<(string Id, string Name)> values, string? selected)
     {
         var combo = new ComboBox { MinHeight = 31 };
-        combo.SetResourceReference(FrameworkElement.StyleProperty, "WidgetWeatherCities");
+        combo.SetResourceReference(FrameworkElement.StyleProperty, "XlList");
         AutomationProperties.SetName(combo, name);
         foreach (var (id, caption) in values)
         {
