@@ -330,6 +330,11 @@ jobs:
               [project.buildscript.repositories, project.repositories].each { repositories ->
                   repositories.maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
               }
+              // Robolectric downloads its Android runtime jar itself, outside the Gradle repositories above.
+              project.tasks.withType(Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.id', 'google-maven-central'
+                  systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+              }
           }
           GRADLE
           bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
