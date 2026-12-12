@@ -12,6 +12,60 @@ window.createCollectionTools = ({ $, request, element, toast, errors, changed })
     remove: '목록에서 곡을 뺐어요.', delete: '재생목록을 삭제했어요.', top: '맨 위로 옮겼어요.', bottom: '맨 아래로 옮겼어요.' };
   let current, revision = 0, working = false, saved = new Map(), signature = '';
   const cache = new Map();
+  let listCache, adding = false, recent = '';
+  const artworkCache = new Map();
+  let artworkQueue = Promise.resolve();
+  function remember(items, partial) {
+    listCache = { items: items.filter(item => item.id !== 'LM'), partial, time: Date.now() };
+  }
+  function clear() {
+    listCache = null;
+    artworkCache.clear();
+    cache.clear();
+  }
+  function monogram(item) {
+    const name = item.title.trim();
+    let hue = 0;
+    for (const ch of name) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+    const initial = name.codePointAt(0) || 9835;
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">' +
+      '<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(' + hue + ',54%,41%)"/>' +
+      '<stop offset="1" stop-color="hsl(' + ((hue + 42) % 360) + ',65%,18%)"/></linearGradient></defs>' +
+      '<rect width="200" height="200" fill="url(#g)"/><circle cx="100" cy="100" r="80" fill="none" stroke="#ffffff33"/>' +
+      '<text x="100" y="135" text-anchor="middle" font-size="96" fill="white" font-family="Malgun Gothic, sans-serif" font-weight="700">&#' +
+      initial + ';</text></svg>');
+  }
+  function artwork(item, cls = '') {
+    const img = element('img', cls);
+    img.alt = '';
+    const list = item.id === 'LM' || item.id.startsWith('PL');
+    const fallback = list ? monogram(item) : 'icon.svg';
+    let attempted = false;
+    function firstSong() {
+      if (attempted || !list || saved.get(item.id)?.hasPhoto || window.edgeDemo) return;
+      attempted = true;
+      // Only visible cards without covers need a Music page. Limit to one reader.
+      artworkQueue = artworkQueue.then(async () => {
+        if (!img.isConnected || !img.getClientRects().length || saved.get(item.id)?.hasPhoto) return;
+        if (!artworkCache.has(item.id)) {
+          const result = await request('library', { action: 'cover', album: item.id });
+          if (!result.error) artworkCache.set(item.id, result.art || '');
+        }
+        const src = artworkCache.get(item.id);
+        if (src && img.isConnected && !saved.get(item.id)?.hasPhoto) img.src = src;
+      }).catch(() => {});
+    }
+    img.onerror = () => { if (img.src !== fallback) img.src = fallback; firstSong(); };
+    img.src = item.art || artworkCache.get(item.id) || fallback;
+    if (list && !item.art && !artworkCache.has(item.id)) {
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); firstSong(); }
+      });
+      observer.observe(img);
+    }
+    decorate(item, img);
+    return img;
+  }
   const valid = serial => revision === serial && dialog.open;
   const label = (text, cls = 'dialogText') => element('p', cls, text);
   function button(text, callback, cls = '') {
@@ -141,6 +195,8 @@ window.createCollectionTools = ({ $, request, element, toast, errors, changed })
     const result = await request('library', { ...payload, confirm: true }).catch(() => ({ error: 'verify' }));
     lock(false);
     if (!result.ok) return problem(result.error);
+    listCache = null;
+    artworkCache.delete(payload.album);
     close();
     toast(resultText[payload.action]);
     if (next) next();
@@ -169,33 +225,54 @@ window.createCollectionTools = ({ $, request, element, toast, errors, changed })
     input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) submit.click(); };
     input.focus(); input.select();
   }
+  async function addTo(item, payload) {
+    if (adding || item.id === 'LM') return;
+    adding = true;
+    close();
+    toast(item.title + '에 담는 중…');
+    try {
+      const result = await request('library', { action: 'add', ...payload, album: item.id, confirm: true });
+      if (!result.ok) {
+        if (result.error === 'stale') listCache = null;
+        return toast(messages[result.error] || messages.verify);
+      }
+      recent = item.id;
+      artworkCache.delete(item.id);
+      void request('profiles', { action: 'preferences', recent }).catch(() => {});
+      toast('✓ ' + item.title + '에 담았어요.');
+      changed('add', item.id);
+    } catch { toast(messages.verify); }
+    finally { adding = false; }
+  }
   async function pick(track, source, target) {
+    if (adding) return toast('앞선 곡을 담고 있어요.');
     const payload = source ? { source: source.id, song: track.id } : { current: track.id };
-    const choose = item => confirm('곡 담기', '「' + track.title + '」\n→ ' + item.title, { ...payload, action: 'add', album: item.id });
+    const choose = item => addTo(item, payload);
     if (target) return choose(target);
     const serial = show('재생목록에 담기', '목록을 불러오는 중…');
-    const lists = [];
-    let result;
-    do {
-      result = await request('library', { action: 'lists', offset: lists.length }).catch(() => ({ error: 'helper' }));
-      if (!valid(serial)) return;
-      if (!result.items) return problem(result.error);
-      lists.push(...result.items);
-    } while (result.more && result.items.length && lists.length < 2000);
-    await profiles();
+    if (!listCache || Date.now() - listCache.time > 120000) {
+      const items = [];
+      let result;
+      do {
+        result = await request('library', { action: 'lists', offset: items.length, cached: true }).catch(() => ({ error: 'helper' }));
+        if (!valid(serial)) return;
+        if (!result.items) return problem(result.error);
+        items.push(...result.items);
+      } while (result.more && result.items.length && items.length < 2000);
+      remember(items, result.partial);
+      await profiles();
+    }
     if (!valid(serial)) return;
-    note(result.partial ? '일부 목록만 불러왔어요.' : '담을 재생목록을 선택하세요.');
+    const lists = listCache.items.slice();
+    note(listCache.partial ? '일부만 표시됩니다. 누르면 바로 담깁니다.' : '선택하면 YouTube Music 재생목록에 바로 담깁니다.');
     body.append(label(track.title, 'dialogItem'));
     const grid = element('div', 'choiceGrid');
-    for (const item of lists.sort((a, b) => Number(pinned(b)) - Number(pinned(a)))) {
+    const rank = item => item.id === recent ? 2 : Number(pinned(item));
+    for (const item of lists.sort((a, b) => rank(b) - rank(a))) {
       if (source?.id === item.id) continue;
       const option = button('', () => choose(item), 'listChoice');
-      const icon = element('img', '');
-      icon.alt = '';
-      icon.onerror = () => { icon.onerror = null; icon.src = 'icon.svg'; };
-      icon.src = item.art || 'icon.svg';
-      decorate(item, icon);
-      option.append(icon, element('span', '', (pinned(item) ? '★ ' : '') + item.title));
+      option.append(artwork(item), element('span', '', (pinned(item) ? '★ ' : '') + item.title));
+      if (item.id === recent) option.append(element('small', 'recentBadge', '최근'));
       grid.append(option);
     }
     body.append(grid);
@@ -203,7 +280,7 @@ window.createCollectionTools = ({ $, request, element, toast, errors, changed })
     actions.append(button('＋ 새 재생목록', () => nameForm(null, () => pick(track, source)), 'primary'));
   }
   function addCurrent(target) {
-    if (!current) return toast('YouTube Music에서 먼저 곡을 재생하세요.');
+    if (!current) return dialog.open ? note($('quickSave').title) : toast($('quickSave').title);
     void pick(current, null, target);
   }
   function manage(item) {
@@ -229,10 +306,16 @@ window.createCollectionTools = ({ $, request, element, toast, errors, changed })
       button('이 목록에서 빼기', () => change('remove', '한 곡 빼기'), 'warning'));
     body.append(grid);
   }
-  return { profiles, pinned, decorate, profile, addCurrent, manage, songActions, newList: () => nameForm(),
-    now(song) {
-      current = song && (window.edgeDemo || /^[\w-]{11}$/.test(song.id)) ? song : null;
-      $('quickSave').disabled = !current;
+  return { profiles, pinned, artwork, remember, clear, profile, addCurrent, manage, songActions, newList: () => nameForm(),
+    now(song, preferences) {
+      if (!adding && preferences?.recent !== undefined) recent = preferences.recent;
+      current = song && (window.edgeDemo || (song.match !== '' && /^[\w-]{11}$/.test(song.id))) ? song : null;
+      const btn = $('quickSave');
+      btn.setAttribute('aria-disabled', String(!current));
+      btn.disabled = false;
+      btn.title = current ? '현재 곡 담기' : song ? '곡 ID를 읽지 못했어요. YouTube Music에서 곡을 다시 열어 주세요.' :
+        'YouTube Music을 연결하고 먼저 곡을 재생하세요.';
+      btn.setAttribute('aria-description', btn.title);
     }
   };
 };

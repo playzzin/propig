@@ -110,6 +110,53 @@ test('album queries work without playback, bound to one worker, with no arbitrar
   assert.equal(await answer(reply), 409);
 });
 
+test('previous and next serialize rapid taps and bind each one to the new song', async t => {
+  const post = await start(t);
+  const track = id => ({ ...state, id, capabilities: ['previous', 'next', 'like'] });
+  const sync = (id, ack) => post('sync', { session: 'one', state: track(id), library: true, ack }, playerKey).then(r => r.json());
+  const ack = cmd => ({ ok: true, nonce: cmd.nonce });
+  const tap = (id, action) => post('command', { id, action }).then(r => r.json());
+  let poll = sync('original');
+  for (let i = 0; i < 30 && !(await (await post('state')).json()).state; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const first = tap('original', 'next');
+  const a = (await poll).command;
+  assert.equal(a.id, 'original');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const second = tap('original', 'previous');
+  await new Promise(resolve => setTimeout(resolve, 25));
+  poll = sync('original', ack(a));
+  assert.ok((await first).ok);
+  assert.deepEqual(await poll, {});
+  const b = (await sync('track-2')).command;
+  assert.equal(b.action, 'previous');
+  assert.equal(b.id, 'track-2');
+  assert.notEqual(a.nonce, b.nonce);
+  poll = sync('track-3', ack(b));
+  assert.ok((await second).ok);
+  assert.equal((await tap('track-2', 'like')).error, 'stale');
+  await new Promise(resolve => setTimeout(resolve, 700));
+  await poll;
+  poll = sync('track-3');
+  const third = tap('track-2', 'next');
+  const c = (await poll).command;
+  assert.equal(c.id, 'track-3');
+  assert.equal(c.action, 'next');
+  assert.deepEqual(await sync('track-4', ack(c)), {});
+  assert.ok((await third).ok);
+});
+
+test('LM accepts reading and playback only', async t => {
+  const post = await start(t);
+  for (const action of ['rename','remove','add','delete','top','bottom','manage']) {
+    assert.equal((await post('library', { action, album: 'LM', name: 'new', confirm: true, song: 's' })).status, 400);
+  }
+  for (const action of ['play','tracks','cover']) {
+    assert.equal((await (await post('library', { action, album: 'LM', song: 's' })).json()).error, 'offline');
+  }
+});
+
 test('playlist writes require confirmation, a personal playlist and the correct song', async t => {
   const post = await start(t);
   const album = 'PLexample123456', confirm = true;
@@ -140,6 +187,11 @@ test('local profiles survive restarts, reject URLs and use version checks', t =>
   const dir = mkdtempSync(join(tmpdir(), 'edge-profile-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = createProfiles(dir);
+  assert.equal(profiles({ action: 'preferences' }).allowLyrics, false);
+  profiles({ action: 'preferences', allowLyrics: true, recent: 'PLexample123456' });
+  assert.deepEqual(createProfiles(dir)({ action: 'preferences' }), { allowLyrics: true, recent: 'PLexample123456' });
+  profiles({ action: 'preferences', allowLyrics: false });
+  assert.equal(createProfiles(dir)({ action: 'preferences' }).allowLyrics, false);
   const save = { action: 'save', id: 'PLexample123456', pinned: true, photo: '', version: '' };
   for (const photo of ['https://example.invalid', 'data:image/svg+xml,<svg>', 'x'.repeat(150000)]) {
     assert.equal(profiles({ ...save, photo }).error, 'invalid');

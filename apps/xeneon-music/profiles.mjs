@@ -13,6 +13,26 @@ function isPhoto(value) {
 
 export function createProfiles(directory) {
   const file = directory && join(directory, 'profiles.json');
+  const prefFile = directory && join(directory, 'preferences.json');
+  let prefs;
+  const listId = value => typeof value === 'string' && /^PL[\w-]{8,120}$/.test(value);
+  function preferences({ allowLyrics, recent }) {
+    if (!prefs) {
+      const data = prefFile && existsSync(prefFile) ? JSON.parse(readFileSync(prefFile, 'utf8')) : {};
+      prefs = { allowLyrics: data.allowLyrics === true, recent: listId(data.recent) ? data.recent : '' };
+    }
+    if (allowLyrics === undefined && recent === undefined) return prefs;
+    if ((allowLyrics !== undefined && typeof allowLyrics !== 'boolean') ||
+        (recent !== undefined && recent !== '' && !listId(recent))) return { error: 'invalid' };
+    const next = { allowLyrics: allowLyrics ?? prefs.allowLyrics, recent: recent ?? prefs.recent };
+    if (prefFile) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(prefFile + '.tmp', JSON.stringify(next), { mode: 0o600 });
+      renameSync(prefFile + '.tmp', prefFile);
+    }
+    prefs = next;
+    return prefs;
+  }
   let entries;
   function load() {
     if (entries) return;
@@ -25,7 +45,8 @@ export function createProfiles(directory) {
   }
   const list = () => ({ items: [...entries.values()].map(({ id, version, pinned, photo }) =>
     ({ id, version, pinned, hasPhoto: !!photo })) });
-  return ({ action, id, version, pinned, photo }) => {
+  return ({ action, id, version, pinned, photo, allowLyrics, recent }) => {
+    if (action === 'preferences') return preferences({ allowLyrics, recent });
     load();
     if (action === 'list') return list();
     if (typeof id !== 'string' || !idPattern.test(id)) return { error: 'invalid' };

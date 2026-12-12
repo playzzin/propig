@@ -125,6 +125,12 @@ button[aria-pressed=true] { color: var(--accent); }
 .item strong, .item small { display: block; font-size: 2.7rem; }
 .item small { font-size: 2.2rem; color: var(--pale); }
 #toast, #status { position: absolute; color: #fff; background: #101621f5; z-index: 3; text-align: center; }
+#toast, #reconnecting { pointer-events: none; }
+#reconnecting {
+  position: absolute; top: 1rem; left: 50%; transform: translateX(-50%); z-index: 4;
+  background: #172335f5; padding: .6rem 2rem; border: .12rem solid #ffffff36;
+  color: var(--accent); border-radius: 4rem; font-size: 2.35rem;
+}
 #toast { bottom: 18%; left: 50%; transform: translateX(-50%); border-radius: 4rem; font-size: 2.6rem; padding: 1.4rem 3rem; white-space: nowrap; }
 #status { inset: 0; display: grid; place-content: center; padding: 4rem; }
 #status h2 { font-size: 3.5rem; margin: 0; }

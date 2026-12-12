@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { lookup } from './lyrics.mjs';
@@ -10,6 +10,9 @@ import { homedir } from 'node:os';
 const actions = new Set(['playPause', 'previous', 'next', 'shuffle', 'repeat', 'like', 'queue', 'seek', 'volume']);
 const string = value => typeof value === 'string' ? value.slice(0, 240).trim() : '';
 const bounded = (n, max) => Number.isFinite(n) && n >= 0 && n <= max;
+const skip = action => action === 'previous' || action === 'next';
+const matchKey = id => typeof id === 'string' && /^[\w-]{11}$/.test(id) ?
+  createHash('sha256').update(id).digest('hex').slice(0, 20) : '';
 const artwork = value => typeof value === 'string' && value.length <= 1800 &&
   /^https:\/\/(?:lh3\.googleusercontent\.com|i\.ytimg\.com|yt3\.ggpht\.com|yt3\.googleusercontent\.com)\//i.test(value)
   ? value : '';
@@ -24,6 +27,7 @@ function normalize(input) {
   if (!base.id || !base.title || !Array.isArray(input.capabilities)) return null;
   return {
     ...base, album: string(input.album), playing: input.playing === true,
+    match: input.hasVideo === false ? '' : matchKey(base.id),
     duration: bounded(input.duration, 86400) ? input.duration : 0,
     position: bounded(input.position, 86400) ? input.position : 0,
     volume: bounded(input.volume, 1) ? input.volume : 0,
@@ -49,9 +53,10 @@ function validCommand({ action, value }, state) {
 // Navigation targets and DOM handles never cross the loopback connection.
 const edits = new Set(['create', 'rename', 'delete', 'add', 'remove', 'top', 'bottom', 'manage']);
 const userList = id => typeof id === 'string' && /^PL[\w-]{8,120}$/.test(id);
-function libraryQuery({ action, album, song, offset = 0, name, confirm, source, current }) {
+function libraryQuery({ action, album, song, offset = 0, name, confirm, source, current, cached }) {
   if (!Number.isInteger(offset) || !bounded(offset, 2000)) return;
-  if (action === 'albums' || action === 'lists') return { action, offset };
+  if (action === 'albums' || action === 'lists') return { action, offset, cached: action === 'lists' && cached === true };
+  if (action === 'cover' && (album === 'LM' || userList(album))) return { action, album };
   if (edits.has(action)) {
     if (confirm !== true || offset || (action !== 'create' && !userList(album))) return;
     if (action === 'create' || action === 'rename') {
@@ -65,7 +70,7 @@ function libraryQuery({ action, album, song, offset = 0, name, confirm, source, 
     if (typeof source === 'string' && /^(MPRE|OLAK5uy|PL)[\w-]{4,130}$/.test(source)) return { action, album, source, song };
     return;
   }
-  if (typeof album !== 'string' || !/^[\w-]{5,150}$/.test(album)) return;
+  if (typeof album !== 'string' || (album !== 'LM' && !/^[\w-]{5,150}$/.test(album))) return;
   if (action === 'tracks') return { action, album, offset };
   if (action === 'play' && typeof song === 'string' && /^[\w-]{1,150}$/.test(song)) {
     return { action, album, song };
@@ -75,13 +80,15 @@ function libraryQuery({ action, album, song, offset = 0, name, confirm, source, 
 function libraryReply(query, result) {
   if (result.error) {
     const codes = ['login', 'unavailable', 'stale', 'timeout', 'busy', 'offline', 'unplayable',
-      'duplicate', 'manual', 'verify', 'readonly', 'reload'];
+      'duplicate', 'manual', 'verify', 'readonly', 'reload', 'paused'];
     return { error: codes.includes(result.error) ? result.error : 'unavailable' };
   }
+  if (query.action === 'cover') return { art: artwork(result.art) };
   if (query.action === 'play' || edits.has(query.action)) return result.ok === true ? { ok: true } : { error: 'unplayable' };
   if (!Array.isArray(result.items) || result.items.length > 40) return { error: 'unavailable' };
   const items = result.items.map(row => ({
     id: string(row?.id), title: string(row?.title), artist: string(row?.artist),
+    match: query.action === 'tracks' ? matchKey(row?.trackId) : '',
     art: artwork(row?.art), duration: string(row?.duration).slice(0, 12), disabled: row?.disabled === true,
     saved: row?.saved === true, savedCount: Number.isInteger(row?.savedCount) && bounded(row.savedCount, 2000) ? row.savedCount : 0
   })).filter(row => /^[\w-]{1,150}$/.test(row.id) && row.title);
@@ -113,18 +120,31 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup, profi
   let lyrics;
   let hasLibrary = false;
   let hasPlaylists = false;
-  let libraryJob;
+  const jobs = new Map();
+  let workerVersion = '';
+  let fastUntil = 0, lastSkip;
+  const skips = [];
   const libraryOnline = () => hasLibrary && Date.now() - updated < 5000;
   const fresh = () => state && Date.now() - updated < 5000;
 
   function dispatch() {
     if (!poll) return;
+    if (!pending && skips.length && fresh()) {
+      // Wait for the new metadata, except when Previous restarted the same song.
+      if (!lastSkip || state.id !== lastSkip.id || Date.now() - lastSkip.at >= 1150) {
+        const item = skips.shift();
+        if (validCommand(item.data, state)) item.start();
+        else item.cancel('disabled');
+      }
+    }
     if (pending && !pending.sent) {
       pending.sent = true;
       poll({ command: pending.command });
-    } else if (libraryJob && !libraryJob.sent) {
-      libraryJob.sent = true;
-      poll({ library: libraryJob.query });
+    } else {
+      const job = [...jobs.values()].find(item => !item.sent);
+      if (!job) return;
+      job.sent = true;
+      poll({ library: job.query });
     }
   }
 
@@ -153,18 +173,21 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup, profi
       if (!string(data.session)) return send(400);
       if (activeSession && activeSession !== data.session) {
         if (Date.now() - updated < 5000) return send(409);
-        pending?.finish(false);
-        libraryJob?.finish({ error: 'offline' });
+        pending?.finish(false, 'offline');
+        for (const item of skips.splice(0)) item.cancel('offline');
+        lastSkip = null;
+        for (const job of jobs.values()) job.finish({ error: 'offline' });
         lyrics = null;
       }
       activeSession = data.session;
       hasLibrary = data.library === true;
       hasPlaylists = data.playlists === true;
+      workerVersion = string(data.version);
       state = normalize(data.state);
       updated = Date.now();
       if (pending) {
         if (data.ack?.nonce === pending.command.nonce) pending.finish(data.ack.ok === true);
-        else if (pending.command.id !== state?.id) pending.finish(false);
+        else if (pending.command.id !== state?.id) pending.finish(false, 'stale');
       }
       // Hold the worker's request briefly so a tap can wake it immediately.
       poll?.({});
@@ -173,23 +196,26 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup, profi
         if (poll === finish) poll = null;
         send(200, payload);
       };
-      const timer = setTimeout(() => finish({}), state ? 900 : 1800);
+      const timer = setTimeout(() => finish({}), Date.now() < fastUntil || skips.length ? 140 : state ? 730 : 1200);
       res.once('close', () => finish({}));
       poll = finish;
       dispatch();
       return;
     }
     if (req.url === '/state') {
+      let preferences;
+      try { preferences = profiles({ action: 'preferences' }); } catch { preferences = { allowLyrics: false }; }
       return send(200, { state: fresh() ? { ...state, sampled: updated } : null, library: libraryOnline(),
-        playlists: libraryOnline() && hasPlaylists });
+        playlists: libraryOnline() && hasPlaylists, workerVersion: libraryOnline() ? workerVersion : '', preferences });
     }
     if (req.url === '/profiles') {
       try { return send(200, profiles(data)); }
       catch { return send(200, { error: 'storage' }); }
     }
     if (req.url === '/library-result') {
-      if (!libraryJob?.sent || data.session !== activeSession || data.nonce !== libraryJob.query.nonce) return send(409);
-      libraryJob.finish(libraryReply(libraryJob.query, data));
+      const job = [...jobs.values()].find(item => item.query.nonce === data.nonce);
+      if (!job?.sent || data.session !== activeSession) return send(409);
+      job.finish(libraryReply(job.query, data));
       return send(200);
     }
     if (req.url === '/library') {
@@ -198,36 +224,61 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup, profi
       if (!libraryOnline()) return send(200, { error: 'offline' });
       if (!hasPlaylists && (query.action === 'lists' || edits.has(query.action))) return send(200, { error: 'update' });
       if (query.current && (!fresh() || state.id !== query.current)) return send(200, { error: 'stale' });
-      if (libraryJob) return send(200, { error: 'busy' });
+      const kind = query.action === 'cover' ? 'art' : query.action === 'add' ? 'add' : 'main';
+      if (jobs.has(kind) || (edits.has(query.action) && (jobs.has('add') || jobs.has('main')))) {
+        return send(200, { error: 'busy' });
+      }
       query.nonce = randomUUID();
-      query.expires = Date.now() + (edits.has(query.action) ? 29000 : query.action === 'play' ? 9500 : 15500);
+      query.expires = Date.now() + (edits.has(query.action) ? 29000 : kind === 'art' ? 5000 : 15500);
       const finish = result => {
-        if (libraryJob?.query !== query) return;
+        if (jobs.get(kind)?.query !== query) return;
         clearTimeout(timer);
-        libraryJob = null;
+        jobs.delete(kind);
         send(200, result);
       };
       const timer = setTimeout(() => finish({ error: 'timeout' }), query.expires - Date.now());
       res.once('close', () => finish({ error: 'offline' }));
-      libraryJob = { query, finish };
+      jobs.set(kind, { query, finish });
       dispatch();
       return;
     }
-    if (!fresh() || data.id !== state.id) return send(409);
+    const navigate = req.url === '/command' && skip(data.action);
+    if (!fresh() && !(navigate && libraryOnline() && lastSkip && Date.now() - lastSkip.at < 1700)) {
+      return send(409, { error: 'offline' });
+    }
+    const follows = navigate && lastSkip && Date.now() - lastSkip.at < 2400 && data.id === lastSkip.id;
+    if (data.id !== state?.id && !follows) return send(409, { error: 'stale' });
     if (req.url === '/command') {
-      if (pending) return send(409);
-      if (!validCommand(data, state)) return send(400);
-      const command = {
-        id: state.id, action: data.action, value: data.value,
-        expires: Date.now() + 2300, nonce: randomUUID()
-      };
-      const finish = ok => {
-        clearTimeout(timer);
-        pending = null;
-        send(ok ? 200 : 409, { ok });
-      };
-      const timer = setTimeout(() => finish(false), 2400);
-      pending = { command, finish };
+      if ((pending && !(navigate && skip(pending.command.action))) || (!navigate && skips.length) ||
+          skips.length >= 8) return send(409, { error: 'busy' });
+      if (state && !validCommand(data, state)) return send(400, { error: 'disabled' });
+      const item = { data, start, cancel };
+      const queuedTimer = setTimeout(() => cancel('timeout'), 8500);
+      function cancel(error) {
+        clearTimeout(queuedTimer);
+        const idx = skips.indexOf(item);
+        if (idx >= 0) skips.splice(idx, 1);
+        send(409, { ok: false, error });
+      }
+      function start() {
+        clearTimeout(queuedTimer);
+        const command = { id: state.id, action: data.action, value: data.value,
+          expires: Date.now() + 2300, nonce: randomUUID() };
+        const finish = (ok, error = 'rejected') => {
+          if (pending?.command !== command) return;
+          clearTimeout(timer);
+          pending = null;
+          fastUntil = Date.now() + 2000;
+          if (navigate && ok) lastSkip = { id: command.id, at: Date.now() };
+          send(ok ? 200 : 409, ok ? { ok } : { ok, error });
+        };
+        const timer = setTimeout(() => finish(false, 'timeout'), 2400);
+        pending = { command, finish };
+      }
+      if (navigate) {
+        skips.push(item);
+        res.once('close', () => { if (skips.includes(item)) cancel('offline'); });
+      } else start();
       dispatch();
       return;
     }

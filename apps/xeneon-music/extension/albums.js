@@ -2,12 +2,13 @@
 (() => {
   const text = node => (node?.textContent || node?.title || '').replace(/\s+/g, ' ').trim().slice(0, 220);
   const visible = node => !node.closest('[hidden], [aria-hidden="true"], ytmusic-carousel-shelf-renderer, ytmusic-player-queue');
-  const playlist = id => /^PL[\w-]{8,120}$/.test(id);
+  const playlist = id => id === 'LM' || /^PL[\w-]{8,120}$/.test(id);
   const validList = id => /^OLAK5uy[\w-]{5,130}$/.test(id) || playlist(id);
   const albumPath = id => /^MPRE[\w-]{4,130}$/.test(id) ? '/browse/' + id :
     validList(id) ? '/playlist?list=' + id : '';
   function albumId(url) {
     if (url.origin !== location.origin) return '';
+    if (url.pathname === '/browse/VLLM') return 'LM';
     const id = url.pathname === '/playlist' ? new URLSearchParams(url.search).get('list') :
       url.pathname.match(/^\/browse\/([^/]+)\/?$/)?.[1];
     return id && albumPath(id) ? id : '';
@@ -27,7 +28,9 @@
     const sub = row.querySelector('.subtitle, #subtitle, .secondary-flex-columns, .byline');
     const artist = text(sub?.querySelector('a[href*="browse/UC"], a[href*="channel/"]')) ||
       text(sub).split(/\s*[•·]\s*/).filter(part => !/^(album|앨범|single|싱글|ep|정규 앨범|\d{4})$/i.test(part)).join(' · ');
-    return { id: albumId(link), title, artist, art: cover(row) };
+    const first = links.find(a => a.origin === location.origin && a.pathname === '/watch');
+    const video = first && new URLSearchParams(first.search).get('v');
+    return { id: albumId(link), title, artist, art: cover(row), video: /^[\w-]{11}$/.test(video) ? video : '' };
   }
 
   function trackRows() {
@@ -51,7 +54,7 @@
       text([...row.querySelectorAll('.flex-column')].find(col => !col.querySelector('a[href*="MPRE"], a[href*="OLAK5uy"]')));
     const button = row.querySelector('ytmusic-play-button-renderer, #play-button, .play-button');
     return {
-      id: 'track-' + index, title, artist, duration, index,
+      id: 'track-' + index, title, artist, duration, index, art: cover(row),
       video: link?.origin === location.origin && /^[\w-]{11}$/.test(video) ? video : '',
       list: validList(list) ? list : '',
       disabled: row.matches('[disabled], [aria-disabled="true"], [unplayable]') || (!button && !link)
@@ -104,7 +107,8 @@
         albumPath(album);
       if (!path) return reply({ ok: false });
       reply({ ok: true });
-      location.assign(path);
+      // Let Chrome deliver the response before the document is replaced.
+      setTimeout(() => { if (Date.now() < message.expires) location.assign(path); }, 0);
     } else if (message.type === 'albumRow' && matchesAlbum(message.album)) {
       // A few Music variants only render a play button. Recheck the exact row after navigation.
       const row = trackRows()[message.index];

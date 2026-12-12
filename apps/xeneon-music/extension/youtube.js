@@ -45,7 +45,8 @@
     const album = parts[1] || clean(metadata?.album);
     const art = metadata?.artwork?.at(-1)?.src || image(find('img.image, .image img, yt-img-shadow img, img'));
     const current = document.querySelector('ytmusic-player-queue-item[selected] a[href*="watch"]');
-    const id = videoId(current?.href) || videoId(location.href) || (title + '|' + artist).slice(0, 210);
+    const video = videoId(current?.href) || videoId(location.href);
+    const id = video || (title + '|' + artist).slice(0, 210);
     const toggle = regex => [...bar.querySelectorAll('ytmusic-toggle-button-renderer, button, tp-yt-paper-icon-button')]
       .find(button => regex.test(button.getAttribute('aria-label') || button.title || ''));
     const controls = {
@@ -67,7 +68,7 @@
     const once = loop?.getAttribute('icon')?.includes('repeat-one') || loop?.hasAttribute('repeat-one') ||
       /repeat one|한 곡/i.test(loop?.getAttribute('aria-label') || '') && pressed(loop);
     const snapshot = {
-      id, title, artist, album, art,
+      id, title, artist, album, art, hasVideo: !!video,
       playing: !media.paused && !media.ended,
       position: media.currentTime || 0, duration, volume: media.muted ? 0 : media.volume,
       liked: find('ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE' || pressed(controls.like),
@@ -101,17 +102,23 @@
     return true;
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id !== chrome.runtime.id) return;
     try {
       const player = readPlayer();
       if (message.type === 'snapshot') reply(player?.snapshot || null);
+      else if (message.type === 'startSelected' && Date.now() < message.expires &&
+          player?.snapshot.id === message.video && player.snapshot.duration && !player.snapshot.playing) {
+        player.media.play().then(() => reply({ ok: true }), () => reply({ ok: false }));
+        return true;
+      }
       else if (message.type === 'command') reply({ ok: apply(player, message) });
     } catch {
       reply(message.type === 'snapshot' ? null : { ok: false });
     }
   });
 
-  const hello = () => chrome.runtime.sendMessage({ type: 'player' }).catch(() => {});
+  const hello = () => { if (chrome.runtime.id !== undefined) chrome.runtime.sendMessage({ type: 'player' }).catch(() => {}); };
   document.addEventListener('playing', hello, true);
   window.addEventListener('pageshow', hello);
   hello();

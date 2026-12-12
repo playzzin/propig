@@ -72,6 +72,8 @@
   const lists = ['출근길', '주말 드라이브', '밤에 듣는 노래', '나의 플레이리스트'].map((title, i) => ({
     id: 'PLexample' + i, title, art: albums[i + 2].art, songs: tracks(albums[i + 2]).slice(0, 6)
   }));
+  lists.push({ id: 'LM', title: '좋아요 표시한 음악', songs: songs.slice(0, 2), art: songs[0].art });
+  const preferences = {};
   const findList = id => lists.find(list => list.id === id);
   const contents = id => findList(id)?.songs || tracks(albums.find(a => a.id === id));
   const skip = step => {
@@ -79,12 +81,13 @@
     pos = 0;
   };
   window.edgeDemo = {
-    async request(path, { action, value, album, song, id, pinned, photo, name, source, current: actual }) {
+    async request(path, { action, value, album, song, id, pinned, photo, name, source, current: actual, recent }) {
       const now = Date.now();
       pos += playing ? (now - sampled) / 1000 : 0;
       sampled = now;
       if (pos >= songs[current].duration) skip(repeat === 'one' ? 0 : 1);
       if (path === 'profiles') {
+        if (action === 'preferences') { preferences.recent = recent; return preferences; }
         if (action === 'get') return profiles.get(id) || { photo: '', pinned: false, version: '' };
         if (action === 'save') profiles.set(id, { id, pinned, photo, version: String(++sequence), hasPhoto: !!photo });
         return { items: [...profiles.values()] };
@@ -94,7 +97,7 @@
         if (action === 'lists') return { items: lists.map(({ id, title, art, songs }) => ({ id, title, art, artist: songs.length + '곡' })) };
         const list = findList(album);
         if (action === 'tracks') return { items: contents(album).map(t => ({
-          ...t, saved: !list && t.saved, duration: Math.floor(t.duration / 60) + ':' + String(t.duration % 60).padStart(2, '0')
+          ...t, match: t.title + t.artist, saved: !list && t.saved, duration: Math.floor(t.duration / 60) + ':' + String(t.duration % 60).padStart(2, '0')
         })) };
         if (action === 'play') {
           songs = contents(album).slice();
@@ -133,7 +136,8 @@
         if (action === 'seek') pos = value;
         return { ok: true };
       }
-      return { library: true, state: { ...songs[current], position: pos, volume, shuffle, repeat, playing, sampled,
+      return { library: true, preferences, state: { ...songs[current], match: songs[current].title + songs[current].artist,
+        position: pos, volume, shuffle, repeat, playing, sampled,
         queue: songs.slice(current + 1).concat(songs.slice(0, current)), history: [{ ...songs[current], current: true }],
         capabilities: ['previous', 'playPause', 'next', 'repeat', 'shuffle', 'like', 'queue', 'volume', 'seek'] } };
     }

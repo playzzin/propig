@@ -26,6 +26,9 @@
 .songGroup { display: flex; align-items: center; gap: 1rem; border-bottom: .12rem solid #ffffff16; }
 .songGroup .trackRow { flex: 1; min-width: 0; border-bottom: none; }
 .songMore { background: #ffffff0e; color: var(--accent); font-size: 3rem; font-weight: 600; }
+.trackRow[aria-current=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.recentBadge { color: var(--accent); margin-left: auto; font-size: .8em; flex: none; }
+#quickSave[aria-disabled=true] { opacity: .52; }
 #collectionDialog {
   width: min(90vw, 94rem); max-width: 95vw; color: #f5f9ff; background: #121b2a;
   border: .15rem solid #ffffff2b; border-radius: 3.2rem; padding: 2.4rem 3.6rem 3.2rem;

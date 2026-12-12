@@ -14,6 +14,17 @@ const { fixture, setup } = fixtureData;
 const initial = new URL(fixtureData.url);
 let base, url;
 const pages = new Map([[initial.pathname + initial.search, fixture + '<script>' + setup + '</script>' + playerMenu]]);
+// Native playback can be observed across Chrome's isolated script worlds.
+// A muted eight-second PCM file keeps the entire test offline.
+function silentPlayer(video, title) {
+  const wave = Buffer.alloc(44 + 8000 * 8, 128);
+  wave.write('RIFF'); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(8000, 28); wave.writeUInt16LE(1, 32);
+  wave.writeUInt16LE(8, 34); wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
+  return fixture.replaceAll('abc123DEF45', video).replaceAll('별빛 산책', title)
+    .replace('<video ', '<video muted autoplay loop src="data:audio/wav;base64,' + wave.toString('base64') + '" ');
+}
 const built = path.resolve(process.argv[2] || 'output/EdgeMusic');
 const out = mkdtempSync(path.join(tmpdir(), 'edge-album-qa-'));
 const file = name => pathToFileURL(path.join(out, name)).href;
@@ -41,6 +52,14 @@ async function preview(context) {
   await frame.locator('#upcoming').click();
   await frame.locator('.item').first().click();
   assert.equal(await frame.locator('#song').textContent(), '여름의 끝');
+  await frame.locator('#quickSave').click();
+  await frame.locator('.listChoice').first().waitFor();
+  await frame.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent'));
+  assert.ok(await frame.evaluate(() => {
+    const color = el => getComputedStyle(el).getPropertyValue('--accent').trim();
+    return color(document.querySelector('#player')) === color(document.querySelector('#collectionDialog'));
+  }));
+  await frame.locator('#cancelDialog').click();
   for (const size of ['XL','L','M','S']) {
     await page.getByRole('button', { name: size, exact: true }).click();
     await frame.locator('[data-size="' + size.toLowerCase() + '"]').waitFor();
@@ -135,7 +154,12 @@ async function library(context, music, p) {
     savedSong(9999, 4) + '</ytmusic-shelf-renderer>');
   pages.set('/playlist?list=OLAK5uy_123456', record);
   const trackUrl = base + '/watch?v=ABCDEF01232&list=OLAK5uy_123456';
-  pages.set(trackUrl.slice(base.length), '<p>재생 요청 수신</p>');
+  pages.set('/playlist?list=LM', '<ytmusic-shelf-renderer><ytmusic-responsive-list-item-renderer>' +
+    '<div class="title-column"><a href="/watch?v=abc123DEF45&list=LM">별빛 산책</a></div>' +
+    '</ytmusic-responsive-list-item-renderer></ytmusic-shelf-renderer>');
+  pages.set(trackUrl.slice(base.length), silentPlayer('ABCDEF01232', '수록곡 2'));
+  pages.set('/watch?v=abc123DEF45&list=LM', silentPlayer('abc123DEF45', '별빛 산책'));
+  pages.set('/watch?v=abcdefghij1&list=PLsample01234', silentPlayer('abcdefghij1', '음악 1'));
   await checkPlaylists(p);
   await p.locator('#openAlbums').click();
   await p.getByText('42장').waitFor();
@@ -184,7 +208,32 @@ async function library(context, music, p) {
   assert.equal(await p.locator('.trackRow').count(), 8);
   await p.locator('.trackRow').nth(2).click();
   await music.waitForURL(trackUrl);
-  await p.locator('#library').waitFor({ state: 'hidden' });
+  try {
+    await p.locator('#library').waitFor({ state: 'hidden', timeout: 17800 });
+  } catch (error) {
+    console.error('Offline player after navigation:', await music.evaluate(() => ({
+      at: document.querySelector('video')?.currentTime, running: document.querySelector('video')?.paused === false,
+      bar: document.querySelector('ytmusic-player-bar .title')?.textContent
+    })), await p.locator('#toast').textContent(), await p.locator('#song').textContent());
+    throw error;
+  }
+  await p.locator('#song').filter({ hasText: '수록곡 2' }).waitFor();
+  assert.ok(await music.evaluate(() => !document.querySelector('video').paused && document.querySelector('video').currentTime > 0));
+  await p.setViewportSize({ width: 1688, height: 696 });
+  for (const [name, target, title] of [
+    ['첫 번째 목록', '/watch?v=abcdefghij1&list=PLsample01234', '음악 1'],
+    ['좋아요 표시한 음악', '/watch?v=abc123DEF45&list=LM', '별빛 산책']
+  ]) {
+    await p.locator('#openAlbums').click();
+    await p.locator('#viewLists').click();
+    await p.locator('.albumTile').filter({ hasText: name }).click();
+    await p.locator('.trackRow').first().click();
+    await music.waitForURL(base + target);
+    await p.locator('#library').waitFor({ state: 'hidden', timeout: 17800 });
+    await p.locator('#song').filter({ hasText: title }).waitFor();
+    assert.ok(await music.evaluate(() => !document.querySelector('video').paused && document.querySelector('video').currentTime > 0));
+  }
+  console.log('PASS native media progress after album, playlist and liked music selections');
 }
 
 async function main() {
@@ -228,7 +277,7 @@ async function main() {
     context.on('page', p => p.on('pageerror', error => { errors.push(error.message); console.error(error.message); }));
     context.setDefaultTimeout(9000);
     await context.route('https://**/*', route => route.abort());
-    for (const src of ['https://yt3.googleusercontent.com/real-cover', 'https://i.ytimg.com/vi/ABCDEF0123*/hqdefault.jpg']) {
+    for (const src of ['https://yt3.googleusercontent.com/real-cover', 'https://i.ytimg.com/vi/*/hqdefault.jpg']) {
       await context.route(src, route => route.fulfill({
         contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
       }));

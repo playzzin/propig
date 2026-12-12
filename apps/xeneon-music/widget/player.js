@@ -13,6 +13,8 @@
   let queueKey, trackKey, artKey, toastTimeout, dragging, previousVolume = .7;
   let includePlayed = false;
   let allowLyrics = !!demo;
+  let savingConsent = false, localOff = false, manualUntil = 0, resumeTimer, movingUntil = 0;
+  let preferences;
   let lyricVersion = 0;
   let lines = [], active = -1;
   const empty = { title: 'Edge Music', artist: '음악을 재생해 주세요', queue: [], capabilities: [] };
@@ -51,9 +53,13 @@
     const response = await fetch('http://127.0.0.1:17832/' + path, {
       method: 'POST', credentials: 'omit', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'X-Edge-Key': key },
-      body: JSON.stringify(data), signal: AbortSignal.timeout(path === 'library' ? 31500 : path === 'lyrics' ? 10000 : 3200)
+      body: JSON.stringify(data), signal: AbortSignal.timeout(path === 'library' ? 31500 : path === 'lyrics' ? 10000 :
+        path === 'state' ? 1400 : path === 'command' && ['next','previous'].includes(data.action) ? 11500 : 3200)
     });
-    if (!response.ok) throw new Error('Unavailable');
+    if (!response.ok) {
+      const failure = await response.json().catch(() => ({}));
+      throw new Error(failure.error || (response.status === 409 ? 'stale' : 'offline'));
+    }
     return response.json();
   }
 
@@ -109,7 +115,7 @@
     img.hidden = true;
     backdrop.style.backgroundImage = '';
     main.style.removeProperty('--image');
-    main.style.removeProperty('--accent');
+    document.documentElement.style.removeProperty('--accent');
     if (!src) return;
     img.onload = () => {
       img.hidden = false;
@@ -133,7 +139,7 @@
         if (weight > 1200) {
           const high = Math.max(...rgb);
           const accent = rgb.map(c => Math.round(106 + 149 * c / high));
-          main.style.setProperty('--accent', 'rgb(' + accent.join(',') + ')');
+          document.documentElement.style.setProperty('--accent', 'rgb(' + accent.join(',') + ')');
         }
       } catch { /* A non-CORS cover can still be displayed. */ }
     };
@@ -188,26 +194,64 @@
   }
 
   function centerLine() {
+    if (Date.now() < manualUntil) return;
     const row = $('lines').children[active];
     if (!row || !$('lines').clientHeight) return;
+    movingUntil = Date.now() + 1000;
     $('lines').scrollTo({
       top: row.offsetTop - ($('lines').clientHeight - row.offsetHeight) / 2,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
     });
   }
 
+  function holdLines() {
+    const now = Date.now();
+    if (now >= manualUntil && now < movingUntil) $('lines').scrollTo({ top: $('lines').scrollTop, behavior: 'instant' });
+    movingUntil = 0;
+    manualUntil = now + 5000;
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(centerLine, 5010);
+  }
+  for (const event of ['wheel','touchmove','pointerdown','keydown']) {
+    $('lines').addEventListener(event, holdLines, { passive: true });
+  }
+  $('lines').addEventListener('scroll', () => {
+    if (Date.now() >= movingUntil && lines.length) holdLines();
+  }, { passive: true });
+
+  async function consent(value) {
+    if (savingConsent) return;
+    savingConsent = true;
+    if (!value) {
+      localOff = true;
+      allowLyrics = false;
+      loadLyrics();
+    }
+    const result = await request('profiles', { action: 'preferences', allowLyrics: value }).catch(() => null);
+    savingConsent = false;
+    if (result?.allowLyrics === value) {
+      localOff = false;
+      allowLyrics = value;
+    } else {
+      localOff = true;
+      allowLyrics = false;
+      toast('가사 설정을 저장하지 못했어요. 연결을 확인해 주세요.');
+    }
+    loadLyrics();
+  }
+
   async function loadLyrics() {
     const version = ++lyricVersion;
     const parent = $('lines');
+    clearTimeout(resumeTimer);
+    manualUntil = 0;
+    movingUntil = Date.now() + 800;
     parent.scrollTop = 0;
     lines = [];
     active = -1;
     $('disable').hidden = !allowLyrics || !!demo;
     if (!remote) return note(parent, 'Chrome에서 YouTube Music을 연결하면\n가사를 볼 수 있어요.');
-    if (!allowLyrics) return note(parent, '이 위젯을 닫을 때까지 곡명, 가수, 앨범, 길이를\nLRCLIB에 보내 가사를 찾습니다.', '가사 켜기', () => {
-      allowLyrics = true;
-      loadLyrics();
-    });
+    if (!allowLyrics) return note(parent, '곡명, 가수, 앨범, 길이를 LRCLIB에 보냅니다.\n이 PC에서 끌 때까지 설정을 기억합니다.', '가사 켜기', () => consent(true));
     note(parent, '가사를 찾는 중…');
     try {
       const data = await request('lyrics', { id: remote.id });
@@ -254,7 +298,7 @@
   }
 
   function render() {
-    current = remote || windowsState || empty;
+    current = remote ? projected(remote) : windowsState || empty;
     const s = current;
     const titleKey = JSON.stringify([!!remote, s.id, s.title, s.artist]);
     if (titleKey !== trackKey) {
@@ -290,39 +334,101 @@
     $('mute').setAttribute('aria-pressed', String(s.volume === 0));
     artwork(s.art || '');
     showQueue();
-    albums.update(s, can('playPause'), connected && libraryAvailable, remote);
+    albums.update(s, can('playPause'), connected && libraryAvailable, remote, preferences);
     tick();
   }
 
-  let received = 0;
+  // Reconcile each tap against subsequent player samples, never a pre-click response.
+  const fields = { playPause: 'playing', like: 'liked', shuffle: 'shuffle', repeat: 'repeat' };
+  const optimistic = new Map();
+  const nextValue = (field, old) => field === 'repeat' ? ({ off: 'all', all: 'one', one: 'off' }[old] || 'off') : !old;
+  function projected(state) {
+    const view = { ...state };
+    for (const [field, plan] of optimistic) {
+      if (state.id !== plan.id || (plan.sent && state[field] === plan.value)) {
+        optimistic.delete(field);
+      } else if (Date.now() >= plan.deadline) {
+        optimistic.delete(field);
+        toast('변경을 확인하지 못해 원래 상태로 돌아왔어요.');
+      } else {
+        view[field] = plan.value;
+        if (field === 'playing' && !plan.value) view.position = plan.position;
+      }
+    }
+    return view;
+  }
+  const commandErrors = { stale: '곡이 바뀌어 요청을 취소했어요.', busy: '다른 명령을 처리 중이에요.',
+    timeout: '재생 명령 응답이 늦어요.', disabled: '이 곡에서는 지원하지 않는 동작입니다.',
+    rejected: 'YouTube Music에서 명령을 실행하지 못했어요.', offline: '음악 플레이어 연결을 확인하세요.' };
+  let received = 0, disconnectedAt = 0, transient = false, switchingUntil = 0;
   async function sync() {
     const serial = ++received;
+    let response;
     try {
-      const response = await request('state');
-      if (serial !== received) return;
-      remote = response.state;
-      libraryAvailable = response.library === true;
-      playlistAvailable = response.playlists === true || !!demo;
-      connected = true;
-    } catch {
-      if (serial !== received) return;
-      connected = false;
-      remote = null;
+      response = await request('state');
+    } catch { /* Keep the last good view during short network interruptions. */ }
+    if (serial !== received) return;
+    transient = !response || (libraryAvailable && !response.library);
+    if (transient) {
+      disconnectedAt ||= Date.now();
+      if (Date.now() - disconnectedAt < 5000 && connected) {
+        $('reconnecting').hidden = false;
+        return;
+      }
+    } else disconnectedAt = 0;
+    $('reconnecting').hidden = true;
+    // Keep the controls tappable during the brief empty sample between tracks.
+    if (response?.state || !response?.library || Date.now() >= switchingUntil) remote = response?.state || null;
+    libraryAvailable = response?.library === true;
+    playlistAvailable = response?.playlists === true || !!demo;
+    connected = !!response;
+    preferences = response?.preferences;
+    if (response?.preferences && !demo && !savingConsent && !localOff && allowLyrics !== response.preferences.allowLyrics) {
+      allowLyrics = response.preferences.allowLyrics === true;
+      trackKey = null;
     }
+    if (!remote) optimistic.clear();
     render();
   }
 
+  let commandTail = Promise.resolve(), navigationCount = 0;
   async function act(action, value) {
     if (!current?.capabilities.includes(action)) return;
-    try {
-      if (remote) {
-        const result = await request('command', { id: remote.id, action, value });
-        if (!result.ok) throw new Error('No confirmation');
-        await sync();
-      } else if (media && basic[action]) media[basic[action]]();
-    } catch {
-      toast('연결과 현재 곡을 확인해 주세요');
+    if (!remote) {
+      if (media && basic[action]) media[basic[action]]();
+      return;
     }
+    const original = remote.id, field = fields[action], navigate = ['next','previous'].includes(action);
+    let plan;
+    if (field) {
+      plan = { id: original, value: nextValue(field, current[field]), position: $('seek').valueAsNumber,
+        deadline: Date.now() + 6000, sent: false };
+      optimistic.set(field, plan);
+      render();
+    }
+    if (navigate) { navigationCount++; switchingUntil = Date.now() + 1700; }
+    async function execute() {
+      try {
+        if (!navigate && original !== remote?.id) throw new Error('stale');
+        const id = navigate ? remote?.id || original : original;
+        const result = await request('command', { id, action, value });
+        if (!result.ok) throw new Error(result.error || 'rejected');
+        if (plan) { plan.sent = true; plan.deadline = Date.now() + 2600; }
+        await sync();
+        if (navigate && navigationCount > 1) {
+          const end = Date.now() + 1150;
+          while ((!remote || remote.id === id) && Date.now() < end) {
+            await new Promise(resolve => setTimeout(resolve, 115));
+            await sync();
+          }
+        }
+      } catch (error) {
+        if (plan && optimistic.get(field) === plan) { optimistic.delete(field); render(); }
+        toast(commandErrors[error.name === 'TimeoutError' ? 'timeout' : error.message] || commandErrors.offline);
+      } finally { if (navigate) navigationCount--; }
+    }
+    commandTail = commandTail.then(execute, execute);
+    await commandTail;
   }
 
   for (const el of document.querySelectorAll('svg:not([width])')) el.setAttribute('viewBox', '0 0 24 24');
@@ -354,7 +460,7 @@
       showQueue();
     };
   }
-  $('disable').onclick = () => { allowLyrics = false; loadLyrics(); };
+  $('disable').onclick = () => consent(false);
   $('source').onclick = () => {
     $('report').textContent = demo ? '미리보기 · 예시 음악과 가사' :
       [media ? 'iCUE 미디어 연결됨' : 'iCUE 미디어 대기 중',
@@ -375,6 +481,6 @@
   (async function poll() {
     bindMedia();
     await sync();
-    if (!demo || connected) setTimeout(poll, connected ? 900 : 3800);
+    if (!demo || connected) setTimeout(poll, transient ? 600 : optimistic.size || navigationCount ? 160 : 650);
   })();
 })();

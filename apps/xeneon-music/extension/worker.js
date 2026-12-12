@@ -24,12 +24,15 @@ let albums;
 let lists;
 let detail;
 let libraryBusy = false;
+let adding = false;
+const covers = new Map();
+const thumbnail = row => row?.art || (/^[\w-]{11}$/.test(row?.video) ? 'https://i.ytimg.com/vi/' + row.video + '/hqdefault.jpg' : '');
 const fresh = shelf => shelf && Date.now() - shelf.time < 15 * 60 * 1000;
 const tell = (tabId, data) => chrome.tabs.sendMessage(tabId, data, { frameId: 0 });
 const libraryPath = id => !id ? '/library/albums' : /^MPRE[\w-]{4,130}$/.test(id) ? '/browse/' + id :
-  /^(?:OLAK5uy[\w-]{5,130}|PL[\w-]{8,120})$/.test(id) ? '/playlist?list=' + id : null;
+  /^(?:OLAK5uy[\w-]{5,130}|PL[\w-]{8,120}|LM)$/.test(id) ? '/playlist?list=' + id : null;
 
-async function collect(album, expires, windowId) {
+async function collect(album, expires, windowId, firstOnly = false) {
   const path = album === 'songs' ? '/library/songs' : album === 'lists' ? '/library/playlists' : libraryPath(album);
   if (!path) return { error: 'stale' };
   const url = 'https://music.youtube.com' + path;
@@ -52,9 +55,10 @@ async function collect(album, expires, windowId) {
       const current = await chrome.tabs.get(tab.id);
       if (current.active || current.audible || !readers.has(tab.id)) return { error: 'busy' };
       if (current.status === 'complete' && !owns(current)) return { error: 'login' };
-      const scan = await tell(tab.id, { type: 'albumScan', album, expires, advance: true }).catch(() => null);
+      const scan = await tell(tab.id, { type: 'albumScan', album, expires, advance: !firstOnly }).catch(() => null);
       if (scan?.error) return { error: scan.error };
       if (scan?.items) {
+        if (firstOnly && (scan.items.length || scan.empty)) return { art: thumbnail(scan.items[0]) };
         const previous = items.size;
         for (const item of scan.items) {
           if (!album && !libraryPath(item.id)) continue;
@@ -115,6 +119,10 @@ async function openRecord(record, expires, windowId) {
   if (data.error && (!saved.length || !['unavailable', 'timeout'].includes(data.error))) return data;
   const byVideo = new Map(saved.map(row => [row.video, row]));
   const rows = data.rows || [];
+  if (!record.art && thumbnail(rows[0])) {
+    record.art = thumbnail(rows[0]);
+    covers.set(record.id, record.art);
+  }
   for (const row of rows) {
     row.saved = byVideo.delete(row.video);
     row.artist ||= record.artist;
@@ -128,16 +136,34 @@ async function playFromAlbum({ album, song, expires }, target) {
   if (!fresh(detail) || detail.album !== album) return { error: 'stale' };
   const row = detail.rows.find(entry => entry.id === song);
   if (!row || row.disabled || Date.now() >= expires) return { error: 'unplayable' };
-  const list = /^PL/.test(album) ? album : row.list || (album.startsWith('OLAK5uy') ? album : '');
+  const list = album === 'LM' || /^PL/.test(album) ? album : row.list || (album.startsWith('OLAK5uy') ? album : '');
   const result = await tell(target, { type: 'albumNavigate', album, video: row.video, list, expires }).catch(() => ({ error: 'reload' }));
-  if (!result?.ok || row.video) return result;
+  if (!result?.ok) return result || { error: 'reload' };
+  let clicked = !!row.video, initial, attempted = false, matched = false, pausedAt;
   while (Date.now() < expires - 400) {
-    await sleep(350);
-    const response = await tell(target, { type: 'albumRow', album, index: row.index, title: row.title, expires })
-      .catch(() => null);
-    if (response && !response.loading) return response;
+    await sleep(220);
+    if (!clicked) {
+      const response = await tell(target, { type: 'albumRow', album, index: row.index, title: row.title, expires })
+        .catch(() => null);
+      if (response && !response.loading && !response.ok) return { error: 'unplayable' };
+      clicked = !!response?.ok;
+      continue;
+    }
+    const state = (await read({ id: target }))?.state;
+    if (!state || (row.video ? state.id !== row.video : state.title !== row.title)) continue;
+    matched = true;
+    if (state.playing) {
+      if (initial !== undefined && state.position > initial + 0.05) return { ok: true };
+      initial = state.position;
+    } else if (row.video && !attempted && initial === undefined && state.duration) {
+      pausedAt ||= Date.now();
+      if (Date.now() - pausedAt > 750) {
+        attempted = true;
+        await tell(target, { type: 'startSelected', video: row.video, expires }).catch(() => null);
+      }
+    }
   }
-  return { error: 'unplayable' };
+  return { error: matched ? 'paused' : 'unplayable' };
 }
 
 // Edits are never retried. Only the IDs returned in this worker's last list
@@ -228,8 +254,27 @@ async function editPlaylist(query, tab) {
 async function libraryRequest(query, tab) {
   if (!tab || Date.now() >= query.expires) return { error: 'offline' };
   const { action, offset, album, expires } = query;
+  if (action === 'cover') {
+    const record = fresh(lists) && lists.rows?.find(row => row.id === album);
+    if (!record) return { error: 'stale' };
+    if (!covers.has(album)) {
+      const result = await collect(album, expires, tab.windowId, true);
+      if (!result.error) covers.set(album, result.art || '');
+    }
+    return { art: covers.get(album) || '' };
+  }
   if (action === 'lists') {
-    if (!offset) lists = await collect('lists', expires, tab.windowId);
+    if (!offset && (!query.cached || !fresh(lists) || !lists.rows)) {
+      lists = await collect('lists', expires, tab.windowId);
+      if (lists.rows) {
+        covers.clear();
+        if (!lists.rows.some(row => row.id === 'LM')) lists.rows.push({ id: 'LM', title: '좋아요 표시한 음악' });
+        for (const row of lists.rows) {
+          if (row.id === 'LM') row.title = '좋아요 표시한 음악';
+          row.art = thumbnail(row);
+        }
+      }
+    }
   } else if (action === 'albums') {
     if (!offset) {
       detail = null;
@@ -238,7 +283,7 @@ async function libraryRequest(query, tab) {
   } else if (['create','rename','delete','add','remove','top','bottom','manage'].includes(action)) {
     return editPlaylist(query, tab);
   } else {
-    const cache = album.startsWith('PL') ? lists : albums;
+    const cache = album === 'LM' || album.startsWith('PL') ? lists : albums;
     const record = fresh(cache) && cache.rows?.find(row => row.id === album);
     if (!record) return { error: 'stale' };
     if (action === 'play') return playFromAlbum(query, tab.id);
@@ -248,18 +293,21 @@ async function libraryRequest(query, tab) {
   const shelf = action === 'albums' ? albums : action === 'lists' ? lists : detail;
   if (shelf?.error) return { error: shelf.error };
   if (!fresh(shelf) || (album && album !== shelf.album)) return { error: 'stale' };
-  const items = shelf.rows.slice(offset, offset + 40).map(({ id, title, artist, art, duration, disabled, saved, savedSongs }) =>
-    ({ id, title, artist, art, duration, disabled, saved, savedCount: savedSongs?.length }));
+  const items = shelf.rows.slice(offset, offset + 40).map(({ id, title, artist, art, duration, disabled, saved, savedSongs, video }) =>
+    ({ id, title, artist, art: art || covers.get(id), duration, disabled, saved, savedCount: savedSongs?.length,
+      trackId: action === 'tracks' ? video : undefined }));
   return { items, more: shelf.rows.length > offset + items.length, partial: shelf.partial };
 }
 
 async function serveLibrary(query, tab) {
   let result = { error: 'busy' };
-  if (!libraryBusy) {
-    libraryBusy = true;
+  const add = query.action === 'add', cover = query.action === 'cover';
+  if (cover || (add ? !adding && !libraryBusy : !libraryBusy && (!adding || ['albums','lists','tracks','play'].includes(query.action)))) {
+    if (add) adding = true;
+    else if (!cover) libraryBusy = true;
     try { result = await libraryRequest(query, tab); }
     catch { result = { error: 'unavailable' }; }
-    finally { libraryBusy = false; }
+    finally { if (add) adding = false; else if (!cover) libraryBusy = false; }
   }
   if (Date.now() < query.expires) {
     await exchange({ nonce: query.nonce, ...result }, 'library-result').catch(() => {});
@@ -286,8 +334,9 @@ async function run() {
     for (;;) {
       const tabs = (await chrome.tabs.query({ url: pattern, discarded: false })).filter(tab => !readers.has(tab.id));
       if (!tabs.length) {
-        if (libraryBusy) { await sleep(300); continue; }
+        if (libraryBusy || adding) { await sleep(300); continue; }
         albums = detail = lists = null;
+        covers.clear();
         break;
       }
       // Prefer the recently playing tab even when another tab becomes active.
@@ -296,7 +345,7 @@ async function run() {
         players.find(p => p.state.playing) || players.find(p => p.tabId === preferred) || players[0];
       if (player) preferred = player.tabId;
       try {
-        const { command, library } = await exchange({ state: player?.state ?? null, ack, library: true, playlists: true });
+        const { command, library } = await exchange({ state: player?.state ?? null, ack, library: true, playlists: true, version: '1.2.1' });
         ack = undefined;
         if (library) {
           const target = tabs.find(t => t.id === player?.tabId) || tabs.find(t => t.active) || tabs[0];
@@ -314,7 +363,7 @@ async function run() {
           }
         }
       } catch {
-        await sleep(2400);
+        await sleep(700);
       }
     }
   } finally {

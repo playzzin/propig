@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Edge Music · YouTube Music",
   "description": "YouTube Music의 재생 정보와 터치 명령을 이 PC의 XENEON EDGE 위젯과 연결합니다.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "116",
   "host_permissions": ["https://music.youtube.com/*", "http://127.0.0.1/*"],
   "background": { "service_worker": "worker.js" },

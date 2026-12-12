@@ -12,6 +12,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     timeout: '보관함 응답이 늦어지고 있어요.',
     stale: '목록이 변경되었어요. 앨범을 다시 불러와 주세요.',
     unplayable: '이 곡은 지금 재생할 수 없어요.',
+    paused: '곡은 열렸어요. Chrome에서 재생을 한 번 눌러 주세요.',
     helper: 'PC 연결 프로그램과 Chrome 확장을 최신 버전으로 실행해 주세요.'
   };
   let albums = [], songs = [], selected, page = 0, sort = 0, epoch = 0;
@@ -34,13 +35,15 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     panel.style.setProperty('--rows', rows);
     return cols * rows;
   }
-  function img(item) {
-    const cover = element('img', 'albumImage');
-    cover.alt = '';
-    cover.onerror = () => { cover.onerror = null; cover.src = 'icon.svg'; };
-    cover.src = item.art || 'icon.svg';
-    tools.decorate(item, cover);
-    return cover;
+  let nowMatch = '', nowPlaying = false;
+  const img = item => tools.artwork(item, 'albumImage');
+  function markCurrent() {
+    for (const row of body.querySelectorAll('.trackRow')) {
+      const active = !!nowMatch && row.dataset.match === nowMatch;
+      row.setAttribute('aria-current', String(active));
+      const indicator = row.querySelector('.trackNumber');
+      indicator.textContent = active ? nowPlaying ? '▶' : 'Ⅱ' : indicator.dataset.number;
+    }
   }
   function heading(count = '') {
     $('albumBack').hidden = !selected;
@@ -52,8 +55,8 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     $('viewRecords').setAttribute('aria-pressed', String(mode === 'albums'));
     $('viewLists').setAttribute('aria-pressed', String(mode === 'lists'));
     $('newList').hidden = !!selected || mode !== 'lists' || busy || !loadedAt;
-    $('profileAlbum').hidden = !selected || busy;
-    $('editList').hidden = !selected || mode !== 'lists' || busy;
+    $('profileAlbum').hidden = !selected || selected.id === 'LM' || busy;
+    $('editList').hidden = !selected || selected.id === 'LM' || mode !== 'lists' || busy;
     search.placeholder = mode === 'lists' ? '재생목록 검색' : '앨범 · 가수';
     $('shelfCount').textContent = count;
     $('refreshAlbums').disabled = busy || playing;
@@ -104,6 +107,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     $('onlySaved').hidden = !saved.length;
     $('onlySaved').textContent = onlySaved ? '전체 수록곡' : '저장한 곡 ' + saved.length + '개';
     $('onlySaved').setAttribute('aria-pressed', String(onlySaved));
+    if (!songs.length && selected.id === 'LM') return note(body, '좋아요 표시한 곡이 없어요.', '새로고침', reload);
     if (!songs.length) return mode === 'lists' ? note(body, '아직 담은 곡이 없어요.', '현재 곡 담기',
       () => tools.addCurrent(selected)) : note(body, '이 앨범에서 수록곡을 찾지 못했어요.', '다시 시도', reload);
     body.className = 'albumDetail';
@@ -123,6 +127,9 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       row.append(element('span', 'trackNumber', String(index + 1).padStart(2, '0')), label,
         element('span', 'trackTime', song.disabled ? '재생 불가' : song.duration));
       row.onclick = () => play(song);
+      row.dataset.match = song.match || '';
+      row.firstChild.dataset.number = row.firstChild.textContent;
+      if (selected.id === 'LM') return row;
       const group = element('div', 'songGroup');
       const edit = element('button', 'songMore', mode === 'lists' ? '•••' : '＋');
       edit.setAttribute('aria-label', (mode === 'lists' ? '곡 편집 ' : '곡 담기 ') + song.title);
@@ -132,6 +139,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       return group;
     }));
     body.replaceChildren(info, list);
+    markCurrent();
   }
   function back() {
     epoch++;
@@ -178,7 +186,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
         return toast(errors[result.error] || errors.unplayable);
       }
       toggle(false);
-      toast('재생 요청 · ' + song.title);
+      toast('재생 중 · ' + song.title);
       await sync();
     } catch {
       if (epoch === version) toast(errors.helper);
@@ -230,6 +238,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       if (incomplete) $('shelfHint').textContent = '일부만 불러옴';
     } else {
       albums = found;
+      if (mode === 'lists') tools.remember(albums, incomplete);
       loadedAt = Date.now();
       partial = incomplete;
       page = 0;
@@ -275,13 +284,19 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
   };
   return {
     resize() { if (!panel.hidden && !busy && !selected && loadedAt) grid(); },
-    update(song, canToggle, available, remote) {
-      tools.now(available ? remote : null);
+    update(song, canToggle, available, remote, preferences) {
+      tools.now(available ? remote : null, preferences);
+      if (nowMatch !== remote?.match || nowPlaying !== song.playing) {
+        nowMatch = remote?.match;
+        nowPlaying = song.playing;
+        if (selected && !panel.hidden) markCurrent();
+      }
       $('miniSong').textContent = song.artist ? song.title + ' · ' + song.artist : song.title;
       $('miniToggle').disabled = !canToggle;
       $('miniToggle').setAttribute('aria-label', song.playing ? '일시정지' : '재생');
       $('miniToggle').querySelector('use').setAttribute('href', song.playing ? '#i-pause' : '#i-play');
       if (online && !available) {
+        tools.clear();
         albums = [];
         loadedAt = 0;
         search.value = '';
