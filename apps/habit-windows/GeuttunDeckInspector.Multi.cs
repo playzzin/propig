@@ -44,10 +44,19 @@ internal sealed partial class GeuttunDeckView
 
     private void ClearSelection(int? slot = null)
     {
-        if (!CanUseLayoutHistory() || Page == null || moving != null || slot == null && !CanSelectKeys || !FlushInspectorEdit()) return;
+        if (!IsLoaded || !current() || InWidgetSettings || Page == null || slot == null && !editing) return;
+        if (!CanUseLayoutHistory())
+        {
+            Say("! 진행 중인 작업이 끝난 뒤 다시 비워 주세요.", warning: true);
+            return;
+        }
+        // A pending swap is only a choice of destination. A successful clear cancels it
+        // in CommitSlotChanges, just like any other edit. Never clear the source implicitly.
+        if (!FlushInspectorEdit()) return;
         if (Page is not { } page) return;
         int[] slots = slot is { } index ? [index] : [.. selectedSlots];
-        var changes = slots.Where(page.Keys.ContainsKey).Select(index => new GeuttunDeckSlotChange(index, page.Keys[index], null)).ToArray();
+        var changes = slots.Where(i => !IsBackSlot(i) && page.Keys.ContainsKey(i))
+            .Select(index => new GeuttunDeckSlotChange(index, page.Keys[index], null)).ToArray();
         if (changes.Length == 0) return;
         var at = RegistrationAt(changes[0].Slot, GeuttunDeckBatchKind.Edit);
         var label = changes.Length == 1 ? null : $"키 {changes.Length}개 비우기";

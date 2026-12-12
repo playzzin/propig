@@ -183,6 +183,43 @@ internal static class GeuttunDeckInspectorChecks
             Until(() => !notice.IsVisible, "약 5초 뒤 알림이 사라집니다.", seconds: 8);
             Check(Slot(8).Focus() && SendKey(Slot(8), Key.Z, ModifierKeys.Control) && SavedKey(8)?.Action == "web",
                 "알림이 사라진 뒤에도 변경은 실행 취소 기록에 남습니다.");
+
+            var feedback = (TextBlock)view.FindName("Feedback");
+            const string pending = "자리를 바꿀 키를 선택";
+            Press(MenuAction(Slot(7), "자리 바꾸기"));
+            CheckPanel(7);
+            Check(feedback.Text.Contains(pending), "이동할 원본을 선택하고 대상 선택을 안내합니다.");
+            Press(MenuAction(Slot(8), "비우기 (Delete)"));
+            Check(SavedKey(8) == null && SavedKey(7) == original && !feedback.Text.Contains(pending),
+                "자리 바꾸기 대기 중 우클릭 비우기는 우클릭한 키만 비우고 대기를 끝냅니다.");
+            Press(Slot(10));
+            CheckPanel(10);
+            Check(SavedKey(10) == noAction && SavedKey(7) == original, "다음 클릭에 이전 자리 바꾸기를 실행하지 않습니다.");
+            Press(undoNotice);
+            Check(SavedKey(8)?.Action == "web", "대기 중 비우기도 한 번에 복원합니다.");
+            Press(MenuAction(Slot(7), "자리 바꾸기"));
+            Press(Slot(9));
+            CheckPanel(9);
+            Check(Slot(9).IsKeyboardFocused && !feedback.Text.Contains(pending) && SavedKey(7) == null && SavedKey(9) == original,
+                "이동한 키에 선택과 초점이 따라가고 이전 안내가 남지 않습니다.");
+            Check(SendKey(Slot(9), Key.Delete) && SavedKey(9) == null && SavedKey(8)?.Action == "web",
+                "이동 직후 Delete는 도착한 키만 비웁니다.");
+            Press(undoNotice);
+            Check(SavedKey(9) == original && SavedKey(7) == null, "비우기만 취소하면 도착한 키가 복원됩니다.");
+            Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete) && SavedKey(9) == original,
+                "빈 키에서 Delete를 눌러도 이전에 선택한 키를 비우지 않습니다.");
+            var stale = MenuAction(Slot(9), "비우기 (Delete)");
+            Press(undo);
+            Press(stale);
+            Check(SavedKey(7) == original && SavedKey(9) == null && feedback.Text.Contains("다시 선택"),
+                "배치가 바뀐 뒤 이전 메뉴에서 온 요청은 무시하고 다시 선택하도록 안내합니다.");
+            var menu = Slot(8).ContextMenu!;
+            menu.PlacementTarget = Slot(8);
+            menu.IsOpen = true;
+            Pump();
+            Check(SendKey(menu, Key.Delete) && !menu.IsOpen && SavedKey(8) == null && SavedKey(7) == original,
+                "우클릭 메뉴를 열어 둔 채 Delete를 누르면 메뉴를 연 키만 비웁니다.");
+            Console.WriteLine("PASS XL 자리 바꾸기 대기 취소, 도착 키 선택과 비우기, 복원, 빈 키와 오래된 메뉴 보호");
             Console.WriteLine("PASS XL 오른쪽 패널, 창 복원, 입력 묶음 자동 저장, 실행 취소, 시험 실행, 비우기, 고급 옵션 및 미지정 대상");
         }
         finally

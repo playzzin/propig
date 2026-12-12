@@ -173,6 +173,16 @@ internal sealed partial class GeuttunDeckView : UserControl
         };
         var menu = new ContextMenu();
         button.ContextMenu = menu;
+        Action? clearFromMenu = null;
+        menu.Closed += (_, _) => clearFromMenu = null;
+        menu.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None || clearFromMenu is not { } clear) return;
+            e.Handled = true;
+            if (e.IsRepeat) return;
+            menu.IsOpen = false;
+            clear();
+        };
         menu.Items.Add(new MenuItem { Header = "키 편집…" });
         menu.Opened += (_, _) =>
         {
@@ -191,7 +201,13 @@ internal sealed partial class GeuttunDeckView : UserControl
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
-                AddMenuItem(menu, "비우기 (Delete)", () => ClearSelection(slot));
+                var openedAt = revision;
+                clearFromMenu = () =>
+                {
+                    if (revision == openedAt) ClearSelection(slot);
+                    else Say("! 배치가 바뀌었습니다. 비울 키를 다시 선택해 주세요.", warning: true);
+                };
+                AddMenuItem(menu, "비우기 (Delete)", clearFromMenu);
                 AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot));
             }
         };
@@ -225,10 +241,11 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void BeginMove(int slot)
     {
         if (!current() || Page is not { } page || !page.Keys.TryGetValue(slot, out var key)) return;
-        if (!editing) SetEditing(true);
-        if (Page?.Keys.GetValueOrDefault(slot) != key) return;
+        EditSlot(slot);
+        if (!IsInspectorSlot(slot) || Page?.Id != page.Id || Page.Keys.GetValueOrDefault(slot) != key) return;
         moving = new(store.ActiveProfile(state!), page.Id, slot, key);
         Display();
+        buttons[slot].Focus();
         Say($"{SlotName(slot)}와 자리를 바꿀 키를 선택하세요. Esc를 누르면 취소합니다.");
     }
 
@@ -255,7 +272,10 @@ internal sealed partial class GeuttunDeckView : UserControl
         var target = Page.Keys.GetValueOrDefault(to);
         var at = RegistrationAt(to, GeuttunDeckBatchKind.Edit);
         if (CommitSlotChanges(at, [new(source.Slot, key, target), new(to, target, key)], restoring: true))
+        {
+            FollowPlacedKey(to);
             ShowLayoutNotice($"{SlotName(source.Slot)}와 {SlotName(to)}의 자리를 바꿨어요");
+        }
     }
 
     private void LoadState()

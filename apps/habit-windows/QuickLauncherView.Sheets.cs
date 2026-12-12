@@ -201,9 +201,12 @@ internal sealed partial class QuickLauncherView
         var footer = new WrapPanel();
         var run = Command("모두 열기", "QuickLauncherRun-" + group.Id, group.Name + " 모두 열기",
             () => { if (Valid(at)) _ = Run(at, group.Id, null); });
-        run.IsEnabled = group.Items.Count > 0; groupButtons[group.Id] = run;
-        AddTo(footer, run);
-        AddTo(footer, Command("+ 추가", "QuickLauncherGroupAppend-" + group.Id, "이 그룹에 항목 추가", () => ShowInput(at, group.Id)));
+        var append = Command("+ 추가", "QuickLauncherGroupAppend-" + group.Id, "이 그룹에 항목 추가", () => ShowInput(at, group.Id));
+        groupButtons[group.Id] = group.Items.Count > 0 ? run : append;
+        if (group.Items.Count > 0) AddTo(footer, run);
+        AddTo(footer, append);
+        if (group.Items.Count == 0) AddTo(footer, Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id,
+            "빈 실행 그룹을 삭제하고 칸 비우기", () => ShowRemove(at, group, null)));
         if (group.Items.Count >= 2) AddTo(footer, Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
         list.Children.Add(footer); WireDrop(card, group.Id);
         return card;

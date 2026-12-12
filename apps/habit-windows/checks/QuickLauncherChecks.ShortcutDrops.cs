@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using ProPig.Habits;
 using Ole = System.Runtime.InteropServices.ComTypes;
@@ -118,9 +119,21 @@ internal static partial class QuickLauncherChecks
             GeuttunDeckEditorFlowChecks.Capture(view,"xl-shortcut-hover.png");
             Drag(destination, payload, DragDrop.PreviewDragLeaveEvent);
             Check(Read(42)==null && GeuttunDeckView.GetDropCaption(destination)==null, "Leaving a key makes no edit.");
+            Check(Slot(34).Focus(), "Focus a different, occupied key before dropping the shortcut.");
             Drag(destination, payload, DragDrop.PreviewDropEvent);
             Until(() => Read(42)?.Target==app);
             Check(Read(41)==null && Read(43)==null, "Single drop lands only on key 43.");
+            var registered = Read(42);
+            Check(!((TextBlock)view.FindName("Feedback")).Text.Contains("확인 중") && !view.IsEditing &&
+                Slot(42).IsKeyboardFocused && GeuttunDeckInspectorChecks.SendKey(Slot(42), Key.Delete),
+                "Delete is available on the focused shortcut after a normal-mode drop.");
+            var reopened = new GeuttunDeckStore(root, "desktop-xl", GeuttunDeckKind.XL).Read();
+            Check(!reopened.Pages.Single(p => p.Id == page.ActivePageId).Keys.ContainsKey(42) &&
+                AutomationProperties.GetName(Slot(42)).Contains("빈 자리") && Read(34) == neighbor,
+                "Clearing a dropped shortcut removes its face and persists only the intended key.");
+            Click((Button)view.FindName("UndoNotice"));
+            Check(Read(42) == registered && Read(34) == neighbor, "Undo restores the exact shortcut including its artwork.");
+            Console.WriteLine("PASS XL shortcut: focused Delete, saved empty cell, intact neighbour and undo with artwork.");
             Drag(Slot(33), Explorer(browser,app), DragDrop.PreviewDropEvent);
             Until(() => Read(35)?.Target==app);
             Check(Read(33)?.Target==browser && Read(34)==neighbor && Read(42)?.Target==app,
@@ -135,6 +148,16 @@ internal static partial class QuickLauncherChecks
             Click((Button)view.FindName("UndoNotice"));
             Until(()=>Read(42)?.Target==app);
             Check(Read(34)==neighbor, "Undo is scoped to the single replaced shortcut.");
+            Click((Button)view.FindName("Edit"));
+            Click(Slot(34));
+            Check(GeuttunDeckView.GetInspectorSelected(Slot(34)), "Select a different key in the editor.");
+            Drag(Slot(20), payload, DragDrop.PreviewDropEvent);
+            Until(() => Read(20)?.Target == app);
+            Check(GeuttunDeckView.GetInspectorSelected(Slot(20)) && Slot(20).IsKeyboardFocused,
+                "After an editor drop, the selection, keyboard and panel must all follow the registered shortcut.");
+            Click((Button)view.FindName("InspectorClear"));
+            Check(Read(20) == null && Read(34) == neighbor && Read(42) == registered,
+                "The panel clears only the newly dropped shortcut even when another key was previously selected.");
             Console.WriteLine("PASS XL shortcut drop: 10x5, exact slot 43, cancel, batch gaps, replacement and undo.");
         }
         finally { host.Close(); Pump(); }
@@ -196,7 +219,59 @@ internal static partial class QuickLauncherChecks
             Reject(()=>store.AddSeparately(store.Read().Revision,[Web(FirstUrl),Web(SecondUrl)],23));
             Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Overflow never wraps or partially registers.");
             Console.WriteLine($"PASS launcher {layout} native shortcut drop: numbered preview, exact slot 16, batch gaps, group and restart.");
+            CheckLauncherClear(root, layout, view, store, keep);
         }
         finally { host.Close(); Pump(); }
+    }
+
+    private static void CheckLauncherClear(string root, string layout, QuickLauncherView view, QuickLauncherStore store, string keep)
+    {
+        var initial = store.Read();
+        var shortcut = initial.Groups.Single(g => g.Slot == 15);
+        ButtonBase Action(string id)
+        {
+            var sheet = Manager(view, id);
+            var button = Find<ButtonBase>(sheet, id);
+            sheet.UpdateLayout();
+            var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), sheet);
+            Check(button.IsEnabled && TargetButton(sheet, center) == button, "Visible and clickable launcher control " + id);
+            return button;
+        }
+        void Edit(string id)
+        {
+            view.RevealDockGroup(id);
+            Check(PressDock(Find<ButtonBase>(view, "QuickLauncherRun-" + id), Key.F2), "F2 opens the group editor.");
+        }
+        void Member(string id, int index) => Click(Action($"QuickLauncherMemberRemove-{id}-{index}"));
+
+        Edit(shortcut.Id);
+        Member(shortcut.Id, 0);
+        var stale = Action("QuickLauncherClearSlot");
+        if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(view.ManagerWindow!, "launcher-clear-slot.png");
+        Click(Action("QuickLauncherCancel"));
+        Click(stale);
+        Check(store.Read().Revision == initial.Revision, "Cancel and an obsolete clear button cannot alter the group.");
+        Member(shortcut.Id, 0);
+        Click(Action("QuickLauncherClearSlot"));
+        Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-16")?.IsVisible == true);
+        var reopened = new QuickLauncherStore(root, "desktop-" + layout).Read();
+        Check(reopened.Revision == initial.Revision + 1 && reopened.Groups.Count == initial.Groups.Count - 1 &&
+            reopened.Groups.All(g => g.Slot != 15 && initial.Groups.Any(old => old.Id == g.Id && old.Slot == g.Slot &&
+                old.Items.SequenceEqual(g.Items))), "Clearing the slot must preserve the exact locations and contents of every neighbour.");
+
+        Edit(keep);
+        Member(keep, 1);
+        var remove = Action("QuickLauncherConfirm");
+        Check(Locate<ButtonBase>(view.ManagerWindow!, "QuickLauncherClearSlot") == null, "No group deletion when removing one of several members.");
+        Click(remove);
+        Check(store.Read().Groups.Single(g => g.Id == keep).Items is [{ Target: FirstUrl }], "Only the requested member is removed.");
+        Member(keep, 0);
+        Click(Action("QuickLauncherConfirm"));
+        Check(store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "An empty group can explicitly retain its ID and slot.");
+        Click(Action("QuickLauncherClearEmpty-" + keep));
+        Click(Action("QuickLauncherConfirm"));
+        Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-13")?.IsVisible == true);
+        Check(store.Read().Groups.All(g => g.Id != keep), "An existing empty group can be cleared from its editor.");
+        Console.WriteLine($"PASS launcher {layout}: clear shortcut, cancel, stale guard, remove member, retain and clear empty group.");
     }
 }
