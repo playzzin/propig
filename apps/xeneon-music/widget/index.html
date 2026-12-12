@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>tr('Edge Music')</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="widget.css" />
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="i-mark"><circle cx="12" cy="12" r="11" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8" stroke="#111820" stroke-width="1"/><path d="M10 7.8v8.4l6.6-4.2z" fill="#111820" stroke="none"/></g>
+      <path id="i-play" d="M6 4Q6 2 8 3L21 11Q22.5 12 21 13L8 21Q6 22 6 20Z"/>
+      <path id="i-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/>
+      <path id="i-next" d="M4 5q0-1.6 1.4-.7l10 6.8q1 .9 0 1.8l-10 6.8Q4 20.6 4 19ZM17 4h3v16h-3z"/>
+      <path id="i-like" d="M12 21S2 15.3 2 8.6C2 3.4 8.4 1.3 12 6.4 15.6 1.3 22 3.4 22 8.6 22 15.3 12 21 12 21Z"/>
+      <path id="i-shuffle" d="M3 6h2c5 0 7 12 12 12h4m-3-3 3 3-3 3M3 18h2c1.7 0 3-1.5 4.4-3.5M14.6 9.5C16 7.5 16 6 19 6h2m-3-3 3 3-3 3"/>
+      <path id="i-repeat" d="M3 11V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3M21 13v2a4 4 0 0 1-4 4H4l3 3m-3-3 3-3"/>
+      <path id="i-sound" d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/>
+      <path id="i-queue" d="M3 5h18M3 11h11M3 17h9m5-3 5 3-5 3z"/>
+      <path id="i-lyrics" d="M5 3h14q2 0 2 2v12q0 2-2 2H9l-5 3v-3q-1 0-1-2V5q0-2 2-2Zm3 6h8m-8 5h5"/>
+      <path id="i-close" d="m6 6 12 12M6 18 18 6"/>
+    </defs>
+  </svg>
+  <div id="backdrop"></div>
+  <main id="player" data-size="m" data-panel="cover">
+    <div class="top">
+      <button id="source" aria-label="연결 상태"><svg><use href="#i-mark"/></svg><span>Edge Music</span></button>
+      <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <div class="utilities">
+        <button id="words" aria-label="가사"><svg><use href="#i-lyrics"/></svg></button>
+        <button id="list" aria-label="다음 곡 목록"><svg><use href="#i-queue"/></svg></button>
+        <button data-action="like" aria-label="좋아요"><svg><use href="#i-like"/></svg></button>
+      </div>
+    </div>
+    <div class="sleeve">
+      <div class="artwork">
+        <div class="vinyl"><div class="disc"></div></div>
+        <div class="cover"><img alt="" id="albumArt" hidden /></div>
+      </div>
+    </div>
+    <div class="meta">
+      <h1 id="song">Edge Music</h1>
+      <div id="artist">음악을 재생해 주세요</div>
+    </div>
+    <section class="lyrics">
+      <div class="sectionTitle"><svg><use href="#i-lyrics"/></svg>가사<button id="disable" hidden>연동 끄기</button></div>
+      <div id="lines"></div>
+    </section>
+    <section class="queue">
+      <div class="sectionTitle"><svg><use href="#i-queue"/></svg>
+        <button id="upcoming" aria-pressed="true">다음 곡</button>
+        <button id="playlist" aria-pressed="false">재생목록</button><span id="count"></span>
+      </div>
+      <div id="items"></div>
+    </section>
+    <div class="timeline">
+      <time id="position">0:00</time>
+      <input id="seek" type="range" aria-label="재생 위치" min="0" max="1" step="0.1" value="0" />
+      <time id="duration">0:00</time>
+    </div>
+    <div class="transport">
+      <button data-action="shuffle" aria-label="셔플"><svg><use href="#i-shuffle"/></svg></button>
+      <button class="solid prev" data-action="previous" aria-label="이전 곡"><svg><use href="#i-next"/></svg></button>
+      <button class="solid play" data-action="playPause" aria-label="재생"><svg><use href="#i-play"/></svg></button>
+      <button class="solid" data-action="next" aria-label="다음 곡"><svg><use href="#i-next"/></svg></button>
+      <button data-action="repeat" aria-label="반복"><svg><use href="#i-repeat"/></svg></button>
+    </div>
+    <div class="sound">
+      <button id="mute" aria-label="음소거"><svg><use href="#i-sound"/></svg></button>
+      <input type="range" id="volume" aria-label="유튜브 뮤직 볼륨" min="0" max="1" step="0.01" value="0" />
+    </div>
+    <div id="status" hidden>
+      <button id="dismiss" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
+      <h2>연결 상태</h2>
+      <p id="report"></p>
+    </div>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <script src="player.js"></script>
+</body>
+</html>
