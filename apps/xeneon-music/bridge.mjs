@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { lookup } from './lyrics.mjs';
+import { createProfiles } from './profiles.mjs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 
 const actions = new Set(['playPause', 'previous', 'next', 'shuffle', 'repeat', 'like', 'queue', 'seek', 'volume']);
 const string = value => typeof value === 'string' ? value.slice(0, 240).trim() : '';
@@ -44,9 +47,24 @@ function validCommand({ action, value }, state) {
 
 // The widget can only select opaque IDs from the worker's last collection.
 // Navigation targets and DOM handles never cross the loopback connection.
-function libraryQuery({ action, album, song, offset = 0 }) {
+const edits = new Set(['create', 'rename', 'delete', 'add', 'remove', 'top', 'bottom', 'manage']);
+const userList = id => typeof id === 'string' && /^PL[\w-]{8,120}$/.test(id);
+function libraryQuery({ action, album, song, offset = 0, name, confirm, source, current }) {
   if (!Number.isInteger(offset) || !bounded(offset, 2000)) return;
-  if (action === 'albums') return { action, offset };
+  if (action === 'albums' || action === 'lists') return { action, offset };
+  if (edits.has(action)) {
+    if (confirm !== true || offset || (action !== 'create' && !userList(album))) return;
+    if (action === 'create' || action === 'rename') {
+      if (typeof name !== 'string' || !name.trim() || name.length > 80 || /[<>\x00-\x1f]/.test(name)) return;
+      return { action, name: name.trim(), album: action === 'rename' ? album : undefined };
+    }
+    if (action === 'manage' || action === 'delete') return { action, album };
+    if (action === 'add' && typeof current === 'string' && /^[\w-]{11}$/.test(current)) return { action, album, current };
+    if (typeof song !== 'string' || !/^[\w-]{1,150}$/.test(song)) return;
+    if (action !== 'add') return { action, album, song };
+    if (typeof source === 'string' && /^(MPRE|OLAK5uy|PL)[\w-]{4,130}$/.test(source)) return { action, album, source, song };
+    return;
+  }
   if (typeof album !== 'string' || !/^[\w-]{5,150}$/.test(album)) return;
   if (action === 'tracks') return { action, album, offset };
   if (action === 'play' && typeof song === 'string' && /^[\w-]{1,150}$/.test(song)) {
@@ -56,10 +74,11 @@ function libraryQuery({ action, album, song, offset = 0 }) {
 
 function libraryReply(query, result) {
   if (result.error) {
-    const codes = ['login', 'unavailable', 'stale', 'timeout', 'busy', 'offline', 'unplayable'];
+    const codes = ['login', 'unavailable', 'stale', 'timeout', 'busy', 'offline', 'unplayable',
+      'duplicate', 'manual', 'verify', 'readonly', 'reload'];
     return { error: codes.includes(result.error) ? result.error : 'unavailable' };
   }
-  if (query.action === 'play') return result.ok === true ? { ok: true } : { error: 'unplayable' };
+  if (query.action === 'play' || edits.has(query.action)) return result.ok === true ? { ok: true } : { error: 'unplayable' };
   if (!Array.isArray(result.items) || result.items.length > 40) return { error: 'unavailable' };
   const items = result.items.map(row => ({
     id: string(row?.id), title: string(row?.title), artist: string(row?.artist),
@@ -82,7 +101,7 @@ async function body(req) {
   return data;
 }
 
-export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
+export function createBridge({ widgetKey, playerKey }, getLyrics = lookup, profiles = createProfiles()) {
   if (![widgetKey, playerKey].every(k => /^[a-f0-9]{64}$/.test(k)) || widgetKey === playerKey) {
     throw new Error('Invalid pairing. Rebuild the matching widget, extension and helper.');
   }
@@ -93,6 +112,7 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
   let pending;
   let lyrics;
   let hasLibrary = false;
+  let hasPlaylists = false;
   let libraryJob;
   const libraryOnline = () => hasLibrary && Date.now() - updated < 5000;
   const fresh = () => state && Date.now() - updated < 5000;
@@ -139,6 +159,7 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
       }
       activeSession = data.session;
       hasLibrary = data.library === true;
+      hasPlaylists = data.playlists === true;
       state = normalize(data.state);
       updated = Date.now();
       if (pending) {
@@ -159,7 +180,12 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
       return;
     }
     if (req.url === '/state') {
-      return send(200, { state: fresh() ? { ...state, sampled: updated } : null, library: libraryOnline() });
+      return send(200, { state: fresh() ? { ...state, sampled: updated } : null, library: libraryOnline(),
+        playlists: libraryOnline() && hasPlaylists });
+    }
+    if (req.url === '/profiles') {
+      try { return send(200, profiles(data)); }
+      catch { return send(200, { error: 'storage' }); }
     }
     if (req.url === '/library-result') {
       if (!libraryJob?.sent || data.session !== activeSession || data.nonce !== libraryJob.query.nonce) return send(409);
@@ -170,9 +196,11 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
       const query = libraryQuery(data);
       if (!query) return send(400);
       if (!libraryOnline()) return send(200, { error: 'offline' });
+      if (!hasPlaylists && (query.action === 'lists' || edits.has(query.action))) return send(200, { error: 'update' });
+      if (query.current && (!fresh() || state.id !== query.current)) return send(200, { error: 'stale' });
       if (libraryJob) return send(200, { error: 'busy' });
       query.nonce = randomUUID();
-      query.expires = Date.now() + (query.action === 'play' ? 9500 : 15500);
+      query.expires = Date.now() + (edits.has(query.action) ? 29000 : query.action === 'play' ? 9500 : 15500);
       const finish = result => {
         if (libraryJob?.query !== query) return;
         clearTimeout(timer);
@@ -223,7 +251,8 @@ export function createBridge({ widgetKey, playerKey }, getLyrics = lookup) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const keys = JSON.parse(readFileSync(new URL('pair.json', import.meta.url), 'utf8'));
-  const server = createBridge(keys);
+  const folder = join(process.env.LOCALAPPDATA || homedir(), 'XeneonMusic', 'User');
+  const server = createBridge(keys, lookup, createProfiles(folder));
   server.on('error', error => {
     console.error(error.code === 'EADDRINUSE' ? 'Port 17832 is already in use.' : 'Could not start local helper.');
     process.exitCode = 1;

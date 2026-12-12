@@ -21,15 +21,16 @@ async function exchange(data, route = 'sync') {
 const readers = new Set();
 chrome.tabs.onActivated.addListener(({ tabId }) => readers.delete(tabId));
 let albums;
+let lists;
 let detail;
 let libraryBusy = false;
 const fresh = shelf => shelf && Date.now() - shelf.time < 15 * 60 * 1000;
 const tell = (tabId, data) => chrome.tabs.sendMessage(tabId, data, { frameId: 0 });
 const libraryPath = id => !id ? '/library/albums' : /^MPRE[\w-]{4,130}$/.test(id) ? '/browse/' + id :
-  /^OLAK5uy[\w-]{5,130}$/.test(id) ? '/playlist?list=' + id : null;
+  /^(?:OLAK5uy[\w-]{5,130}|PL[\w-]{8,120})$/.test(id) ? '/playlist?list=' + id : null;
 
 async function collect(album, expires, windowId) {
-  const path = album === 'songs' ? '/library/songs' : libraryPath(album);
+  const path = album === 'songs' ? '/library/songs' : album === 'lists' ? '/library/playlists' : libraryPath(album);
   if (!path) return { error: 'stale' };
   const url = 'https://music.youtube.com' + path;
   const tab = await chrome.tabs.create({ url, windowId, active: false });
@@ -75,7 +76,7 @@ async function collect(album, expires, windowId) {
     }
     if (!items.size && !empty) return { error: 'unavailable' };
     const rows = Array.from(items.values());
-    if (album) for (const row of rows) row.id = crypto.randomUUID();
+    if (album && album !== 'lists') for (const row of rows) row.id = crypto.randomUUID();
     return { rows, album, time: Date.now(), partial: !stable };
   } finally {
     const current = await chrome.tabs.get(tab.id).catch(() => null);
@@ -98,13 +99,19 @@ async function collection(expires, windowId) {
     entry.savedSongs.push(track);
   }
   if (!byId.size && (records.error || saved.error)) return { error: records.error || saved.error };
+  // Hidden Music tabs can leave every lazy thumbnail blank. Prefer the
+  // actual cover from any row, then the saved track's YouTube thumbnail.
+  for (const entry of byId.values()) {
+    const video = entry.savedSongs.find(row => /^[\w-]{11}$/.test(row.video))?.video;
+    if (!entry.art && video) entry.art = 'https://i.ytimg.com/vi/' + video + '/hqdefault.jpg';
+  }
   const partial = !!(records.error || saved.error || records.partial || saved.partial || byId.size > 2000);
   return { rows: [...byId.values()].slice(0, 2000), time: Date.now(), partial };
 }
 
 async function openRecord(record, expires, windowId) {
   const data = await collect(record.id, expires, windowId);
-  const saved = record.savedSongs;
+  const saved = record.savedSongs || [];
   if (data.error && (!saved.length || !['unavailable', 'timeout'].includes(data.error))) return data;
   const byVideo = new Map(saved.map(row => [row.video, row]));
   const rows = data.rows || [];
@@ -114,15 +121,15 @@ async function openRecord(record, expires, windowId) {
   }
   // A library version and the currently published edition can have different track IDs.
   for (const row of byVideo.values()) rows.push({ ...row, id: crypto.randomUUID(), saved: true });
-  return { rows, album: record.id, time: Date.now(), partial: !!data.partial || !data.rows?.length };
+  return { rows, album: record.id, time: Date.now(), partial: !!data.partial || !data.rows };
 }
 
 async function playFromAlbum({ album, song, expires }, target) {
   if (!fresh(detail) || detail.album !== album) return { error: 'stale' };
   const row = detail.rows.find(entry => entry.id === song);
   if (!row || row.disabled || Date.now() >= expires) return { error: 'unplayable' };
-  const list = row.list || (album.startsWith('OLAK5uy') ? album : '');
-  const result = await tell(target, { type: 'albumNavigate', album, video: row.video, list, expires });
+  const list = /^PL/.test(album) ? album : row.list || (album.startsWith('OLAK5uy') ? album : '');
+  const result = await tell(target, { type: 'albumNavigate', album, video: row.video, list, expires }).catch(() => ({ error: 'reload' }));
   if (!result?.ok || row.video) return result;
   while (Date.now() < expires - 400) {
     await sleep(350);
@@ -133,22 +140,112 @@ async function playFromAlbum({ album, song, expires }, target) {
   return { error: 'unplayable' };
 }
 
+// Edits are never retried. Only the IDs returned in this worker's last list
+// and track pages can be selected. The postcondition is a fresh Music page.
+async function editPlaylist(query, tab) {
+  const { action, album, source, song, current, name, expires } = query;
+  if (!fresh(lists) || !lists.rows) return { error: 'stale' };
+  const record = lists.rows.find(item => item.id === album);
+  if (action !== 'create' && !record) return { error: 'stale' };
+  if (name && lists.rows.some(row => row.title === name)) return { error: 'duplicate' };
+  const url = 'https://music.youtube.com' + (action === 'create' ? '/library/playlists' :
+    libraryPath(source || album));
+  if (action === 'manage') {
+    await chrome.tabs.create({ url, windowId: tab.windowId, active: true });
+    return { error: 'manual' };
+  }
+  let track;
+  if (current) {
+    const player = await read(tab);
+    if (player?.state.id !== current) return { error: 'stale' };
+    track = { video: current, title: player.state.title };
+  } else if (song) {
+    if (!fresh(detail) || detail.album !== (source || album)) return { error: 'stale' };
+    track = detail.rows?.find(row => row.id === song);
+    if (!track?.video || track.disabled) return { error: 'unplayable' };
+    if (action !== 'add' && (detail.partial || detail.rows.filter(row => row.video === track.video).length !== 1)) {
+      await chrome.tabs.create({ url, windowId: tab.windowId, active: true });
+      return { error: 'manual' };
+    }
+  }
+  const before = action === 'add' ? await collect(album, expires, tab.windowId) : null;
+  if (before?.error) return before;
+  if (before?.partial) return { error: 'verify' };
+  if (before?.rows.some(row => row.video === track.video)) return { error: 'duplicate' };
+  if (Date.now() > expires - 5500) return { error: 'timeout' };
+  const editor = current ? tab : await chrome.tabs.create({ url, windowId: tab.windowId, active: false });
+  if (!current) readers.add(editor.id);
+  let retain = false;
+  try {
+    if (!current) {
+      for (;;) {
+        const state = await chrome.tabs.get(editor.id);
+        if (!readers.has(editor.id) || state.active || state.audible) return { error: 'busy' };
+        if (state.status === 'complete') {
+          if (state.url !== url) return { error: 'login' };
+          break;
+        }
+        if (Date.now() > expires - 5500) return { error: 'timeout' };
+        await sleep(200);
+      }
+    } else if ((await read(tab))?.state.id !== current) return { error: 'stale' };
+    const answer = await tell(editor.id, { type: 'playlistEdit', action, album, source, current,
+      title: record?.title, name, video: track?.video, songTitle: track?.title,
+      unique: !!record && !lists.partial && lists.rows.filter(item => item.title === record.title).length === 1,
+      expires: Math.min(expires - 3500, Date.now() + 11500) }).catch(() => ({ error: current ? 'reload' : 'verify' }));
+    if (!answer?.submitted) {
+      if (answer?.error === 'manual') {
+        retain = true;
+        await chrome.tabs.update(editor.id, { active: true });
+      }
+      return { error: answer?.error || 'verify' };
+    }
+    await sleep(650);
+    const index = ['rename','delete','create'].includes(action);
+    const updated = await collect(index ? 'lists' : album, expires, tab.windowId).catch(() => null);
+    if (!updated?.rows || updated.partial) return { error: 'verify' };
+    if (index) lists = updated;
+    const rows = updated.rows;
+    const verified = action === 'create' ? rows.filter(row => row.title === name).length === 1 :
+      action === 'rename' ? rows.some(row => row.id === album && row.title === name) :
+      action === 'delete' ? !rows.some(row => row.id === album) :
+      action === 'remove' ? !rows.some(row => row.video === track.video) :
+      action === 'top' ? rows[0]?.video === track.video :
+      action === 'bottom' ? rows.at(-1)?.video === track.video :
+      rows.some(row => row.video === track.video);
+    if (detail?.album === album) detail = null;
+    return verified ? { ok: true } : { error: 'verify' };
+  } finally {
+    if (!current) {
+      const state = await chrome.tabs.get(editor.id).catch(() => null);
+      if (!retain && readers.has(editor.id) && state && !state.active && !state.audible &&
+          state.url === url && !state.pendingUrl) await chrome.tabs.remove(editor.id).catch(() => {});
+      readers.delete(editor.id);
+    }
+  }
+}
+
 async function libraryRequest(query, tab) {
   if (!tab || Date.now() >= query.expires) return { error: 'offline' };
   const { action, offset, album, expires } = query;
-  if (action === 'albums') {
+  if (action === 'lists') {
+    if (!offset) lists = await collect('lists', expires, tab.windowId);
+  } else if (action === 'albums') {
     if (!offset) {
       detail = null;
       albums = await collection(expires, tab.windowId);
     }
+  } else if (['create','rename','delete','add','remove','top','bottom','manage'].includes(action)) {
+    return editPlaylist(query, tab);
   } else {
-    const record = fresh(albums) && albums.rows.find(row => row.id === album);
+    const cache = album.startsWith('PL') ? lists : albums;
+    const record = fresh(cache) && cache.rows?.find(row => row.id === album);
     if (!record) return { error: 'stale' };
     if (action === 'play') return playFromAlbum(query, tab.id);
     if (action !== 'tracks') return { error: 'unavailable' };
     if (!offset) detail = await openRecord(record, expires, tab.windowId);
   }
-  const shelf = action === 'albums' ? albums : detail;
+  const shelf = action === 'albums' ? albums : action === 'lists' ? lists : detail;
   if (shelf?.error) return { error: shelf.error };
   if (!fresh(shelf) || (album && album !== shelf.album)) return { error: 'stale' };
   const items = shelf.rows.slice(offset, offset + 40).map(({ id, title, artist, art, duration, disabled, saved, savedSongs }) =>
@@ -190,7 +287,7 @@ async function run() {
       const tabs = (await chrome.tabs.query({ url: pattern, discarded: false })).filter(tab => !readers.has(tab.id));
       if (!tabs.length) {
         if (libraryBusy) { await sleep(300); continue; }
-        albums = detail = null;
+        albums = detail = lists = null;
         break;
       }
       // Prefer the recently playing tab even when another tab becomes active.
@@ -199,7 +296,7 @@ async function run() {
         players.find(p => p.state.playing) || players.find(p => p.tabId === preferred) || players[0];
       if (player) preferred = player.tabId;
       try {
-        const { command, library } = await exchange({ state: player?.state ?? null, ack, library: true });
+        const { command, library } = await exchange({ state: player?.state ?? null, ack, library: true, playlists: true });
         ack = undefined;
         if (library) {
           const target = tabs.find(t => t.id === player?.tabId) || tabs.find(t => t.active) || tabs[0];

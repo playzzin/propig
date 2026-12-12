@@ -8,11 +8,12 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import fixtureData from '../../scripts/verify-xeneon-music.cjs';
+import { servePlaylist, checkPlaylists, playerMenu } from './playlist-fixture.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { fixture, setup } = fixtureData;
 const initial = new URL(fixtureData.url);
 let base, url;
-const pages = new Map([[initial.pathname + initial.search, fixture + '<script>' + setup + '</script>']]);
+const pages = new Map([[initial.pathname + initial.search, fixture + '<script>' + setup + '</script>' + playerMenu]]);
 const built = path.resolve(process.argv[2] || 'output/EdgeMusic');
 const out = mkdtempSync(path.join(tmpdir(), 'edge-album-qa-'));
 const file = name => pathToFileURL(path.join(out, name)).href;
@@ -115,7 +116,9 @@ async function connected(context) {
 }
 
 async function library(context, music, p) {
-  const card = i => '<ytmusic-two-row-item-renderer><div class="title"><a href="/browse/MPREb' + (1000 + i) +
+  const card = i => '<ytmusic-two-row-item-renderer>' +
+    (i === 0 ? '<img src="https://yt3.googleusercontent.com/real-cover">' : '') +
+    '<div class="title"><a href="/browse/MPREb' + (1000 + i) +
     '">음반 ' + i + '</a></div><div class="subtitle">앨범 • 가수 ' + i + '</div></ytmusic-two-row-item-renderer>';
   const collection = Array.from({ length: 41 }, (_, i) => card(i)).join('') +
     card(0) + '<a href="https://unrelated.invalid/browse/MPREb1234">외부</a>';
@@ -133,9 +136,11 @@ async function library(context, music, p) {
   pages.set('/playlist?list=OLAK5uy_123456', record);
   const trackUrl = base + '/watch?v=ABCDEF01232&list=OLAK5uy_123456';
   pages.set(trackUrl.slice(base.length), '<p>재생 요청 수신</p>');
+  await checkPlaylists(p);
   await p.locator('#openAlbums').click();
   await p.getByText('42장').waitFor();
   assert.match(await p.locator('.albumTile').first().innerText(), /저장 2곡/);
+  assert.equal(await p.locator('.albumImage').first().getAttribute('src'), 'https://yt3.googleusercontent.com/real-cover');
   const songsPage = pages.get('/library/songs');
   const empty = '<ytmusic-message-renderer>아직 음악 없음</ytmusic-message-renderer>';
   pages.set('/library/albums', empty);
@@ -148,6 +153,8 @@ async function library(context, music, p) {
   await p.locator('#refreshAlbums').click();
   await p.getByText('2장', { exact: true }).waitFor();
   assert.equal(await p.locator('.albumTile').count(), 2);
+  assert.deepEqual(await p.locator('.albumImage').evaluateAll(images => images.map(image => image.src)),
+    ['https://i.ytimg.com/vi/ABCDEF01232/hqdefault.jpg', 'https://i.ytimg.com/vi/ABCDEF01234/hqdefault.jpg']);
   pages.set('/library/albums', collection);
   await p.locator('#refreshAlbums').click();
   await p.getByText('42장').waitFor();
@@ -160,7 +167,7 @@ async function library(context, music, p) {
       await p.setViewportSize({ width, height });
       await p.locator('[data-size="' + size + '"]').waitFor();
       const bad = await p.evaluate(() => [...document.querySelectorAll('#library button,#library input')].filter(el => {
-        if (el.classList.contains('trackRow') && el.previousSibling) return false;
+        if (el.closest('.songGroup')?.previousSibling) return false;
         const r = el.getBoundingClientRect();
         return r.width && (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
           !el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)));
@@ -190,6 +197,7 @@ async function main() {
   // The initial navigation of an extension-created tab can precede Playwright routing.
   // Keep the entire Music origin on loopback, including the initial document.
   const site = createServer((req, res) => {
+    if (servePlaylist(req, res)) return;
     if (req.url === '/browse/MPREb1000') {
       res.writeHead(302, { Location: '/playlist?list=OLAK5uy_123456' });
       return res.end();
@@ -203,7 +211,7 @@ async function main() {
   url = base + initial.pathname + initial.search;
   let context;
   try {
-    for (const name of ['widget', 'extension', 'Preview.html']) {
+    for (const name of ['widget', 'extension', 'Preview.html', 'Manage.html']) {
       cpSync(path.join(built, name), path.join(out, name), { recursive: true });
     }
     for (const name of ['extension/manifest.json','extension/worker.js', 'widget/player.js']) {
@@ -217,9 +225,14 @@ async function main() {
       args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
     });
     const errors = [];
-    context.on('page', p => p.on('pageerror', error => errors.push(error.message)));
+    context.on('page', p => p.on('pageerror', error => { errors.push(error.message); console.error(error.message); }));
     context.setDefaultTimeout(9000);
     await context.route('https://**/*', route => route.abort());
+    for (const src of ['https://yt3.googleusercontent.com/real-cover', 'https://i.ytimg.com/vi/ABCDEF0123*/hqdefault.jpg']) {
+      await context.route(src, route => route.fulfill({
+        contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+      }));
+    }
     await preview(context);
     await fallback(context);
     await connected(context);

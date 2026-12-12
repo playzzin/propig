@@ -2,7 +2,8 @@
 (() => {
   const text = node => (node?.textContent || node?.title || '').replace(/\s+/g, ' ').trim().slice(0, 220);
   const visible = node => !node.closest('[hidden], [aria-hidden="true"], ytmusic-carousel-shelf-renderer, ytmusic-player-queue');
-  const validList = id => /^OLAK5uy[\w-]{5,130}$/.test(id);
+  const playlist = id => /^PL[\w-]{8,120}$/.test(id);
+  const validList = id => /^OLAK5uy[\w-]{5,130}$/.test(id) || playlist(id);
   const albumPath = id => /^MPRE[\w-]{4,130}$/.test(id) ? '/browse/' + id :
     validList(id) ? '/playlist?list=' + id : '';
   function albumId(url) {
@@ -17,9 +18,9 @@
     return [img?.currentSrc, img?.src, img?.getAttribute('data-src')].find(s => s?.startsWith('https://'))?.slice(0, 1500);
   }
 
-  function readAlbum(row) {
+  function readAlbum(row, lists = false) {
     const links = [...row.querySelectorAll('a[href]')];
-    const link = links.find(a => albumId(a));
+    const link = links.find(a => albumId(a) && playlist(albumId(a)) === lists);
     if (!link) return;
     const title = text(row.querySelector('.title, #title, .title-column')) || text(link);
     if (!title) return;
@@ -58,7 +59,7 @@
   }
 
   function readSaved(row, index) {
-    const anchor = [...row.querySelectorAll('a[href]')].find(a => albumId(a) && text(a));
+    const anchor = [...row.querySelectorAll('a[href]')].find(a => albumId(a) && !playlist(albumId(a)) && text(a));
     if (!anchor) return;
     const song = readSong(row, index);
     if (!song?.video) return;
@@ -67,23 +68,27 @@
 
   function matchesAlbum(album) {
     const id = albumId(location);
-    return id === album || (album.startsWith('MPRE') && validList(id));
+    return id === album || (album.startsWith('MPRE') && id.startsWith('OLAK5uy'));
   }
 
   function scan(album, advance) {
     const saved = album === 'songs';
+    const lists = album === 'lists';
     const path = location.pathname.replace(/\/$/, '');
-    if (saved ? path !== '/library/songs' : album ? !matchesAlbum(album) : path !== '/library/albums') {
+    if (lists ? path !== '/library/playlists' : saved ? path !== '/library/songs' : album ? !matchesAlbum(album) : path !== '/library/albums') {
       return { error: 'unavailable' };
     }
     if ([...document.querySelectorAll('a[href*="accounts.google.com/ServiceLogin"], ytmusic-nav-bar [href*="signin"]')]
       .some(a => visible(a) && a.getBoundingClientRect().width)) {
       return { error: 'login' };
     }
-    const rows = album ? trackRows() : [...document.querySelectorAll(
+    const rows = album && !lists ? trackRows() : [...document.querySelectorAll(
       'ytmusic-two-row-item-renderer, ytmusic-responsive-list-item-renderer')].filter(visible);
-    const items = rows.map(saved ? readSaved : album ? readSong : readAlbum).filter(Boolean);
-    const empty = [...document.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, ' +
+    const items = rows.map(saved ? readSaved : album && !lists ? readSong : row => readAlbum(row, lists)).filter(Boolean);
+    const zero = playlist(album) && !rows.length && [...document.querySelectorAll(
+      'ytmusic-responsive-header-renderer,ytmusic-detail-header-renderer')].some(el =>
+      visible(el) && /(?:^|[^\d])0\s*(?:곡|songs?\b)/i.test(el.textContent));
+    const empty = zero || (lists && rows.length > 0 && !items.length) || [...document.querySelectorAll('ytmusic-message-renderer, ytmusic-background-promo-renderer, ' +
       'ytmusic-library-empty-state-renderer')].some(el => visible(el) && text(el));
     if (advance && rows.length) rows.at(-1).scrollIntoView({ block: 'end', behavior: 'instant' });
     return { items, empty, rowCount: rows.length, list: validList(albumId(location)) ? albumId(location) : '' };

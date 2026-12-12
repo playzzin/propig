@@ -3,7 +3,9 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
   const panel = $('library'), body = $('shelfBody'), search = $('albumSearch');
   const sortLabels = ['보관함순', '앨범명순', '가수명순'];
   const errors = {
-    offline: 'Chrome에서 YouTube Music을 열고\nEdge Music 확장 1.1 이상을 켜 주세요.',
+    offline: 'Chrome에서 YouTube Music을 열고\nEdge Music 확장 1.2 이상을 켜 주세요.',
+    reload: 'Chrome에서 YouTube Music 탭을 새로고침해 주세요.',
+    update: 'Chrome에서 Edge Music 확장을 새로고침한 뒤\nYouTube Music 탭도 새로고침해 주세요.',
     login: 'Chrome에서 YouTube Music 로그인 상태를 확인해 주세요.',
     unavailable: '보관함을 읽지 못했어요. Chrome에서 앨범이 보이는지 확인해 주세요.',
     busy: '다른 조회가 진행 중이에요. 잠시 후 다시 시도해 주세요.',
@@ -13,6 +15,15 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     helper: 'PC 연결 프로그램과 Chrome 확장을 최신 버전으로 실행해 주세요.'
   };
   let albums = [], songs = [], selected, page = 0, sort = 0, epoch = 0;
+  let mode = 'albums';
+  const tools = window.createCollectionTools({ $, request, element, toast, errors, changed(action, id) {
+    if (panel.hidden) { loadedAt = 0; return; }
+    if (action === 'profile') { if (selected) tracks(); else grid(); return; }
+    if (mode !== 'lists') return;
+    if (action === 'rename' || action === 'delete' || action === 'create') {
+      selected = null; search.value = ''; void reload();
+    } else if (selected?.id === id) void reload();
+  }});
   let loadedAt = 0, partial = false, busy = false, playing = false, online = false, onlySaved = false;
   const fold = s => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, '');
   function capacity() {
@@ -28,13 +39,22 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     cover.alt = '';
     cover.onerror = () => { cover.onerror = null; cover.src = 'icon.svg'; };
     cover.src = item.art || 'icon.svg';
+    tools.decorate(item, cover);
     return cover;
   }
   function heading(count = '') {
     $('albumBack').hidden = !selected;
     $('shelfTools').hidden = !!selected;
     $('onlySaved').hidden = true;
-    $('shelfTitle').textContent = selected ? selected.title : '내 앨범';
+    $('shelfTitle').hidden = !selected;
+    $('shelfTitle').textContent = selected?.title || '';
+    $('shelfModes').hidden = !!selected;
+    $('viewRecords').setAttribute('aria-pressed', String(mode === 'albums'));
+    $('viewLists').setAttribute('aria-pressed', String(mode === 'lists'));
+    $('newList').hidden = !!selected || mode !== 'lists' || busy || !loadedAt;
+    $('profileAlbum').hidden = !selected || busy;
+    $('editList').hidden = !selected || mode !== 'lists' || busy;
+    search.placeholder = mode === 'lists' ? '재생목록 검색' : '앨범 · 가수';
     $('shelfCount').textContent = count;
     $('refreshAlbums').disabled = busy || playing;
     $('sortAlbums').disabled = busy || !loadedAt;
@@ -51,12 +71,14 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       const key = sort === 1 ? 'title' : 'artist';
       visible.sort((a, b) => a[key].localeCompare(b[key], 'ko', { numeric: true }) || a.title.localeCompare(b.title, 'ko'));
     }
+    visible.sort((a, b) => Number(tools.pinned(b)) - Number(tools.pinned(a)));
     const n = capacity(), pages = Math.ceil(visible.length / n);
     page = Math.min(page, Math.max(0, pages - 1));
-    heading((q ? visible.length + ' / ' : '') + albums.length + '장');
+    heading((q ? visible.length + ' / ' : '') + albums.length + (mode === 'lists' ? '개' : '장'));
     if (partial) $('shelfHint').textContent = '일부만 불러옴';
     if (!visible.length) {
       if (q) return note(body, '검색 결과가 없어요.', '검색 지우기', () => { search.value = ''; grid(); });
+      if (mode === 'lists') return note(body, '아직 재생목록이 없어요.', '새 재생목록 만들기', () => tools.newList());
       return note(body, '저장한 앨범이 없어요.\nYouTube Music에서 앨범을 보관함에 추가해 보세요.', '새로고침', reload);
     }
     body.className = 'albumGrid';
@@ -65,6 +87,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       tile.title = item.title + ' · ' + item.artist;
       const caption = [item.artist, item.savedCount ? '저장 ' + item.savedCount + '곡' : ''].filter(Boolean).join(' · ');
       tile.append(img(item), element('strong', '', item.title), element('small', '', caption));
+      if (tools.pinned(item)) tile.append(element('span', 'pinTag', '고정'));
       tile.onclick = () => { selected = item; onlySaved = false; void reload(); };
       return tile;
     }));
@@ -81,7 +104,8 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     $('onlySaved').hidden = !saved.length;
     $('onlySaved').textContent = onlySaved ? '전체 수록곡' : '저장한 곡 ' + saved.length + '개';
     $('onlySaved').setAttribute('aria-pressed', String(onlySaved));
-    if (!songs.length) return note(body, '이 앨범에서 수록곡을 찾지 못했어요.', '다시 시도', reload);
+    if (!songs.length) return mode === 'lists' ? note(body, '아직 담은 곡이 없어요.', '현재 곡 담기',
+      () => tools.addCurrent(selected)) : note(body, '이 앨범에서 수록곡을 찾지 못했어요.', '다시 시도', reload);
     body.className = 'albumDetail';
     const info = element('div', 'recordInfo'), list = element('div', 'trackRows');
     const first = visible.find(item => !item.disabled);
@@ -99,7 +123,13 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       row.append(element('span', 'trackNumber', String(index + 1).padStart(2, '0')), label,
         element('span', 'trackTime', song.disabled ? '재생 불가' : song.duration));
       row.onclick = () => play(song);
-      return row;
+      const group = element('div', 'songGroup');
+      const edit = element('button', 'songMore', mode === 'lists' ? '•••' : '＋');
+      edit.setAttribute('aria-label', (mode === 'lists' ? '곡 편집 ' : '곡 담기 ') + song.title);
+      edit.disabled = !!song.disabled && mode !== 'lists';
+      edit.onclick = () => tools.songActions(selected, song, mode === 'lists');
+      group.append(row, edit);
+      return group;
     }));
     body.replaceChildren(info, list);
   }
@@ -124,8 +154,13 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       body.replaceChildren();
       $('openAlbums').focus({ preventScroll: true });
     } else {
-      if (loadedAt && Date.now() - loadedAt < 5 * 60 * 1000) grid();
-      else void reload();
+      if (loadedAt && Date.now() - loadedAt < 5 * 60 * 1000) {
+        grid();
+        void tools.profiles().then(changed => {
+          if (changed && !panel.hidden && !busy && loadedAt) { if (selected) tracks(); else grid(); }
+        });
+      } else void reload();
+
       $('closeAlbums').focus({ preventScroll: true });
     }
   }
@@ -160,6 +195,10 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     busy = true;
     if (!selected) loadedAt = 0;
     heading();
+    if (!selected) {
+      await tools.profiles();
+      if (version !== epoch) return;
+    }
     const found = [];
     let error, incomplete;
     do {
@@ -168,7 +207,7 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
       let data;
       try {
         data = await request('library', {
-          action: selected ? 'tracks' : 'albums', album: selected?.id, offset: found.length
+          action: selected ? 'tracks' : mode, album: selected?.id, offset: found.length
         });
       } catch { data = { error: 'helper' }; }
       if (epoch !== version) return;
@@ -198,6 +237,20 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
     }
   }
   $('openAlbums').onclick = () => toggle(true);
+  function changeMode(next) {
+    if (mode === next || busy) return;
+    mode = next;
+    albums = [];
+    page = 0;
+    search.value = '';
+    void reload();
+  }
+  $('viewLists').onclick = () => changeMode('lists');
+  $('viewRecords').onclick = () => changeMode('albums');
+  $('newList').onclick = () => tools.newList();
+  $('profileAlbum').onclick = () => tools.profile(selected);
+  $('editList').onclick = () => tools.manage(selected);
+  $('quickSave').onclick = () => tools.addCurrent();
   $('closeAlbums').onclick = $('miniSong').onclick = () => toggle(false);
   $('albumBack').onclick = back;
   $('onlySaved').onclick = () => {
@@ -222,7 +275,8 @@ window.createAlbumBrowser = ({ $, request, sync, act, note, element, toast }) =>
   };
   return {
     resize() { if (!panel.hidden && !busy && !selected && loadedAt) grid(); },
-    update(song, canToggle, available) {
+    update(song, canToggle, available, remote) {
+      tools.now(available ? remote : null);
       $('miniSong').textContent = song.artist ? song.title + ' · ' + song.artist : song.title;
       $('miniToggle').disabled = !canToggle;
       $('miniToggle').setAttribute('aria-label', song.playing ? '일시정지' : '재생');

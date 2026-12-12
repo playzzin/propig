@@ -67,29 +67,58 @@
     '파도 너머로 나를 데려가', '우리 둘만 아는 작은 섬으로', '빛이 닿을 때까지 천천히', '오늘을 조금 더 걷자'];
   let current = 0, pos = 83, volume = .64, shuffle = false, repeat = 'off', playing = true;
   let sampled = Date.now();
+  const profiles = new Map();
+  let sequence = 0;
+  const lists = ['출근길', '주말 드라이브', '밤에 듣는 노래', '나의 플레이리스트'].map((title, i) => ({
+    id: 'PLexample' + i, title, art: albums[i + 2].art, songs: tracks(albums[i + 2]).slice(0, 6)
+  }));
+  const findList = id => lists.find(list => list.id === id);
+  const contents = id => findList(id)?.songs || tracks(albums.find(a => a.id === id));
   const skip = step => {
     current = (current + step + songs.length) % songs.length;
     pos = 0;
   };
   window.edgeDemo = {
-    async request(path, { action, value, album, song }) {
+    async request(path, { action, value, album, song, id, pinned, photo, name, source, current: actual }) {
       const now = Date.now();
       pos += playing ? (now - sampled) / 1000 : 0;
       sampled = now;
       if (pos >= songs[current].duration) skip(repeat === 'one' ? 0 : 1);
+      if (path === 'profiles') {
+        if (action === 'get') return profiles.get(id) || { photo: '', pinned: false, version: '' };
+        if (action === 'save') profiles.set(id, { id, pinned, photo, version: String(++sequence), hasPhoto: !!photo });
+        return { items: [...profiles.values()] };
+      }
       if (path === 'library') {
         if (action === 'albums') return { items: albums };
-        const record = albums.find(a => a.id === album);
-        if (action === 'tracks') return { items: tracks(record).map(t => ({
-          ...t, duration: Math.floor(t.duration / 60) + ':' + String(t.duration % 60).padStart(2, '0')
+        if (action === 'lists') return { items: lists.map(({ id, title, art, songs }) => ({ id, title, art, artist: songs.length + '곡' })) };
+        const list = findList(album);
+        if (action === 'tracks') return { items: contents(album).map(t => ({
+          ...t, saved: !list && t.saved, duration: Math.floor(t.duration / 60) + ':' + String(t.duration % 60).padStart(2, '0')
         })) };
         if (action === 'play') {
-          songs = tracks(record);
-          current = Number(song);
+          songs = contents(album).slice();
+          current = songs.findIndex(x => x.id === song);
           pos = 0;
           playing = true;
           return { ok: true };
         }
+        if (action === 'manage') return { error: 'manual' };
+        if (name && lists.some(l => l.title === name)) return { error: 'duplicate' };
+        if (action === 'create') lists.push({ id: 'PLnewdemo' + ++sequence, title: name, art: albums[0].art, songs: [] });
+        if (action === 'rename') list.title = name;
+        if (action === 'delete') lists.splice(lists.indexOf(list), 1);
+        if (action === 'add') {
+          const item = actual !== undefined ? songs[current] : contents(source).find(row => row.id === song);
+          if (list.songs.some(t => t.title === item.title && t.artist === item.artist)) return { error: 'duplicate' };
+          list.songs.push({ ...item, id: String(++sequence + 100) });
+        }
+        if (['remove', 'top', 'bottom'].includes(action)) {
+          const [item] = list.songs.splice(list.songs.findIndex(x => x.id === song), 1);
+          if (action === 'top') list.songs.unshift(item);
+          if (action === 'bottom') list.songs.push(item);
+        }
+        return { ok: true };
       }
       if (path === 'lyrics') return { lines: Array.from({ length: 46 }, (_, i) => ({ at: i * 5, text: verse[(i + 1) % verse.length] })) };
       if (path === 'command') {
@@ -99,7 +128,7 @@
         if (action === 'shuffle') shuffle = !shuffle;
         if (action === 'repeat') repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
         if (action === 'like') songs[current].liked = !songs[current].liked;
-        if (action === 'queue') skip(Number(value) - current);
+        if (action === 'queue') skip(songs.findIndex(x => x.id === value) - current);
         if (action === 'volume') volume = value;
         if (action === 'seek') pos = value;
         return { ok: true };

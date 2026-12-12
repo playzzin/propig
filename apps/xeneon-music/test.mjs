@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createBridge } from './bridge.mjs';
 import { parseLrc, lookup } from './lyrics.mjs';
+import { createProfiles } from './profiles.mjs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const state = {
   id: 'track-one', title: '가상의 노래', album: '테스트', artist: '테스트 가수', duration: 191.1,
@@ -104,6 +108,52 @@ test('album queries work without playback, bound to one worker, with no arbitrar
   assert.equal(items[0].art, '');
   assert.equal(items[0].video, undefined);
   assert.equal(await answer(reply), 409);
+});
+
+test('playlist writes require confirmation, a personal playlist and the correct song', async t => {
+  const post = await start(t);
+  const album = 'PLexample123456', confirm = true;
+  for (const request of [
+    { action: 'delete', album }, { action: 'rename', album, confirm, name: '\t \n' },
+    { action: 'delete', album: 'OLAK5uy_example', confirm }, { action: 'remove', album, confirm },
+    { action: 'add', album, current: 'https://x', confirm }, { action: 'top', album: 'LM', song: 'fake', confirm },
+    { action: 'create', confirm, name: 'x'.repeat(81) }
+  ]) assert.equal((await post('library', request)).status, 400);
+  assert.equal((await post('profiles', { action: 'list' }, playerKey)).status, 403);
+  const poll = post('sync', { library: true, playlists: true, session: 'one', state: { ...state, id: 'abcdefghijk' } }, playerKey)
+    .then(r => r.json());
+  for (let i = 0; i < 30 && !(await (await post('state')).json()).library; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const add = { action: 'add', album, current: 'abcdefghijk', confirm };
+  assert.equal((await (await post('library', { ...add, current: 'wrongwrong1' })).json()).error, 'stale');
+  const waiting = post('library', { ...add, url: 'https://unrelated.invalid' }).then(r => r.json());
+  const { library } = await poll;
+  assert.equal(library.url, undefined);
+  assert.equal(library.current, add.current);
+  assert.equal((await (await post('library', add)).json()).error, 'busy');
+  await post('library-result', { session: 'one', nonce: library.nonce, error: 'verify' }, playerKey);
+  assert.deepEqual(await waiting, { error: 'verify' });
+});
+
+test('local profiles survive restarts, reject URLs and use version checks', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'edge-profile-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profiles = createProfiles(dir);
+  const save = { action: 'save', id: 'PLexample123456', pinned: true, photo: '', version: '' };
+  for (const photo of ['https://example.invalid', 'data:image/svg+xml,<svg>', 'x'.repeat(150000)]) {
+    assert.equal(profiles({ ...save, photo }).error, 'invalid');
+  }
+  assert.equal(profiles({ ...save, id: '../bad' }).error, 'invalid');
+  const { items } = profiles({ ...save, title: 'No music metadata here' });
+  assert.equal(items[0].pinned, true);
+  assert.equal(items[0].photo, undefined);
+  assert.equal(profiles(save).error, 'conflict');
+  const fresh = createProfiles(dir);
+  const row = fresh({ action: 'get', id: save.id });
+  assert.equal(row.pinned, true);
+  assert.ok(!readFileSync(join(dir, 'profiles.json'), 'utf8').includes('No music metadata'));
+  assert.deepEqual(fresh({ ...save, version: row.version, pinned: false }).items, []);
 });
 
 test('LRC supports millisecond, multi-time, CRLF, empty and invalid lines', () => {
