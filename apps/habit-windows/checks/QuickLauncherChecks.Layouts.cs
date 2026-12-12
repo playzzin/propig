@@ -130,11 +130,15 @@ internal static partial class QuickLauncherChecks
 
     private static void CheckBackupProfiles(string root)
     {
-        var retention = new QuickLauncherStore(root, "retention-launcher");
+        var clock = new GeuttunDeckHistoryChecks.TestClock();
+        var retention = new QuickLauncherStore(root, "retention-launcher", clock);
         SeedDock(retention, 2);
         var initial = retention.Read();
         SnapshotRetentionChecks.CheckExisting17(retention.FilePath, initial.Version, number =>
-            retention.SetButtonCount(retention.Read().Revision, number % 2 == 0 ? 6 : 4));
+        {
+            clock.Advance(TimeSpan.FromMinutes(3));
+            retention.SetButtonCount(retention.Read().Revision, number % 2 == 0 ? 6 : 4);
+        });
         var store = new QuickLauncherStore(root,"launcher-backup");
         var data = store.Add(0,null,"도구",[Web(FirstUrl)]);
         var id = data.Groups.Single().Id;
@@ -551,6 +555,15 @@ internal static partial class QuickLauncherChecks
             Click(Find<ButtonBase>(view,"QuickLauncherProfileName"));
             sheet=Manager(view,"QuickLauncherConfigManagement");
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
+            var recovery = Find<Expander>(sheet, "LauncherBackupHistory");
+            recovery.IsExpanded = true; Pump();
+            var history = Find<ComboBox>(sheet, "LauncherBackupDate");
+            var daily = history.Items.OfType<ComboBoxItem>().Single(item => item.Tag is BackupPoint { Day: not null });
+            history.SelectedItem = daily;
+            Until(() => Find<ButtonBase>(sheet, "LauncherBackupRestore").IsEnabled);
+            Check(daily.Content.ToString()!.Contains("일별") && Find<ComboBox>(sheet, "LauncherBackupProfile").Items.Count > 0,
+                "Launcher daily copy is selectable and can be restored.");
+            recovery.IsExpanded = false; Pump();
             var secondary = Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second).ContextMenu!;
             secondary.IsOpen = true;
             Pump();

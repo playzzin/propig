@@ -15,6 +15,7 @@ internal static class GeuttunDeckHistoryChecks
     {
         if (args is ["--xl-profile-drop"]) { GeuttunDeckChecks.Run(); return true; }
         if (args is ["--xl-history-view-child"]) { DesktopLayerChecks.RunSta(CheckKeyboard); return true; }
+        if (args is ["--backup-history"]) { BackupHistoryChecks.Run(); return true; }
         if (args is not ["--xl-history" or "--xl-history-store"]) return false;
 
         var root = Directory.CreateTempSubdirectory("xl-layout-history-");
@@ -25,6 +26,7 @@ internal static class GeuttunDeckHistoryChecks
             CheckIsolation(root.FullName);
             CheckForgottenSessions(root.FullName);
             CheckExistingBackups(root.FullName);
+            BackupHistoryChecks.Run();
             CheckRotation(root.FullName);
             CheckVersionCopies(root.FullName);
             CheckRestore(root.FullName);
@@ -278,7 +280,7 @@ internal static class GeuttunDeckHistoryChecks
         var firstTime = clock.GetUtcNow();
         store.SetKey("home", 10, Web("첫 저장"));
         var first = store.ListSnapshots().Single();
-        var folder = GeuttunDeckSnapshots.FolderFor(store.FilePath);
+        var folder = Path.Combine(GeuttunDeckSnapshots.FolderFor(store.FilePath), "recent");
         Need(first.SavedAt == firstTime && first.PageCount == 2 && first.KeyCount == 9, "The first snapshot has the pre-edit counts.");
         Need(File.ReadAllBytes(Directory.GetFiles(folder).Single()).AsSpan().SequenceEqual(original), "The snapshot is an exact file copy.");
 
@@ -541,10 +543,13 @@ internal static class GeuttunDeckHistoryChecks
             var list = layout.Children.OfType<ListBox>().Single();
             var footer = layout.Children.OfType<StackPanel>().Single();
             var preview = footer.Children.OfType<TextBlock>().Single();
-            Need(list.Items.Count == 1 && list.SelectedItem is ListBoxItem { Content: string row } &&
+            Need(list.Items.Count == 2 && list.SelectedItem is ListBoxItem { Content: string row } &&
                 row.Contains(snapshot.LocalTime) && row.Contains(snapshot.Counts) &&
                 preview.Text.Contains(snapshot.Counts) && preview.Text.Contains(snapshot.RestoredName),
                 "The profile menu lists the local time and counts, and previews the new profile name.");
+            list.SelectedIndex = 1;
+            Need(list.SelectedItem is ListBoxItem { Tag: GeuttunDeckSnapshot { Day: not null } daily, Content: string text } &&
+                text.Contains("일별") && preview.Text.Contains(daily.Counts), "Daily restore option and preview.");
             var restore = footer.Children.OfType<StackPanel>().Single().Children.OfType<Button>()
                 .Single(button => Equals(button.Content, "새 프로필로 복원"));
             restore.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, restore));
@@ -564,7 +569,7 @@ internal static class GeuttunDeckHistoryChecks
                 "Confirming restore opens the earlier layout and retains the prior active profile.");
         }
         finally { timer.Stop(); }
-        Console.WriteLine("PASS XL WPF profile menu lists snapshot counts and restores the preview as a new profile.");
+        Console.WriteLine("PASS XL WPF profile menu lists both recent and daily options and restores the daily preview as a new profile.");
     }
 
     private static IEnumerable<DependencyObject> VisualTree(DependencyObject root)
@@ -575,7 +580,7 @@ internal static class GeuttunDeckHistoryChecks
                 yield return descendant;
     }
 
-    private sealed class TestClock : TimeProvider
+    internal sealed class TestClock : TimeProvider
     {
         private DateTimeOffset now = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
         private long timestamp;

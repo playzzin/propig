@@ -96,7 +96,7 @@ internal sealed partial class QuickLauncherStore
     }
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
-        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool switchingProfile = false, bool forceBackup = false,
         Action<ProfilesFile>? inspect = null)
     {
         var info = new FileInfo(FilePath);
@@ -120,8 +120,8 @@ internal sealed partial class QuickLauncherStore
             // The previous revision is still on disk, under the account file mutex.
             snapshots.ProtectUpgrade(previous, data.Version);
             var after = Active(data);
-            if (!automatic) snapshots.BeforeWrite(whileEditing: true,
-                force: forceBackup || layout != (after.Id, after.Layout, after.ButtonCount));
+            if (!switchingProfile) snapshots.BeforeWrite(whileEditing: true, force: forceBackup,
+                layout: layout.Id == after.Id && (layout.Layout != after.Layout || layout.ButtonCount != after.ButtonCount));
         }
         try
         {
@@ -254,7 +254,7 @@ internal sealed partial class QuickLauncherStore
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    }, automatic:automatic);
+    }, switchingProfile: true);
 
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {
