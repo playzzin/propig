@@ -214,7 +214,7 @@ internal sealed partial class GeuttunDeckView
             advancedExpanded, expanded => advancedExpanded = expanded, shortcut =>
                 GeuttunDeckHotkey.MatchingKeys(state?.Pages ?? snapshot.Pages, pageId, index, shortcut),
             GroupOptions(profile, page, index, expected),
-            widgetSettings == null ? null : id => SetWidgetMode(true, id), store.LinkedLauncher.GroupChoices);
+            widgetSettings == null ? null : id => SetWidgetMode(true, id), store.LinkedLauncher.GroupChoices, store.Profiles(snapshot));
         CloseInspector();
         inspector = new(profile, pageId, index, expected,
             GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);

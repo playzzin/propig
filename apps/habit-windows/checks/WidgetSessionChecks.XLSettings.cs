@@ -89,7 +89,7 @@ internal static partial class WidgetSessionChecks
     {
         ProPigWindow? FindWindow(string id) => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window =>
             window.SurfaceName == WidgetEntry.ById(id)?.Label);
-        await WaitFor(() => FindWindow("geuttun-xl")?.IsVisible == true && FindWindow("clock")?.IsVisible == true, "XL과 시계 열기");
+        await WaitFor(() => FindWindow("geuttun-xl")?.IsVisible == true && FindWindow("clock")?.IsVisible == true, "그뚠뎃과 시계 열기");
         var xl = FindWindow("geuttun-xl")!;
         var clock = FindWindow("clock")!;
         var view = Visuals<GeuttunDeckView>(xl).Single();
@@ -116,7 +116,7 @@ internal static partial class WidgetSessionChecks
             await Paint();
         }
 
-        Check(xl.Title == "그뚠뎃 그뚠xl 위젯" && xl.SurfaceName == "그뚠xl", "장치용 XL 제목을 유지합니다.");
+        Check(xl.Title == "그뚠뎃 그뚠xl 위젯" && xl.SurfaceName == "그뚠뎃", "장치용 XL 제목을 유지합니다.");
         view.OpenEditor();
         await Press((Button)slots.Children[16]);
         await Press(Named<Button>(panel, "키 폴더 열어 편집"));
@@ -135,14 +135,14 @@ internal static partial class WidgetSessionChecks
             binder: null, types: [typeof(WidgetEntry), typeof(Window)], modifiers: null)!;
         settingsMethod.Invoke(controller, [WidgetEntry.ById("clock"), clock]);
         await Paint();
-        var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
+        var gear = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == WidgetEntry.ById("clock")!.WindowName + " · 위젯 설정");
         var renderPanel = Visuals<WidgetSettingsPanel>(panel).Single();
         var compactView = Named<RadioButton>(renderPanel,"간편형");
         compactView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,compactView));
         await Paint();
         Check(!ClockPlacement().IsVisible("date") && ClockPlacement().IsVisible("forecast") &&
             ClockPlacement().IsVisible("weather") && Named<RadioButton>(gear,"간편형").IsChecked==true,
-            "시계 간편형은 7일 예보를 유지하고 XL과 설정창을 함께 갱신합니다.");
+            "시계 간편형은 7일 예보를 유지하고 그뚠뎃과 설정창을 함께 갱신합니다.");
         var detailView = Named<RadioButton>(gear,"상세형");
         detailView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,detailView));
         await Paint();
@@ -155,11 +155,11 @@ internal static partial class WidgetSessionChecks
         xlPart.IsChecked = !initial;
         xlPart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, xlPart));
         await Paint();
-        Check(ClockPlacement().IsVisible(part.Key) != initial && gearPart.IsChecked == !initial, "XL의 표시 변경을 ⚙ 창에 즉시 반영합니다.");
+        Check(ClockPlacement().IsVisible(part.Key) != initial && gearPart.IsChecked == !initial, "그뚠뎃의 표시 변경을 ⚙ 창에 즉시 반영합니다.");
         gearPart.IsChecked = initial;
         gearPart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, gearPart));
         await Paint();
-        Check(ClockPlacement().IsVisible(part.Key) == initial && xlPart.IsChecked == initial, "⚙의 표시 변경을 XL이 즉시 읽습니다.");
+        Check(ClockPlacement().IsVisible(part.Key) == initial && xlPart.IsChecked == initial, "⚙의 표시 변경을 그뚠뎃이 즉시 읽습니다.");
         gear.Close();
         xl.Activate();
         await Paint();
@@ -200,7 +200,7 @@ internal static partial class WidgetSessionChecks
         await CopyAndUndo(renderPanel);
         settingsMethod.Invoke(controller, [WidgetEntry.ById("clock"), clock]);
         await Paint();
-        var otherGear = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == WidgetEntry.ById("clock")!.Label + " · 위젯 설정");
+        var otherGear = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == WidgetEntry.ById("clock")!.WindowName + " · 위젯 설정");
         var otherPanel = Visuals<WidgetSettingsPanel>(otherGear).Single();
         otherPanel.SelectTab(WidgetSettingsTab.Appearance);
         await Paint();
@@ -233,11 +233,11 @@ internal static partial class WidgetSessionChecks
         var desired = NativeWeatherForecast.Cities.First(city => city != weather.CurrentCity);
         weatherPicker.SelectedItem = desired;
         await Paint();
-        Check(weather.CurrentCity == desired && prefs.ReadCity(null) == desired, "XL에서 고른 예보 지역을 시계와 같은 저장소에서 읽습니다.");
+        Check(weather.CurrentCity == desired && prefs.ReadCity(null) == desired, "그뚠뎃에서 고른 예보 지역을 시계와 같은 저장소에서 읽습니다.");
         var revised = NativeWeatherForecast.Cities.First(city => city != desired);
         Check(weather.SelectForecastCity(revised), "시계 본문에서 예보 지역을 바꿉니다.");
         await Paint();
-        Check(Equals(weatherPicker.SelectedItem, revised) && prefs.ReadCity(null) == revised, "시계 지역 변경을 XL에 즉시 표시합니다.");
+        Check(Equals(weatherPicker.SelectedItem, revised) && prefs.ReadCity(null) == revised, "시계 지역 변경을 그뚠뎃에 즉시 표시합니다.");
 
         var behavior = Visuals<Expander>(renderPanel).Single(expander => AutomationProperties.GetAutomationId(expander) == "XLWidgetBehavior");
         behavior.IsExpanded = true;
@@ -248,7 +248,7 @@ internal static partial class WidgetSessionChecks
         await Paint();
         var note = (TextBlock)view.FindName("LayoutNoticeText");
         Check(ClockPlacement().Window.ClickThrough && note.IsVisible &&
-            note.Text == "XL 위젯 탭에서 언제든 끌 수 있어요 ·", "클릭 통과를 켜면 같은 위치에 실행 취소가 나타납니다.");
+            note.Text == "그뚠뎃 위젯 탭에서 언제든 끌 수 있어요 ·", "클릭 통과를 켜면 같은 위치에 실행 취소가 나타납니다.");
         var clockCard = Card("clock");
         clockCard.Focus();
         Check(GeuttunDeckInspectorChecks.SendKey(clockCard, Key.Z, ModifierKeys.Control), "위젯 모드 Ctrl+Z");
@@ -298,8 +298,8 @@ internal static partial class WidgetSessionChecks
         await Press((Button)slots.Children[2]);
         Check(view.InWidgetSettings && !xl.OwnedWindows.OfType<Window>().Any(window => window.IsVisible),
             "기존 저장한 배치 키도 XL 안에서 배치 목록을 엽니다.");
-        Check(xl.Title == "그뚠뎃 그뚠xl 위젯", "정확한 XL 창 제목을 다시 확인합니다.");
-        Console.WriteLine("PASS XL 위젯 탭, ⚙ 공유 값, 크기·배경·테마·고대비·클릭 통과·시계·날씨·배치·원격과 모드별 실행 취소");
+        Check(xl.Title == "그뚠뎃 그뚠xl 위젯", "정확한 그뚠뎃 창 제목을 다시 확인합니다.");
+        Console.WriteLine("PASS 그뚠뎃 위젯 탭, ⚙ 공유 값, 크기·배경·테마·고대비·클릭 통과·시계·날씨·배치·원격과 모드별 실행 취소");
     }
 
     private static byte LayeredOpacity(Window window) =>

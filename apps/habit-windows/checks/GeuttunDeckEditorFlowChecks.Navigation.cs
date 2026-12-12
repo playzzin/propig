@@ -23,7 +23,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
         var view = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException(),
             new GeuttunDeckLauncher(new WindowsLaunchMonitor(() => displays), _ => throw new InvalidOperationException()));
         var placement = new DesktopWidgetPlacement();
-        var host = new ProPigWindow("Private XL navigation", 962, 550, "그뚠xl") { Content = view, ShowInTaskbar = false };
+        var host = new ProPigWindow("Private XL navigation", 962, 550, "그뚠뎃") { Content = view, ShowInTaskbar = false };
         host.UseWidgetFrame();
         int settings = 0, writes = 0;
         host.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), () => {}, _ => settings++,

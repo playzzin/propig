@@ -55,8 +55,9 @@ internal sealed partial class GeuttunDeckStore
     internal const int NativeLauncherVersion = 7;
     internal const int GridVersion = 8;
     internal const int LinkedGroupVersion = 9;
+    internal const int ProfileAndMediaVersion = 10;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion;
 
     private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
         (key.Action, key.Target) == ("widget", "quick-launcher") ||
@@ -68,6 +69,10 @@ internal sealed partial class GeuttunDeckStore
 
     private static IEnumerable<GeuttunDeckKey> PageKeys(IEnumerable<GeuttunDeckPage> pages) =>
         pages.Where(page => page?.Keys != null).SelectMany(page => page.Keys.Values).Where(key => key != null);
+
+    // The file version its actions need, 0 when there are none. Versions 1 and 2 are decided by PrepareProfiles.
+    private static int ActionVersion(IEnumerable<GeuttunDeckPage> pages) => PageKeys(pages).SelectMany(key => key.Actions())
+        .Select(step => GeuttunDeckActions.Find(step?.Action)?.FileVersion ?? 0).DefaultIfEmpty().Max();
 
     internal bool UsesLauncherGroup(string target) =>
         PageKeys(LayoutPages(Read())).Any(key => key.Action == "launcher-group" && key.Target == target);
@@ -82,7 +87,8 @@ internal sealed partial class GeuttunDeckStore
         var animation = HasAnimatedIcons(pages);
         var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
             pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
-        var version = PageKeys(pages).Any(k => k.Action == "launcher-group") ? LinkedGroupVersion :
+        var actions = ActionVersion(pages);
+        var version = actions >= LinkedGroupVersion ? actions :
             // Older readers ignore Grid and PinNext. Only stored slots outside 8×4 require v8.
             GeuttunDeckGrid.Expanded(pages) ? GridVersion :
             PageKeys(pages).Any(HasNativeLauncherKey) ? NativeLauncherVersion :
@@ -212,7 +218,7 @@ internal sealed partial class GeuttunDeckStore
     private IReadOnlyList<SnapshotLayout> ReadSnapshot(DateTimeOffset stamp)
     {
         using var stream = snapshots.Open(stamp);
-        if (stream.Length > MaxFileBytes) throw new InvalidDataException("XL 배치 백업 파일이 너무 큽니다.");
+        if (stream.Length > MaxFileBytes) throw new InvalidDataException("그뚠뎃 배치 백업 파일이 너무 큽니다.");
         using var document = JsonDocument.Parse(stream);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(nameof(GeuttunDeckState.Version), out var versionElement) ||
@@ -255,7 +261,7 @@ internal sealed partial class GeuttunDeckStore
                 GeuttunDeckGrid.Validate(grid);
                 var pin = row.TryGetProperty(nameof(GeuttunDeckProfile.PinNext),out var flag) && flag.ValueKind == JsonValueKind.True;
                 if (version < GridVersion && GeuttunDeckGrid.Expanded(pages)) continue;
-                if (version < LinkedGroupVersion && PageKeys(pages).Any(k => k.Action == "launcher-group")) continue;
+                if (ActionVersion(pages) is >= LinkedGroupVersion and var needed && version < needed) continue;
                 layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected) with { Grid = grid, PinNext = pin });
             }
             catch (Exception error) when (error is JsonException or InvalidDataException)
@@ -350,7 +356,7 @@ internal sealed partial class GeuttunDeckStore
             PrepareProfiles(state);
             var profiles = state.Profiles!;
             var index = ProfileIndex(state, id);
-            if (profiles.Count == 1) throw new InvalidOperationException("그뚠XL에 프로필이 하나 이상 필요합니다.");
+            if (profiles.Count == 1) throw new InvalidOperationException("그뚠뎃에 프로필이 하나 이상 필요합니다.");
             if (state.ActiveProfileId == id) Activate(state, index + 1 < profiles.Count ? index + 1 : index - 1);
             profiles.RemoveAt(index);
         }, forceSnapshot:true);
@@ -361,8 +367,7 @@ internal sealed partial class GeuttunDeckStore
     private void ValidateProfiles(GeuttunDeckState state)
     {
         if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
-        if (state.Version < LinkedGroupVersion && PageKeys(LayoutPages(state)).Any(k => k.Action == "launcher-group"))
-            throw InvalidProfiles();
+        if (ActionVersion(LayoutPages(state)) is >= LinkedGroupVersion and var needed && state.Version < needed) throw InvalidProfiles();
         if (state.Version < GridVersion && GeuttunDeckGrid.Expanded(LayoutPages(state))) throw InvalidProfiles();
         if (state.Version < NativeLauncherVersion && PageKeys(LayoutPages(state)).Any(HasNativeLauncherKey))
             throw InvalidProfiles();
@@ -398,7 +403,7 @@ internal sealed partial class GeuttunDeckStore
         ValidateProfileApps(state);
     }
 
-    private static bool ValidId(string? id) => id is {Length: >= 1 and <= 64} &&
+    internal static bool ValidId(string? id) => id is {Length: >= 1 and <= 64} &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static InvalidDataException InvalidProfiles() => new("덱의 프로필 목록을 읽을 수 없습니다.");

@@ -97,6 +97,8 @@ internal sealed partial class GeuttunDeckStore
     internal Func<GeuttunDeckHotkey, Func<bool>, string>? SendHotkey { get; init; }
     // Toggles the default speaker ("speaker") or microphone ("mic") mute and reports the result.
     internal Func<string, Func<bool>, string>? ToggleAudio { get; init; }
+    // Sends one playback or volume key (GeuttunDeckMedia.All) and reports the result.
+    internal Func<string, Func<bool>, string>? ControlMedia { get; init; }
     internal int Capacity => displayed == null ? Model.Capacity : GeuttunDeckGrid.For(displayed).Capacity;
     internal string FilePath { get; }
     internal static string PathFor(string directory, string? account, GeuttunDeckKind kind) =>
@@ -207,27 +209,7 @@ internal sealed partial class GeuttunDeckStore
 
     // The file keeps only complete actions, as every earlier version reads them; the panel saves unfinished ones as none
     // (GeuttunDeckKeyLogic.ForStorage).
-    internal static bool ValidAction(string action, string target) => action switch
-    {
-        "launcher-group" => LauncherGroupChoice.Valid(target),
-        "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
-        "web" => GeuttunDeckTargets.CanAdd("web", target),
-        "app" => LocalPathShape(target) && (Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
-            Path.GetExtension(target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
-        "none" or "layouts" => target.Length == 0,
-        "hotkey" => GeuttunDeckHotkey.Named(target) != null,
-        "file" => GeuttunDeckDropTargets.IsFileShape(target),
-        "reveal" => GeuttunDeckDropTargets.IsLocalShape(target) && Path.GetFileName(target).Length > 0,
-        "folder" => LocalPathShape(target),
-        "page" or "group" => ValidId(target),
-        "next-page" or "previous-page" => target.Length == 0,
-        "audio" => target is "speaker" or "mic",
-        _ => false
-    };
-
-    private static bool LocalPathShape(string path) => path.Length is >= 3 and <= 2048 &&
-        char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/' &&
-        !path.AsSpan(2).Contains(':') && !path.Any(char.IsControl);
+    internal static bool ValidAction(string action, string target) => GeuttunDeckActions.Find(action)?.Accepts(target) == true;
 
     private static GeuttunDeckPage Page(GeuttunDeckState state, string pageId) =>
         state.Pages.FirstOrDefault(page => page.Id == pageId) ?? throw new InvalidOperationException(Changed);
@@ -296,12 +278,12 @@ internal sealed partial class GeuttunDeckStore
             throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
         // New local targets, including long/double press and sequence steps, must exist on this PC.
         var known = existing?.Actions().Select(step => (step.Action, step.Target)).ToHashSet() ?? [];
-        if (!restoring && key.Actions().Any(step => step.Action is "app" or "folder" or "file" or "reveal" &&
+        if (!restoring && key.Actions().Any(step => GeuttunDeckActions.Find(step.Action)?.LocalPath == true &&
                 step.Target.Length != 0 && !known.Contains((step.Action, step.Target)) && !GeuttunDeckLauncher.CanUseTarget(step.Action, step.Target)))
             throw new ArgumentException("이 PC에서 열 수 있는 앱, 파일 또는 폴더를 선택해 주세요.");
         key = key with { Title = key.Title.Trim(), Color = key.Color.ToUpperInvariant() };
         if (key == existing) return;
-        if (key.Action is "hotkey" or "page" or "none" or "layouts" or "file" or "reveal" or "sequence" or "audio" || key.HasExtensions() ||
+        if (GeuttunDeckActions.Find(key.Action)?.FileVersion >= 2 || key.HasExtensions() ||
             key.Action == "app" && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
             PrepareProfiles(state);
         RememberGroupAppearance(state, existing, key);

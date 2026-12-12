@@ -103,7 +103,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     id: 'pc-widgets',
     title: 'PC 위젯',
     shortTitle: 'PC 위젯',
-    summary: 'PC 상태와 AI 사용량을 확인하고 그뚠XL의 키를 꾸밉니다.',
+    summary: 'PC 상태와 AI 사용량을 확인하고 그뚠뎃의 키를 꾸밉니다.',
     description: '시계와 날씨를 보고, Windows 앱에서 공유한 PC별 측정값을 확인합니다.',
     path: '/propig/pc-widgets',
     menuItemId: 'shop-pc-widgets',

@@ -441,7 +441,7 @@ internal static partial class WidgetThemeChecks
         JsonNode.Parse(File.ReadAllText(Path.Combine(profile, "widget-state.json")))!["Preferences"]!.AsObject();
 
     private static ProPigWindow FindWidget(Application app, string id) => app.Windows.OfType<ProPigWindow>()
-        .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+        .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.WindowName} 위젯");
 
     private static RadioButton ThemeChoice(Window manager, string label) => Visuals<RadioButton>(manager)
         .Single(button => button.GroupName == "WidgetTheme" && Equals(button.Content, label));

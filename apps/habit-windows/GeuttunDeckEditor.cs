@@ -42,6 +42,11 @@ internal static partial class GeuttunDeckEditor
             return bar;
         }
         var glyph = id == "arrow" && previous ? "\uE72B" : Symbols.FirstOrDefault(symbol => symbol.Id == id).Glyph ?? Symbols[0].Glyph;
+        return Glyph(glyph, size, ink);
+    }
+
+    internal static TextBlock Glyph(string glyph, double size, Brush? ink = null)
+    {
         var text = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = size,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (ink == null) text.SetResourceReference(TextBlock.ForegroundProperty, "HabitText"); else text.Foreground = ink;
@@ -190,7 +195,7 @@ internal static partial class GeuttunDeckEditor
         Style chip, Action<GeuttunDeckKey, object?> save, Action runKey, Action? previous, Action? next,
         bool advancedExpanded, Action<bool> rememberAdvanced, Func<string, string?>? shortcutReferences = null,
         GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null,
-        Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null)
+        Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null, IReadOnlyList<(string Id, string Name)>? profiles = null)
     {
         var body = new DockPanel();
         Button FormCommand(string label, Action? run = null) => Command(label, run, secondaryStyle: chip);
@@ -232,7 +237,7 @@ internal static partial class GeuttunDeckEditor
         }
         var actionLabel = Label(form, "누를 때 실행할 동작");
         var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
-            shortcutReferences: shortcutReferences, launcherChoices: launcherChoices);
+            shortcutReferences: shortcutReferences, launcherChoices: launcherChoices, profiles: profiles);
         AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
         var configureWidget = FormCommand("이 위젯 설정 →", () => openWidgetSettings?.Invoke(main.Target));
         void WidgetLink() => configureWidget.Visibility =
@@ -422,7 +427,9 @@ internal static partial class GeuttunDeckEditor
             else Choose(symbol, id);
         }));
 
-        string autoTitle = "";
+        // A playback key that still has its supplied name follows the chosen item. A typed name always stays.
+        string autoTitle = original is { Action: GeuttunDeckActions.Media } &&
+            GeuttunDeckMedia.Find(original.Target)?.Title == original.Title ? original.Title : "";
         void SuggestTitle(string value)
         {
             if (!string.IsNullOrWhiteSpace(title.Text) && title.Text != autoTitle) return;
@@ -463,7 +470,13 @@ internal static partial class GeuttunDeckEditor
                 SuggestTitle(audio.Title);
                 main.SuggestArtwork?.Invoke(audio);
             }
-            else if (main.KindId == "launcher-group" && main.TargetName.Length > 0) SuggestTitle(main.TargetName);
+            else if (main.KindId == GeuttunDeckActions.Media && GeuttunDeckMedia.Find(main.Target)?.ToKey() is { } media)
+            {
+                SuggestTitle(media.Title);
+                main.SuggestArtwork?.Invoke(media);
+            }
+            else if (main.KindId is "launcher-group" or GeuttunDeckActions.Profile && main.Target.Length > 0 &&
+                main.TargetName.Length > 0) SuggestTitle(main.TargetName);
             else if (main.KindId == "sequence") SuggestTitle("연속 동작");
             updating = false;
             Changed(field);

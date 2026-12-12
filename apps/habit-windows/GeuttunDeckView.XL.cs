@@ -229,7 +229,7 @@ internal sealed partial class GeuttunDeckView
         var generation = revision;
         var key = press.Key;
         var action = step?.Action ?? key.Action;
-        var turn = action is "next-page" or "previous-page" or "page" or "group";
+        var turn = GeuttunDeckActions.Find(action)?.TurnsPage == true;
         var destination = action is "page" or "group" ? step?.Target ?? key.Target : turn
             ? GeuttunDeckStore.CyclePage(state, press.Page, action == "next-page" ? 1 : -1) : press.Page;
         var source = buttons[press.Slot];
@@ -246,6 +246,13 @@ internal sealed partial class GeuttunDeckView
             if (!SameView()) return;
             var latest = store.Read();
             var warning = !status.StartsWith('✓');
+            if (!warning && store.ActiveProfile(latest) != press.Profile && action == GeuttunDeckActions.Profile)
+            {
+                state = latest;
+                Display();
+                Say(Caption(status, warning));
+                return;
+            }
             if (!store.SourceKeyMatches(latest, press.Profile, press.Page, press.Slot, key) ||
                 latest.ActivePageId != (warning ? press.Page : destination))
             {
@@ -423,7 +430,7 @@ internal sealed partial class GeuttunDeckView
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;
-        var disconnected = key?.Action == "launcher-group" && !linkedChoices.ContainsKey(key.Target);
+        var disconnected = key?.Action == "launcher-group" && !linkedChoices.ContainsKey(key.Target) || MissingProfile(key);
         var showCaption = key != null && (showLabels || editing || disconnected);
         grid.RowDefinitions.Add(new RowDefinition());
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -448,6 +455,7 @@ internal sealed partial class GeuttunDeckView
             var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image);
             var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
             FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
+                (GeuttunDeckMedia.Face(key) is { } glyph ? GeuttunDeckEditor.Glyph(glyph, 36, ink) : null) ??
                 GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
             double size = (custom == null && brand == null ? 34 : 64) * scale;
             var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
