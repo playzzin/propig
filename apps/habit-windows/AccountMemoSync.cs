@@ -25,7 +25,7 @@ internal sealed class AccountMemoSync : IDisposable
     private CancellationTokenSource? watchCancellation;
     private Task watchTask = Task.CompletedTask;
     private Task writeTask = Task.CompletedTask;
-    private bool disposed, running, queued, backingOff;
+    private bool disposed, running, queued, backingOff, refreshRequested;
     private long timerStarted;
     private string? retryId;
 
@@ -82,7 +82,11 @@ internal sealed class AccountMemoSync : IDisposable
         EnsureWatch();
         if (retry != null) retryId = retry;
         queued = true;
-        if (force) backingOff = false;
+        if (force)
+        {
+            backingOff = false;
+            refreshRequested = true;
+        }
         if (!backingOff || !timer.IsEnabled) Schedule(WriteDelay);
     }
 
@@ -165,6 +169,7 @@ internal sealed class AccountMemoSync : IDisposable
         running = true;
         backingOff = false;
         queued = false;
+        refreshRequested = false;
         var cancel = lifetime.Token;
         var retry = retryId;
         retryId = null;
@@ -219,7 +224,8 @@ internal sealed class AccountMemoSync : IDisposable
             var now = Stopwatch.GetTimestamp();
             foreach (var id in lastEditorInput.Where(pair => pair.Value + EditorIdleTicks <= now).Select(pair => pair.Key).ToArray())
                 lastEditorInput.Remove(id);
-            if (retryConnection)
+            // A refresh pressed while this write was failing asks for another attempt now, not after the automatic delay.
+            if (retryConnection && !refreshRequested)
             {
                 backingOff = true;
                 Schedule(TimeSpan.FromSeconds(30));
