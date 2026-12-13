@@ -514,7 +514,7 @@ internal sealed partial class GeuttunDeckView
         try
         {
             // Every profile a snapshot holds can come back, not only the one active when it was taken.
-            var snapshots = await Task.Run(() => store.ListSnapshots(includeInactiveProfiles: true));
+            var snapshots = await Task.Run(() => store.ListSnapshots(includeInactiveProfiles: true, includeDaily: true));
             if (!Available()) return;
             if (snapshots.Count == 0)
             {

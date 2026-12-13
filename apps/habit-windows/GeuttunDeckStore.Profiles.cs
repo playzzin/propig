@@ -126,7 +126,7 @@ internal sealed partial class GeuttunDeckStore
             PrepareProfiles(state);
             Activate(state, ProfileIndex(state, id));
             changed = true;
-        }, () => changed, snapshotWhileEditing: false);
+        }, () => changed, snapshotWhileEditing: false, switchingProfile: true);
     }
 
     // Switch for the app in front. returnProfile is where an unconnected app goes back to (null after returning).
@@ -140,7 +140,7 @@ internal sealed partial class GeuttunDeckStore
             Activate(state, ProfileIndex(state, id));
             state.AutoProfileReturnId = returnProfile;
             changed = true;
-        }, () => changed, snapshotWhileEditing: false, keepProfileHistory: true);
+        }, () => changed, snapshotWhileEditing: false, keepProfileHistory: true, switchingProfile: true);
     }
 
     internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
@@ -168,14 +168,16 @@ internal sealed partial class GeuttunDeckStore
 
     internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots() => ListSnapshots(includeInactiveProfiles: false);
 
-    internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots(bool includeInactiveProfiles)
+    internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots(bool includeInactiveProfiles, bool includeDaily = false)
     {
         var choices = new List<GeuttunDeckSnapshot>();
-        foreach (var stamp in snapshots.Dates())
+        var points = includeDaily ? snapshots.History() : snapshots.Dates().Select(stamp => new BackupPoint(stamp));
+        foreach (var point in points)
         {
             try
             {
-                choices.AddRange(DescribeSnapshot(stamp).Where(profile => includeInactiveProfiles || profile.IsActive));
+                choices.AddRange(ReadSnapshot(point.Stamp, point.Day).Select(layout => layout.Description with { Day = point.Day })
+                    .Where(profile => includeInactiveProfiles || profile.IsActive));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
@@ -193,11 +195,11 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckState RestoreSnapshot(GeuttunDeckSnapshot snapshot, string? profileId)
     {
         const string changed = "선택한 배치 백업이 바뀌었습니다. 목록을 다시 열어 주세요.";
-        var layout = ReadSnapshot(snapshot.SavedAt).FirstOrDefault(profile => profileId == null
+        var layout = ReadSnapshot(snapshot.SavedAt, snapshot.Day).FirstOrDefault(profile => profileId == null
             ? profile.Description.IsActive : profile.Description.ProfileId == profileId);
         if (layout == null) throw new InvalidOperationException(changed);
         bool previewedLayout = (profileId == null && snapshot.IsActive) || snapshot.ProfileId == layout.Description.ProfileId;
-        if (previewedLayout && layout.Description != snapshot) throw new InvalidOperationException(changed);
+        if (previewedLayout && layout.Description != (snapshot with { Day = null })) throw new InvalidOperationException(changed);
         return AddImportedProfile(snapshot.RestoredName, TransferPages(layout.Pages, out _), layout.ActivePageId, layout.Grid, layout.PinNext);
     }
 
@@ -209,9 +211,9 @@ internal sealed partial class GeuttunDeckStore
         new(new(stamp, name, pages.Count, pages.Sum(page => page.Keys.Count)) { ProfileId = id, IsActive = isActive },
             pages, activePageId);
 
-    private IReadOnlyList<SnapshotLayout> ReadSnapshot(DateTimeOffset stamp)
+    private IReadOnlyList<SnapshotLayout> ReadSnapshot(DateTimeOffset stamp, DateOnly? day = null)
     {
-        using var stream = snapshots.Open(stamp);
+        using var stream = snapshots.Open(stamp, day);
         if (stream.Length > MaxFileBytes) throw new InvalidDataException("XL 배치 백업 파일이 너무 큽니다.");
         using var document = JsonDocument.Parse(stream);
         var root = document.RootElement;
