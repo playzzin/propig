@@ -1,0 +1,54 @@
+.scope {
+  --pop: cubic-bezier(.2, 1.5, .4, 1);
+  --settle: cubic-bezier(.22, 1, .36, 1);
+  --pull: cubic-bezier(.55, 0, .85, .35);
+}
+.scope:is([data-motion-paused], [data-motion-paused] *),
+.scope [data-motion-paused],
+.scope [data-motion-paused] *,
+.scope[data-motion-paused] *,
+.scope :is([data-motion-paused], [data-motion-paused] *)::before,
+.scope :is([data-motion-paused], [data-motion-paused] *)::after,
+.scope[data-motion-paused] *::before,
+.scope[data-motion-paused] *::after { animation-play-state: paused !important; }
+
+.accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.number { display: inline-block; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.digit { display: inline-block; position: relative; line-height: 1.15; height: 1.15em; vertical-align: bottom; overflow: hidden; }
+.digit > span { display: block; animation: roll .68s var(--roll-delay) cubic-bezier(.22,.85,.38,1) both; }
+.number [data-glyph]::after { content: attr(data-glyph); }
+.digit > span::before { content: attr(data-strip); position: absolute; white-space: pre; bottom: 100%; left: 0; width: 100%; }
+@keyframes roll { 0% { translate: 0 700%; } 88% { translate: 0 -5%; } 100% { translate: 0 0; } }
+.seal { display: inline-grid; position: relative; place-items: center; border: 2px solid currentColor; border-radius: 8px; padding: .32em .65em; font-weight: 900; line-height: 1.2; color: #d43e32; rotate: -9deg; animation: press 520ms var(--stamp-delay) var(--settle) both; }
+.seal::after { content: ''; position: absolute; inset: 2px; border: 1px solid currentColor; border-radius: 4px; animation: bleed 520ms calc(var(--stamp-delay) + .22s) ease-out both; }
+@keyframes press { 0% { scale: 1.9; opacity: 0; } 40% { scale: .86; opacity: 1; } 63% { scale: 1.08; } 100% { scale: 1; } }
+@keyframes bleed { from { scale: .94; opacity: 0; } 40% { box-shadow: 0 0 4px currentColor; } to { scale: 1; opacity: .75; } }
+.caret { display: inline-block; width: 2px; height: .9em; margin-left: 2px; vertical-align: -.05em; background: currentColor; animation: blink 1.2s steps(2,end) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .digit > span, .seal, .seal::after, .caret { animation: none; }
+  .caret { display: none; }
+}
+
+/* Fixed to the actual scrollport, including a sidebar or a collapsed header. */
+.rail { position: fixed; z-index: 21; height: 3px; top: 0; left: 0; pointer-events: none; background: #91b8d62e; }
+.rail::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg,#0ab59d,#46d4e5 65%,#ffc648); transform-origin: left; transform: scaleX(var(--progress,0)); }
+.rail > span { position: absolute; top: 0; width: 42px; left: 0; transform: translateX(calc(var(--progress, 0) * var(--travel-width, 0px))); }
+.rail img { display: block; position: absolute; max-width: none; width: 34px; height: 34px; top: -1px; left: 0; filter: drop-shadow(0 1px 1px #09102377); }
+.rail[data-between]:not([data-walking]) img:first-child { scale: .55; opacity: .42; transform-origin: top; }
+.rail img + img { display: none; width: 42px; height: 42px; top: -6px; }
+.rail[data-end] img + img { display: block; }
+.rail[data-end] img:first-child { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .rail img:first-child { transition: scale .21s var(--settle), opacity .18s ease; transform-origin: top; }
+  .scope { animation: enterPage .33s var(--settle) backwards; }
+  .rail[data-walking]:not([data-end]) img:first-child { animation: walk .34s ease-in-out infinite; }
+  .rail[data-end] img + img { animation: flop .53s var(--settle) both; }
+  .scope :is(button,a):is(:hover,:focus-visible,:active) :is([data-motion-arrow],:global(.lucide-arrow-up-right),:global(.lucide-arrow-right)) {
+    display: inline-block; animation: arrow .48s var(--settle);
+  }
+}
+@keyframes enterPage { from { opacity: .42; clip-path: inset(0 0 5% 0); } to { opacity: 1; clip-path: inset(0); } }
+@keyframes walk { 20% { translate: 0 -2px; rotate: -6deg; } 74% { translate: 0 1px; rotate: 6deg; } }
+@keyframes flop { from { scale: .6; rotate: -32deg; } 55% { translate: 0 4px; scale: 1.12 .84; rotate: 4deg; } }
+@keyframes arrow { 15% { translate: -1px 1px; } 48% { translate: 6px -6px; opacity: 0; } 49% { translate: -5px 5px; opacity: 0; } 100% { translate: 0; opacity: 1; } }
