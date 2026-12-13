@@ -196,16 +196,26 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
     {
         if (boundary == null) return;
         const string generationField = "geuttunGen";
-        var prefix = $"{Documents}/users/{boundary.Uid}/";
+        var user = $"{Documents}/users/{boundary.Uid}";
+        var prefix = user + "/";
         // The marker authorizes the write. The queued edit supplies the generation.
         var generation = boundary.Expected?.ToUnixTimeMilliseconds() ?? 0;
         foreach (var write in writes.OfType<JsonObject>())
         {
-            if (write["update"] is not JsonObject update || GetText(update["name"]) is not { } name ||
-                !name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            var path = name[prefix.Length..].Split('/');
-            if (path.Length != 2 || path[0] is not ("todoListTasks" or "todoListCategories" or "todoWidgetSync" or
-                "stickyNotes" or "habitTracker" or "pcWidgetDevices" or "pcWidgetSettings")) continue;
+            if (write["update"] is not JsonObject update || GetText(update["name"]) is not { } name) continue;
+            if (name == user)
+            {
+                // users/{uid} itself: only a masked write of one of its 그뚠 fields (geuttunUserFields in firestore.rules).
+                if (write["updateMask"]?["fieldPaths"] is not JsonArray fieldPaths ||
+                    !fieldPaths.Any(field => GetText(field) is "memoCategoryNames" or "stickyNotesTagColors")) continue;
+            }
+            else
+            {
+                if (!name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var path = name[prefix.Length..].Split('/');
+                if (path.Length != 2 || path[0] is not ("todoListTasks" or "todoListCategories" or "todoWidgetSync" or
+                    "stickyNotes" or "habitTracker" or "pcWidgetDevices" or "pcWidgetSettings")) continue;
+            }
 
             var fields = (update["fields"] ??= new JsonObject()).AsObject();
             fields[generationField] = Encode(JsonValue.Create(generation));

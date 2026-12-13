@@ -92,9 +92,9 @@ export default function PropigMemosPage() {
               aria-expanded={isManageOpen}
               aria-controls="memo-default-management"
               aria-label="메모 보기 설정"
+              title="처음 보여줄 화면"
             >
               <i className="fa-solid fa-sliders" aria-hidden="true" />
-              <span>보기 설정</span>
             </ManageButton>
           </MemoToolbar>
 
@@ -144,10 +144,10 @@ const MemoPageShell = styled.section`
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 
   body[data-propig-design='codeit'] & {
-    gap: 14px;
+    gap: 8px;
   }
 `;
 
@@ -160,7 +160,7 @@ const MemoToolbar = styled.div`
   flex-wrap: wrap;
 
   body[data-propig-design='codeit'] & {
-    padding: 12px;
+    padding: 4px 6px;
     border: 1px solid var(--codeit-border);
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.9);
@@ -186,10 +186,10 @@ const ModeBar = styled.div`
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
 
   body[data-propig-design='codeit'] & {
@@ -199,12 +199,14 @@ const ModeBar = styled.div`
 `;
 
 const ModeButton = styled.button<{ $active?: boolean }>`
-  height: 36px;
+  height: 30px;
+  min-width: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 0.82rem;
   border: 1px solid ${({ $active }) => ($active ? 'rgba(16, 185, 129, 0.42)' : 'transparent')};
   border-radius: 9px;
   background: ${({ $active }) => ($active ? 'rgba(16, 185, 129, 0.16)' : 'transparent')};
@@ -236,7 +238,7 @@ const ModeButton = styled.button<{ $active?: boolean }>`
   }
 
   @media (max-width: 720px) {
-    height: 34px;
+    height: 32px;
     padding: 0 10px;
   }
 `;

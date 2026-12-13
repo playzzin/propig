@@ -810,6 +810,7 @@ try
     await ClaudeStatusRelayChecks.Run();
     await CheckProviders(fixture.FullName);
     await WidgetDataSafetyChecks.Run(fixture.FullName);
+    await MemoCategoryChecks.Run(fixture.FullName);
 }
 finally { fixture.Delete(recursive: true); }
 
