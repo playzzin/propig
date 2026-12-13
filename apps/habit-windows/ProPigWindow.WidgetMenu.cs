@@ -14,6 +14,7 @@ internal sealed partial class ProPigWindow
     public bool IsLayoutLocked => (bool)GetValue(IsLayoutLockedProperty);
     internal event Action<ProPigWindow>? SizeMoveStarted;
     internal static readonly RoutedCommand WidgetSizePresetCommand = new();
+    internal static readonly RoutedCommand ManageWidgetsCommand = new();
     internal (Func<bool> Compact, Action Toggle)? RecordViewSwitch { get; set; }
 
     internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action<WidgetSettingsTab> configure, Action pin,
@@ -23,21 +24,28 @@ internal sealed partial class ProPigWindow
         widgetEntry = entry;
         changeWidgetOptions = setWindow;
         openAppearanceSettings = () => configure(WidgetSettingsTab.Appearance);
+        SetValue(HasXlFramePropertyKey, entry.Surface == DesktopSurface.GeuttunXL);
         if (PcMiraBoxModel.IsDeck(entry.Surface))
             SetValue(HasMiraSkinFramePropertyKey, true);
         if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))
             Loaded += (_, _) => FitToMonitorWorkArea();
         SetValue(HasWidgetSettingsProperty, true);
-        CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure(WidgetSettingsTab.Display)));
+        CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, e) =>
+        {
+            if (e.Parameter is WidgetCharacterButton face && IsXlCharacterEnabled)
+                ShowXlCharacterPicker(face, () => configure(WidgetSettingsTab.Display));
+            else configure(e.Parameter is WidgetSettingsTab tab ? tab : WidgetSettingsTab.Display);
+        }));
+        CommandBindings.Add(new CommandBinding(ManageWidgetsCommand, (_, _) => manage()));
         CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => SetWidgetCollapsed(!IsWidgetCollapsed)));
         CommandBindings.Add(new CommandBinding(ToggleWidgetPinCommand, (_, _) => pin()));
         CommandBindings.Add(new CommandBinding(ToggleLayoutLockCommand, (_, _) => toggleLock()));
         CommandBindings.Add(new CommandBinding(WidgetActionCommand, (_, e) =>
             OpenWidgetMenu(e.OriginalSource as UIElement ?? this, PlacementMode.Bottom)));
 
-        static MenuItem Item(string label, Action action)
+        MenuItem Item(string label, Action action, string? symbol = null)
         {
-            var item = new MenuItem { Header = label };
+            var item = new MenuItem { Header = label, Icon = HasXlFrame ? WidgetFlyout.Icon(symbol) : null };
             item.Click += (_, e) => { e.Handled = true; action(); };
             return item;
         }
@@ -73,25 +81,37 @@ internal sealed partial class ProPigWindow
             sizes.Items.Add(Item("크기 키우기 (+10%p)", () => Step(10)));
             sizes.Items.Add(Item("크기 줄이기 (−10%p)", () => Step(-10)));
         }
-        var layoutLock = Item("이동·크기 잠금", toggleLock);
-        var alwaysOnTop = Item("항상 위", pin);
-        var collapse = Item("창 접기", () => SetWidgetCollapsed(!IsWidgetCollapsed));
+        var layoutLock = Item("이동·크기 잠금", toggleLock, "\uE72E");
+        var alwaysOnTop = Item("항상 위", pin, "\uE718");
+        var collapse = Item("창 접기", () => SetWidgetCollapsed(!IsWidgetCollapsed), "\uE70E");
         alwaysOnTop.IsCheckable = true;
+        if (HasXlFrame) sizes.Icon = WidgetFlyout.Icon("\uE7F4");
         context.Items.Add(sizes);
-        if (setWindow != null) context.Items.Add(BuildWidgetTransparencyMenu());
+        if (setWindow != null)
+        {
+            var opacity = BuildWidgetTransparencyMenu();
+            if (HasXlFrame) opacity.Icon = WidgetFlyout.Icon("\uE790");
+            context.Items.Add(opacity);
+        }
         context.Items.Add(layoutLock);
         context.Items.Add(alwaysOnTop);
         context.Items.Add(collapse);
         context.Items.Add(new Separator());
-        context.Items.Add(Item("위젯 설정…", () => configure(WidgetSettingsTab.Display)));
-        context.Items.Add(Item("창 동작 설정", () => configure(WidgetSettingsTab.Behavior)));
-        foreach (var (label, action) in widgetMenuActions) context.Items.Add(Item(label, action));
-        context.Items.Add(Item("위젯 관리…", manage));
+        context.Items.Add(Item("위젯 설정…", () => configure(WidgetSettingsTab.Display), "\uE713"));
+        context.Items.Add(Item("창 동작 설정", () => configure(WidgetSettingsTab.Behavior), "\uE9E9"));
+        foreach (var (label, action, symbol) in widgetMenuActions) context.Items.Add(Item(label, action, symbol));
+        context.Items.Add(Item("위젯 관리…", manage, "\uECA5"));
         context.Items.Add(new Separator());
-        context.Items.Add(Item("위젯 닫기", RequestClose));
+        context.Items.Add(Item("위젯 닫기", RequestClose, "\uE711"));
         context.Opened += (_, _) =>
         {
+            SetWidgetMenuActive(true);
             sizes.IsEnabled = !IsLayoutLocked;
+            if (HasXlFrame)
+            {
+                layoutLock.Icon = WidgetFlyout.Icon(IsLayoutLocked ? "\uE785" : "\uE72E");
+                collapse.Icon = WidgetFlyout.Icon(IsWidgetCollapsed ? "\uE70D" : "\uE70E");
+            }
             layoutLock.Header = IsLayoutLocked ? "잠금 풀기" : "이동·크기 잠금";
             // A summoned XL is temporarily topmost. The menu shows the saved preference.
             alwaysOnTop.IsChecked = presentation?.Window is { } saved ? saved.AlwaysOnTop : Topmost;
@@ -99,17 +119,21 @@ internal sealed partial class ProPigWindow
         };
         context.Closed += (_, _) =>
         {
+            SetWidgetMenuActive(false);
             context.ClearValue(ContextMenu.PlacementProperty);
             context.ClearValue(ContextMenu.PlacementTargetProperty);
         };
+        if (HasXlFrame) WidgetFlyout.Attach(context);
         ContextMenu = context;
 
         var guides = new WidgetSnapGuides();
         Closed += (_, _) => guides.Dispose();
         IsVisibleChanged += (_, _) => ResetHoverEffect();
         StateChanged += (_, _) => ResetHoverEffect();
-        Activated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
-        Deactivated += (_, _) => { if (presentation?.Window.ClearWhenActive == true) ResetHoverEffect(); };
+        Activated += (_, _) => { if (presentation?.Window is { ClearWhenActive:true } or { DimWhenIdle:true }) ResetHoverEffect(); };
+        Deactivated += (_, _) => { if (presentation?.Window is { ClearWhenActive:true } or { DimWhenIdle:true }) ResetHoverEffect(); };
+        MouseEnter += (_,_) => { if (presentation?.Window.DimWhenIdle == true) ApplyWindowOptions(); };
+        MouseLeave += (_,_) => { if (presentation?.Window.DimWhenIdle == true) ApplyWindowOptions(); };
         SourceInitialized += (_, _) =>
         {
             ApplyWindowOptions();

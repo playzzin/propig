@@ -101,11 +101,11 @@ internal sealed class GeuttunDeckAutoProfiles
             Schedule(OwnerCheck);
         }
         else if (LatestApp is { } app && previous != null &&
-            ((previous.AutoProfilesPaused == true) != (updated.AutoProfilesPaused == true) ||
+            ((previous.SwitchingBlocked) != (updated.SwitchingBlocked) ||
              store.ProfileForApp(previous, app.Exe) != store.ProfileForApp(updated, app.Exe)))
         {
             pending = true;
-            Schedule(updated.AutoProfilesPaused == true ? OwnerCheck : Debounce);
+            Schedule(updated.SwitchingBlocked ? OwnerCheck : Debounce);
         }
     }
 
@@ -152,7 +152,7 @@ internal sealed class GeuttunDeckAutoProfiles
         // Our window and shell overlays leave the last eligible app available when editing ends.
         foregroundAt = Stopwatch.GetTimestamp();
         pending = true;
-        if (layout?.AutoProfilesPaused != true && timer.Interval > Debounce) Schedule(Debounce);
+        if (layout?.SwitchingBlocked != true && timer.Interval > Debounce) Schedule(Debounce);
     }
 
     private void Schedule(TimeSpan interval)
@@ -170,7 +170,7 @@ internal sealed class GeuttunDeckAutoProfiles
             return;
         }
 
-        if (!pending || displayed.AutoProfilesPaused == true || LatestApp is not { } app)
+        if (!pending || displayed.SwitchingBlocked || LatestApp is not { } app)
         {
             timer.Interval = OwnerCheck;
             return;
@@ -200,13 +200,13 @@ internal sealed class GeuttunDeckAutoProfiles
         {
             // Respect manual changes or a pause written since this view last loaded its layout.
             var latest = store.Read();
-            if (latest.AutoProfilesPaused == true || store.ActiveProfile(latest) != active ||
+            if (latest.SwitchingBlocked || store.ActiveProfile(latest) != active ||
                 store.ProfileForApp(latest, app.Exe) != match || latest.AutoProfileReturnId != displayed.AutoProfileReturnId ||
                 !store.Profiles(latest).Any(profile => profile.Id == target))
             {
                 // Another window or app instance changed the file: decide again from what it holds now.
                 layout = latest;
-                if (latest.AutoProfilesPaused != true && store.ActiveProfile(latest) == active)
+                if (!latest.SwitchingBlocked && store.ActiveProfile(latest) == active)
                 {
                     pending = true;
                     timer.Interval = Debounce;

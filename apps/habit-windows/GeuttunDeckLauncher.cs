@@ -26,7 +26,7 @@ internal sealed class GeuttunDeckLauncher(WindowsLaunchMonitor? monitors = null,
 
     private static WindowsLaunchTarget? Resolve(string action, string path) =>
         action == "reveal" ? WindowsLaunchTarget.ResolveContainingFolder(path) :
-        action is "app" or "folder" or "file" && WindowsLaunchTarget.ResolveDeckPath(path) is { Arguments: null } target &&
+        action is "app" or "folder" or "file" && WindowsLaunchTarget.ResolveDeckPath(path) is { } target &&
             target.DeckAction == action ? target : null;
 
     internal async Task<string> RunAsync(GeuttunDeckKey key, string? selected, nint hostMonitor, Func<bool> current)

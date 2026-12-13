@@ -59,7 +59,7 @@ internal static partial class GeuttunDeckEditor
     {
         var button = new Button { Content = label, Margin = new Thickness(2), Padding = new Thickness(8, 4, 8, 4) };
         if (!primary && secondaryStyle != null) button.Style = secondaryStyle;
-        else button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "HabitButton");
+        else button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "XlChip");
         AutomationProperties.SetName(button, label);
         if (run != null) button.Click += (_, _) => run();
         return button;
@@ -70,6 +70,7 @@ internal static partial class GeuttunDeckEditor
         var field = new TextBox { Text = value, MaxLength = max, MinHeight = 30, Padding = new Thickness(7, 4, 7, 4) };
         field.IsUndoEnabled = !autoSave;
         field.SetResourceReference(FrameworkElement.StyleProperty, "WidgetManagerSearch");
+        field.SetResourceReference(Control.BorderBrushProperty, "WidgetFlatEdge");
         AutomationProperties.SetName(field, name);
         return field;
     }
@@ -77,7 +78,7 @@ internal static partial class GeuttunDeckEditor
     private static ComboBox Choices(string name, IEnumerable<(string Id, string Name)> values, string? selected)
     {
         var combo = new ComboBox { MinHeight = 31 };
-        combo.SetResourceReference(FrameworkElement.StyleProperty, "WidgetWeatherCities");
+        combo.SetResourceReference(FrameworkElement.StyleProperty, "XlList");
         AutomationProperties.SetName(combo, name);
         foreach (var (id, caption) in values)
         {
@@ -166,7 +167,7 @@ internal static partial class GeuttunDeckEditor
     internal sealed record GroupEditor(Action? Create, Action? Open, bool CloseAfterRun, Action<bool>? SetCloseAfterRun);
 
     internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, TextBox SearchField, Func<bool> Flush,
-        Action Stop, Action RefreshPreview, Action<string> SelectAction)
+        Action Stop, Action RefreshPreview, Action<string> SelectAction, Action<string> QuickAdd)
     {
         internal void FocusSearch(string? text = null)
         {
@@ -188,7 +189,8 @@ internal static partial class GeuttunDeckEditor
     internal static KeyForm BuildForm(Window owner, string slot, GeuttunDeckKey? original, IReadOnlyList<GeuttunDeckPage> pages,
         Style chip, Action<GeuttunDeckKey, object?> save, Action runKey, Action? previous, Action? next,
         bool advancedExpanded, Action<bool> rememberAdvanced, Func<string, string?>? shortcutReferences = null,
-        GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null)
+        GroupEditor? groupEditor = null, Action<string>? openWidgetSettings = null,
+        Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null)
     {
         var body = new DockPanel();
         Button FormCommand(string label, Action? run = null) => Command(label, run, secondaryStyle: chip);
@@ -217,15 +219,20 @@ internal static partial class GeuttunDeckEditor
         ToolTipService.SetShowOnDisabled(run, true);
         var preview = new KeyPreview(slot, run);
         var search = new StackPanel();
-        form.Children.Add(search);
+        if (original == null) form.Children.Add(search);
         form.Children.Add(preview);
         var nameLabel = Label(form, "키 이름");
         var title = Field("키 이름", original?.Title ?? "", GeuttunDeckTargets.LabelLimit, autoSave: true);
         AutomationProperties.SetLabeledBy(title, nameLabel);
         form.Children.Add(title);
+        if (original != null)
+        {
+            search.Margin = new Thickness(0, 10, 0, 0);
+            form.Children.Add(search);
+        }
         var actionLabel = Label(form, "누를 때 실행할 동작");
         var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "none", original?.Target ?? ""), error, chip,
-            shortcutReferences: shortcutReferences);
+            shortcutReferences: shortcutReferences, launcherChoices: launcherChoices);
         AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
         var configureWidget = FormCommand("이 위젯 설정 →", () => openWidgetSettings?.Invoke(main.Target));
         void WidgetLink() => configureWidget.Visibility =
@@ -235,14 +242,15 @@ internal static partial class GeuttunDeckEditor
         var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, chip, shortcutReferences);
         sequence.Show(main.KindId == "sequence");
         bool quickReplacement = false;
-        var searchField = AddSearch(search, pages, pick =>
+        void ChooseFromCatalog(Pick pick)
         {
             quickReplacement = pick.Quick;
             if (pick.Action == "group") groupEditor?.Create?.Invoke();
             else main.ApplyPick(pick);
-        }, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
+        }
+        var searchField = AddSearch(search, pages, ChooseFromCatalog, chip, groupEditor?.Create != null, () => main.KindId, out var refreshTiles);
         if (groupEditor?.Open is { } openGroup)
-            form.Children.Add(FormCommand("묶음 열어 편집", openGroup));
+            form.Children.Add(FormCommand("키 폴더 열어 편집", openGroup));
 
         var colorLabel = Label(form, "키 색상");
         var colors = new WrapPanel();
@@ -332,9 +340,9 @@ internal static partial class GeuttunDeckEditor
             if (stopped || updating) return true;
             var draft = Draft();
             if (draft == baseline) return true;
-            if (quickReplacement && baseline.Action != "none" && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            if ((quickReplacement || draft.Action == "launcher-group") && draft.Action != baseline.Action && draft.MissingTarget() != null)
             {
-                error.Text = "대상을 정하면 기존 동작이 바뀝니다.";
+                error.Text = baseline.Action == "none" ? "대상을 정하면 이 키에 등록됩니다." : "대상을 정하면 기존 동작이 바뀝니다.";
                 return true;
             }
 
@@ -407,6 +415,12 @@ internal static partial class GeuttunDeckEditor
             if (TrySave(() => image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: true), error)) Changed();
         };
         restore.Click += (_, _) => { image = null; Changed(); };
+        form.Children.Insert(form.Children.IndexOf(symbol) + 1, IconGallery(chip, id =>
+        {
+            image = null;
+            if (Selection(symbol) == id) Changed();
+            else Choose(symbol, id);
+        }));
 
         string autoTitle = "";
         void SuggestTitle(string value)
@@ -449,6 +463,7 @@ internal static partial class GeuttunDeckEditor
                 SuggestTitle(audio.Title);
                 main.SuggestArtwork?.Invoke(audio);
             }
+            else if (main.KindId == "launcher-group" && main.TargetName.Length > 0) SuggestTitle(main.TargetName);
             else if (main.KindId == "sequence") SuggestTitle("연속 동작");
             updating = false;
             Changed(field);
@@ -484,6 +499,7 @@ internal static partial class GeuttunDeckEditor
             composing = null;
         }), true);
         ShowPreview();
-        return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview, action => Choose(main.Choice, action));
+        return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview,
+            action => Choose(main.Choice, action), action => ChooseFromCatalog(new(action, null, Kind(action).Name, "", "", Quick:true)));
     }
 }

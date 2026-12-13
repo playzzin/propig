@@ -133,7 +133,7 @@ internal static partial class QuickLauncherChecks
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0]) != null);
             var viewport = Find<Canvas>(dock, "QuickLauncherDockSlots");
             var slot = Slot(dock, names[0]);
-            var menuButton = Find<ButtonBase>(dock, "QuickLauncherDockMenu");
+            var menuButton = CharacterHandle(dock);
             double Span() => slot.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 100)).Width;
             var initialSpan = Span();
             dock.ApplyPresentation(new() { ScalePercent = 85 });
@@ -150,7 +150,7 @@ internal static partial class QuickLauncherChecks
                 "The seventh saved group is reachable on the next page without changing the old file.");
             Click(Find<ButtonBase>(dock, "QuickLauncherPagePrevious"));
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherRun-" + names[0])?.IsVisible == true);
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuFold");
+            ChooseDockMenu(dock, "QuickLauncherMenuFold");
             Until(() => Locate<ButtonBase>(dock, "QuickLauncherCharacter")?.IsVisible == true);
             Check(Locate<FrameworkElement>(dock, "QuickLauncherRun-" + names[0])?.IsVisible != true,
                 "Folding replaces the running slots with a single accessible character.");
@@ -213,12 +213,12 @@ internal static partial class QuickLauncherChecks
         Find<FrameworkElement>(dock, "QuickLauncherGuide" + (after ? "After-" : "Before-") + id);
 
     // Use the element that WPF actually hit, including slot buttons and overlays, then bubble to the routed handlers.
-    private static DragDropEffects Hit(FrameworkElement slot, IDataObject payload, RoutedEvent route, double height, DragDropEffects allowed)
+    private static DragDropEffects Hit(FrameworkElement slot, IDataObject payload, RoutedEvent route, double height, DragDropEffects allowed, double width = .5)
     {
         slot.BringIntoView();
         slot.UpdateLayout();
         Pump();
-        var point = new Point(slot.ActualWidth * .5, slot.ActualHeight * height);
+        var point = new Point(slot.ActualWidth * width, slot.ActualHeight * height);
         var hit = slot.InputHitTest(point) as DependencyObject;
         while (hit != null && hit is not UIElement) hit = VisualTreeHelper.GetParent(hit);
         if (hit is not UIElement surface) throw new InvalidOperationException($"No WPF hit target at {height:P0} of the dock slot.");
@@ -252,10 +252,32 @@ internal static partial class QuickLauncherChecks
         return null;
     }
 
+    private static Button CharacterHandle(DependencyObject tree) =>
+        Locate<Button>(tree, "QuickLauncherMascot") is { IsVisible: true } face
+            ? face : Find<Button>(tree, "QuickLauncherProfileName");
+
+    private static Button OpenCharacterMenu(DependencyObject tree)
+    {
+        var button = CharacterHandle(tree);
+        var right = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+            Environment.TickCount, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.MouseUpEvent };
+        button.RaiseEvent(right);
+        Until(() => right.Handled && button.ContextMenu is { IsOpen: true });
+        return button;
+    }
+
+    private static void ChooseDockMenu(DependencyObject tree, string command) =>
+        ChooseOpenedMenu(OpenCharacterMenu(tree), command);
+
     private static void ChooseMenu(DependencyObject tree, string trigger, string command)
     {
         var button = Find<ButtonBase>(tree, trigger);
         Click(button);
+        ChooseOpenedMenu(button, command);
+    }
+
+    private static void ChooseOpenedMenu(ButtonBase button, string command)
+    {
         // Multiple fixtures reuse the same command IDs. Only the menu opened by this button can act on its window.
         MenuItem? Selected()
         {
@@ -287,28 +309,31 @@ internal static partial class QuickLauncherChecks
     private static void CheckDockEditor(QuickLauncherView dock, QuickLauncherStore store, string target, string removed)
     {
         var initial = store.Read();
-        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherMenuAdd");
+        Click(Find<ButtonBase>(dock, "QuickLauncherEmpty-" + (initial.Groups.Count + 1)));
         var manager = Manager(dock, "QuickLauncherInput");
         const string newUrl = "https://added.invalid/manual";
         Find<TextBox>(manager, "QuickLauncherInput").Text = newUrl;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));
         Until(() => store.Read().Groups.Any(g => g.Items.Any(i => i.Target == newUrl)));
         CloseManager(dock);
-        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The compact menu opens the add editor and saves one new slot.");
+        Check(store.Read().Groups.Count == initial.Groups.Count + 1, "The empty slot opens the add editor and saves one new slot.");
 
         dock.RevealDockGroup(target);
-        ChooseMenu(dock,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+        ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
         Click(Find<ButtonBase>(dock, "QuickLauncherEdit-" + target));
         var member = $"QuickLauncherItemEdit-{target}-1";
         manager = Manager(dock, member);
         Click(Find<ButtonBase>(manager, member));
-        var changed = Web("https://edited.invalid/new") with { Title = "Changed member" };
+        var changed = Web("https://edited.invalid/new") with { Title = "Changed member", Icon = "music" };
+        Find<Expander>(manager, "XLIconGallery").IsExpanded = true;
+        Pump();
+        Click(Find<ButtonBase>(manager, "XLIcon-music"));
         Find<TextBox>(manager, "QuickLauncherItemName").Text = changed.Title;
         Find<TextBox>(manager, "QuickLauncherItemTarget").Text = changed.Target;
         Click(Find<ButtonBase>(manager, "QuickLauncherSubmit"));
         Until(() => store.Read().Groups.Single(g => g.Id == target).Items[1] == changed);
         var expanded = store.Read();
-        ChooseMenu(manager, "QuickLauncherMenu-" + target, "QuickLauncherUngroup-" + target);
+        Click(Find<ButtonBase>(manager, "QuickLauncherSplit-" + target));
         Check(store.Read().Revision == expanded.Revision, "Ungroup waits for confirmation before making new slots.");
         Click(Find<ButtonBase>(Manager(dock, "QuickLauncherConfirm"), "QuickLauncherConfirm"));
         Until(() => store.Read().Groups.Count == expanded.Groups.Count + 1);
@@ -343,7 +368,7 @@ internal static partial class QuickLauncherChecks
             dock.ReadOpenWindows = () => Task.FromResult<IReadOnlyList<LauncherItem>>(
                 ++reads == 1 || stillOpen ? [folder, ignored] : [ignored]);
             var saved = File.ReadAllBytes(store.FilePath);
-            ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
+            ChooseDockMenu(dock, "QuickLauncherImportWindows");
             var manager = Manager(dock, "QuickLauncherWindowCandidate-0");
             Check(Find<RadioButton>(manager, "QuickLauncherImportGroup").IsChecked == true,
                 "The redesigned chooser initially offers one group for the selected windows.");
@@ -365,7 +390,7 @@ internal static partial class QuickLauncherChecks
         var pair = new[] { Web("https://separate-one.invalid/"), Web("https://separate-two.invalid/") };
         dock.ReadOpenWindows = () => Task.FromResult<IReadOnlyList<LauncherItem>>(pair);
         var previous = store.Read();
-        ChooseMenu(dock, "QuickLauncherDockMenu", "QuickLauncherImportWindows");
+        ChooseDockMenu(dock, "QuickLauncherImportWindows");
         var picker = Manager(dock, "QuickLauncherWindowCandidate-0");
         Find<RadioButton>(picker, "QuickLauncherImportSeparate").IsChecked = true;
         for (int n = 0; n < pair.Length; n++) Find<ToggleButton>(picker, "QuickLauncherWindowCandidate-" + n).IsChecked = true;

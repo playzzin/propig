@@ -48,7 +48,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
         Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
         Func<string,string,System.Windows.Media.Imaging.BitmapSource?>? readSkinImage = null,
-        IGeuttunDeckForegroundSource? profileSource = null)
+        IGeuttunDeckForegroundSource? profileSource = null, Action<IDataObject>? writeClipboard = null)
     {
         this.store = store;
         this.profileSource = profileSource ?? new GeuttunDeckWindowsForegroundSource();
@@ -58,6 +58,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         this.start = start;
         this.activate = activate;
         this.readClipboard = readClipboard ?? Clipboard.GetDataObject;
+        this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, false));
         SetResourceReference(FontFamilyProperty, "GeuttunFontSans");
         SetResourceReference(ForegroundProperty, "HabitText");
         AutomationProperties.SetName(this, "그뚠 런처");
@@ -104,7 +105,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         showDropHint = placement.IsVisible("drop-hint");
         dropHint.Visibility = showDropHint ? Visibility.Visible : Visibility.Collapsed;
         if (previousHint != showDropHint && compact && state?.Groups.Count == 0) RenderDock();
-        if (dockAdd != null) dockAdd.ToolTip = placement.IsVisible("drop-hint") ? "파일·폴더·웹 주소를 놓아 추가" : "바로가기 추가";
+        if (compact && previousHint != showDropHint) PaintLayoutMode();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -120,6 +121,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (disposed || !IsLoaded) return;
+        if (compact)
+        {
+            if (IsVisible) AttachInputMonitor();
+            else DetachInputMonitor();
+        }
         if (!IsVisible) Leave();
         else QueueRefresh();
     }
@@ -135,13 +141,23 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     internal void RefreshSession()
     {
-        if (!readAttempted && IsVisible && Live) Reload();
+        if (!Live)
+        {
+            if (readAttempted) Leave();
+            return;
+        }
+        if (!readAttempted && IsVisible) Reload();
     }
 
     private void Leave()
     {
+        StopKnob();
+        GeuttunDeckStore.RoutingChanged -= OnRoutingChanged;
+        routing = null;
         StopAppSwitch();
         rememberedPages.Clear();
+        clip = null;
+        lastEdit = null;
         lifetime++;
         ClearLayoutEditing(); CloseDockWindows();
         if (menu != null) menu.IsOpen = false;
@@ -182,7 +198,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private At? Position()
     {
         if (!readAttempted) RefreshSession();
-        return !busy && Live && state != null ? new(lifetime, state.Revision) : null;
+        return !busy && !DockInputBlocked && Live && state != null ? new(lifetime, state.Revision) : null;
     }
     private bool Valid(At at) => Live && lifetime == at.Lifetime && state?.Revision == at.Revision;
 
@@ -192,6 +208,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         try
         {
             state = store.Read();
+            if (compact) LoadRouting();
             if (compact) ReadDockAppearance();
             RenderGroups();
         }
@@ -203,18 +220,25 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }
     }
 
-    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false)
+    private void Save(At at, Func<LauncherState> write, string message, string? focus = null, bool showCreated = false,
+        LauncherGroup? cleared = null)
     {
         if (busy || !Valid(at)) return;
         try
         {
             var previous=state!;
             state = write();
+            if (cleared != null)
+            {
+                moveSource = null;
+                // Return to the dock for the same undo action from either editor or management list.
+                if (compact) standaloneForm = true;
+            }
             if(showCreated && compact && state.Groups.FirstOrDefault(g=>previous.Groups.All(old=>old.Id!=g.Id)) is {} created)
             { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
             CloseForm();
             RenderGroups();
-            Say(message);
+            Say(message, cleared: cleared);
             FocusGroup(focus);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
@@ -251,7 +275,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Say(error.Message, true);
     }
 
-    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null)
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null, bool directSlot = false)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -268,7 +292,10 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (!Valid(at)) return;
             if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
             var before = state!;
-            state = emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
+            bool spread = directSlot && emptySlot.HasValue && groupId == null && items.Length > 1 &&
+                items.All(i => i.Action == "app" && i.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
+            state = spread ? store.AddSeparately(at.Revision, items, emptySlot) :
+                emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
                 insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
                 store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
             bool created = groupId == null || insertAfter.HasValue;
@@ -277,7 +304,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
             CloseForm();
             RenderGroups();
-            if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
+            if (spread) Say($"{saved.Slot + 1}번부터 빈칸에 바로가기 {state.Groups.Count - before.Groups.Count}개를 등록했어요.");
+            else if (created && compact) Say($"{saved.Slot + 1}번 칸에 ‘{saved.Name}’을 등록했어요.");
+            else if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
             else if (state.Revision == before.Revision) Say("이미 그룹에 등록된 항목입니다.");
             else Say($"‘{saved.Name}’에 항목을 추가했습니다.");
             if (restoreFocus) FocusGroup(saved.Id);
@@ -286,21 +315,29 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         finally { if (lifetime == at.Lifetime) SetBusy(false); }
     }
 
-    private async Task Run(At at, string groupId, int? index)
+    private sealed record RetryGroup(At At, string Group, int[] Failed);
+    private RetryGroup? retryGroup;
+
+    private async Task Run(At at, string groupId, int? index, RetryGroup? retry = null)
     {
-        if (busy || !Valid(at)) return;
+        if (busy || !Valid(at) || retry != null &&
+            (!ReferenceEquals(retryGroup,retry) || retry.At != at || retry.Group != groupId)) return;
         if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
         var identity = (groupId, index);
         var now = Stopwatch.GetTimestamp();
-        if (lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
+        if (retry == null && lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
             System.Windows.Forms.SystemInformation.DoubleClickTime) return;
         lastRun = identity;
         lastRunAt = now;
+        retryGroup = null;
         SetBusy(true);
         try
         {
-            var result = await QuickLauncherRunner.RunAsync(store, state!, groupId, index, () => Valid(at), start, activate);
-            if (Live && lifetime == at.Lifetime) Say(result.Message, result.Failed > 0 || result.Canceled);
+            var result = await QuickLauncherRunner.RunAsync(store, state!, groupId, index, () => Valid(at), start, activate,
+                reuseApps:appearance.ReuseApps, retry:retry?.Failed);
+            if (!Valid(at)) return;
+            if (!result.Canceled && result.FailedIndices.Length != 0) retryGroup = new(at,groupId,result.FailedIndices);
+            Say(result.Message, result.Failed > 0 || result.Canceled);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
         finally { if (lifetime == at.Lifetime) SetBusy(false); }
@@ -308,11 +345,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void SetBusy(bool value)
     {
+        if(value) ClearKnobSelection();
         busy = value;
         body.IsEnabled = !value;
         if (dockList != null) dockList.IsEnabled = !value;
-        if (dockAdd != null) dockAdd.IsEnabled = !value;
-        if (dockMenu != null) dockMenu.IsEnabled = !value;
+        RefreshNavigationAvailability();
     }
 
     private void FocusGroup(string? id)
@@ -320,7 +357,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         var ticket = lifetime;
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
-            if (ticket != lifetime || !Live || menu?.IsOpen == true || dockMenu?.ContextMenu?.IsOpen == true) return;
+            if (ticket != lifetime || !Live || menu?.IsOpen == true) return;
             if (compact && ManagerWindow == null)
             {
                 RevealDockGroup(id);
@@ -332,14 +369,16 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }));
     }
 
-    private void Say(string message, bool warning = false)
+    private void Say(string message, bool warning = false, LauncherGroup? cleared = null, bool offerUndo = false)
     {
+        message = store.WithBackupNotice(message);
         status.Text = message;
         status.Visibility = Visibility.Visible;
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
         AutomationProperties.SetName(status, message);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        if (compact && ManagerWindow == null) DockNotice(message, warning);
+        if (compact && ManagerWindow == null && (offerUndo || cleared != null || !TryRefreshNotice(message, warning)))
+            DockNotice(message, warning, cleared, offerUndo);
     }
 
     private static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -349,12 +388,22 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
+            HandleTransferKey(e.Key, e.OriginalSource as DependencyObject, e.IsRepeat))
+        { e.Handled = true; return; }
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
+            ManagerWindow == null && undoClear is { } undo)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) undo();
+            return;
+        }
         if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
             Keyboard.FocusedElement is not TextBox)
         { StepLauncherProfile(e.Key == Key.PageUp ? -1 : 1); e.Handled = true; return; }
         if(compact && editingLayout && e.Key==Key.Escape && ManagerWindow==null && menu?.IsOpen!=true)
         {
-            if(moveSource!=null) { moveSource=null;RenderDock();dockMenu?.Focus();Say("이동 선택을 해제했습니다."); }
+            if(moveSource!=null) { moveSource=null;RenderDock();CharacterButton?.Focus();Say("이동 선택을 해제했습니다."); }
             else SetLayoutEditing(false);
             e.Handled=true;return;
         }
@@ -372,12 +421,6 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if(compact) OpenFirstEmpty(at); else ShowInput(at,null);
             e.Handled = true;
         }
-        if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || (Keyboard.FocusedElement is TextBox || input?.IsKeyboardFocusWithin == true) ||
-            Position() is not { } position) return;
-        string? groupId = e.OriginalSource is DependencyObject source ? CardUnder(source) : null;
-        var slot = groupId == null ? SlotUnder(e.OriginalSource as DependencyObject) : -1;
-        Paste(position, groupId, slot >= 0 ? slot : compact && groupId==null ? FirstFreeInView() : null);
-        e.Handled = true;
     }
 
     private static T Identify<T>(T control, string id, string name) where T : DependencyObject

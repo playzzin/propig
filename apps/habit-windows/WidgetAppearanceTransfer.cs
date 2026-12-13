@@ -18,7 +18,8 @@ internal static class WidgetAppearanceCopy
         {
             var target = layout.Placement(id);
             var before = target.Window;
-            var after = ProPigWindow.WithOpacity(before, Math.Clamp(source.OpacityPercent, 10, 100)) with { ClearWhenActive = source.ClearWhenActive };
+            var after = ProPigWindow.WithIdleDim(ProPigWindow.WithOpacity(before, Math.Clamp(source.OpacityPercent, 10, 100)),
+                source.DimWhenIdle) with { ClearWhenActive = source.ClearWhenActive };
             if (before == after) continue;
             changes[id] = new(before, after);
             target.Window = after;
@@ -35,8 +36,11 @@ internal static class WidgetAppearanceCopy
             var current = placement.Window;
             // A later user edit to any copied field wins. Other current fields are never rolled back.
             if (current.OpacityPercent != change.After.OpacityPercent || current.ClearWhenActive != change.After.ClearWhenActive ||
-                current.Backdrop != change.After.Backdrop) continue;
+                current.DimWhenIdle != change.After.DimWhenIdle || current.Backdrop != change.After.Backdrop ||
+                change.Before.DimOnHover != change.After.DimOnHover && current.DimOnHover != change.After.DimOnHover) continue;
             placement.Window = current with { OpacityPercent = change.Before.OpacityPercent,
+                DimWhenIdle = change.Before.DimWhenIdle,
+                DimOnHover = change.Before.DimOnHover == change.After.DimOnHover ? current.DimOnHover : change.Before.DimOnHover,
                 ClearWhenActive = change.Before.ClearWhenActive, Backdrop = change.Before.Backdrop };
             restored.Add(id);
         }

@@ -63,11 +63,6 @@ internal sealed partial class QuickLauncherView
         return tile;
     }
 
-    private static string Glyph(LauncherItem item) => item.Action switch
-    {
-        "web" => "\uE774", "folder" => "\uE8B7", "app" => "\uECAA", _ => "\uE8A5"
-    };
-
     private Button MakeDropZone()
     {
         var button = Command("", "QuickLauncherDrop", "파일이나 링크를 놓아 새 바로가기 만들기", () =>
@@ -82,7 +77,7 @@ internal sealed partial class QuickLauncherView
         var title = Label("파일이나 링크를 놓으세요", 14);
         title.FontWeight = FontWeights.SemiBold;
         title.HorizontalAlignment = HorizontalAlignment.Center;
-        dropHint.Text = "여러 항목은 한 그룹으로 열립니다.";
+        dropHint.Text = "여러 항목은 실행 그룹 하나로 열립니다.";
         dropHint.FontSize = 11;
         dropHint.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         dropHint.HorizontalAlignment = HorizontalAlignment.Center;
@@ -119,6 +114,7 @@ internal sealed partial class QuickLauncherView
 
     private void RenderGroups()
     {
+        if (lastEdit?.Revision != state?.Revision) lastEdit = null;
         if (compact) RenderDock();
         groupButtons.Clear();
         groups.Children.Clear();
@@ -179,14 +175,14 @@ internal sealed partial class QuickLauncherView
         run.Height = 49;
         run.BorderThickness = new Thickness(0);
         run.Background = Brushes.Transparent;
-        run.ToolTip = group.Items.Count == 0 ? summary : $"{group.Name} · {group.Items.Count}개 열기\n{summary}";
+        run.ToolTip = group.Items.Count == 0 ? summary : $"{group.Name} · {group.Items.Count}개 열기\n{summary}\n" + LauncherGroupChoice.ReuseHint;
         AutomationProperties.SetHelpText(run, group.Items.Count == 0 ? summary : $"{group.Items.Count}개 열기. 다른 그룹 위로 끌어 합칠 수 있습니다.");
         row.Children.Add(run);
         groupButtons[group.Id] = run;
         WireDrag(run, group.Id);
 
         var face = new DockPanel { Margin = new Thickness(4, 0, 4, 0), IsHitTestVisible = false };
-        var icon = Icon(group.Items.Count == 1 ? Glyph(group.Items[0]) : "\uE8FD");
+        var icon = group.Items.Count == 1 ? ItemPicture(group.Items[0], 26) : Icon("\uE8FD");
         icon.Margin = new Thickness(2, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
         face.Children.Add(icon);
@@ -240,7 +236,7 @@ internal sealed partial class QuickLauncherView
     private Grid MakeMember(At at, LauncherGroup group, int index)
     {
         var item = group.Items[index];
-        var row = new Grid { Margin = new Thickness(8, 1, 1, 1) };
+        var row = new Grid { Margin = new Thickness(1, 2, 1, 2) };
         row.ColumnDefinitions.Add(new());
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -252,21 +248,30 @@ internal sealed partial class QuickLauncherView
         AutomationProperties.SetHelpText(run, item.Target);
         row.Children.Add(run);
         var face = new DockPanel { IsHitTestVisible = false, Margin = new Thickness(3, 0, 4, 0) };
-        var icon = Icon(Glyph(item), small: true);
+        var icon = ItemPicture(item, 19);
         icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
         face.Children.Add(icon);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Label(item.Title));
-        text.Children.Add(Label(item.Target, 10.5, "HabitMuted"));
+        var detail = item.Action switch
+        {
+            "app" => "앱", "folder" => "폴더", "file" => "파일",
+            "web" when Uri.TryCreate(item.Target, UriKind.Absolute, out var url) =>
+                string.Equals(url.Host, item.Title, StringComparison.OrdinalIgnoreCase) ? "웹 링크" : url.Host,
+            _ => item.Target
+        };
+        text.Children.Add(Label(detail, 10.5, "HabitMuted"));
         face.Children.Add(text);
         row.Children.Add(face);
-        var edit = Command("✎", $"QuickLauncherItemEdit-{group.Id}-{index}", item.Title + " 편집",
+        var edit = Command("편집", $"QuickLauncherItemEdit-{group.Id}-{index}", item.Title + " 편집",
             () => EditMember(at, group, index));
+        edit.Margin = new Thickness(2, 0, 3, 0);
         edit.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(edit, 1);
         row.Children.Add(edit);
-        var remove = Command("×", $"QuickLauncherMemberRemove-{group.Id}-{index}", item.Title + " 그룹에서 제거",
+        var remove = Command(group.Items.Count == 1 ? "비우기" : "제거", $"QuickLauncherMemberRemove-{group.Id}-{index}",
+            item.Title + (group.Items.Count == 1 ? " · 칸 비우기 또는 빈 그룹 유지" : " · 이 항목만 제거"),
             () => ShowRemove(at, group, index));
         remove.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(remove, 2);
@@ -274,7 +279,7 @@ internal sealed partial class QuickLauncherView
         return row;
     }
 
-    private ContextMenu MakeMenu(At at, LauncherGroup group)
+    private ContextMenu MakeMenu(At at, LauncherGroup group, bool focused = false)
     {
         var popup = new ContextMenu();
         popup.Opened += (_, _) => menu = popup;
@@ -285,8 +290,19 @@ internal sealed partial class QuickLauncherView
             item.Click += (_, _) => { if (!busy && Valid(at)) click(); };
             return item;
         }
-        popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
-        popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
+        var again = Item("실패한 항목만 다시 열기", () =>
+        {
+            if (retryGroup is {} retry) _ = Run(at,group.Id,null,retry);
+        });
+        again.Visibility = Visibility.Collapsed;
+        popup.Opened += (_,_) => again.Visibility = retryGroup is {} retry && retry.At == at && retry.Group == group.Id
+            ? Visibility.Visible : Visibility.Collapsed;
+        popup.Items.Add(again);
+        if (!focused)
+        {
+            popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
+            popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
+        }
         var join = new MenuItem { Header = "다른 그룹에 합치기" };
         foreach (var other in state!.Groups.Where(g => g.Id != group.Id))
         {
@@ -294,14 +310,18 @@ internal sealed partial class QuickLauncherView
             dest.ToolTip = $"‘{other.Name}’에 합치기";
             join.Items.Add(dest);
         }
-        join.IsEnabled = join.Items.Count > 0;
-        popup.Items.Add(join);
+        if (join.HasItems) popup.Items.Add(join);
         var ungroup = Identify(Item("그룹 풀기…", () => ConfirmUngroup(at, group)),
             "QuickLauncherUngroup-" + group.Id, group.Name + " 그룹 풀기");
-        ungroup.IsEnabled = group.Items.Count >= 2;
-        popup.Items.Add(ungroup);
-        popup.Items.Add(new Separator());
-        popup.Items.Add(Item("그룹 삭제…", () => ShowRemove(at, group, null)));
+        if (!focused && group.Items.Count >= 2) popup.Items.Add(ungroup);
+        if (focused && group.Items.Count <= 1)
+        {
+            if (compact) DecorateLauncherMenu(popup);
+            return popup;
+        }
+        if (join.HasItems || !focused) popup.Items.Add(new Separator());
+        popup.Items.Add(Identify(Item("칸 비우기…", () => ShowRemove(at, group, null)),
+            "QuickLauncherClearGroup-" + group.Id, group.Name + " 칸 비우기"));
         if (compact) DecorateLauncherMenu(popup);
         return popup;
     }
@@ -335,6 +355,7 @@ internal sealed partial class QuickLauncherView
     {
         var wasForm = formFrame.Visibility == Visibility.Visible;
         showingConfiguration = false;
+        profileActionPending = false;
         profileDraftField = null;
         form.Children.Clear();
         StopImport();
@@ -399,13 +420,21 @@ internal sealed partial class QuickLauncherView
         sources.HorizontalAlignment = HorizontalAlignment.Left;
         AddTo(sources, Command("파일 선택", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false, field)));
         AddTo(sources, Command("폴더 선택", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true, field)));
+        if (emptySlot is {} destination)
+        {
+            var paste = Command("붙여넣기", "QuickLauncherPasteHere", $"{destination+1}번 칸에 버튼·파일·링크 붙여넣기", () =>
+            {
+                if (form.IsAncestorOf(field)) Paste(at, null, destination, slotOnly: true);
+            });
+            AddTo(sources, paste);
+        }
         form.Children.Add(Label("이름 (선택)", 11, "HabitMuted"));
         var title = Field("이름을 비워 두면 자동으로 정합니다.");
         Identify(title, "QuickLauncherOptionalName", "바로가기 이름 (선택)");
         title.ToolTip = groupId == null ? "비워 두면 파일 이름 또는 웹 주소에서 가져옵니다." : "한 항목을 추가할 때 이름을 정할 수 있습니다.";
         var actions = FormActions();
         if (groupId == null)
-            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
+            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 실행 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
         AddCancel(actions);
         AddTo(actions, Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
         void Submit()
@@ -427,7 +456,13 @@ internal sealed partial class QuickLauncherView
         field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key == Key.V && emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
+            {
+                e.Handled = !e.IsRepeat && form.IsAncestorOf(field) && PasteIntoBlank(at, slot);
+                return;
+            }
+            if (e.Key != Key.Enter) return;
             e.Handled = true;
             Submit();
         };
@@ -461,16 +496,16 @@ internal sealed partial class QuickLauncherView
     private void ShowGroupName(At at, LauncherGroup? group, int? emptySlot = null)
     {
         if (busy || !Valid(at)) return;
-        BeginForm(group == null ? "빈 그룹 만들기" : "그룹 이름 변경", group?.Id);
-        var field = Field("그룹 이름", group?.Name ?? "");
+        BeginForm(group == null ? "빈 실행 그룹 만들기" : "실행 그룹 이름 변경", group?.Id);
+        var field = Field("실행 그룹 이름", group?.Name ?? "");
         field.SelectAll();
         void Submit()
         {
             if (group == null) Save(at, () => emptySlot is {} slot ? store.AddAt(at.Revision, slot, field.Text, []) : store.Add(at.Revision, null, field.Text, []), "빈 그룹을 만들었습니다.",showCreated:true);
-            else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "그룹 이름을 변경했습니다.", group.Id);
+            else Save(at, () => store.Rename(at.Revision, group.Id, field.Text), "실행 그룹 이름을 변경했습니다.", group.Id);
         }
         var actions = FormActions();
-        AddTo(actions, Command("저장", "QuickLauncherSubmit", "그룹 이름 저장", Submit, true));
+        AddTo(actions, Command("저장", "QuickLauncherSubmit", "실행 그룹 이름 저장", Submit, true));
         AddCancel(actions);
         field.PreviewKeyDown += (_, e) =>
         {
@@ -482,12 +517,31 @@ internal sealed partial class QuickLauncherView
     {
         if (busy || !Valid(at)) return;
         var all = index == null;
-        BeginForm(all ? $"‘{group.Name}’ 그룹을 런처에서 삭제할까요?" :
+        var last = !all && group.Items.Count == 1;
+        BeginForm(all ? $"‘{group.Name}’ 칸을 비울까요?" :
+            last ? $"‘{group.Name}’ 마지막 항목을 지울까요?" :
             $"‘{group.Items[index!.Value].Title}’ 항목을 그룹에서 제거할까요?", group.Id);
+        if (all || last)
+        {
+            var hint = Label("칸을 비우면 실행 그룹과 XL 연결이 사라져요.\n원본 파일은 그대로 남아요.", 11, "HabitMuted");
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.TextTrimming = TextTrimming.None;
+            form.Children.Add(hint);
+        }
         var actions = FormActions();
-        AddTo(actions, Command(all ? "그룹 삭제" : "항목 제거", "QuickLauncherConfirm", "런처 목록에서 제거 확인", () =>
-            Save(at, () => store.Remove(at.Revision, group.Id, index), all ? "그룹을 삭제했습니다." : "그룹에서 항목을 제거했습니다.",
-                all ? null : group.Id)));
+        void Remove(bool clearSlot)
+        {
+            if (!form.Children.Contains(actions)) return;
+            Save(at, () => store.Remove(at.Revision, group.Id, clearSlot ? null : index),
+                clearSlot ? $"{group.Slot + 1}번 칸을 비웠어요" : last ? "빈 실행 그룹을 남겼습니다." : "그룹에서 항목을 제거했습니다.",
+                clearSlot ? null : group.Id, cleared: clearSlot ? group : null);
+        }
+        if (all || last)
+            AddTo(actions, Command("칸 비우기", all ? "QuickLauncherConfirm" : "QuickLauncherClearSlot",
+                "실행 그룹을 삭제하고 칸 비우기", () => Remove(true)));
+        if (!all)
+            AddTo(actions, Command(last ? "빈 그룹 유지" : "항목 제거", "QuickLauncherConfirm",
+                last ? "마지막 항목만 제거하고 빈 실행 그룹 유지" : "실행 그룹에서 이 항목만 제거", () => Remove(false)));
         AddCancel(actions);
         actions.Children.OfType<Button>().Last().Focus();
     }

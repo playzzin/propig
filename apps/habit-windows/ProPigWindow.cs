@@ -49,6 +49,10 @@ internal sealed partial class ProPigWindow : Window
         DependencyProperty.Register(nameof(IsEditingLayout), typeof(bool), typeof(ProPigWindow),
             new PropertyMetadata(false, (element, _) => ((ProPigWindow)element).ResetHoverEffect()));
     public bool IsEditingLayout { get => (bool)GetValue(IsEditingLayoutProperty); internal set => SetValue(IsEditingLayoutProperty, value); }
+    private static readonly DependencyPropertyKey HasXlFramePropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(HasXlFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty HasXlFrameProperty = HasXlFramePropertyKey.DependencyProperty;
+    public bool HasXlFrame => (bool)GetValue(HasXlFrameProperty);
     private static readonly DependencyPropertyKey HasMiraSkinFramePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(HasMiraSkinFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty HasMiraSkinFrameProperty = HasMiraSkinFramePropertyKey.DependencyProperty;
@@ -67,7 +71,7 @@ internal sealed partial class ProPigWindow : Window
     private WidgetEntry? widgetEntry;
     private DesktopWidgetPlacement? presentation;
     private WebView2? widgetWeb;
-    private readonly List<(string Label, Action Action)> widgetMenuActions = new();
+    private readonly List<(string Label, Action Action, string? Symbol)> widgetMenuActions = new();
     private double expandedHeight, expandedMinHeight;
     private bool expandedMaximized;
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
@@ -125,7 +129,7 @@ internal sealed partial class ProPigWindow : Window
         chrome.CornerRadius = WidgetCorners;
     }
 
-    internal void AddWidgetAction(string label, Action action) => widgetMenuActions.Add((label, action));
+    internal void AddWidgetAction(string label, Action action, string? symbol = null) => widgetMenuActions.Add((label, action, symbol));
 
     internal void AddDeviceSettings(string label, Action open)
     {
@@ -243,6 +247,8 @@ internal sealed partial class ProPigWindow : Window
     {
         presentation = current;
         SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
+        if (IsXlCharacterEnabled && IsLoaded && Template?.FindName("SettingsButton", this) is WidgetCharacterButton face)
+            RefreshXlCharacter(face);
         if (IsLayoutLocked != current.Window.LockPosition)
         {
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);

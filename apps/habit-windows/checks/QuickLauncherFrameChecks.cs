@@ -133,6 +133,9 @@ internal static class QuickLauncherFrameChecks
         CheckCase("Prior 130% vertical", "vertical", 200.2, 444.6, 1.3);
         CheckCase("Prior vertical without character", "vertical", 154, 286, 1);
         CheckCase("Prior 125% horizontal", "horizontal", 234 * 1.25, 186 * 1.25, 1.25);
+        CheckCase("Previous toolbar vertical", "vertical", 44 * 1.25, 212 * 1.25, 1.25);
+        CheckCase("Previous toolbar horizontal", "horizontal", 218 * .85, 44 * .85, .85, multiple: true);
+        CheckCase("Previous square footer", "square", 154 * 1.5, 211 * 1.5, 1.5);
         CheckCase("Prior horizontal without character", "horizontal", 234, 130, 1);
         CheckCase("Original dock with a character", "vertical", 76 * 1.2, 350 * 1.2, 1.2, legacy: true);
         CheckCase("First dock", "vertical", 80 * .85, 347 * .85, .85, legacy: true);

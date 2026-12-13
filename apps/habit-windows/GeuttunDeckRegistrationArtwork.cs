@@ -49,10 +49,11 @@ internal static class GeuttunDeckRegistrationArtwork
 
     private static string? AppIcon(WindowsLaunchTarget target)
     {
+        if (target.ShortcutArtwork() is { } artwork) return artwork;
         using var verified = target.PinAppIcon();
         if (verified == null) return null;
         // Ask User32 for the explicitly verified local executable's icon resource. Never consult shell extensions,
-        // a shortcut's IconLocation, network resources or a thumbnail provider.
+        // network resources or a thumbnail provider.
         var copied = PrivateExtractIconsW(target.Executable, 0, 96, 96, out var handle, out _, 1, 0);
         try
         {

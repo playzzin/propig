@@ -20,6 +20,11 @@ internal sealed partial class GeuttunDeckView
 
     private enum DropSource { External, Swap, Catalog }
 
+    public static readonly DependencyProperty DropCaptionProperty = DependencyProperty.RegisterAttached(
+        "DropCaption", typeof(string), typeof(GeuttunDeckView));
+    public static string? GetDropCaption(DependencyObject element) => element.GetValue(DropCaptionProperty) as string;
+    public static void SetDropCaption(DependencyObject element, string? value) => element.SetValue(DropCaptionProperty, value);
+
     public static readonly DependencyProperty DropHintProperty = DependencyProperty.RegisterAttached(
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
@@ -74,7 +79,7 @@ internal sealed partial class GeuttunDeckView
 
     private void AddRegistrationMenu(ContextMenu menu, int slot)
     {
-        var add = new MenuItem { Header = "직접 등록" };
+        var add = new MenuItem { Header = "직접 등록", Icon = WidgetFlyout.Icon("\uE710") };
         foreach (var (title, action) in new[] { ("파일 등록…", "file"), ("폴더 등록…", "folder"),
             ("앱 열기", "app"), ("웹 열기", "web") })
         {
@@ -84,10 +89,10 @@ internal sealed partial class GeuttunDeckView
             add.Items.Add(item);
         }
         menu.Items.Add(add);
-        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"));
+        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"), icon: "\uE765");
         if (Page?.Keys.ContainsKey(slot) == true)
-            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot));
-        AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard));
+            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot), icon: "\uE8C8");
+        AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard), icon: "\uE77F");
         menu.Items.Add(new Separator());
     }
 
@@ -163,12 +168,18 @@ internal sealed partial class GeuttunDeckView
             if (source == DropSource.Swap)
             {
                 ConsiderKeyHover(button, slot);
-                if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 묶음 만들기");
-                else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 묶음에 놓기");
+                if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
+                else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 폴더에 놓기");
                 else PaintDropHint(button, "swap", "키 자리 바꾸기");
                 return;
             }
-            if (Page!.Keys.ContainsKey(slot)) PaintDropHint(button, "occupied", "놓으면 키 변경");
+            bool occupied = Page!.Keys.ContainsKey(slot);
+            if (source == DropSource.External)
+            {
+                var label = occupied ? $"{slot + 1}번 교체" : $"{slot + 1}번 등록";
+                PaintDropHint(button, occupied ? "occupied" : "add", label, label);
+            }
+            else if (occupied) PaintDropHint(button, "occupied", "놓으면 키 변경");
             else PaintDropHint(button, "add", "여기에 놓아 등록");
         }
         button.PreviewDragEnter += Over;
@@ -192,18 +203,24 @@ internal sealed partial class GeuttunDeckView
         };
     }
 
-    private void PaintDropHint(Button button, string hint, string message)
+    private void PaintDropHint(Button button, string hint, string message, string? caption = null)
     {
-        if (ReferenceEquals(dropOver, button) && GetDropHint(button) == hint) return;
+        caption ??= hint == "occupied" ? "↳" : "+";
+        if (ReferenceEquals(dropOver, button) && GetDropHint(button) == hint && GetDropCaption(button) == caption) return;
         ClearDropHint();
         dropOver = button;
+        SetDropCaption(button, caption);
         SetDropHint(button, hint);
         AutomationProperties.SetItemStatus(button, message);
     }
 
     private void ClearDropHint()
     {
-        if (dropOver != null) { SetDropHint(dropOver, null); AutomationProperties.SetItemStatus(dropOver, ""); dropOver = null; }
+        if (dropOver == null) return;
+        SetDropHint(dropOver, null);
+        dropOver.ClearValue(DropCaptionProperty);
+        AutomationProperties.SetItemStatus(dropOver, "");
+        dropOver = null;
     }
 
     private bool SameRegistrationLocation(RegisterAt at) => IsLoaded && current() && state != null &&
@@ -301,13 +318,14 @@ internal sealed partial class GeuttunDeckView
                 OfferCopiedBinding(at, data);
                 return;
             }
-            var entries = GeuttunDeckDropData.Capture(data);
+            var entries = GeuttunDeckDropData.Capture(data, buttons.Count);
             if (!SameRegistration(at)) return;
             Say("… 등록할 키 확인 중");
             var keys = await ResolveEntries(entries, pending.Token);
             if (!SameRegistration(at) || pending.IsCancellationRequested) return;
             var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys);
-            OfferRegistration(at, changes);
+            if (OfferRegistration(at, changes) && kind == GeuttunDeckBatchKind.Registration)
+                FollowPlacedKey(changes[0].Slot);
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
         catch (Exception error) when (RegistrationError(error))
@@ -346,23 +364,24 @@ internal sealed partial class GeuttunDeckView
         return result.Task;
     }
 
-    private void OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false, string? label = null,
+    private bool OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false, string? label = null,
         IReadOnlyList<GeuttunDeckPage>? addedGroups = null)
     {
-        if (!SameRegistration(at)) return;
+        if (!SameRegistration(at)) return false;
         if (changes.All(change => change.Expected == change.Value))
         {
             Say("이미 같은 키가 등록되어 있습니다.");
-            return;
+            return false;
         }
         var before = state;
-        if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return;
+        if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return false;
         var locations = changes.Count(c => c.Value?.Action == "reveal");
         var feedback = changes.Length == 1
             ? $"{SlotName(changes[0].Slot)}를 {(changes[0].Expected == null ? "등록했어요" : "바꿨어요")}"
             : $"키 {changes.Length}개를 {(at.Kind == GeuttunDeckBatchKind.Paste ? "붙여넣었어요" : "등록했어요")}";
         if (locations > 0) feedback += changes.Length == 1 ? " · 파일 위치 열기" : $" · 파일 위치 열기 {locations}개";
         ShowLayoutNotice(RemovedGroupsNotice(before, state) ?? feedback);
+        return true;
     }
 
     private bool CommitSlotChanges(RegisterAt at, GeuttunDeckSlotChange[] changes, bool restoring, string? label = null,
@@ -374,7 +393,9 @@ internal sealed partial class GeuttunDeckView
             state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label, addedGroups: addedGroups);
             moving = null;
             Display();
-            return changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected);
+            if (!changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected)) return false;
+            Say("", announce: false);
+            return true;
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -433,6 +454,7 @@ internal sealed partial class GeuttunDeckView
         UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {label}";
         AutomationProperties.SetHelpText(UndoNotice, label);
         LayoutNotice.Visibility = Visibility.Visible;
+        SyncFooter();
         UIElementAutomationPeer.CreatePeerForElement(LayoutNoticeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         noticeTimer.Stop();
         noticeTimer.Start();
@@ -444,6 +466,7 @@ internal sealed partial class GeuttunDeckView
         noticeEntry = null;
         widgetNotice = null;
         LayoutNotice.Visibility = Visibility.Collapsed;
+        SyncFooter();
     }
 
     private void RefreshRegistration()
@@ -475,7 +498,7 @@ internal sealed partial class GeuttunDeckView
     {
         var label = EditHistoryLabel(redo);
         button.IsEnabled = label != null;
-        button.ToolTip = label == null ? null : $"{shortcut} · {label}";
+        button.ToolTip = label == null ? shortcut : $"{shortcut} · {label}";
         AutomationProperties.SetHelpText(button, label ?? "");
     }
 

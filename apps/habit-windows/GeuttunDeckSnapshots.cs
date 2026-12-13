@@ -16,7 +16,9 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
 
 internal sealed class GeuttunDeckSnapshots
 {
-    private const int Limit = 20;
+    // Shared by XL and the launcher. Only timestamped JSON files count toward this
+    // limit; the original .v<version>.bak saved on promotion is never rotated.
+    internal const int Limit = 20;
     private static readonly TimeSpan TemporaryLifetime = TimeSpan.FromMinutes(5);
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'.'fffffff'Z'";
     private static readonly ConcurrentDictionary<string, Session> Sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -53,14 +55,56 @@ internal sealed class GeuttunDeckSnapshots
         }
     }
 
-    // Called under the deck file mutex, before replacing the live file.
-    internal void BeforeWrite(bool whileEditing)
+    internal void OpenFolder()
+    {
+        CheckDirectory();
+        Directory.CreateDirectory(directory);
+        CheckDirectory();
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose();
+    }
+
+    // Called under the live file's mutex. Version copies are permanent, separate
+    // from the rolling restore list. Never promote a file if its copy fails.
+    internal void ProtectUpgrade(int previous, int next)
+    {
+        if (next <= previous || !File.Exists(filePath)) return;
+        CheckDirectory();
+        RejectRedirect(filePath);
+        Directory.CreateDirectory(directory);
+        var copy = Path.Combine(directory, $"{Path.GetFileName(filePath)}.v{previous}.bak");
+        RejectRedirect(copy);
+        if (File.Exists(copy))
+        {
+            using var existing = File.OpenRead(copy);
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(existing);
+                if (doc.RootElement.TryGetProperty("Version", out var value) && value.TryGetInt32(out var v) && v == previous) return;
+            }
+            catch (System.Text.Json.JsonException) { }
+            throw new IOException("이전 버전 백업을 확인할 수 없어 저장을 중단했습니다. 백업 폴더를 확인해 주세요.");
+        }
+        var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var input = File.OpenRead(filePath))
+            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, copy);
+        }
+        finally { TryDelete(temporary); }
+    }
+
+    internal void BeforeWrite(bool whileEditing, bool force = false)
     {
         if (!File.Exists(filePath)) return;
         lock (session)
         {
             var now = clock.GetTimestamp();
-            if (session.LastAttempt is { } previous &&
+            if (!force && session.LastAttempt is { } previous &&
                 (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return;
             session.LastAttempt = now;
             try
@@ -152,7 +196,7 @@ internal sealed class GeuttunDeckSnapshots
     {
         var root = Path.GetPathRoot(filePath)!;
         if (root.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(root).DriveType == DriveType.Network)
-            throw new IOException("XL 배치 백업은 로컬 디스크에서만 사용할 수 있습니다.");
+            throw new IOException("자동 백업은 로컬 디스크에서만 사용할 수 있습니다.");
         var accountDirectory = Path.GetDirectoryName(filePath)!;
         RejectRedirect(Path.GetDirectoryName(accountDirectory)!);
         RejectRedirect(accountDirectory);
@@ -164,7 +208,7 @@ internal sealed class GeuttunDeckSnapshots
         try
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("XL 배치 백업 경로가 다른 위치로 연결되어 있습니다.");
+                throw new IOException("자동 백업 경로가 다른 위치로 연결되어 있습니다.");
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
     }

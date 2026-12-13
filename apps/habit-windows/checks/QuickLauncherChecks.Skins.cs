@@ -151,22 +151,19 @@ internal static partial class QuickLauncherChecks
 
     private static void SelectSkin(QuickLauncherView view, string category, string id, bool expectSelected = false)
     {
-        var trigger = Find<ButtonBase>(view, "QuickLauncherDockMenu");
-        Click(trigger);
-        Until(() => trigger.ContextMenu?.IsOpen == true, "open options for " + category);
-        var options = trigger.ContextMenu!;
-        var parent = options.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == category);
-        parent.Focus();
-        parent.IsSubmenuOpen = true;
-        var pickId = category + "-" + id;
-        var choice = parent.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == pickId);
-        Until(() => choice.IsVisible && choice.IsEnabled && PresentationSource.FromVisual(choice) != null, "visible skin choice " + pickId);
-        Check(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(choice)), "Skin choices have a readable accessible name.");
-        if (expectSelected) Check(choice.IsChecked, "The restored skin choice is checked: " + pickId);
-        else choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choice));
-        parent.IsSubmenuOpen = false;
-        options.IsOpen = false;
-        Pump();
+        Click(Find<ButtonBase>(view, "QuickLauncherProfileName"));
+        var pickId = (category == "QuickLauncherMascotChoice" ? "QuickLauncherConfigMascot" : category) + "-" + id;
+        var sheet = Manager(view, pickId);
+        var choice = Find<ButtonBase>(sheet, pickId);
+        Check(choice.IsEnabled && choice.IsVisible && !string.IsNullOrWhiteSpace(AutomationProperties.GetName(choice)),
+            "Visible and named character choice " + pickId);
+        if (expectSelected) Check(AutomationProperties.GetItemStatus(choice) == "선택됨", "The restored choice is checked: " + pickId);
+        else
+        {
+            Click(choice);
+            Until(() => AutomationProperties.GetItemStatus(Find<ButtonBase>(sheet, pickId)) == "선택됨", pickId);
+        }
+        CloseManager(view);
     }
 
     private static FrameworkElement PaintedDock(QuickLauncherView view) => Find<FrameworkElement>(view, "QuickLauncherDock");
@@ -245,7 +242,7 @@ internal static partial class QuickLauncherChecks
                 squares.Select(i => i.TranslatePoint(new Point(i.ActualWidth / 2, i.ActualHeight / 2), mosaic))
                     .Select(point => (point.X > mosaic.ActualWidth / 2, point.Y > mosaic.ActualHeight / 2)).Distinct().Count() == 4 &&
                 store.Read().Groups.Single().Items.Count == 5, "Four distinct quadrants represent a five-item group without losing its fifth member.");
-            ChooseMenu(restored,"QuickLauncherDockMenu","QuickLauncherLayoutEdit");
+            ChooseDockMenu(restored, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(restored, "QuickLauncherEdit-" + group.Id));
             var manager = Manager(restored, $"QuickLauncherItemEdit-{group.Id}-4");
             Check(Find<ButtonBase>(manager, $"QuickLauncherMemberRun-{group.Id}-4").IsEnabled,
@@ -257,5 +254,23 @@ internal static partial class QuickLauncherChecks
                 "Choosing no character keeps profile access and the saved group available.");
         }
         finally { restored.ManagerWindow?.Close(); next.Close(); }
+
+        store.SetLayout(store.Read().Revision, "square");
+        using var square = NewView();
+        var squareHost = Show(square);
+        try
+        {
+            Until(() => Locate<ButtonBase>(square, "QuickLauncherMascot")?.IsVisible == true);
+            var gear = Find<ButtonBase>(square, "QuickLauncherMascot");
+            Check(gear.IsEnabled && !QuickLauncherCompanion.Supports(store.ReadAppearance().Mascot) &&
+                Find<ButtonBase>(square, "QuickLauncherRun-" + group.Id).IsVisible,
+                "A square dock without artwork still has a settings target and a launch target.");
+            Click(gear);
+            var panel = Manager(square, "QuickLauncherCharacterMenu");
+            Check(Find<ButtonBase>(panel, "QuickLauncherCharacterAdd").IsEnabled &&
+                Find<ButtonBase>(panel, "QuickLauncherConfigMascot-geuttun-wave").IsVisible,
+                "The gear restores direct access to add, management and character choices without a footer.");
+        }
+        finally { square.ManagerWindow?.Close(); squareHost.Close(); }
     }
 }

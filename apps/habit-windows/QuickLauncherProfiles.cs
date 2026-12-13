@@ -95,7 +95,9 @@ internal sealed partial class QuickLauncherStore
         if (data.ManualProfileId != null && !data.Profiles.Any(p => p.Id == data.ManualProfileId)) data.ManualProfileId = null;
     }
 
-    private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null)
+    private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
+        Action<ProfilesFile>? inspect = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -103,6 +105,9 @@ internal sealed partial class QuickLauncherStore
         void Apply(ProfilesFile data)
         {
             if (revision != data.Revision) throw new InvalidOperationException(Stale);
+            int previous = data.Version;
+            var before = Active(data);
+            var layout = (before.Id, before.Layout, before.ButtonCount);
             if (!(changed = edit!(data))) return;
             if (data.Revision == long.MaxValue) throw new InvalidDataException("빠른 실행의 저장 버전을 갱신할 수 없습니다.");
             data.Version = 2;
@@ -112,13 +117,25 @@ internal sealed partial class QuickLauncherStore
             // into a file that this reader would reject on its next launch.
             if (HasExtensions(data) && JsonSerializer.SerializeToUtf8Bytes(data).Length > MaxFileBytes)
                 throw new InvalidDataException("빠른 실행 파일의 크기 제한을 넘었습니다.");
+            // The previous revision is still on disk, under the account file mutex.
+            snapshots.ProtectUpgrade(previous, data.Version);
+            var after = Active(data);
+            if (!automatic) snapshots.BeforeWrite(whileEditing: true,
+                force: forceBackup || layout != (after.Id, after.Layout, after.ButtonCount));
         }
         try
         {
             var saved = file.ReadOrUpdate(() => new() { Version = 2, ActiveProfileId = DefaultProfileId,
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed);
-            var active = Active(saved);
+            if (changed) GroupsChanged?.Invoke(FilePath);
+            inspect?.Invoke(saved);
+            if (collect != null)
+                foreach (var profile in saved.Profiles!)
+                    foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
+                        collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count,
+                            group.Items.Select(item => item.Title).ToArray()));
+            var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
                 SourcePath = FilePath, ActiveProfileId = active.Id,
@@ -165,32 +182,37 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState CopyProfile(long revision, string id, string name, string effectiveMascot) => ProfilesAccess(revision, data =>
+    internal LauncherState CopyProfile(long revision, string id, string name, string effectiveMascot) =>
+        ProfilesAccess(revision, data => InsertCopy(data, Profile(data, id), name, effectiveMascot, id));
+
+    private static bool InsertCopy(ProfilesFile data, ProfileData source, string name, string effectiveMascot, string? after)
     {
-        var source = Profile(data, id);
         var title = ProfileName(name);
         UniqueName(data, title);
-        if (data.Profiles!.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
-        // Preserve extension fields and sparse slots, but never steal a foreground app binding.
+        var profiles = data.Profiles!;
+        if (profiles.Count >= MaxProfiles) throw new ArgumentException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
+        // Preserve extensions and sparse slots, but never steal a foreground app binding.
         var copy = NewProfile(Guid.NewGuid().ToString("N"), title, source.Groups.Select(group =>
             group with { Id = Guid.NewGuid().ToString("N"), Items = [.. group.Items] }).ToList());
         copy.Layout = source.Layout;
         copy.ButtonCount = source.ButtonCount;
         copy.Mascot = source.Mascot ?? effectiveMascot;
         copy.Extra = source.Extra;
-        data.Profiles.Insert(data.Profiles.IndexOf(source) + 1, copy);
+        profiles.Insert(after == null ? profiles.Count : profiles.IndexOf(Profile(data, after)) + 1, copy);
         data.ActiveProfileId = copy.Id;
         data.ManualProfileId = null;
         return true;
-    });
+    }
 
     internal LauncherState MoveProfile(long revision, string id, int delta) => ProfilesAccess(revision, data =>
     {
         var profile = Profile(data, id);
         var profiles = data.Profiles!;
-        int from = profiles.IndexOf(profile), to = from + Math.Sign(delta);
-        if (from == to || to < 0 || to >= profiles.Count) return false;
-        (profiles[from], profiles[to]) = (profiles[to], profiles[from]);
+        int from = profiles.IndexOf(profile);
+        if (delta == 0 || delta < -from || delta >= profiles.Count - from) return false;
+        // Dragging across several chips is a single revision, just like a one-step arrow.
+        profiles.RemoveAt(from);
+        profiles.Insert(from + delta, profile);
         return true;
     });
 
@@ -232,7 +254,7 @@ internal sealed partial class QuickLauncherStore
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    });
+    }, automatic:automatic);
 
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {
@@ -248,7 +270,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
-    });
+    }, forceBackup:true);
 
     internal LauncherState SetProfileMascot(long revision, string mascot) => ProfilesAccess(revision, data =>
     {

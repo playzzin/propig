@@ -101,7 +101,7 @@ internal sealed partial class GeuttunDeckView
             CancelKeyHover();
             if (OpenSelectedGroup(hover.Slot)) session.Group = Page!.Id;
         }
-        else PaintDropHint(button, "group", "놓으면 키 묶음 만들기");
+        else PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
     }
 
     private bool ReadyToGroup(int slot) =>
@@ -131,7 +131,7 @@ internal sealed partial class GeuttunDeckView
                 state = store.MoveIntoGroup(from.Profile, from.PageId, from.Slot, from.Key, target.At.Page, target.At.Slot, target.Key);
                 SetKeySelection([target.At.Slot], target.At.Slot, target.At.Slot);
                 Display();
-                ShowLayoutNotice("키를 묶음으로 옮겼어요");
+                ShowLayoutNotice("키를 키 폴더로 옮겼어요");
             });
         }
         else if (target.MakeGroup) CreateGroup([from.Slot, target.At.Slot], target.At.Slot);

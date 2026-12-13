@@ -10,26 +10,27 @@ internal static class GeuttunDeckDropData
 {
     internal sealed record Entry(bool IsPath, string Value);
     internal const int Limit = 32;
-    private const int MaxChars = 4096 * Limit + 128;
+    private const int MaxChars = 4096 * GeuttunDeckGrid.Maximum + 128;
     private const string UriList = "text/uri-list", UriListUtf8 = "text/uri-list;charset=utf-8", UrlW = "UniformResourceLocatorW";
     private static readonly string[] Formats = [DataFormats.FileDrop, UriList, UriListUtf8, UrlW, DataFormats.UnicodeText, DataFormats.Text];
     private static readonly Encoding Utf8 = new UTF8Encoding(false, true), Utf16 = new UnicodeEncoding(false, false, true);
 
     internal static bool Advertised(IDataObject data) => Formats.Any(format => data.GetDataPresent(format, false));
 
-    internal static Entry[] Capture(IDataObject data)
+    internal static Entry[] Capture(IDataObject data, int capacity = Limit)
     {
+        if (capacity is < 1 or > GeuttunDeckGrid.Maximum) throw new ArgumentOutOfRangeException(nameof(capacity));
         // Explorer and browsers often advertise Unicode, text/uri-list, and a shell URL for the very same item.
         var format = Formats.FirstOrDefault(f => data.GetDataPresent(f, false));
         if (format == null) throw Invalid();
         if (format == DataFormats.FileDrop)
         {
             if (!data.TryGetData<string[]>(format, false, out var paths) || paths == null || paths.Length == 0) throw Invalid();
-            if (paths.Length > Limit) throw TooMany();
+            if (paths.Length > capacity) throw TooMany(capacity);
             return paths.Select(p => new Entry(true, Field(p))).ToArray();
         }
 
-        var text = ReadText(data, format);
+        var text = ReadText(data, format, capacity);
         var list = format is UriList or UriListUtf8;
         var result = new List<Entry>();
         using var reader = new StringReader(text);
@@ -37,7 +38,7 @@ internal static class GeuttunDeckDropData
         {
             var line = raw.Trim();
             if (line.Length == 0 || list && line.StartsWith('#')) continue;
-            if (result.Count >= Limit) throw TooMany();
+            if (result.Count >= capacity) throw TooMany(capacity);
             if (format == UrlW && result.Count != 0) throw Invalid();
             if (!list && line.Length >= 2 && line[0] == '"' && line[^1] == '"') line = line[1..^1];
             var value = Field(line);
@@ -65,7 +66,7 @@ internal static class GeuttunDeckDropData
         return result.Count > 0 ? result.ToArray() : throw Invalid();
     }
 
-    private static string ReadText(IDataObject data, string format)
+    private static string ReadText(IDataObject data, string format, int capacity)
     {
         string? text;
         if (!data.TryGetData<string>(format, false, out text) || text == null)
@@ -78,7 +79,7 @@ internal static class GeuttunDeckDropData
             else throw Invalid();
             text = (format == UrlW || format == DataFormats.UnicodeText ? Utf16 : Utf8).GetString(bytes);
         }
-        if (text.Length > MaxChars) throw TooMany();
+        if (text.Length > 4096 * capacity + 128) throw TooMany(capacity);
         text = text.TrimStart('\uFEFF').TrimEnd('\0');
         if (text.Contains('\0')) throw Invalid();
         return text;
@@ -100,6 +101,6 @@ internal static class GeuttunDeckDropData
         return keys.Select((key, i) => new GeuttunDeckSlotChange(empty[i], null, key)).ToArray();
     }
 
-    private static ArgumentException TooMany() => new("한 번에 키 32개까지 등록할 수 있습니다.");
+    private static ArgumentException TooMany(int capacity) => new($"한 번에 키 {capacity}개까지 등록할 수 있습니다.");
     private static ArgumentException Invalid() => new("이 PC의 파일·폴더, 웹 주소 또는 Ctrl+C 같은 단축키를 선택하세요.");
 }

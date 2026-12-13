@@ -30,7 +30,7 @@ internal sealed partial class GeuttunDeckView
             state = store.CreateGroup(store.ActiveProfile(state), page.Id, expected, anchor);
             SetKeySelection([slot], slot, slot);
             Display();
-            ShowLayoutNotice("키 묶음을 만들었어요");
+            ShowLayoutNotice("키 폴더를 만들었어요");
         });
     }
 
@@ -49,7 +49,7 @@ internal sealed partial class GeuttunDeckView
         var slot = GeuttunDeckStore.GroupOwner(state, page.Id)?.Slot;
         ChangeGroup(() => store.LeaveGroup(store.ActiveProfile(state), page.Id));
         if (Page?.Id == page.Id) return false;
-        if (slot is { } original) buttons[original].Focus();
+        if (slot is { } original) buttons[original < buttons.Count ? original : 0].Focus();
         return true;
     }
 
@@ -82,7 +82,7 @@ internal sealed partial class GeuttunDeckView
         if (before == null || after == null) return null;
         var remaining = after.Pages.Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
         var removed = before.Pages.Where(page => page.IsGroup && !remaining.Contains(page.Id)).ToArray();
-        return removed.Length == 0 ? null : $"묶음 안 키 {removed.Sum(page => page.Keys.Count)}개도 함께 지워져요";
+        return removed.Length == 0 ? null : $"키 폴더 안 키 {removed.Sum(page => page.Keys.Count)}개도 함께 지워져요";
     }
 
     private GeuttunDeckGroup? GroupSettings(GeuttunDeckKey? key) => key is { Action: "group" }
@@ -100,7 +100,7 @@ internal sealed partial class GeuttunDeckView
                 state = store.SetGroupKeepOpen(profile, page.Id, index, currentKey, keepOpen: !close);
                 if (inspector is { } selected) inspector = selected with { GroupKeepOpen = !close };
                 Display();
-                ShowLayoutNotice("키 묶음 설정을 바꿨어요");
+                ShowLayoutNotice("키 폴더 설정을 바꿨어요");
             });
         });
     }

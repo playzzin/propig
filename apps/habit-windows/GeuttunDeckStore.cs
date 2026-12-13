@@ -50,6 +50,9 @@ internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<G
     // True pauses switching profiles by the focused app. Older apps keep it as an unknown field.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? AutoProfilesPaused { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoProfilesLocked { get; set; }
+    [JsonIgnore] internal bool SwitchingBlocked => AutoProfilesLocked || AutoProfilesPaused == true;
     // The profile an app switch left, restored when an unconnected app comes to the front. Any other profile
     // change clears it, so a choice the user makes becomes the new place to return to.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -78,6 +81,8 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckStore(string directory, string? account, GeuttunDeckKind kind, TimeProvider? snapshotTime = null)
     {
         this.account = account;
+        LinkedLauncher = new(directory,account);
+        legacyPause = new(ReadLegacyPause);
         Model = GeuttunDeckModel.For(kind);
         FilePath = PathFor(directory, account, kind);
         file = new(FilePath);
@@ -86,12 +91,13 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckModel Model { get; }
+    internal QuickLauncherStore LinkedLauncher { get; }
     internal Func<string, string?, nint, string>? OpenWidgetOnMonitor { get; init; }
     internal Action? OpenSavedLayouts { get; init; }
     internal Func<GeuttunDeckHotkey, Func<bool>, string>? SendHotkey { get; init; }
     // Toggles the default speaker ("speaker") or microphone ("mic") mute and reports the result.
     internal Func<string, Func<bool>, string>? ToggleAudio { get; init; }
-    internal int Capacity => Model.Capacity;
+    internal int Capacity => displayed == null ? Model.Capacity : GeuttunDeckGrid.For(displayed).Capacity;
     internal string FilePath { get; }
     internal static string PathFor(string directory, string? account, GeuttunDeckKind kind) =>
         Path.Combine(directory, "GeuttunDecks", PublicWidgetView.AccountProfileName(account),
@@ -101,7 +107,7 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false)
+        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false)
     {
         lock (history)
         {
@@ -113,6 +119,9 @@ internal sealed partial class GeuttunDeckStore
             void Update(GeuttunDeckState state)
             {
                 profile = ActiveProfile(state);
+                var oldVersion = state.Version;
+                var oldGrid = GeuttunDeckGrid.For(state);
+                var oldPin = GeuttunDeckGrid.Pinned(state);
                 // Use the file ID and Windows change time to reuse the last verified fingerprint.
                 // Fall back to hashing when the file system cannot report a change time.
                 // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
@@ -142,7 +151,10 @@ internal sealed partial class GeuttunDeckStore
                 if (shouldWrite?.Invoke() == false) return;
                 // Refuse before replacing the file: a layout over the limit could not be opened again.
                 using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
-                snapshots.BeforeWrite(snapshotWhileEditing);
+                snapshots.ProtectUpgrade(oldVersion, state.Version);
+                bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
+                    oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
+                snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.
                 if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
@@ -158,12 +170,17 @@ internal sealed partial class GeuttunDeckStore
                 if (fingerprint == null || ReadHistoryRevision() != revision) history.Clear();
                 else (history.Revision, history.Fingerprint) = (revision, fingerprint);
             }
-            return file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
+            var result = file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
                 inspect: ValidateProfiles, afterWrite: Written, shouldWrite: shouldWrite);
+            if (result.AutoProfilesPaused == null && legacyPause.Value) result.AutoProfilesPaused = true;
+            if (profile != null && (notifyRouting || ActiveProfile(result) != profile))
+                RoutingChanged?.Invoke(FilePath, RoutingOnly(result), ActiveProfile(result) != profile, keepProfileHistory);
+            return result;
         }
     }
 
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
+    internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
     private static InvalidDataException InvalidKeyArtwork() => new("키 그림을 읽을 수 없습니다. 지원하는 PNG 또는 GIF를 선택해 주세요.");
@@ -192,6 +209,7 @@ internal sealed partial class GeuttunDeckStore
     // (GeuttunDeckKeyLogic.ForStorage).
     internal static bool ValidAction(string action, string target) => action switch
     {
+        "launcher-group" => LauncherGroupChoice.Valid(target),
         "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
         "web" => GeuttunDeckTargets.CanAdd("web", target),
         "app" => LocalPathShape(target) && (Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
@@ -214,9 +232,9 @@ internal sealed partial class GeuttunDeckStore
     private static GeuttunDeckPage Page(GeuttunDeckState state, string pageId) =>
         state.Pages.FirstOrDefault(page => page.Id == pageId) ?? throw new InvalidOperationException(Changed);
 
-    private void CheckSlot(int slot)
+    private static void CheckSlot(GeuttunDeckState state, int slot)
     {
-        if (slot < 0 || slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot), "이 덱에 없는 키입니다.");
+        if (slot < 0 || slot >= GeuttunDeckGrid.For(state).Capacity) throw new ArgumentOutOfRangeException(nameof(slot), "현재 배열에 없는 키입니다.");
     }
 
     internal GeuttunDeckState SetKey(string pageId, int slot, GeuttunDeckKey? key) =>
@@ -226,9 +244,9 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState SetKeyCore(string pageId, int slot, GeuttunDeckKey? key, GeuttunDeckKey? expected, bool compare)
     {
-        CheckSlot(slot);
         return EditLayout(state =>
         {
+            CheckSlot(state, slot);
             var page = Page(state, pageId);
             CheckWritableSlot(page, slot);
             var keys = page.Keys;
@@ -243,11 +261,11 @@ internal sealed partial class GeuttunDeckStore
         bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null, object? editGroup = null,
         IReadOnlyList<GeuttunDeckPage>? addedGroups = null)
     {
-        if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
+        if (changes.Count == 0 || changes.Count > GeuttunDeckGrid.Maximum || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
-        foreach (var change in changes) CheckSlot(change.Slot);
         return EditLayout(state =>
         {
+            foreach (var change in changes) CheckSlot(state, change.Slot);
             if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
             var page = Page(state, pageId);
             var keys = page.Keys;
@@ -296,10 +314,10 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState SwapCore(string pageId, int from, int to, GeuttunDeckKey? expectedFrom, GeuttunDeckKey? expectedTo, bool compare)
     {
-        CheckSlot(from);
-        CheckSlot(to);
         return EditLayout(state =>
         {
+            CheckSlot(state, from);
+            CheckSlot(state, to);
             var page = Page(state, pageId);
             CheckWritableSlot(page, from);
             CheckWritableSlot(page, to);

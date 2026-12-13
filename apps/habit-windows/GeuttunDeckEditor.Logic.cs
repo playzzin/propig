@@ -22,6 +22,9 @@ internal static partial class GeuttunDeckEditor
     private sealed class ActionPicker
     {
         private readonly ComboBox widget, page, audio;
+        private ComboBox? linkedGroup;
+        private readonly Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices;
+        private IReadOnlyList<LauncherGroupChoice> availableGroups = [];
         private readonly TextBlock targetLabel;
         private readonly TextBlock targetHint;
         private readonly DockPanel targetPanel = new();
@@ -40,6 +43,7 @@ internal static partial class GeuttunDeckEditor
         internal string KindId => Selection(Choice);
         private string SelectedTarget => KindId switch
         {
+            "launcher-group" when linkedGroup != null => Selection(linkedGroup),
             "widget" => Selection(widget), "page" => Selection(page), "audio" => Selection(audio),
             "hotkey" => shortcut.Value, "group" => initial.Target, "app" or "folder" or "file" or "web" or "reveal" => address.Text.Trim(),
             _ => ""
@@ -50,6 +54,7 @@ internal static partial class GeuttunDeckEditor
 
         internal string TargetName => KindId switch
         {
+            "launcher-group" => availableGroups.FirstOrDefault(g => g.Target == Target)?.Name ?? "",
             "widget" => SelectedName(widget), "page" => SelectedName(page), "audio" => SelectedName(audio),
             _ => Target
         };
@@ -62,9 +67,10 @@ internal static partial class GeuttunDeckEditor
 
         internal ActionPicker(Window owner, Panel panel, IReadOnlyList<GeuttunDeckPage> pages,
             string label, GeuttunDeckStep initial, TextBlock error, Style chip, bool step = false, string? targetContext = null,
-            Func<string, string?>? shortcutReferences = null)
+            Func<string, string?>? shortcutReferences = null, Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null)
         {
             this.initial = initial;
+            this.launcherChoices = launcherChoices;
             this.shortcutReferences = shortcutReferences ?? (_ => null);
             this.targetContext = targetContext;
             Choice = ActionChoices(label, initial.Action, step);
@@ -160,6 +166,44 @@ internal static partial class GeuttunDeckEditor
             if (targetHint.Text != (hint ?? "")) ShowValidation(targetHint, hint ?? "");
         }
 
+        private ComboBox LinkedGroups()
+        {
+            if (linkedGroup != null) return linkedGroup;
+            var prompt = "실행 그룹 선택…";
+            try { availableGroups = launcherChoices?.Invoke() ?? []; }
+            catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+            { prompt = "런처 설정을 확인해 주세요."; }
+            var choices = availableGroups.Select(g => (g.Target,g.Caption)).ToList();
+            var selected = initial.Action == "launcher-group" ? initial.Target : "";
+            if (selected != "" && !choices.Any(c => c.Target == selected))
+                choices.Insert(0,(selected,"연결 끊김 · 다른 그룹을 선택하세요"));
+            if (selected == "") choices.Insert(0,("",prompt));
+            linkedGroup = Choices("연결할 실행 그룹",choices,selected);
+            AutomationProperties.SetAutomationId(linkedGroup,"XLLauncherGroup");
+            AutomationProperties.SetLabeledBy(linkedGroup,targetLabel);
+            linkedGroup.SelectionChanged += (_,_) => NotifyChanged();
+            linkedGroup.DropDownOpened += (_, _) =>
+            {
+                string previous = Selection(linkedGroup);
+                bool wasUpdating = updating;
+                updating = true;
+                try
+                {
+                    availableGroups = launcherChoices?.Invoke() ?? [];
+                    linkedGroup.Items.Clear();
+                    if (!availableGroups.Any(c => c.Target == previous))
+                        linkedGroup.Items.Add(new ComboBoxItem { Tag = previous, Content = previous == "" ?
+                            "실행 그룹 선택…" : "연결 끊김 · 다른 그룹을 선택하세요" });
+                    foreach (var c in availableGroups)
+                        linkedGroup.Items.Add(new ComboBoxItem { Tag = c.Target, Content = c.Caption, ToolTip = c.Details });
+                    Choose(linkedGroup, previous);
+                }
+                catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { linkedGroup.IsDropDownOpen = false; }
+                finally { updating = wasUpdating; }
+            };
+            return linkedGroup;
+        }
+
         private void ShowTarget()
         {
             if (lastAction is "app" or "folder" or "web" or "file" or "reveal") addresses[lastAction] = address.Text;
@@ -172,6 +216,7 @@ internal static partial class GeuttunDeckEditor
             var (caption, control) = lastAction switch
             {
                 "widget" => ("위젯", (FrameworkElement)widget), "page" => ("페이지", page),
+                "launcher-group" => ("런처 프로필 · 실행 그룹", LinkedGroups()),
                 "audio" => ("음소거 대상", audio), "hotkey" => ("단축키", shortcut),
                 "web" => ("웹 주소", address), "app" => ("실행 파일 또는 바로가기", address),
                 "file" => ("열 파일", address), "reveal" => ("위치를 열 파일", address), _ => ("폴더", address)
@@ -184,6 +229,13 @@ internal static partial class GeuttunDeckEditor
                 address.Text = addresses.GetValueOrDefault(lastAction) ?? "";
                 updating = wasUpdating;
                 if (lastAction != "web") targetPanel.Children.Add(browse);
+            }
+            if (lastAction == "launcher-group" && linkedGroup != null)
+            {
+                var reconnect = Command("다른 그룹에 다시 연결", () => { linkedGroup.Focus(); linkedGroup.IsDropDownOpen = true; });
+                AutomationProperties.SetAutomationId(reconnect, "XLReconnectGroup");
+                DockPanel.SetDock(reconnect, Dock.Bottom);
+                targetPanel.Children.Add(reconnect);
             }
             targetPanel.Children.Add(control);
             NameTarget(control);
@@ -226,6 +278,8 @@ internal static partial class GeuttunDeckEditor
             NotifyChanged();
 
             if (KindId == "widget" && pick.Quick) { widget.Focus(); widget.IsDropDownOpen = true; }
+            else if (KindId == "launcher-group" && linkedGroup != null && pick.Quick)
+            { linkedGroup.Focus(); linkedGroup.IsDropDownOpen = linkedGroup.Items.Count > 1; }
             else if (KindId == "hotkey" && pick.Target == null) shortcut.BeginRecording(deferFocus: true);
             else if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
             else if (targetPanel.Children.OfType<FrameworkElement>().LastOrDefault() is { } target) target.Focus();

@@ -16,27 +16,10 @@ internal sealed partial class QuickLauncherView
         return Math.Abs(width - intended.Width) < 1.6 && Math.Abs(height - intended.Height) < 1.6;
     }
 
-    private void AddLauncherSizeMenu(ContextMenu menu)
-    {
-        if (Window.GetWindow(this) is not ProPigWindow host) return;
-        var parent = Identify(new MenuItem { Header = "창 크기" }, "QuickLauncherSizeMenu", "런처 창 크기");
-        var options = WidgetPresentation.Sizes(WidgetEntry.QuickLauncher);
-        for (int i = 0; i < options.Length; i++)
-        {
-            var (label, size) = options[i];
-            var item = Identify(new MenuItem { Header = label, IsCheckable = true,
-                IsChecked = SelectedSize(host,size), Command = ProPigWindow.WidgetSizePresetCommand,
-                CommandParameter = size, CommandTarget = host }, "QuickLauncherSizeMenu-"+PresetKey(i),label);
-            parent.Items.Add(item);
-        }
-        parent.ToolTip = host.IsLayoutLocked ? "이동·크기 잠금을 풀면 크기를 바꿀 수 있습니다." : "현재 버튼 배치를 유지한 채 창 크기를 바꿉니다.";
-        menu.Items.Add(parent);
-    }
-
     private void AddLauncherSizePicker(ProPigWindow host, Func<string> draft, Action<string> heading, IDictionary<string,Control> controls)
     {
         heading("창 크기");
-        var choices = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-2,0,0,0) };
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(-2,0,-2,0) };
         form.Children.Add(choices);
         var options = WidgetPresentation.Sizes(WidgetEntry.QuickLauncher);
         for (int i = 0; i < options.Length; i++)
@@ -47,7 +30,7 @@ internal sealed partial class QuickLauncherView
             bool on = SelectedSize(host,size);
             var button = Command((on ? "✓ " : "")+label, key, label+" 창 크기", () =>
             {
-                if (Position() == null || !action.CanExecute(size,host)) return;
+                if (!showingConfiguration || !form.IsAncestorOf(choices) || Position() == null || !action.CanExecute(size,host)) return;
                 action.Execute(size,host);
                 if (showingConfiguration) DrawConfiguration(draft(),"창 크기를 ‘"+label+"’로 바꿨습니다.",key);
             }, on);

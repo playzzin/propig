@@ -37,10 +37,17 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
     private readonly Dictionary<GeuttunDeckHotkey.Modifiers, CheckBox> modifiers = [];
     private readonly Action<string, string?> changed;
     private readonly Func<string, string?> references;
-    private bool painting, armed;
+    private bool painting, recording;
+    private readonly Action<bool>? recordingChanged;
+    private bool armed
+    {
+        get => recording;
+        set { if (recording == value) return; recording = value; recordingChanged?.Invoke(value); }
+    }
     private string? invalid;
     internal string Value { get; private set; } = "";
     internal bool IsRecording => armed;
+    internal Func<string, string?>? ValidateCapture { get; init; }
 
     private static TextBlock Line(string id)
     {
@@ -51,8 +58,10 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
         return text;
     }
 
-    internal GeuttunDeckShortcutField(string? initial, Action<string, string?> changed, Func<string, string?> references)
+    internal GeuttunDeckShortcutField(string? initial, Action<string, string?> changed, Func<string, string?> references,
+        Action<bool>? recordingChanged = null)
     {
+        this.recordingChanged = recordingChanged;
         this.changed = changed;
         this.references = references;
         var entry = new WrapPanel();
@@ -72,6 +81,14 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
             if (!e.IsRepeat) Record(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
         };
 
+        if (recordingChanged != null)
+        {
+            Unloaded += (_, _) => armed = false;
+            SetAutomationContext();
+            Value = initial ?? "";
+            Render();
+            return;
+        }
         var choices = new StackPanel { Margin = new Thickness(8, 0, 0, 4) };
         query.SetResourceReference(StyleProperty, "WidgetManagerSearch");
         query.ToolTip = "화면 캡처, 복사, 브라우저처럼 검색하세요.";
@@ -194,7 +211,8 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
 
     private void Render()
     {
-        capture.Content = armed ? "보낼 조합을 누르세요 · Esc 취소" : Value.Length == 0 ? "단축키 기록" : "다시 기록";
+        capture.Content = armed ? "보낼 조합을 누르세요 · Esc 취소" : recordingChanged != null ? "눌러서 기록" :
+            Value.Length == 0 ? "단축키 기록" : "다시 기록";
         chips.Children.Clear();
         foreach (var part in Value.Split('+', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -205,7 +223,8 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
             chip.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceRaised");
             chips.Children.Add(chip);
         }
-        var note = invalid ?? (GeuttunDeckHotkey.Named(Value)?.IsOwnShortcut == true ? GeuttunDeckHotkey.OwnShortcutWarning : null);
+        var note = invalid ?? (recordingChanged == null && GeuttunDeckHotkey.Named(Value)?.IsOwnShortcut == true
+            ? GeuttunDeckHotkey.OwnShortcutWarning : null);
         Show(warning, "⚠ ", note);
         Show(info, "ⓘ ", references(Value));
     }
@@ -227,7 +246,12 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
 
     private void Pick(ushort mainKey, GeuttunDeckHotkey.Modifiers modifiers)
     {
-        if (GeuttunDeckHotkey.Compose(mainKey, modifiers) is { } key) { Select(key, notify: true); return; }
+        if (GeuttunDeckHotkey.Compose(mainKey, modifiers) is { } key)
+        {
+            if (ValidateCapture?.Invoke(key.Name) is { } reason) { invalid = reason; Render(); return; }
+            Select(key, notify: true);
+            return;
+        }
         invalid = GeuttunDeckHotkey.IsBlocked(mainKey, modifiers) ? GeuttunDeckHotkey.BlockedShortcutWarning :
             "이 키는 기록할 수 없어요. 다른 키를 누르거나 목록에서 고르세요.";
         Render();

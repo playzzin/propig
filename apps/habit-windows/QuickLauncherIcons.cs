@@ -25,7 +25,7 @@ internal static class QuickLauncherIcons
     private static extern int SHGetStockIconInfo(uint stockId, uint flags, ref StockInfo result);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 
-    // Ask Windows only for its generic folder or document icon. No user path or shell handler is needed.
+    // Ask Windows only for a generic local icon. No user path or shell handler is needed.
     private static ImageSource? Stock(string kind)
     {
         var key = ("stock:" + kind, 0L);
@@ -33,7 +33,8 @@ internal static class QuickLauncherIcons
         var stock = new StockInfo { Size = (uint)Marshal.SizeOf<StockInfo>(), Path = "" };
         try
         {
-            if (SHGetStockIconInfo(kind == "folder" ? 3u : 0u, 0x100, ref stock) != 0 || stock.Icon == IntPtr.Zero) return null;
+            uint id = kind switch { "folder" => 3u, "app" => 2u, _ => 0u };
+            if (SHGetStockIconInfo(id, 0x100, ref stock) != 0 || stock.Icon == IntPtr.Zero) return null;
             var image = Imaging.CreateBitmapSourceFromHIcon(stock.Icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
             image.Freeze();
             lock (images) images[key] = image;
@@ -42,7 +43,7 @@ internal static class QuickLauncherIcons
         finally { if (stock.Icon != IntPtr.Zero) DestroyIcon(stock.Icon); }
     }
 
-    // Only ask for the icon embedded in a validated local application. No favicon requests,
+    // Use the shortcut's verified local ICO or the icon embedded in its executable. No favicon requests,
     // remote shortcut icon paths, shell-extension previews or document thumbnails.
     internal static async Task<ImageSource?> LoadAsync(LauncherItem item)
     {
@@ -60,12 +61,13 @@ internal static class QuickLauncherIcons
             if (QuickLauncherRunner.Resolve(item) is not { Packaged: false } app ||
                 !GeuttunDeckDropTargets.IsLocalShape(app.Executable) ||
                 !Path.GetExtension(app.Executable).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+            if (GeuttunDeckArtwork.Preview(app.ShortcutArtwork()) is { } custom) return custom;
             var file = new FileInfo(app.Executable);
             if (!file.Exists) return null;
             var key = (file.FullName, file.LastWriteTimeUtc.Ticks);
             lock (images) if (images.TryGetValue(key, out var cached)) return cached;
             using var icon = Icon.ExtractIcon(file.FullName, 0, 32);
-            if (icon == null) return null;
+            if (icon == null) return Stock("app");
             var image = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             image.Freeze();
             lock (images)

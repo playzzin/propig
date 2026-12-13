@@ -1,0 +1,84 @@
+namespace ProPig.Habits;
+
+internal sealed partial class QuickLauncherStore
+{
+    // Only the view that made a copy can use it. The Windows clipboard holds no paths or account data.
+    internal sealed record ProfileCopy(string Name, Func<long, string?, LauncherState> Paste);
+    internal sealed record ButtonCopy(string Profile, LauncherGroup Group, bool Move);
+
+    private static string AvailableName(ProfilesFile data, string name)
+    {
+        var title = ProfileName(name);
+        for (int n = 2; data.Profiles!.Any(p => p.Name.Equals(title, StringComparison.OrdinalIgnoreCase)); n++)
+            title = ShortName(name.Trim(), $" ({n})");
+        return title;
+    }
+
+    // A detached read under the same account mutex. Neither the editor nor a later read mutates this object.
+    private ProfilesFile Snapshot(long revision)
+    {
+        ProfilesFile? file = null;
+        ProfilesAccess(inspect: data => file = data);
+        if (file == null || file.Revision != revision) throw new InvalidOperationException(Stale);
+        return file;
+    }
+
+    internal ProfileCopy CaptureProfile(long revision, string id, string fallbackMascot)
+    {
+        var source = Profile(Snapshot(revision), id);
+        return new(source.Name, (current, after) => ProfilesAccess(current, data =>
+            InsertCopy(data, source, AvailableName(data, source.Name), fallbackMascot, after)));
+    }
+
+    internal LauncherState Destination(long revision, string id)
+    {
+        var target = ProfilesAccess(readProfile: id);
+        if (target.Revision != revision) throw new InvalidOperationException(Stale);
+        return target;
+    }
+
+    internal LauncherState PlaceButton(long revision, ButtonCopy copy, string destination, int slot)
+    {
+        VerifySlot(slot);
+        // XL addresses contain the profile as well as the group ID. Don't leave a dead physical key.
+        if (copy.Move && copy.Profile != destination && LinkedDeck.UsesLauncherGroup(copy.Profile + "/" + copy.Group.Id))
+            throw new InvalidOperationException("XL에 연결된 버튼이에요. 연결을 유지하려면 다른 프로필에 복사해 주세요.");
+        return ProfilesAccess(revision, data =>
+        {
+            var target = Profile(data, destination);
+            RequireEmpty(target.Groups, slot);
+            var group = copy.Group;
+            if (copy.Move)
+            {
+                var source = Profile(data, copy.Profile);
+                var original = Find(source.Groups, group.Id);
+                if (original.Slot != group.Slot || original.Name != group.Name || !original.Items.SequenceEqual(group.Items))
+                    throw new InvalidOperationException("이동할 버튼이 바뀌었어요. 다시 선택해 주세요.");
+                source.Groups.Remove(original);
+                group = original;
+            }
+            else group = group with { Id = Guid.NewGuid().ToString("N"), Items = [.. group.Items] };
+            target.Groups.Add(group with { Slot = slot });
+            SortGroups(target.Groups);
+            if (data.ActiveProfileId != target.Id)
+            {
+                data.ActiveProfileId = target.Id;
+                data.ManualProfileId = null;
+            }
+            return true;
+        }, forceBackup: copy.Move);
+    }
+
+    // One-step undo only. A revision written by another window or a later user edit invalidates it.
+    internal Func<LauncherState> UndoForNextEdit(long revision)
+    {
+        var before = Snapshot(revision);
+        return () => ProfilesAccess(checked(revision + 1), data =>
+        {
+            data.Profiles = before.Profiles;
+            data.ActiveProfileId = before.ActiveProfileId;
+            data.ManualProfileId = before.ManualProfileId;
+            return true;
+        }, forceBackup: true);
+    }
+}
