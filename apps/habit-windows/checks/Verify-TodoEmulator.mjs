@@ -89,6 +89,9 @@ try {
   assert.equal((await getDocFromServer(doc(first.db, 'users', first.user.uid, 'todoWidgetSync', 'previous-web-client'))).data().sequence, 8);
   await windows('verify', first.user);
   await windows('other', other.user);
+  await windows('refresh', other.user);
+  assert.deepEqual((await getDocsFromServer(other.tasks)).docs.map(item => item.data().title).sort(),
+    ['별도 계정의 할 일', '저장 중 새로고침', '새로고침도 실패', '저장 중 편집', '저장 중 추가한 할 일'].sort());
   const damagedReceipts = collection(damaged.db, 'users', damaged.user.uid, 'todoWidgetSync');
   const originalReceipt = doc(damagedReceipts, 'previous-web-client');
   const oldReceipt = { sequence: 3, result: 'conflict', source: 'previous web receipt', updatedAt: 1000 };
