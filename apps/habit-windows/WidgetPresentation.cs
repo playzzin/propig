@@ -103,7 +103,7 @@ internal static class WidgetPresentation
     // Only registered parts take effect. Layout files from older or newer versions remain readable.
     internal static WidgetPart[] Parts(string id) => id switch
     {
-        "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "목록에서 메모 고정 버튼 표시")],
+        "memo" => [new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "목록에서 메모 고정 버튼 표시")],
         "memo-note" => [new("memo-editor-color", "메모 색상 선택"), new("memo-editor-status", "저장 상태")],
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "할 일 목록에 시간·분류 표시")],
         "system" => [new("motherboard", "메인보드"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),

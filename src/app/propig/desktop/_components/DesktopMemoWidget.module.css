@@ -23,9 +23,8 @@
   display: none;
 }
 
-:global(html[data-widget-chrome='glass']) .notes { gap: 5px; }
-:global(html[data-widget-chrome='glass']) .noteButton { min-height: 48px; padding-block: 4px; }
-:global(html[data-widget-chrome='glass']) .preview { margin-top: 2px; }
+:global(html[data-widget-chrome='glass']) .notes { gap: 2px; }
+:global(html[data-widget-chrome='glass']) .noteButton { min-height: 32px; padding-block: 3px; }
 
 :global(html[data-widget-chrome='glass']) .composer textarea {
   border: 0;
@@ -210,10 +209,11 @@
 
 .message p { margin: 0 0 6px; }
 
+/* One line per memo (its title), so a small widget shows many. */
 .notes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -235,7 +235,7 @@
   min-width: 0;
   border: 1px solid var(--memo-line);
   border-inline-start: 3px solid var(--note-color);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--memo-surface);
 }
 
@@ -246,8 +246,8 @@
   gap: 8px;
   width: 100%;
   height: 100%;
-  min-height: 58px;
-  padding: 7px 9px;
+  min-height: 34px;
+  padding: 4px 9px;
   border: 0;
   border-radius: 7px;
   color: var(--memo-ink);
@@ -258,15 +258,15 @@
 
 .noteButton:enabled:hover { background: var(--widget-raised); }
 .noteButton svg { flex: none; color: var(--note-color); }
-.noteDetails { min-width: 0; }
+.noteDetails { min-width: 0; flex: 1; }
 
 .pin {
   display: grid;
   place-items: center;
   align-self: start;
-  width: 30px;
-  height: 30px;
-  margin: 4px 4px 0 0;
+  width: 28px;
+  height: 28px;
+  margin: 3px 3px 0 0;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -295,16 +295,20 @@
   font-size: .87rem;
 }
 
-.noteTitle span,
-.preview {
-  display: -webkit-box;
+.noteTitle span {
+  min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.preview,
+.count {
+  flex: none;
+  color: var(--memo-muted);
+  font-size: .72rem;
+  font-weight: 600;
+}
+
 .pending {
   margin-top: 3px;
   color: var(--memo-muted);
