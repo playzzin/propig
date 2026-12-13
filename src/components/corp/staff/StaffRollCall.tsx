@@ -1,0 +1,215 @@
+import { Megaphone, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
+import { useQuietMotion, useScene } from '../motion/Motion';
+import { DIVISIONS, type Division, type Person } from '../staffDirectory';
+import common from '../StaffGddooniExperience.module.css';
+import { Face, TEAM_PEOPLE, type Style } from './StaffShared';
+import { StaffSprite, useStaffDelay, useStaffMobile, useStaffPreload } from './StaffSprite';
+import styles from './StaffRollCall.module.css';
+
+type Phase = 'enter' | 'ready' | 'call' | 'bow' | 'late' | 'done';
+
+function Flap({ value }: { value: number }) {
+  return <strong className={styles.flap}><span key={value}>{value}</span></strong>;
+}
+
+// On a cold connection the large portrait atlas can arrive after the first answer.
+// Keep the small neutral face until the entire tile is available, including on return.
+function revealPortrait(event: SyntheticEvent<HTMLUListElement>) {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement)) return;
+  const portrait = image.parentElement;
+  if (!portrait?.classList.contains(styles.photo)) return;
+  void image.decode().then(() => portrait.setAttribute('data-loaded', ''), () => {});
+}
+
+function useGridColumns() {
+  const grid = useRef<HTMLUListElement>(null);
+  const [columns, setColumns] = useState(1);
+  useEffect(() => {
+    const element = grid.current;
+    if (!element) return;
+    const measure = () => setColumns(getComputedStyle(element).gridTemplateColumns.split(/\s+/).length);
+    const resize = new ResizeObserver(measure);
+    measure();
+    resize.observe(element);
+    return () => resize.disconnect();
+  }, []);
+  return { grid, columns };
+}
+
+function Hall({ hallRef, started, walkers, phase, play, arrived, name }: {
+  hallRef: RefObject<HTMLDivElement | null>; started: boolean; walkers: number;
+  phase: Phase; play: boolean; arrived: number; name?: string;
+}) {
+  const late = phase === 'done';
+  return (
+    <div ref={hallRef} className={styles.hall} data-motion-scene data-phase={started ? phase : 'waiting'}>
+      <div className={styles.board}>
+        <div>출근 <Flap value={arrived} /> <small>/100</small></div>
+        <div data-late={late || undefined}>지각 <Flap value={Number(late)} /></div>
+        <b aria-live="polite">
+          {late ? '사장님 · 사람이라서' : phase === 'enter' ? '출근 중' : phase === 'call' ? '점호 중' :
+            phase === 'bow' ? '전원 인사!' : phase === 'late' ? '잠깐, 한 명 더…' : '전원 출근'}
+        </b>
+      </div>
+      <div className={styles.passage} aria-hidden="true">
+        <div className={styles.door}><i /></div>
+        {started && phase === 'enter' && Array.from({ length: walkers }, (_, i) => (
+          <div key={i} className={styles.march} style={{ '--n': i } as Style}>
+            <StaffSprite src="commute" ms={600} size="var(--walker)" play={play} />
+          </div>
+        ))}
+        {phase === 'late' && <div className={styles.runner}>
+          <StaffSprite src="run" ms={380} size={93} play={play} />
+        </div>}
+        {phase !== 'enter' && phase !== 'late' && <div className={styles.cue}>
+          <span>{phase === 'call' ? (name ? name + '!' : '마지막 대답은?') :
+            phase === 'bow' ? '오늘도 잘 부탁합니다!' : late ? '늦어서 미안합니다…' : '분신들, 다 왔나?'}</span>
+          <StaffSprite src={late ? 'bow' : 'yes'} size={90} play={false} />
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+export function StaffRollCall() {
+  const { ref, visible } = useScene<HTMLElement>();
+  const { ref: hallRef, seen: started } = useScene<HTMLDivElement>(0.6);
+  useStaffPreload(hallRef, 'commute', 'yes', 'bow', 'run');
+  const { grid, columns } = useGridColumns();
+  const reduced = useQuietMotion();
+  const [filter, setFilter] = useState<string>('all');
+  const [active, setActive] = useState<{ division: Division; person: Person } | null>(null);
+  const dossierRef = useRef<HTMLDialogElement>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const dossier = dossierRef.current;
+    if (active && dossier && !dossier.open) dossier.showModal();
+  }, [active]);
+
+  const closeDossier = () => {
+    dossierRef.current?.close();
+    setActive(null);
+    openerRef.current?.focus({ preventScroll: true });
+  };
+  const list = useMemo(() => TEAM_PEOPLE.filter((item) => filter === 'all' || item.division.id === filter), [filter]);
+  const mobile = useStaffMobile();
+  const [{ phase, tick }, setStep] = useState<{ phase: Phase; tick: number }>({ phase: 'enter', tick: 0 });
+  const move = (phase: Phase, tick = 0) => setStep({ phase, tick });
+  const live = started && visible && !active;
+  const count = list.length;
+  const idle = phase === 'ready' || phase === 'done';
+  const speed = count > 20 ? 84 : 150;
+  const width = count > 20 ? 5 : 3;
+  const waves = Math.ceil(count / 5);
+  // Keep the same running time at both desktop widths. A ten-seat column spans two ticks.
+  const byColumn = !mobile && count === TEAM_PEOPLE.length;
+  const ticksPerColumn = byColumn ? waves / columns : 1;
+  const waveStep = mobile ? 240 : 160;
+  const span = mobile ? 2 : 3;
+  const duration = { enter: 214, call: speed, bow: waveStep, late: 1550, done: 0, ready: 0 }[phase];
+  useStaffDelay(live && !idle, reduced ? 0 : duration, phase + tick, () => {
+    if (reduced) move(phase === 'enter' ? 'ready' : 'done');
+    else if (phase === 'enter' && tick >= 21) move('ready');
+    else if (phase === 'call' && tick >= count + width - 2) move('bow');
+    else if (phase === 'bow' && tick >= waves + span - 2) move('late');
+    else if (phase === 'late') move('done');
+    else move(phase, tick + 1);
+  });
+  const filledSteps = Math.floor(tick / ticksPerColumn) * ticksPerColumn;
+  const arrived = phase === 'enter' ? Math.min(filledSteps * 5, TEAM_PEOPLE.length) : TEAM_PEOPLE.length;
+  const selectDivision = (next: string) => {
+    if (next === filter) return;
+    setFilter(next);
+    if (phase !== 'enter') move('ready');
+  };
+  return (
+    <section ref={ref} aria-labelledby="staff-roll-title" className={styles.roll}>
+      <header className={common.sectionHead}>
+        <p>MORNING ROLL CALL</p>
+        <h2 id="staff-roll-title">아침 점호 · AI 팀장 {TEAM_PEOPLE.length}명</h2>
+        <span>출근 도장은 자동입니다. 얼굴을 누르면 인사기록카드가 열립니다.</span>
+      </header>
+      <Hall hallRef={hallRef} started={started} walkers={mobile ? 4 : 7}
+        phase={phase} play={live} arrived={arrived} name={list[tick]?.person.name} />
+      <div className={styles.toolbar}>
+        <button type="button" className={styles.call} aria-disabled={!idle} onClick={() => {
+          if (idle) move(reduced ? 'done' : 'call');
+        }}>
+          <Megaphone size={18} aria-hidden="true" />
+          {phase === 'enter' ? '출근 중…' : phase === 'ready' ? '점호 시작' : phase === 'call' ?
+            `점호 중 · ${Math.min(tick + 1, count)}/${count}` : phase === 'done' ? '다시 부르기' : '점호 마무리'}
+        </button>
+        <p role="status">{phase === 'done' ? `출석 ${count}/${count} 완료! 지각 1 (사장님 · 사람이라서)` :
+          phase === 'call' ? '이름을 부르면 손을 들어 주세요.' : phase === 'late' ? '사장님은 지금 출근 중입니다.' :
+          phase === 'bow' ? '분신 일동, 차렷. 인사!' : 'AI 팀장의 지각 사유는 서버 점검뿐.'}</p>
+        <button className={styles.replay} type="button" aria-label="출근 장면 다시 보기"
+          onClick={() => { setFilter('all'); move(reduced ? 'ready' : 'enter'); }} disabled={!idle}>
+          <RotateCcw size={16} aria-hidden="true" /> 출근 다시 보기
+        </button>
+      </div>
+      <div className={styles.chips} role="group" aria-label="부서 필터">
+        <button type="button" aria-pressed={filter === 'all'} onClick={() => selectDivision('all')}>전체</button>
+        {DIVISIONS.map((division) => (
+          <button key={division.id} type="button" aria-pressed={filter === division.id} style={{ '--accent': division.accent } as Style} onClick={() => selectDivision(division.id)}>
+            {division.label}
+          </button>
+        ))}
+      </div>
+      <ul ref={grid} onLoadCapture={revealPortrait} className={styles.grid} data-phase={phase}>
+        {list.map((item, i) => {
+          const { person, division } = item;
+          const group = byColumn ? (i % columns) * ticksPerColumn : Math.floor(i / 5);
+          const here = phase !== 'enter' || (count === TEAM_PEOPLE.length ? group < filledSteps : i < tick / 2);
+          const answering = phase === 'call' && tick >= i && tick < i + width;
+          const bowing = phase === 'bow' && tick >= group && tick < group + span;
+          const called = phase === 'call' ? i <= tick : ['bow', 'late', 'done'].includes(phase);
+          return (
+            <li data-motion-scene key={person.id} style={{ '--accent': division.accent } as Style}
+                data-here={here || undefined} data-called={called || undefined}>
+              <button type="button" aria-label={`${person.name} · ${person.role}`} title={person.name + ' · ' + person.role}
+                onClick={event => { openerRef.current = event.currentTarget; setActive(item); }}>
+                {here && <>
+                  <Face className={styles.photo} photoIndex={person.photoIndex} name="" accent={division.accent} />
+                  {(answering || bowing) && <StaffSprite className={styles.reply} src={answering ? 'yes' : 'bow'}
+                    play={live} seq={answering ? 'hold3' : 'loop'} ms={answering ? width * speed : waveStep * span} size="100%" />}
+                  <b>{person.name}</b>
+                  {phase === 'enter' && <i className={styles.arrival} aria-hidden="true">출근</i>}
+                  {answering && <i className={styles.bubble} aria-hidden="true">네!</i>}
+                </>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {active ? (
+        <dialog
+          ref={dossierRef}
+          className={styles.dossierBackdrop}
+          aria-labelledby="dossier-title"
+          onCancel={(event) => { event.preventDefault(); closeDossier(); }}
+          onClick={(event) => { if (event.target === event.currentTarget) closeDossier(); }}
+        >
+          <div className={styles.dossier} style={{ '--accent': active.division.accent } as Style}>
+            <span className={styles.dossierStamp} aria-hidden="true">AI 분신</span>
+            <Face photoIndex={active.person.photoIndex} name={active.person.name} size={120} accent={active.division.accent} />
+            <div>
+              <p className={styles.cardRole}>인사기록카드 · {active.division.label}</p>
+              <h3 id="dossier-title">{active.person.name}</h3>
+              <dl>
+                <div><dt>소속</dt><dd>{active.division.label} · {active.person.role}</dd></div>
+                <div><dt>직책</dt><dd>팀장 (부하 직원 0명)</dd></div>
+                <div><dt>입사</dt><dd>복제 버튼 누른 날</dd></div>
+                <div><dt>특이사항</dt><dd>사장님과 얼굴이 같음</dd></div>
+              </dl>
+              <ul>{active.person.responsibilities.map((line) => <li key={line}>{line}</li>)}</ul>
+              <button type="button" onClick={closeDossier}>닫기</button>
+            </div>
+          </div>
+        </dialog>
+      ) : null}
+    </section>
+  );
+}
