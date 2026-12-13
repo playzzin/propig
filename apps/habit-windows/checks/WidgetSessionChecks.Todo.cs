@@ -60,7 +60,7 @@ internal static partial class WidgetSessionChecks
         var fixture = guest ? null : JsonSerializer.Deserialize<TodoFixture>(File.ReadAllText(Path.Combine(profile, "todo-fixture.json")));
         Check(guest || fixture is { Token.Length: > 0, Project: TodoProject, Origin: not null } &&
             Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is { Host: "127.0.0.1", Scheme: "http", AbsolutePath: "/", Query: "", UserInfo: "", Fragment: "" } &&
-            phase is "seed" or "verify" or "offline" or "reconnect" or "other" or "watch" or "generation" or "auth" or
+            phase is "seed" or "verify" or "offline" or "reconnect" or "other" or "refresh" or "watch" or "generation" or "auth" or
                 "seed-damaged" or "verify-damaged" or "damaged" or "damaged-reopen" or "damaged-resume" or "damaged-final",
             "Only a dedicated loopback Auth/Firestore emulator fixture is supported.");
         Check(DesktopLayerChecks.OnFixtureDesktop(), "Todo fixture must use an isolated desktop.");
@@ -85,7 +85,8 @@ internal static partial class WidgetSessionChecks
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 using var transport = new MemoTestTransport { Offline = phase is "offline" or "damaged" or "damaged-reopen", LoseNextCommit = phase is "reconnect" or "damaged-resume" };
-                using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(6) };
+                using var writes = new TodoWriteGate(transport);
+                using var client = new HttpClient(writes) { Timeout = TimeSpan.FromSeconds(6) };
                 TodoFirestore Open(string uid, Action guard) => fixture == null ? throw new InvalidOperationException("Unexpected account.") :
                     new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid, (_, _) => Task.FromResult(fixture.Token!), guard, transport.NewWatchHandler);
                 var controller = new HabitApp(profile, openTodoFirestore: Open);
@@ -102,6 +103,7 @@ internal static partial class WidgetSessionChecks
                         {
                             await WaitFor(() => controller.SessionRestored, "Todo fixture session did not restore.");
                             if (guest) await CheckGuestTodo(app, controller, profile, phase == "guest-write");
+                            else if (phase == "refresh") await CheckTodoRefresh(app, controller, profile, fixture!.Uid, writes);
                             else await CheckTodoEmulator(app, controller, profile, fixture!.Uid, phase, transport);
                         }
                     }
@@ -492,6 +494,85 @@ internal static partial class WidgetSessionChecks
         Check(transport.WatchConnections == afterReconnect && transport.CollectionQueries == 0 &&
             store.Read().Tasks.All(item => item.Id != "watch-after-close"), "Closing the last window must release remote reads.");
         Console.WriteLine("PASS open native Todo: 32s unchanged with zero collection queries, web edit/delete, reconnect without focus and last-close write drain after a lost success response.");
+    }
+
+    private static async Task CheckTodoRefresh(Application app, HabitApp controller, string profile, string uid, TodoWriteGate writes)
+    {
+        const string Retry = "동기화 다시 시도";
+        var window = await OpenTodo(app, controller);
+        var store = new TodoStore(profile, uid);
+        void Add(string title)
+        {
+            TodoField(window, "할 일 제목").Text = title;
+            TodoPress(window, "추가");
+        }
+        // Keeps the save in flight until the user's action is done, then lets it fail.
+        async Task FailDuring(string title, int failures, Action action)
+        {
+            var attempts = writes.Attempts;
+            writes.Fail(failures);
+            Add(title);
+            await WaitFor(() => writes.Attempts == attempts + 1, "The new to-do must start a save.");
+            action();
+            writes.Release();
+            await WaitFor(() => writes.Attempts >= attempts + 2, "A failed save must be attempted again.", seconds: 25);
+        }
+        void PressRetry()
+        {
+            window.UpdateLayout();
+            Check(Visuals<Button>(TodoView(window)).Single(item => Equals(item.Content, Retry)).IsVisible, "The user must be able to refresh while a save is pending.");
+            TodoPress(window, Retry);
+        }
+        Task Settled() => WaitFor(() => store.Read().Pending.Count == 0, "The pending to-dos must settle once the connection works.");
+
+        await FailDuring("저장 중 새로고침", failures: 1, PressRetry);
+        Check(writes.Waited < TimeSpan.FromSeconds(10), $"A refresh during a failing save must retry at once, not after {writes.Waited.TotalSeconds:0.0}s.");
+        await Settled();
+
+        await FailDuring("새로고침도 실패", failures: 2, PressRetry);
+        Check(writes.Waited < TimeSpan.FromSeconds(10), $"The refresh must retry at once, not after {writes.Waited.TotalSeconds:0.0}s.");
+        var refreshed = writes.Attempts;
+        await WaitFor(() => writes.Attempts == refreshed + 1, "A failed refresh must fall back to the automatic retry.", seconds: 25);
+        Check(writes.Waited > TimeSpan.FromSeconds(14), $"One refresh must not retry repeatedly; the next attempt came after {writes.Waited.TotalSeconds:0.0}s.");
+        await Settled();
+
+        await FailDuring("저장 중 편집", failures: 1, () => Add("저장 중 추가한 할 일"));
+        Check(writes.Waited > TimeSpan.FromSeconds(14), $"An edit during a failing save must keep the automatic delay, not retry after {writes.Waited.TotalSeconds:0.0}s.");
+        await Settled();
+        Console.WriteLine("PASS refresh during a failing save retries once at once; a second failure and an ordinary edit keep the 15s delay.");
+    }
+
+    private sealed class TodoWriteGate(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private volatile TaskCompletionSource release = new();
+        private volatile int failures, attempts;
+        private long failedAt;
+        // The time from the last failure to the first attempt after it. Later to-dos in the same save do not change it.
+        internal TimeSpan Waited { get; private set; }
+        internal int Attempts => attempts;
+
+        internal void Fail(int count)
+        {
+            release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            failures = count;
+        }
+
+        internal void Release() => release.SetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            // Every attempt to save a to-do begins with one transaction.
+            if (!request.RequestUri!.AbsolutePath.EndsWith(":beginTransaction", StringComparison.Ordinal)) return await base.SendAsync(request, cancel);
+            if (failedAt != 0) Waited = Stopwatch.GetElapsedTime(failedAt);
+            failedAt = 0;
+            var fail = failures > 0;
+            if (fail) failures--;
+            attempts++;
+            if (!fail) return await base.SendAsync(request, cancel);
+            try { await release.Task.WaitAsync(cancel); }
+            finally { failedAt = Stopwatch.GetTimestamp(); }
+            throw new HttpRequestException("Synthetic failure of a to-do save.");
+        }
     }
 
     private static async Task CheckTodoGeneration(string profile, TodoFixture fixture, Func<string, Action, TodoFirestore> open)
