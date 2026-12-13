@@ -17,7 +17,7 @@ internal sealed class AccountTodoSync
     private CancellationTokenSource? watch;
     private Task readTask = Task.CompletedTask, saveTask = Task.CompletedTask;
     private int views;
-    private bool stopped, sending, requested, denied;
+    private bool stopped, sending, requested, refreshRequested, denied;
 
     internal TodoStore Store { get; }
     internal bool Denied => denied;
@@ -61,6 +61,7 @@ internal sealed class AccountTodoSync
         watch?.Cancel();
         EnsureWatch();
         timer.Stop();
+        refreshRequested = true;
         RequestSave();
     }
 
@@ -135,7 +136,7 @@ internal sealed class AccountTodoSync
     {
         if (stopped || sending || denied) return;
         sending = true;
-        requested = false;
+        requested = refreshRequested = false;
         var retry = false;
         var cancel = lifetime.Token;
         try
@@ -174,7 +175,8 @@ internal sealed class AccountTodoSync
         finally
         {
             sending = false;
-            if (retry) Schedule(TimeSpan.FromSeconds(15));
+            // A refresh pressed while this save was failing asks for another attempt now; an ordinary edit keeps the automatic delay.
+            if (retry && !refreshRequested) Schedule(TimeSpan.FromSeconds(15));
             else if (requested) Schedule(TimeSpan.FromMilliseconds(400));
         }
     }
