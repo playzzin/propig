@@ -113,13 +113,8 @@ internal sealed partial class HabitApp
             oldDeckFolded=window?.IsWidgetCollapsed==true;
             oldDeckFrame=CurrentDeckFrame();
             var library=store.LinkedDeck;
-            var state=library.Read();
-            if (state.AutoProfilesLocked && library.ActiveProfile(state)!=deck.Profile) return false;
-            var pages=library.ActiveProfile(state)==deck.Profile ? state.Pages :
-                state.Profiles?.FirstOrDefault(p=>p.Id==deck.Profile)?.Pages;
-            if (pages?.Any(p=>p.Id==deck.Page && !p.IsGroup)!=true) return false;
-            if (library.ActiveProfile(state)!=deck.Profile) state=library.SelectProfile(deck.Profile);
-            if (state.ActivePageId!=deck.Page) library.SelectPage(deck.Page);
+            try {library.SelectWorkspacePage(deck);}
+            catch(Exception e) when(WorkspaceRestore.Recoverable(e)) {return false;}
             var entry=WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
             if (window==null || !window.IsVisible) OpenDesktopWidget(DesktopSurface.GeuttunXL,entry.Label,activate:false,restore:true);
             window=WorkspaceDeckWindow;

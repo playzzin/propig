@@ -1,0 +1,10 @@
+[package]
+name = "geuttun-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[profile.release]
+strip = true
+opt-level = "s"
+lto = true
+panic = "abort"

@@ -88,6 +88,24 @@ internal static partial class LauncherFeatureChecks
             var newProject=newScan.Windows.Single(w=>w.Pid==child.Id && w.Caption.StartsWith("청연"));
             Pass(starts==0 && next.Failed==0 && WorkspaceFrame.Near(newProject.Frame.Fit(screen),frame.Fit(screen)),
                 "native new process identity and profile reopen");
+            stop.Set();
+            if(!child.WaitForExit(7000)) throw new InvalidOperationException();
+            child.Dispose();
+            child=null;
+            ready.Reset();stop.Reset();
+            var launched=await reopened.RunLinkAsync(keyTarget,()=>true,request=>
+            {
+                if(request.FileName!=exe || ++starts!=1) throw new Exception("unexpected launch target");
+                child=Process.Start(config);
+            },confirm:_=>GroupApproval.Once,fixture:ops);
+            var actual=await ops.Scan(default);
+            var moves=LauncherWorkspaceSession.Find(reopened,reopened.Read(),group)!.Result.Moves;
+            Pass(launched.Requested==1 && launched.Failed==0 && starts==1 && ready.WaitOne(0) &&
+                moves is [{Existing:false}] && actual.Windows.Any(w=>w.Pid==child!.Id &&
+                    w.Caption.StartsWith("청연") && WorkspaceFrame.Near(w.Frame.Fit(screen),frame.Fit(screen))),
+                "missing program started once, real isolated child observed and placed");
+            var undo=await new WorkspaceRestore(ops).Reflow(moves,true,()=>true,default);
+            Pass(undo.Length==0 && !child!.HasExited,"undo leaves a newly launched program running");
         }
         finally
         {

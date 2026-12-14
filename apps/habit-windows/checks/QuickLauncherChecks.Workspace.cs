@@ -78,6 +78,26 @@ internal static partial class QuickLauncherChecks
             var workId=work.Groups.Single(g=>g.Slot==2).Id;
             dock.RefreshWorkspaceProfile();
             Until(()=>Locate<ButtonBase>(dock,"QuickLauncherRun-"+workId)?.IsVisible==true);
+            var mascot=OpenCharacterMenu(dock);
+            Until(()=>mascot.ContextMenu?.IsOpen==true);
+            var commands=mascot.ContextMenu!.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="작업 환경 · 도구");
+            commands.IsSubmenuOpen=true;
+            var lookup=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()?.StartsWith("자비스")==true);
+            Until(()=>lookup.IsVisible);
+            mascot.ContextMenu.IsOpen=false;
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title.StartsWith("자비스"));
+                var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
+                phrase.Text="청연 개발 환경 열어";
+                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
+                Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
+                GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
+                prompt.Close();
+            },DispatcherPriority.ApplicationIdle);
+            lookup.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(sent.Count==1,"a suggestion must never execute a command");
+            Console.WriteLine("PASS character menu Jarvis text preview without activation");
             ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(dock,"QuickLauncherEdit-"+workId));
             var editor=Manager(dock,"QuickLauncherGroupName-"+workId);

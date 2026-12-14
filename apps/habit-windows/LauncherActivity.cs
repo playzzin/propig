@@ -76,6 +76,7 @@ internal static class LauncherActivity
     private static LauncherLoad load=new();
     private static bool high,suspended,working;
     private static DispatcherTimer? timer;
+    internal static bool Watching=>timer?.IsEnabled==true;
     [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out ulong idle,out ulong kernel,out ulong user);
 
     internal static void Update(QuickLauncherStore store)

@@ -7,7 +7,10 @@ internal static partial class LauncherFeatureChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
+        if(args is ["--launcher-soak"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-soak-child",210000);
+        else if(args is ["--launcher-soak-child"]) DesktopLayerChecks.RunSta(Soak);
+        else if(args is ["--jarvis"]) Commands().GetAwaiter().GetResult();
+        else if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
         else if(args is ["--geuttun-package-child"]) Package();
         else if(args is ["--deck-display"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-display-child",90000);
         else if(args is ["--deck-display-child"]) DesktopLayerChecks.RunSta(DeckDisplay);
@@ -46,6 +49,7 @@ internal static partial class LauncherFeatureChecks
         Workspaces();
         Link();
         TimeKeys();
+        Commands().GetAwaiter().GetResult();
         TryRun(["--geuttun-package"]);
         TryRun(["--deck-display"]);
         TryRun(["--launcher-search"]);

@@ -67,7 +67,9 @@ internal sealed partial class QuickLauncherStore
             !KnownMascot(profile.Mascot) || !GeuttunDeckTargets.ValidLabel(profile.Name) ||
             profile.ButtonCount is < MinButtonCount or > MaxButtonCount) throw BadProfiles();
         ValidateGroups(profile.Groups, true);
-        if(profile.Groups.Any(g=>g.Workspace is {} w && (profile.Version<2 || !w.Bound(g)))) throw BadProfiles();
+        if(profile.Version!=(profile.Groups.Any(g=>g.Workspace!=null)?2:1) ||
+            profile.Groups.Any(g=>g.Workspace is {} w && (!w.Bound(g) || w.Deck!=null || w.SwitchTo!=null ||
+                w.Seats.Any(seat=>seat?.Project!=null)))) throw BadProfiles();
     }
 
     internal LauncherState ImportProfile(long revision, PortableProfile input) => ProfilesAccess(revision, data =>

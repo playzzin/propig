@@ -15,7 +15,10 @@ internal sealed record VoiceChoice(LauncherGroup Button,string? Alias)
     internal IEnumerable<string> Forms()
     {
         foreach(var label in new[]{Button.Name,Alias}.Where(v=>!string.IsNullOrWhiteSpace(v)).Distinct())
-            foreach(var end in new[]{""," 열어"," 시작"," 실행"," 열어 줘"}) yield return label+end;
+            {
+                foreach(var end in new[]{""," 열어"," 시작"," 실행"," 열어 줘"}) yield return label+end;
+                if(Button.Workspace!=null) yield return label+" 환경 열어";
+            }
     }
     internal static VoiceChoice[] Match(VoiceChoice[] choices,string phrase)
     {
@@ -25,10 +28,10 @@ internal sealed record VoiceChoice(LauncherGroup Button,string? Alias)
     }
     internal static bool NeedsChoice(int count,SpeechRecognitionConfidence confidence)=>
         count!=1 || confidence is not (SpeechRecognitionConfidence.High or SpeechRecognitionConfidence.Medium);
-    internal static async Task<SpeechRecognitionResult> Listen(VoiceChoice[] choices,CancellationToken stop)
+    internal static async Task<SpeechRecognitionResult> Listen(VoiceChoice[] choices,CancellationToken stop,IEnumerable<string> pages)
     {
         using var speech=new SpeechRecognizer(new Windows.Globalization.Language("ko-KR"));
-        speech.Constraints.Add(new SpeechRecognitionListConstraint(choices.SelectMany(c=>c.Forms()).Distinct().ToArray(),"launcher"));
+        speech.Constraints.Add(new SpeechRecognitionListConstraint(choices.SelectMany(c=>c.Forms()).Concat(pages).Append("방금 배치 되돌려").Distinct().ToArray(),"launcher"));
         if((await speech.CompileConstraintsAsync().AsTask(stop)).Status!=SpeechRecognitionResultStatus.Success)
             throw new InvalidOperationException("한국어 음성 인식을 준비할 수 없습니다.");
         return await speech.RecognizeAsync().AsTask(stop);
@@ -41,12 +44,14 @@ internal sealed partial class QuickLauncherView
     {
         if(!Valid(at)) return;
         var current=state!;
-        var dialog=Dialog("음성으로 찾기",495,514,Window.GetWindow(this));
+        var dialog=Dialog("자비스 · 음성으로 찾기",540,428,Window.GetWindow(this));
         var body=Body(dialog);
         var prefs=LauncherPreferences.For(store);
         var groups=current.Groups.Where(g=>g.Items.Count>0).ToArray();
         string Key(LauncherGroup g)=>current.ActiveProfileId+"/"+g.Id;
         VoiceChoice[] Choices()=>groups.Select(g=>new VoiceChoice(g,prefs.VoiceNames?.GetValueOrDefault(Key(g)))).ToArray();
+        var commands=GeuttunCommand.Catalog(store,current,prefs);
+        bool engine=GeuttunCommand.BundledHash!=null && System.IO.File.Exists(GeuttunCommand.Bundled);
         var phrase=Input("직접 입력하거나 말하기","",96);
         phrase.Width=264;
         var message=Text("버튼을 누르고 한 번 말하세요. 실행할 항목은 직접 확인합니다.",true);
@@ -60,10 +65,15 @@ internal sealed partial class QuickLauncherView
         void SyncName()=>alias.Text=select.SelectedIndex<0?"":prefs.VoiceNames?.GetValueOrDefault(Key(groups[select.SelectedIndex]))??"";
         select.SelectionChanged+=(_,_)=>SyncName();
         SyncName();
-        body.Children.Add(Text("한국어 음성 명령",false,17));
+        body.Children.Add(Heading(engine?"자비스   ·   현재 프로필":"버튼 이름과 별칭 찾기"));
+        body.Children.Add(Text(engine?"청연 개발 환경 열어   /   그뚠뎃 개발 페이지 보여줘   /   방금 배치 되돌려":"명령 엔진 없이 런처 버튼을 찾습니다.",true));
         body.Children.Add(Row(mic,cancel));
         body.Children.Add(message);
-        body.Children.Add(Row(phrase,Action("찾기",()=>Find(SpeechRecognitionConfidence.Low))));
+        var find=Action("찾기",()=>{});
+        find.IsDefault=true;
+        find.Click+=async (_,_)=>await FindAsync(SpeechRecognitionConfidence.Low);
+        body.Children.Add(Row(phrase,find));
+        dialog.Loaded+=(_,_)=>phrase.Focus();
         body.Children.Add(list);
         body.Children.Add(Text("버튼 이름과 함께 사용할 별칭",true));
         body.Children.Add(Row(select,alias,Action("저장",()=>
@@ -76,8 +86,52 @@ internal sealed partial class QuickLauncherView
                 p.VoiceNames??=[];
                 if(name.Length>0) p.VoiceNames[key]=name;else p.VoiceNames.Remove(key);
             });
+            commands=GeuttunCommand.Catalog(store,current,prefs);
+            list.Children.Clear();
             message.Text="별칭을 저장했습니다.";
         })));
+        async Task FindAsync(SpeechRecognitionConfidence confidence)
+        {
+            if(!Valid(at) || live!=null || !dialog.IsVisible) return;
+            if(!engine) { Find(confidence); return; }
+            list.Children.Clear();
+            using var stop=new CancellationTokenSource();
+            live=stop;
+            var text=phrase.Text;
+            find.IsEnabled=mic.IsEnabled=false;
+            cancel.IsEnabled=true;
+            try
+            {
+                var result=await GeuttunCommand.Interpret(text,commands,stop.Token);
+                if(!Valid(at) || !dialog.IsVisible || text!=phrase.Text) return;
+                message.Text=result.Message;
+                if(result.Match is not {} command) return;
+                var label=command.Kind switch
+                {
+                    "undo"=>command.Title,
+                    "page"=>"그뚠뎃 · "+command.Title+" 페이지 보기",
+                    "workspace"=>command.Title+" · 작업 환경 복원",
+                    _=>command.Title+" · 열기"
+                };
+                list.Children.Add(Action(label,()=>
+                {
+                    if(!Valid(at) || !dialog.IsVisible || phrase.Text!=text || live!=null) return;
+                    var next=store.Read();
+                    var host=LauncherWorkspaceSession.Host;
+                    if(next.Revision!=at.Revision || next.ActiveProfileId!=current.ActiveProfileId ||
+                        host?.WorkspaceReady(store)!=true ||
+                        command.Kind!="undo" && !GeuttunCommand.Catalog(store,next,LauncherPreferences.For(store)).Contains(command))
+                        throw new InvalidOperationException("프로필이나 별칭이 바뀌었습니다. 다시 찾아 주세요.");
+                    if(command.Kind=="undo" && !LauncherWorkspaceSession.CanUndo(store))
+                    { message.Text="이 계정에 되돌릴 배치가 없습니다.";return; }
+                    dialog.Close();
+                    if(command.Kind=="page") host.ShowCommandPage(store,command);
+                    else if(command.Kind=="undo") _=LauncherWorkspaceSession.Rearrange(store,true,()=>Valid(at));
+                    else _=Run(at,command.Id,null);
+                },true));
+            }
+            finally {live=null;find.IsEnabled=mic.IsEnabled=true;cancel.IsEnabled=false;}
+        }
         void Find(SpeechRecognitionConfidence confidence)
         {
             if(!Valid(at)) return;
@@ -99,7 +153,7 @@ internal sealed partial class QuickLauncherView
             }
         }
         phrase.TextChanged+=(_,_)=>list.Children.Clear();
-        mic.IsEnabled=groups.Length>0;
+        mic.IsEnabled=engine || groups.Length>0;
         cancel.Click+=(_,_)=>live?.Cancel();
         mic.Click+=async (_,_) =>
         {
@@ -111,11 +165,13 @@ internal sealed partial class QuickLauncherView
             message.Text="듣고 있어요…";
             try
             {
-                var result=await VoiceChoice.Listen(Choices(),timeout.Token);
+                var result=await VoiceChoice.Listen(Choices(),timeout.Token,
+                    commands.Where(c=>c.Kind=="page").Select(c=>"그뚠뎃 "+c.Title+" 페이지 보여줘"));
                 if(timeout.IsCancellationRequested || !Valid(at) || !dialog.IsVisible) return;
                 if(result.Status!=SpeechRecognitionResultStatus.Success) { message.Text="인식하지 못했습니다. 다시 말하거나 입력하세요.";return; }
                 phrase.Text=result.Text;
-                Find(result.Confidence);
+                live=null;
+                await FindAsync(result.Confidence);
             }
             catch(OperationCanceledException) { message.Text="음성 인식을 중단했습니다."; }
             catch(Exception e) when(e is not OutOfMemoryException)

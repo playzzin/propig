@@ -12,6 +12,7 @@ internal static partial class LauncherWorkspaceSession
     private static readonly Dictionary<string,History> Results=new();
     private static History? last;
     private static CancellationTokenSource? session;
+    internal static bool CanUndo(QuickLauncherStore store)=>last?.Path==store.FilePath && !Busy;
     internal static bool Busy => session!=null;
     internal static HabitApp? Host;
     internal static void CancelActive()=>session?.Cancel();

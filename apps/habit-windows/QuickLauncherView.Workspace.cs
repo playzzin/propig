@@ -58,7 +58,7 @@ internal sealed partial class QuickLauncherView
         Add("통합 검색   Ctrl+K",FindProgram);
         Add("전역 검색 단축키…",()=>LauncherWorkspaceSession.Host?.ConfigureSearch(store,Window.GetWindow(this)));
         Add("AI 단톡방…",()=>AiRoom(at));
-        Add("음성으로 찾기…",()=>ShowVoice(at));
+        Add("자비스 · 글로 쓰기 / 말하기…",()=>ShowVoice(at));
         Add("스마트홈…",()=>SmartHome(at));
         options.Items.Add(actions);
     }

@@ -22,6 +22,10 @@ internal static partial class LauncherFeatureChecks
             Pass(deck.ActiveProfile(saved)==profile && key.Target==state.ActiveProfileId+"/"+button.Id &&
                 File.ReadAllBytes(store.FilePath).SequenceEqual(before),"link to inactive profile without switching or rewriting launcher");
             var deckBytes=File.ReadAllBytes(deck.FilePath);
+            WorkspaceDeck Target(string pageId)=>new(primary,pageId,new(Screens[0].Id,0,0,1,1,1),"왼쪽");
+            try { deck.SelectWorkspacePage(Target("deleted"));throw new Exception(); } catch(InvalidOperationException){}
+            Pass(deck.ActiveProfile(deck.Read())==profile && File.ReadAllBytes(deck.FilePath).SequenceEqual(deckBytes),
+                "missing page cannot leave a half-switched deck");
             try { store.LinkToDeck(state.Revision,state.ActiveProfileId,button.Id,page,page.Vacant[0],true); throw new Exception(); }
             catch(InvalidOperationException) {}
             state=store.Read();

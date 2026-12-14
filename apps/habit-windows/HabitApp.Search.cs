@@ -69,5 +69,6 @@ internal sealed partial class HabitApp
             dialog.Close();
         }
         body.Children.Add(Row(Action("사용 안 함",()=>Set(null)),Action("저장",()=>Set(capture.Value),true)));
+        dialog.ShowDialog();
     }
 }

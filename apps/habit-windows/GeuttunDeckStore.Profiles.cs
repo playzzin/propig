@@ -124,6 +124,24 @@ internal sealed partial class GeuttunDeckStore
         state.AutoProfileReturnId = null;
     }
 
+    internal GeuttunDeckState SelectWorkspacePage(WorkspaceDeck target)
+    {
+        bool changed=false;
+        return displayed=Load(state=>
+        {
+            if(ActiveProfile(state)!=target.Profile)
+            {
+                if(state.AutoProfilesLocked) throw new InvalidOperationException("프로필 잠금을 먼저 풀어 주세요.");
+                PrepareProfiles(state);
+                Activate(state,ProfileIndex(state,target.Profile));
+                changed=true;
+            }
+            if(!state.Pages.Any(p=>p.Id==target.Page && !p.IsGroup)) throw new InvalidOperationException(Changed);
+            changed|=state.ActivePageId!=target.Page;
+            state.ActivePageId=target.Page;
+        },()=>changed,snapshotWhileEditing:false);
+    }
+
     internal GeuttunDeckState SelectProfile(string id)
     {
         bool changed = false;
