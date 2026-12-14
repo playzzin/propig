@@ -99,11 +99,12 @@ internal static class LauncherActivity
         LauncherTools.Safe(message.Open);
         return true;
     }
-    private static void Sync()
+    private static void Sync(Target? added=null,bool removing=false)
     {
         bool needed=Visible.Values.Any(t=>Prefs.TryGetValue(t.Path,out var p) && (t.Face?p.AutoPose:p.Indicators));
         if (!needed || suspended)
         {
+            if(timer==null && (added!=null || removing)) { added?.Draw(LauncherSignal.Normal); return; }
             timer?.Stop();timer=null;
             high=false;load=new();
             apps.Clear();missing.Clear();
@@ -115,7 +116,7 @@ internal static class LauncherActivity
             timer.Start();
             lastRead=0;
         }
-        Paint();
+        if(!removing || timer==null) Paint(added);
     }
     private static long lastRead;
     private static async void Tick(object? sender,EventArgs e)
@@ -149,11 +150,11 @@ internal static class LauncherActivity
         path!=null && active.TryGetValue(path,out var mini) ? mini?LauncherSignal.Minimized:LauncherSignal.Running :
         LauncherSignal.Unknown;
 
-    private static void Paint()
+    private static void Paint(Target? added=null)
     {
         foreach (var path in Notices.Keys.ToArray())
             if(Notices[path].Until<=Environment.TickCount64) Notices.Remove(path);
-        foreach(var t in Visible.Values.ToArray())
+        foreach(var t in added==null?Visible.Values.ToArray():new[]{added})
         {
             var p=Prefs[t.Path];
             var signal=LauncherSignal.Normal;
@@ -184,6 +185,7 @@ internal static class LauncherActivity
         {
             if(element.IsVisible && element.IsLoaded)
             {
+                if(Visible.ContainsKey(element)) return;
                 if(!Prefs.ContainsKey(store.FilePath))
                 {
                     try { Prefs[store.FilePath]=LauncherPreferences.For(store); }
@@ -198,7 +200,7 @@ internal static class LauncherActivity
                 if (!Visible.Values.Any(t=>t.Path==target.Path)) { Notices.Remove(target.Path);Prefs.Remove(target.Path); }
             }
             else return;
-            Sync();
+            Sync(Visible.GetValueOrDefault(element),!Visible.ContainsKey(element));
         }
         element.Loaded+=(_,_)=>Refresh();
         element.IsVisibleChanged+=(_,_)=>Refresh();

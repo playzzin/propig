@@ -5,6 +5,9 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckStore
 {
+    private GeuttunTimeKeys? timeKeys;
+    internal GeuttunTimeKeys TimeKeys=>timeKeys??=new(FilePath);
+
     // Synchronous callers use the local command path. The interactive XL uses observed launches.
     internal string Run(string pageId, int slot, Func<bool> current, Action<string> openWidget) =>
         Run(pageId, slot, current, openWidget, displayed?.Pages.FirstOrDefault(p => p.Id == pageId)?.Keys.GetValueOrDefault(slot));
@@ -86,6 +89,8 @@ internal sealed partial class GeuttunDeckStore
             if (!Current()) return "! " + Changed;
             switch (key.Action)
             {
+                case "timer" or "stopwatch":
+                    return TimeKeys.Toggle(profile,pageId,slot,key,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 case GeuttunDeckActions.LauncherGroup:
                     if (launcher == null) return "! 실행 그룹은 열린 그뚠뎃 창에서 실행하세요.";
                     var result = await LinkedLauncher.RunLinkAsync(key.Target,Current);

@@ -57,7 +57,8 @@ internal sealed partial class GeuttunDeckStore
     internal const int LinkedGroupVersion = 9;
     internal const int ProfileAndMediaVersion = 10;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion;
+    internal const int TimeVersion = 11;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion or TimeVersion;
 
     private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
         (key.Action, key.Target) == ("widget", "quick-launcher") ||

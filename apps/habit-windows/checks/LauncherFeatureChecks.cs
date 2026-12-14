@@ -7,7 +7,12 @@ internal static partial class LauncherFeatureChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if (args is ["--launcher-link"]) Link();
+        if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
+        else if(args is ["--geuttun-package-child"]) Package();
+        else if(args is ["--deck-display"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-display-child",90000);
+        else if(args is ["--deck-display-child"]) DesktopLayerChecks.RunSta(DeckDisplay);
+        else if (args is ["--deck-time"]) TimeKeys();
+        else if (args is ["--launcher-link"]) Link();
         else if (args is ["--launcher-workspaces"]) Workspaces();
         else if (args is ["--workspace-save" or "--workspace-restore",var key] && Guid.TryParseExact(key,"N",out _))
         {
@@ -40,6 +45,9 @@ internal static partial class LauncherFeatureChecks
     {
         Workspaces();
         Link();
+        TimeKeys();
+        TryRun(["--geuttun-package"]);
+        TryRun(["--deck-display"]);
         TryRun(["--launcher-search"]);
         TryRun(["--launcher-first-use"]);
         TryRun(["--launcher-native"]);

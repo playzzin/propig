@@ -14,7 +14,7 @@ internal static class GeuttunDeckTransfer
     private const int Limit = 40 * 1024 * 1024;
     // Both older branches exported version 4. Combining groups and GIFs needs its own portable version.
     private const int GroupOrAnimationVersion = 4, GroupsAndAnimationVersion = 5;
-    private const int GridVersion = 6, MediaVersion = 7;
+    private const int GridVersion = 6, MediaVersion = 7, TimeVersion = 8;
     private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null);
 
@@ -26,11 +26,12 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: >= 1 and <= MediaVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+        if (transfer is not { Format: Format, Version: >= 1 and <= TimeVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
             transfer.Pages.Any(page => page?.Keys == null || page.Keys.Values.Any(key => key == null || !key.HasValidArtwork)))
             throw new InvalidDataException("그뚠뎃 프로필과 키 그림의 형식을 확인해 주세요.");
         DisconnectLocalLinks(transfer.Pages);
         GeuttunDeckGrid.Validate(transfer.Grid);
+        if (transfer.Version < TimeVersion && UsesTime(transfer.Pages)) throw new InvalidDataException("시계 키의 버전을 확인하세요.");
         if (transfer.Version < GridVersion && GeuttunDeckGrid.Expanded(transfer.Pages) ||
             transfer.Pages.Any(page => page.Keys.Keys.Any(k => k is < 0 or >= GeuttunDeckGrid.Maximum)))
             throw new InvalidDataException("가져올 키 배열과 키 번호를 확인해 주세요.");
@@ -41,6 +42,9 @@ internal static class GeuttunDeckTransfer
             throw new InvalidDataException("가져올 그뚠뎃 프로필의 버전을 확인해 주세요.");
         return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")), transfer.Grid);
     }
+
+    private static bool UsesTime(IEnumerable<GeuttunDeckPage> pages) =>
+        pages.Any(page=>page.Keys.Values.Any(key=>key.Action is "timer" or "stopwatch"));
 
     private static bool UsesMedia(IEnumerable<GeuttunDeckPage> pages) =>
         pages.Any(page => page.Keys.Values.Any(key => key.Actions().Any(step => step.Action == GeuttunDeckActions.Media)));
@@ -74,6 +78,7 @@ internal static class GeuttunDeckTransfer
         var grid = GeuttunDeckGrid.For(snapshot);
         if (GeuttunDeckGrid.Expanded(pages)) version = GridVersion;
         if (UsesMedia(pages)) version = MediaVersion;
+        if (UsesTime(pages)) version = TimeVersion;
         var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages, grid == GeuttunDeckGrid.Default ? null : grid);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try

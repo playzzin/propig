@@ -7,6 +7,7 @@ internal enum GeuttunDeckAudioState { Unavailable, On, Muted }
 internal interface IGeuttunDeckAudioEndpoint : IDisposable
 {
     bool GetMute();
+    int? Level()=>null;
     void SetMute(bool muted);
 }
 
@@ -63,6 +64,25 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
         });
         try { return await reading.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64))).ConfigureAwait(false); }
         catch (TimeoutException) { return GeuttunDeckAudioState.Unavailable; }
+    }
+
+    internal async Task<GeuttunDeckLiveFace.Reading?> Volume()
+    {
+        if(!speaker.Wait(0)) return null;
+        var reading=Task.Run<GeuttunDeckLiveFace.Reading?>(()=>
+        {
+            try
+            {
+                using var endpoint=open("speaker");
+                if(endpoint?.Level() is not int level) return null;
+                var label=endpoint.GetMute()?"음소거":"음량";
+                return new GeuttunDeckLiveFace.Reading($"{level}%\n{label}",$"{label} {level}%");
+            }
+            catch(Exception e) when(EndpointError(e)) {return null;}
+            finally {speaker.Release();}
+        });
+        try { return await reading.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs)).ConfigureAwait(false); }
+        catch(TimeoutException) { return null; }
     }
 
     internal string Toggle(string target, Func<bool> current)
@@ -145,6 +165,11 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
             finally { Marshal.ReleaseComObject(enumerator); }
         }
 
+        public int? Level()
+        {
+            volume.GetMasterVolumeLevelScalar(out var level);
+            return level is >=0 and <=1 ? (int)Math.Round(level*100) : null;
+        }
         public bool GetMute()
         {
             volume.GetMute(out var muted);

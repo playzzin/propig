@@ -46,6 +46,7 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
+        key is { Action:"timer" or "stopwatch" } or { Action:"media", Target:"volume-up" or "volume-down" } ||
         key is { Action: "audio", Target: var target } && GeuttunDeckAudio.Name(target) != null ||
         key is { Action: "widget", Image: null } && LiveTarget(key.Target) is "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage";
 
@@ -106,7 +107,19 @@ internal sealed class GeuttunDeckLiveFace
         if (value is { } reading)
         {
             text.Text = reading.Text;
-            if (!ReferenceEquals(box.Child, text))
+            if(Target is "volume-up" or "volume-down" && icon!=null)
+            {
+                if(ReferenceEquals(box.Child,icon))
+                {
+                    box.Child=null;
+                    var stack=new StackPanel();
+                    stack.Children.Add(new Viewbox { Child=icon,Height=24,Stretch=Stretch.Uniform });
+                    stack.Children.Add(text);
+                    box.MaxWidth=box.MaxHeight=textSize;
+                    box.Child=stack;
+                }
+            }
+            else if (!ReferenceEquals(box.Child, text))
             {
                 box.MaxWidth = box.MaxHeight = textSize;
                 box.Child = text;
@@ -117,6 +130,11 @@ internal sealed class GeuttunDeckLiveFace
         else
         {
             box.MaxWidth = box.MaxHeight = iconSize;
+            if(box.Child is StackPanel stack && stack.Children[0] is Viewbox glyph)
+            {
+                glyph.Child=null;
+                stack.Children.Clear();
+            }
             box.Child = icon;
             RestoreAutomation();
         }
@@ -144,7 +162,10 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private readonly Dictionary<string, (GeuttunDeckAudioState State, Task<GeuttunDeckAudioState> Pending)> audio = new(StringComparer.Ordinal);
     private GeuttunDeckLiveFace.Reading? habits, todos, ai;
     private long nextHabits, nextTodos, nextAi;
-    private Task<GeuttunDeckLiveFace.Reading?>? todoRead;
+    private Task<GeuttunDeckLiveFace.Reading?>? todoRead,volumeRead;
+    private readonly GeuttunDeckAudio speaker=new();
+    private GeuttunDeckLiveFace.Reading? volume;
+    private bool volumeVisible;
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
@@ -166,6 +187,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 
     internal GeuttunDeckLiveFace.Reading? ReadingFor(string target) => target switch
     {
+        "volume-up" or "volume-down" => volume ?? new("미확인","음량 미확인"),
         "clock" => clock, "calendar" => calendar, "system" => usage,
         "habit-daily" => habits, "todo" => todos, "usage" => ai,
         "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
@@ -178,6 +200,9 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         var wanted = sources == null ? [] : (faceTargets ?? [])
             .Where(target => GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
             .ToHashSet(StringComparer.Ordinal);
+        bool wantsVolume=faceTargets?.Any(t=>t is "volume-up" or "volume-down")==true;
+        if(volumeVisible!=wantsVolume) { volumeRead=null; volume=null; }
+        volumeVisible=wantsVolume;
         if (timer.IsEnabled && readSystem == sampleSystem && targets.SetEquals(wanted)) return;
         if (readSystem && !sampleSystem) PauseSystem();
         foreach (var target in targets.Except(wanted)) Forget(target);
@@ -191,6 +216,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     internal void Stop()
     {
         timer.Stop();
+        volumeVisible=false;volumeRead=null;volume=null;
         time = null;
         clock = calendar = null;
         if (readSystem) PauseSystem();
@@ -244,6 +270,11 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             usage = GeuttunDeckLiveFace.Usage(pc.Cpu, pc.Ram);
             // CPU use needs two readings. Take the second one soon so a summoned XL shows values quickly.
             nextSystemSample = ticks + (pc.Cpu == null ? 500 : 2_000);
+        }
+        if(volumeVisible)
+        {
+            volume=volumeRead is { IsCompletedSuccessfully:true } ? volumeRead.Result : null;
+            if(volumeRead is not {IsCompleted:false}) volumeRead=speaker.Volume();
         }
         if (sources is not { } read) return;
         if (read.Audio is { } readAudio)

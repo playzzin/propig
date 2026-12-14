@@ -18,7 +18,7 @@ internal sealed record GeuttunDeckAction(string Id, string Name, string Group, s
     internal bool InSteps { get; init; }
     // The target is a path on this PC, checked again when a key is registered.
     internal bool LocalPath { get; init; }
-    internal bool TypedTarget => LocalPath || Id == "web";
+    internal bool TypedTarget => LocalPath || Id is "web" or "timer";
     // The target names something in this PC's own settings, so exported profiles drop it.
     internal bool LocalLink { get; init; }
     internal bool TurnsPage { get; init; }
@@ -78,6 +78,13 @@ internal static class GeuttunDeckActions
             Accepts = target => GeuttunDeckHotkey.Named(target) != null, NeedsTarget = true, TargetCaption = "단축키", InSteps = true,
             MissingHint = "단축키를 지정하면 실행할 수 있어요.", FileVersion = 2
         },
+        new("timer", "타이머", "시간", "시계 분 집중 timer", "1~720분 사이의 숫자를 입력하세요. 다시 누르면 취소합니다.")
+        {
+            NeedsTarget=true, TargetCaption="시간 (분)", Accepts=GeuttunTimeKeys.Minutes,
+            InvalidHint="1~720분 사이의 숫자를 입력하세요.", FileVersion=GeuttunDeckStore.TimeVersion
+        },
+        new("stopwatch","스톱워치","시간","시계 경과 시간 stopwatch","누를 때마다 시작, 정지, 초기화합니다.")
+            { FileVersion=GeuttunDeckStore.TimeVersion },
         new(Media, "재생·음량 조절", "소리", "음악 미디어 노래 유튜브 스포티파이 볼륨 소리 media volume", "재생, 곡 이동 또는 음량을 선택하세요.")
         {
             Accepts = target => GeuttunDeckMedia.Find(target) != null, NeedsTarget = true, TargetCaption = "조절할 항목", InSteps = true,

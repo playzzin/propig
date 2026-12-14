@@ -165,7 +165,12 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintXLLiveFaces()
     {
-        foreach (var face in liveFaces.Values) face.Update(liveSampler?.ReadingFor(face.Target));
+        foreach (var (slot,face) in liveFaces)
+        {
+            if (state!=null && Page is {} page && page.Keys.GetValueOrDefault(slot) is { Action:"timer" or "stopwatch" } key)
+                face.Update(store.TimeKeys.Read(store.ActiveProfile(state),page.Id,slot,key,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            else face.Update(liveSampler?.ReadingFor(face.Target));
+        }
     }
 
     private void ScreensChanged(object? sender, EventArgs args)
@@ -541,7 +546,7 @@ internal sealed partial class GeuttunDeckView
                     label = single.Name;
                 var caption = new TextBlock { Text = label, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : launcherFace ? 12 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = small || launcherFace ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
+                    TextWrapping = small || launcherFace && Layout.LayoutTransform.Value.M11<=1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 34) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
                 if (ink != null && !launcherFace) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
                 Grid.SetRow(caption, 1); grid.Children.Add(caption);

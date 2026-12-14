@@ -87,14 +87,15 @@ internal sealed partial class GeuttunDeckView
             return;
         }
         var count = Math.Max(1, buttons.Count(b => b.Visibility == Visibility.Visible));
-        var width = Math.Max(1, ActualWidth - 38);
+        var zoom=Layout.LayoutTransform.Value.M11;
+        var width = Math.Max(1, ActualWidth/zoom - 38);
         var columns = CompactVisit ? 4 : Math.Clamp((int)(width / (76 * scale)), 2, 10);
         // Balance the last row without adding rows. Ten entries become five plus five instead of eight plus two.
         var rows = (count + columns - 1) / columns;
         if (!CompactVisit) columns = (count + rows - 1) / rows;
         Keys.Columns = columns;
         Keys.Rows = rows;
-        var pitch = Math.Clamp((ActualHeight - 132) / rows, 82 * scale, 102 * scale);
+        var pitch = Math.Clamp((ActualHeight/zoom - 132) / rows, 82 * scale, 102 * scale);
         Keys.Height = rows * (CompactVisit ? 83 : Math.Floor(pitch));
         Keys.Width = CompactVisit ? double.NaN : Math.Min(width, Math.Round(columns * 118 * scale));
         Keys.HorizontalAlignment = CompactVisit ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;

@@ -42,6 +42,16 @@ internal static partial class LauncherFeatureChecks
             store.Add(state.Revision,null,"변경",button.Items);
             Pass(store.GroupChoices().All(c=>c.Target!=key.Target) && deck.UsesLauncherGroup(key.Target),
                 "deleted link remains disconnected after same-name recreation");
+            var spaces=new QuickLauncherStore(root.FullName,"portable");
+            Save(spaces);
+            var source=spaces.Read();
+            string path=Path.Combine(root.FullName,"test"+QuickLauncherStore.ProfileExtension);
+            spaces.ExportProfile(path,source.Revision,QuickLauncherSkins.DefaultMascot,()=>true);
+            var portable=QuickLauncherStore.InspectProfile(path);
+            var copy=spaces.ImportProfile(source.Revision,portable);
+            Pass(portable.Version==2 && copy.Groups.Single().Workspace is {Deck:null,SwitchTo:null} plan &&
+                plan.Seats.Length==3 && plan.Bound(copy.Groups.Single()) && plan.Seats.All(s=>s?.Project==null),
+                "launcher profile roundtrip retains frames but drops account links and arguments");
         }
         finally { root.Delete(true); }
     }
