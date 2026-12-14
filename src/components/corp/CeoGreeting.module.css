@@ -839,3 +839,13 @@
   .letter { padding: 24px 20px; }
   .letter h2 { font-size: 23px; }
 }
+
+.signoff { position: relative; padding-right: 46px; }
+.ink { position: absolute; right: 5px; bottom: 20%; }
+.ink > span { padding: 5px; font-size: 13px; border-radius: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .signature { animation: signLetter 1.18s var(--settle) both; }
+  .signature::after { content: ''; position: absolute; inset: auto 4% 12% 4%; height: 2px; background: #1e3556; rotate: -3deg; transform-origin: left; animation: underline .4s .85s var(--settle) both; }
+}
+@keyframes signLetter { 0% { clip-path: inset(0 100% 0 0); } 36% { clip-path: inset(0 57% 0 0); } 55% { clip-path: inset(0 52% 0 0); } 100% { clip-path: inset(0); } }
+@keyframes underline { from { scale: 0 1; } }

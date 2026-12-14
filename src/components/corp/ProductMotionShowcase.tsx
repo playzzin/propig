@@ -94,7 +94,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     const observer = new IntersectionObserver(entries => {
       const entry = entries.filter(item => item.target === stage).at(-1);
       if (entry) setVisible(entry.isIntersecting);
-    }, { threshold: 0 });
+    }, { root: stage.closest('main'), threshold: 0 });
     observer.observe(stage);
     const updateVisibility = () => setPageVisible(!document.hidden);
     const motion = window.matchMedia(motionQuery);
@@ -239,6 +239,10 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     else setPlaying(value => !value);
   };
   const pauseForContent = () => setPlaying(false);
+  const inspectWebScreen = () => {
+    setPlaying(false);
+    setStaticScene(true);
+  };
   const selectFilmShot = (elapsedMs: number) => {
     const next = { ...timelineRef.current, elapsedMs };
     timelineRef.current = next;
@@ -267,7 +271,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
 
-  const introduction = <Story data-product-story data-project-intro={webJourney || undefined}>
+  const introduction = <Story data-product-story data-project-intro={webJourney || undefined} data-web-story-intro={webJourney || undefined}>
     <div>
       <h3>{title[0]} <em>{title[1]}</em></h3>
       <p>{episode?.teaser ?? current.description}</p>
@@ -379,6 +383,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                 selection={{ variant: frame.step.variant ?? 0, platform: frame.step.platform }}
                 onSelectShot={selectFilmShot}
                 onToggleFilmPlayback={reducedMotion ? undefined : togglePlayback}
+                onInspectWebScreen={inspectWebScreen}
                 onSelectionChange={selection => {
                   if (current.id === 'partner' && selection.variant === 1) selectAd(selection.platform ?? 0);
                   else seek({ chapterId: current.id, ...selection });
@@ -520,7 +525,7 @@ const Story = styled.div`
   p { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #bdc9da; word-break: keep-all; }
   @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: 22px; margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
   @container (max-width: 620px) {
-    &[data-project-intro] {
+    &[data-web-story-intro] {
       display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px;
       > div { display: contents; }
       > a { grid-column: 2; grid-row: 1; }

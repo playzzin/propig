@@ -51,7 +51,7 @@ import type { ProductCategoryId } from './productCatalogData';
 export type PackageInclude = { Icon: LucideIcon; title: string; desc: string };
 export type PackageOption = { id: string; label: string; price: number; monthly?: boolean };
 /** 같은 캔버스에 겹쳐 그린 레이어. smoke 는 담배 불씨 위치(캔버스 기준 %) */
-export type PackageLayers = { bg: string; char: string; items?: string; smoke: { x: number; y: number } };
+export type PackageLayers = { bg: string; char: string; items?: string; smoke: { x: number; y: number }; box?: { x: number; y: number } };
 /** 카드에 마우스를 올렸을 때 돌아가는 "자동화 진행" 연출 */
 export type PackageFx = { kind: 'docs' | 'devices' | 'deploy' | 'render' | 'sales'; steps: readonly [string, string, string, string]; done: string };
 
@@ -93,11 +93,24 @@ const SMOKE: Record<string, { x: number; y: number }> = {
   'pkg-store': { x: 53.16, y: 38.43 },
 };
 
+/** 패키지 상자 입구 위치 (캔버스 %). 제품이 이 지점으로 빨려 들어갔다 다시 튀어나온다 */
+const BOX: Record<string, { x: number; y: number }> = {
+  'pkg-iot-starter': { x: 17, y: 61 },
+  'pkg-iot-allinone': { x: 20, y: 60 },
+  'pkg-auto-starter': { x: 14, y: 64 },
+  'pkg-cy-erp': { x: 35, y: 60 },
+  'pkg-web-launch': { x: 22, y: 53 },
+  'pkg-web-ai': { x: 25, y: 43 },
+  'pkg-media-shorts': { x: 14, y: 56 },
+  'pkg-media-film': { x: 12, y: 61 },
+  'pkg-partner-creator': { x: 18, y: 48 },
+};
+
 function layersFor(id: string, withItems = true): PackageLayers {
   return {
     bg: layer(id, 'bg'),
     char: layer(id, 'char'),
-    ...(withItems ? { items: layer(id, 'items') } : {}),
+    ...(withItems ? { items: layer(id, 'items'), box: BOX[id] ?? { x: 20, y: 60 } } : {}),
     smoke: SMOKE[id] ?? { x: 60, y: 30 },
   };
 }

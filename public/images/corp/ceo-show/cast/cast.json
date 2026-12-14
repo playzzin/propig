@@ -1,0 +1,184 @@
+{
+  "done": true,
+  "version": 1,
+  "frameSize": 384,
+  "width": 1536,
+  "height": 384,
+  "items": [
+    {
+      "id": "geuttun-sword-ready",
+      "file": "geuttun-sword-ready.webp",
+      "frames": 4,
+      "description": "빨간 머리띠를 두르고 두 손으로 검을 들어 자세를 잡은 뒤 숨을 고른다.",
+      "bytes": 89092
+    },
+    {
+      "id": "geuttun-sword-dash",
+      "file": "geuttun-sword-dash.webp",
+      "frames": 4,
+      "description": "검을 뒤로 빼고 오른쪽으로 내달린다.",
+      "bytes": 98520
+    },
+    {
+      "id": "geuttun-sword-slash",
+      "file": "geuttun-sword-slash.webp",
+      "frames": 4,
+      "description": "검을 번쩍 치켜들고 크게 내리그은 뒤 반동에 휘청인다.",
+      "bytes": 87380
+    },
+    {
+      "id": "geuttun-sword-jump",
+      "file": "geuttun-sword-jump.webp",
+      "frames": 4,
+      "description": "힘차게 도약해 공중에서 빙글 돌고 검을 내리며 착지한다.",
+      "bytes": 90198
+    },
+    {
+      "id": "geuttun-sword-victory",
+      "file": "geuttun-sword-victory.webp",
+      "frames": 4,
+      "description": "검을 땅에 세우고 한 손을 허리에 댄 채 의기양양하게 웃는다.",
+      "bytes": 98884
+    },
+    {
+      "id": "geuttun-sword-scared",
+      "file": "geuttun-sword-scared.webp",
+      "frames": 4,
+      "description": "작은 파리에 놀라 검을 움켜쥐고 덜덜 떨며 뒷걸음친다.",
+      "bytes": 94154
+    },
+    {
+      "id": "geuttun-sword-flail",
+      "file": "geuttun-sword-flail.webp",
+      "frames": 4,
+      "description": "눈을 질끈 감고 허공을 이리저리 휘젓다 헛스윙한다.",
+      "bytes": 89630
+    },
+    {
+      "id": "dragon-idle",
+      "file": "dragon-idle.webp",
+      "frames": 4,
+      "description": "초록빛 아기 용이 금빛 날개를 퍼덕이며 둥실 떠 있다.",
+      "bytes": 88724
+    },
+    {
+      "id": "dragon-roar",
+      "file": "dragon-roar.webp",
+      "frames": 4,
+      "description": "아기 용이 고개를 들고 입을 크게 벌려 포효한다.",
+      "bytes": 101378
+    },
+    {
+      "id": "dragon-fire",
+      "file": "dragon-fire.webp",
+      "frames": 4,
+      "description": "용이 숨을 한껏 들이마시고 왼쪽으로 불을 뿜은 뒤 작은 불씨를 남긴다.",
+      "bytes": 93430
+    },
+    {
+      "id": "dragon-hit",
+      "file": "dragon-hit.webp",
+      "frames": 4,
+      "description": "충격에 움찔하고 눈을 질끈 감았다가 중심을 되찾는다.",
+      "bytes": 101856
+    },
+    {
+      "id": "dragon-down",
+      "file": "dragon-down.webp",
+      "frames": 4,
+      "description": "비틀거리다 바닥에 털썩 쓰러져 두 눈이 X자로 바뀐다.",
+      "bytes": 82028
+    },
+    {
+      "id": "fx-slash",
+      "file": "fx-slash.webp",
+      "frames": 4,
+      "description": "흰색과 금빛의 초승달 섬광이 길게 번졌다가 사라진다.",
+      "bytes": 41916
+    },
+    {
+      "id": "fx-fire",
+      "file": "fx-fire.webp",
+      "frames": 4,
+      "description": "주황빛 불길이 오른쪽에서 왼쪽으로 뻗었다가 잦아든다.",
+      "bytes": 57688
+    },
+    {
+      "id": "fx-impact",
+      "file": "fx-impact.webp",
+      "frames": 4,
+      "description": "타격 순간에 빛이 번쩍하고 작은 금빛 별 파편이 튄다.",
+      "bytes": 84364
+    },
+    {
+      "id": "fx-ko",
+      "file": "fx-ko.webp",
+      "frames": 4,
+      "description": "푹신한 먼지구름이 부풀어 오르고 금빛 별이 퍼진 뒤 흩어진다.",
+      "bytes": 68880
+    },
+    {
+      "id": "fly",
+      "file": "fly.webp",
+      "frames": 4,
+      "description": "통통한 파리가 빨간 눈을 찡긋거리며 약 올리듯 날갯짓한다.",
+      "bytes": 96194
+    },
+    {
+      "id": "nurse-walkin",
+      "file": "nurse-walkin.webp",
+      "frames": 4,
+      "description": "클립보드를 안고 왼쪽으로 걸어 들어온다.",
+      "bytes": 67310
+    },
+    {
+      "id": "nurse-explain",
+      "file": "nurse-explain.webp",
+      "frames": 4,
+      "description": "기록을 짚으며 난처하게 설명하다 왼쪽 아래 체중계를 가리키고 어색하게 웃는다.",
+      "bytes": 64904
+    },
+    {
+      "id": "crowd-1-doubt",
+      "file": "crowd-1-doubt.webp",
+      "frames": 4,
+      "description": "파란 셔츠의 남성이 팔짱을 끼고 미심쩍은 눈으로 콧방귀를 뀐다.",
+      "bytes": 73608
+    },
+    {
+      "id": "crowd-1-shock",
+      "file": "crowd-1-shock.webp",
+      "frames": 4,
+      "description": "파란 셔츠의 남성이 눈을 크게 뜨고 뒤로 움찔하며 입을 쩍 벌린다.",
+      "bytes": 89946
+    },
+    {
+      "id": "crowd-2-doubt",
+      "file": "crowd-2-doubt.webp",
+      "frames": 4,
+      "description": "분홍 니트를 입은 여성이 팔짱을 끼고 미심쩍은 눈으로 콧방귀를 뀐다.",
+      "bytes": 102802
+    },
+    {
+      "id": "crowd-2-shock",
+      "file": "crowd-2-shock.webp",
+      "frames": 4,
+      "description": "분홍 니트를 입은 여성이 눈을 크게 뜨고 뒤로 움찔하며 입을 쩍 벌린다.",
+      "bytes": 107820
+    },
+    {
+      "id": "crowd-3-doubt",
+      "file": "crowd-3-doubt.webp",
+      "frames": 4,
+      "description": "초록 후드의 남성이 팔짱을 끼고 미심쩍은 눈으로 콧방귀를 뀐다.",
+      "bytes": 83906
+    },
+    {
+      "id": "crowd-3-shock",
+      "file": "crowd-3-shock.webp",
+      "frames": 4,
+      "description": "초록 후드의 남성이 눈을 크게 뜨고 뒤로 움찔하며 입을 쩍 벌린다.",
+      "bytes": 91056
+    }
+  ]
+}
