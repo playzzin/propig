@@ -41,7 +41,7 @@ internal static class QuickLauncherRunner
     internal static Task<LauncherRunResult> RunAsync(QuickLauncherStore store, LauncherState displayed, string groupId,
         int? itemIndex, Func<bool> current, Action<ProcessStartInfo>? start = null, Func<string, uint>? activate = null,
         bool linked = false, bool reuseApps = false, IReadOnlyList<int>? retry = null,
-        Func<LauncherGroup, GroupApproval>? confirm = null)
+        Func<LauncherGroup, GroupApproval>? confirm = null, WorkspaceOps? fixture = null, bool child = false)
     {
         var ui = Application.Current?.Dispatcher;
         bool Current()
@@ -63,7 +63,7 @@ internal static class QuickLauncherRunner
         var expected = group.Items.ToArray();
         int[] selected = retry?.Distinct().Order().ToArray() ??
             (itemIndex is int index ? [index] : Enumerable.Range(0,expected.Length).ToArray());
-        if (retry != null && (itemIndex != null || selected.Length == 0 || selected.Any(i => (uint)i >= expected.Length)))
+        if (retry != null && (itemIndex != null || selected.Length == 0 && group.Workspace == null || selected.Any(i => (uint)i >= expected.Length)))
             return Task.FromResult(Stopped(0,0));
         bool Matches()
         {
@@ -72,7 +72,8 @@ internal static class QuickLauncherRunner
                 var saved = linked ? store.LinkedProfile(displayed.ActiveProfileId) : store.Read();
                 var row = saved.Groups.FirstOrDefault(entry => entry.Id == groupId);
                 return saved.ActiveProfileId == displayed.ActiveProfileId && saved.Revision == revision &&
-                    row != null && row.Name == group.Name && row.Items.SequenceEqual(expected);
+                    row != null && row.Name == group.Name && row.Items.SequenceEqual(expected) &&
+                    (group.Workspace == null ? row.Workspace == null : LauncherWorkspace.Signature(group)==LauncherWorkspace.Signature(row));
             }
             catch (Exception error) when (Recoverable(error)) { return false; }
         }
@@ -83,7 +84,7 @@ internal static class QuickLauncherRunner
 
         // Shortcut resolution, document association checks and Windows shell activation can block. Keep
         // COM on one STA and marshal only the view/account guard to its UI dispatcher.
-        string operation = $"{store.FilePath}|{displayed.ActiveProfileId}|{groupId}";
+        string operation = $"{store.FilePath}|{displayed.ActiveProfileId}|{groupId}" + (child ? "|item" : "");
         var result = new TaskCompletionSource<LauncherRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var worker = new Thread(() =>
         {
@@ -108,6 +109,15 @@ internal static class QuickLauncherRunner
                             if (local.Document is {} doc && WindowsLaunchTarget.DocumentOpenProblem(doc) is {} reason)
                                 throw new InvalidDataException(reason);
                             request = local.StartInfo();
+                            if (child && group.Workspace?.Seats[position]?.Project is {} project)
+                            {
+                                if (local.Arguments!=null || local.Shortcut!=null || local.Packaged ||
+                                    !Path.GetFileName(local.Executable).Equals("Code.exe",StringComparison.OrdinalIgnoreCase) ||
+                                    item.Action!="app" || !GeuttunDeckDropTargets.IsLocalShape(project) || !Directory.Exists(project))
+                                    throw new InvalidDataException("프로젝트 폴더를 다시 선택하세요.");
+                                request.ArgumentList.Add("--new-window");
+                                request.ArgumentList.Add(project);
+                            }
                         }
                         else throw new FileNotFoundException();
 
@@ -151,9 +161,17 @@ internal static class QuickLauncherRunner
         {
             try
             {
-                if (selected.Length > 1 && retry == null && confirm != null &&
+                if ((selected.Length > 1 && retry == null || group.Workspace!=null && itemIndex==null) && confirm != null &&
                     !store.ConfirmRun(displayed.ActiveProfileId, group, () => Current() && Matches(), confirm))
                     return new(0, 0, true, "실행 그룹을 열지 않았습니다.");
+                if (group.Workspace!=null && itemIndex==null)
+                {
+                    // Re-enter for exactly one validated launch. A different operation key prevents
+                    // recursion while the parent keeps exclusive ownership of the whole workspace.
+                    return await LauncherWorkspaceSession.Run(store,displayed,group,()=>Current() && Matches(),
+                        async i=>(await RunAsync(store,displayed,groupId,i,current,start,activate,linked,child:true)).Requested==1,
+                        retry!=null,fixture);
+                }
                 worker.Start();
                 return await result.Task.ConfigureAwait(false);
             }

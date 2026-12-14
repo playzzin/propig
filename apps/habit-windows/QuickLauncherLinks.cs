@@ -28,7 +28,7 @@ internal sealed partial class QuickLauncherStore
 
     internal async Task<LauncherRunResult> RunLinkAsync(string target, Func<bool> current,
         Action<ProcessStartInfo>? start = null, Func<string,uint>? activate = null,
-        Func<LauncherGroup, GroupApproval>? confirm = null)
+        Func<LauncherGroup, GroupApproval>? confirm = null, WorkspaceOps? fixture = null)
     {
         const string disconnected = "런처 그룹이 없거나 비어 있어요. 키 편집에서 다시 연결하세요.";
         if (!current() || !LauncherGroupChoice.Valid(target)) return new(0,0,true,disconnected);
@@ -39,7 +39,7 @@ internal sealed partial class QuickLauncherStore
             if (profile.Groups.FirstOrDefault(g => g.Id == parts[1]) is not { Items.Count: > 0 })
                 return new(0,0,true,disconnected);
             return await QuickLauncherRunner.RunAsync(this,profile,parts[1],null,current,start,activate,
-                linked:true,reuseApps:ReadAppearance().ReuseApps,confirm:confirm);
+                linked:true,reuseApps:ReadAppearance().ReuseApps,confirm:confirm,fixture:fixture);
         }
         catch (InvalidOperationException) { return new(0,0,true,disconnected); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)

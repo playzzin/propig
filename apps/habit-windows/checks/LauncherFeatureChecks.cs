@@ -1,0 +1,160 @@
+using System.Drawing;
+using System.Windows.Interop;
+using ProPig.Habits;
+using Screen = ProPig.Habits.WindowsLaunchMonitor.Display;
+
+internal static partial class LauncherFeatureChecks
+{
+    internal static bool TryRun(string[] args)
+    {
+        if (args is ["--launcher-workspaces"]) Workspaces();
+        else if (args is ["--workspace-save" or "--workspace-restore",var key] && Guid.TryParseExact(key,"N",out _))
+        {
+            if (!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+            var store=new QuickLauncherStore(Path.Combine(Path.GetTempPath(),"propig-workspaces-"+key),"workspace-fixture");
+            if (args[0]=="--workspace-save") Save(store);
+            else
+            {
+                Restore(store).GetAwaiter().GetResult();
+                DesktopLayerChecks.RunSta(NativePlacement);
+            }
+        }
+        else return false;
+        return true;
+    }
+    internal static void All()
+    {
+        Workspaces();
+    }
+    private static void Pass(bool condition,string text)
+    {
+        if (!condition) throw new InvalidOperationException(text);
+        Console.WriteLine("PASS "+text);
+    }
+    private static void Workspaces()
+    {
+        var key=Guid.NewGuid().ToString("N");
+        var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"propig-workspaces-"+key));
+        try
+        {
+            DesktopLayerChecks.RunOnFixtureDesktop("--workspace-save "+key);
+            DesktopLayerChecks.RunOnFixtureDesktop("--workspace-restore "+key);
+        }
+        finally { folder.Delete(true); }
+    }
+    private static Screen Display(int i,int x,int y,int width,int height,bool primary=false) =>
+        new(i.ToString("x32"),"fixture"+i,"화면 "+i,i,primary,new(x,y,width,height),new(x,y,width,height-40));
+    private static readonly Screen[] Screens=[Display(1,-2560,0,2560,1440),Display(2,0,0,2560,1440,true),
+        Display(3,2560,0,2560,1440),Display(4,0,1440,2560,720)];
+    private static readonly LauncherItem[] Items=[new("청연 편집기","app",@"C:\Fixture\Code.exe"),
+        new("청연 ERP","web","https://erp.invalid/check"),new("Codex","app",@"C:\Fixture\Codex.exe")];
+    private static WorkspaceWindow Window(int i,int handle,bool other=false)
+    {
+        var item=Items[i];
+        string caption=i==0 ? (other?"B - 그뚠 - Visual Studio Code":"A - 청연 - Visual Studio Code") : item.Title;
+        return new(handle,(uint)handle,DateTime.UnixEpoch,item,LauncherWorkspace.Identity(item,"Test",caption),
+            caption,new(Screens[1].Id,.1,.1,.6,.5,1));
+    }
+    private static void Save(QuickLauncherStore store)
+    {
+        var s=store.Read();
+        var seats=Items.Select((item,i)=>new WorkspaceSeat(LauncherWorkspace.Key(item),Window(i,i+1).Identity,
+            new(Screens[i].Id,.05,.1,.75,.7,i+1),Screens[i].Label)).ToArray();
+        var plan=new LauncherWorkspace(LauncherWorkspace.Here,"▦",seats,0,new("default","home",
+            new(Screens[3].Id,.03,.05,.94,.90,1),"제논엣지"),true);
+        s=store.SaveWorkspace(s.Revision,null,6,"청연 ERP 개발",Items.ToList(),plan);
+        var text=File.ReadAllText(store.FilePath);
+        Pass(!text.Contains("Visual Studio Code") && s.Groups.Single().Slot==6 && !LauncherPreferences.For(store).Resume,
+            "workspace save and privacy, defaults, exact slot");
+        try { store.SaveWorkspace(0,null,6,"실패",Items.ToList(),plan); throw new Exception(); }
+        catch (InvalidOperationException) { }
+        Pass(File.ReadAllText(store.FilePath)==text,"workspace interrupted stale write keeps original");
+    }
+
+    private sealed class Fake:WorkspaceOps
+    {
+        internal List<WorkspaceWindow> Windows=[Window(0,91),Window(0,90,true),Window(1,92),Window(2,93)];
+        internal Screen[] Current=Screens;
+        internal int Ticks,FocusHandle;
+        internal bool Missing;
+        internal override Task<WorkspaceScan> Scan(CancellationToken token) => Task.FromResult(new WorkspaceScan(Current,Windows.ToList(),true));
+        internal override Task<bool> ValidTarget(LauncherItem item) => Task.FromResult(!(Missing && item==Items[2]));
+        internal override Task Wait(CancellationToken token)
+        {
+            if (++Ticks==4) Windows.Add(Window(2,101));
+            return Task.CompletedTask;
+        }
+        internal override void Focus(WorkspaceWindow w) => FocusHandle=(int)w.Handle;
+        internal override Task<bool> Move(WorkspaceWindow w,Screen d,WorkspaceFrame frame,CancellationToken token)
+        {
+            Windows[Windows.IndexOf(w)]=w with { Frame=frame };
+            return Task.FromResult(true);
+        }
+    }
+    private static async Task Restore(QuickLauncherStore store)
+    {
+        var s=store.Read();
+        var group=s.Groups.Single();
+        var fake=new Fake();
+        var engine=new WorkspaceRestore(fake);
+        int launches=0,deck=0;
+        Task<bool> Start(int i) { launches++; return Task.FromResult(true); }
+        bool Deck(WorkspaceDeck d) { deck++; return d.Frame.Display==Screens[3].Id; }
+        Task<WorkspaceResult> Run()=>engine.Restore(group,()=>true,Start,_=>false,Deck,default);
+        for (int i=0;i<10;i++)
+        {
+            fake.Current=i%2==0 ? Screens.Reverse().ToArray():Screens;
+            var r=await Run();
+            if (r.Steps.Any(x=>x.Failed) || r.Moves.Length!=3 || fake.Windows[1]!=Window(0,90,true)) throw new Exception("wrong project");
+        }
+        Pass(launches==0 && deck==10 && fake.FocusHandle==91 && s.Revision==store.Read().Revision,
+            "workspace fresh process, reorder, focus, other project untouched, 10 cycles");
+        var linked=await store.RunLinkAsync("default/"+group.Id,()=>true,_=>throw new Exception(),fixture:fake);
+        Pass(!linked.Canceled && linked.Failed==1 && linked.FailedIndices.Length==0,"linked group routes through workspace, absent deck host reported");
+        fake.Current=[Screens[1]];
+        var degraded=await Run();
+        fake.Current=Screens;
+        await engine.Reflow(degraded.Moves,false,()=>true,default);
+        Pass(fake.Windows[0].Frame.Display==Screens[0].Id && degraded.Steps.Count(x=>x.Failed)==3 && launches==0,
+            "workspace disconnect, temporary placement and return without launches");
+        fake.Windows.RemoveAt(3);
+        fake.Missing=true;
+        var missing=await Run();
+        fake.Missing=false;
+        var retried=await engine.Restore(group,()=>true,Start,_=>false,Deck,default,missing.Steps);
+        Pass(missing.Summary().FailedIndices.SequenceEqual([2]) && retried.Moves is [{ Existing:false }] && launches==1 && fake.Ticks==4,
+            "workspace missing target, retry only failed, delayed creation");
+        fake.Windows.Add(Window(0,121));
+        var ambiguous=await Run();
+        Pass(ambiguous.Steps[0].Failed && launches==1,"workspace indistinguishable windows skipped");
+        var canceled=await engine.Restore(group,()=>true,Start,_=>false,Deck,new CancellationToken(true));
+        Pass(canceled.Canceled && !LauncherWorkspaceSession.Busy,"workspace cancellation releases guard");
+        foreach (double scale in new[]{1,1.25,1.5,2})
+        {
+            var monitor=Display(1,-2200,-1600,(int)(900*scale),(int)(1500*scale),true);
+            var bounds=new Rectangle(monitor.Work.X+20,monitor.Work.Y+20,600,800);
+            if (WorkspaceFrame.Capture(monitor,bounds,3).Fit(monitor)!=bounds) throw new Exception();
+        }
+        Pass(true,"workspace 100/125/150/200 percent, portrait and negative coordinates");
+        var undo=store.UndoForNextEdit(s.Revision);
+        store.Remove(s.Revision,group.Id);
+        Pass(undo().Groups.Single().Id==group.Id,"workspace delete and undo preserve link");
+    }
+
+    private static void NativePlacement()
+    {
+        var d=WindowsLaunchMonitor.ReadDisplays().FirstOrDefault(s=>s.Primary);
+        if(d==null) { Console.WriteLine("SKIP private desktop has no stable monitor"); return; }
+        var w=new System.Windows.Window { Width=360,Height=240,Title="Workspace fixture" };
+        try
+        {
+            w.Show();
+            var handle=new WindowInteropHelper(w).Handle;
+            var frame=new WorkspaceFrame(d.Id,.15,.12,.42,.47,1);
+            Pass(WindowsLaunchMonitor.ApplyFrame(handle,d,frame) && WindowsLaunchMonitor.Frame(handle,[d]) is {} actual &&
+                WorkspaceFrame.Near(frame.Fit(d),actual.Fit(d)),"native private desktop window placement");
+            Console.WriteLine("INFO isolated window activation "+w.Activate());
+        }
+        finally { w.Close(); }
+    }
+}

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (LauncherFeatureChecks.TryRun(args)) return;
 if (QuickLauncherChecks.TryRunStability(args)) return;
 if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
@@ -796,6 +797,7 @@ try
         XLStartScreenChecks.Run();
         XLStartScreenChecks.TryRun(["--deck-edge"]);
         XLStartScreenChecks.TryRun(["--deck-launcher-only"]);
+        LauncherFeatureChecks.All();
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();

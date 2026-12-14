@@ -27,6 +27,7 @@ internal sealed partial class QuickLauncherStore
         {
             profileId, group.Id, Items = group.Items.Select(item => new { item.Action, item.Target })
         })));
+        if (group.Workspace != null) signature = LauncherWorkspace.Digest(signature+LauncherWorkspace.Signature(group));
         if (Approved.ContainsKey((FilePath, signature))) return true;
         var file = new WidgetSettingsFile<AppearanceFile>(AppearancePath);
         void Check(AppearanceFile settings)
@@ -58,7 +59,7 @@ internal sealed partial class QuickLauncherStore
         var dialog = new ProPigWindow("실행 그룹 확인", 370, 360) { Owner = owner,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
         var panel = new DockPanel { Margin = new Thickness(16) };
-        var prompt = new TextBlock { Text = $"{group.Name} · {group.Items.Count}개를 한꺼번에 엽니다",
+        var prompt = new TextBlock { Text = group.Workspace != null ? $"{group.Name} · 작업 환경 복원" : $"{group.Name} · {group.Items.Count}개를 한꺼번에 엽니다",
             FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new(0,0,0,8) };
         var remember = new CheckBox { Content = "다시 묻지 않기 · 이 실행 그룹의 구성이 같을 때", Margin = new(0,10,0,8) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -76,7 +77,7 @@ internal sealed partial class QuickLauncherStore
         panel.Children.Add(actions);
         panel.Children.Add(remember);
         panel.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = string.Join("\n", group.Items.Select(i => "• " + i.Title)) } });
+            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = string.Join("\n", group.Items.Select(i => "• " + i.Title + (group.Workspace == null ? "" : "\n  " + i.Target))) } });
         dialog.Content = panel;
         return dialog.ShowDialog() != true ? GroupApproval.Cancel :
             remember.IsChecked == true ? GroupApproval.Remember : GroupApproval.Once;

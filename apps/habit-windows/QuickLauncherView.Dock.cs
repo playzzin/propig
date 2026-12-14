@@ -368,6 +368,9 @@ internal sealed partial class QuickLauncherView
 
     private FrameworkElement GroupPicture(LauncherGroup group)
     {
+        if (group.Workspace is {} workspace)
+            return new TextBlock { Text=workspace.Icon, FontSize=24, Foreground=DockInk, ToolTip="작업 환경",
+                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
         if (group.Items.Count == 0)
         {
             var folder = GlyphLabel("\uE8B7", 21);

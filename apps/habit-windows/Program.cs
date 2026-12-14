@@ -427,6 +427,7 @@ internal sealed partial class HabitApp
 
     private void Stop()
     {
+        StopWorkspaces();
         _ = PrepareToExit();
         refresh.Stop();
         workspaceRefresh.Stop();

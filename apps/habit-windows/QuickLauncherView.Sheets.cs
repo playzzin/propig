@@ -214,6 +214,15 @@ internal sealed partial class QuickLauncherView
         info.Children.Add(badge);
         info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
+        AddToWorkspace();
+        void AddToWorkspace()
+        {
+            var row=LauncherTools.Row(LauncherTools.Action(group.Workspace==null?"현재 창 배치 추가":"작업 환경 · 화면 변경",
+                ()=>_ = SaveWorkspace(at,group)));
+            if (LauncherWorkspaceSession.Find(store,state!,group)!=null)
+                row.Children.Add(LauncherTools.Action("작업 결과",()=>WorkspaceDetails(at,group)));
+            list.Children.Add(row);
+        }
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };

@@ -298,6 +298,11 @@ internal sealed partial class QuickLauncherView
         popup.Opened += (_,_) => again.Visibility = retryGroup is {} retry && retry.At == at && retry.Group == group.Id
             ? Visibility.Visible : Visibility.Collapsed;
         popup.Items.Add(again);
+        popup.Items.Add(Item(group.Workspace==null?"현재 창 배치 추가…":"작업 환경 · 화면 변경…",()=>_ = SaveWorkspace(at,group)));
+        var details=Item("작업 결과 · 다시 시도…",()=>WorkspaceDetails(at,group));
+        popup.Items.Add(details);
+        popup.Opened+=(_,_)=>details.Visibility=LauncherWorkspaceSession.Find(store,state!,group)!=null ?
+            Visibility.Visible : Visibility.Collapsed;
         if (!focused)
         {
             popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
@@ -417,6 +422,8 @@ internal sealed partial class QuickLauncherView
         var field = Field("파일 경로 또는 웹 주소", multiline: true);
         field.ToolTip = "웹 주소나 이 PC의 파일·폴더 경로를 한 줄에 하나씩 입력하세요.";
         var sources = FormActions();
+        if (groupId==null) AddTo(sources,Command("현재 작업 환경 저장","QuickLauncherWorkspaceHere",
+            "현재 작업 환경 저장",()=>_ = SaveWorkspace(at,null,emptySlot)));
         sources.HorizontalAlignment = HorizontalAlignment.Left;
         AddTo(sources, Command("파일 선택", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false, field)));
         AddTo(sources, Command("폴더 선택", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true, field)));

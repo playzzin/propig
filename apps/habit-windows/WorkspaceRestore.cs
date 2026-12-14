@@ -1,0 +1,179 @@
+using System.IO;
+using Screen = ProPig.Habits.WindowsLaunchMonitor.Display;
+
+namespace ProPig.Habits;
+
+internal record WorkspaceStep(int Index, string Name, string Status, bool Failed=false, bool Requested=false, bool OnlyPlace=false);
+internal record WorkspaceMove(WorkspaceWindow Before, WorkspaceWindow After, WorkspaceFrame Home, bool Existing);
+internal record WorkspaceResult(WorkspaceStep[] Steps, WorkspaceMove[] Moves, bool Canceled)
+{
+    internal LauncherRunResult Summary()
+    {
+        int failed=Steps.Count(s=>s.Failed);
+        return new(Steps.Count(s=>s.Requested),failed,Canceled,Canceled ? "복원을 중단했습니다. 열린 창은 유지됩니다." :
+            failed==0 ? $"작업 환경 {Steps.Length}개 복원 완료" : $"{failed}개 확인 필요 · 작업 결과에서 다시 시도하세요.")
+            { FailedIndices=Steps.Where(s=>s.Failed && s.Index>=0).Select(s=>s.Index).ToArray() };
+    }
+}
+
+internal class WorkspaceOps
+{
+    internal virtual Task<WorkspaceScan> Scan(CancellationToken token) => QuickLauncherOpenWindows.ReadWorkspace(token);
+    internal virtual Task<bool> ValidTarget(LauncherItem item) => Task.Run(() => item.Action=="web" ?
+        GeuttunDeckDropTargets.Web(item.Target)!=null : QuickLauncherRunner.Resolve(item)!=null);
+    internal virtual Task Wait(CancellationToken token) => Task.Delay(300,token);
+    internal virtual Task<bool> Move(WorkspaceWindow w, Screen screen, WorkspaceFrame frame, CancellationToken token) =>
+        Task.Run(() =>
+        {
+            if (!WindowsLaunchMonitor.StillSame(w) || token.IsCancellationRequested ||
+                !WindowsLaunchMonitor.ApplyFrame(w.Handle,screen,frame)) return false;
+            for (int i=0;i<18 && !token.IsCancellationRequested;i++)
+            {
+                if (!WindowsLaunchMonitor.StillSame(w)) return false;
+                if (WindowsLaunchMonitor.Frame(w.Handle,[screen]) is {} observed && observed.Show==frame.Show &&
+                    WorkspaceFrame.Near(frame.Fit(screen),observed.Fit(screen))) return true;
+                if (token.WaitHandle.WaitOne(50)) break;
+            }
+            return false;
+        },token);
+    internal virtual void Focus(WorkspaceWindow w) => WindowsLaunchMonitor.Focus(w);
+}
+
+internal sealed class WorkspaceRestore(WorkspaceOps ops)
+{
+    internal static Screen? Target(Screen[] screens, WorkspaceFrame home) =>
+        screens.FirstOrDefault(s=>s.Id==home.Display) ?? screens.FirstOrDefault(s=>s.Primary);
+
+    internal async Task<WorkspaceResult> Restore(LauncherGroup group, Func<bool> current, Func<int,Task<bool>> launch,
+        Func<LauncherItem,bool> ask, Func<WorkspaceDeck,bool> deck, CancellationToken token, WorkspaceStep[]? retry=null)
+    {
+        var plan=group.Workspace!;
+        var steps=new List<WorkspaceStep>();
+        var moves=new List<WorkspaceMove>();
+        WorkspaceWindow? focus=null;
+        var claimed=new HashSet<nint>();
+        bool canceled=false;
+        void Check()
+        {
+            token.ThrowIfCancellationRequested();
+            if (!current()) throw new OperationCanceledException();
+        }
+        try
+        {
+            Check();
+            if (plan.Machine!=LauncherWorkspace.Here || !plan.Bound(group))
+                return new([new(-2,group.Name,"이 PC에서 창과 화면을 다시 연결하세요.",true)],[],false);
+            var scan=await ops.Scan(token);
+            Check();
+            if (!scan.Complete || scan.Screens.Length==0)
+                return new([new(-2,group.Name,"화면 또는 창 목록 미확인 · 건너뜀",true)],[],false);
+            for (int i=0;i<group.Items.Count;i++)
+            {
+                var prior=retry?.FirstOrDefault(s=>s.Index==i && s.Failed);
+                if (retry!=null && prior==null) continue;
+                Check();
+                var item=group.Items[i];
+                var name=item.Title;
+                bool issued=false;
+                void Step(string status,bool failure=false,bool placement=false) =>
+                    steps.Add(new(i,name,status,failure,issued,placement));
+                try
+                {
+                    if (!await ops.ValidTarget(item)) { Step("실행 실패 · 경로 수정",true); continue; }
+                    Check();
+                    if (plan.Seats[i] is not {} seat)
+                    {
+                        // Original group entries without a selected window retain their normal launch behavior.
+                        issued=await launch(i);
+                        Step(issued?"실행 요청":"실행 실패",!issued);
+                        continue;
+                    }
+                    if (i!=0) scan=await ops.Scan(token);
+                    Check();
+                    var (window,uncertain)=scan.Match(item,seat);
+                    if (!scan.Complete || window!=null && claimed.Contains(window.Handle))
+                    { Step("창 구분 불가 · 건너뜀",true,true); continue; }
+                    var original=window!=null;
+                    if (window==null)
+                    {
+                        if (prior?.OnlyPlace==true || uncertain && !ask(item))
+                        { Step("창 구분 불가 · 건너뜀",true,prior?.OnlyPlace==true); continue; }
+                        Check();
+                        var before=scan.Windows.Select(w=>w.Handle).ToHashSet();
+                        issued=await launch(i);
+                        if (!issued) { Step("실행 실패 · 경로 수정",true); continue; }
+                        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+                        timeout.CancelAfter(TimeSpan.FromSeconds(9));
+                        try
+                        {
+                            for (int tick=0;tick<30;tick++)
+                            {
+                                await ops.Wait(timeout.Token);
+                                Check();
+                                scan=await ops.Scan(timeout.Token);
+                                window=scan.Match(item,seat).Window;
+                                if (window==null) continue;
+                                // A new browser tab in a pre-existing unrelated window is never ours to move.
+                                if (before.Contains(window.Handle)) window=null;
+                                break;
+                            }
+                        }
+                        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested) { window=null; }
+                    }
+                    var screen=Target(scan.Screens,seat.Frame);
+                    string action=issued?"실행 요청":"기존 창 재사용";
+                    if (screen==null || window==null || !claimed.Add(window.Handle))
+                    { Step(action+" · 위치 미확인",true,true); continue; }
+                    Check();
+                    var target=seat.Frame with { Display=screen.Id };
+                    bool moved=await ops.Move(window,screen,target,token);
+                    if (!moved) { Step(action+" · 위치 미확인",true,true); continue; }
+                    var after=window with { Frame=WorkspaceFrame.Capture(screen,target.Fit(screen),target.Show,target.RestoreMax) };
+                    moves.Add(new(window,after,seat.Frame,original));
+                    if (plan.Focus==i) focus=after;
+                    bool temporary=screen.Id!=seat.Frame.Display;
+                    Step(action+(temporary?" · 임시 배치 · 화면 변경":" · 배치 확인"),temporary,true);
+                }
+                catch (Exception e) when (Recoverable(e)) { Step(issued?"실행 요청 · 위치 미확인":"실행 실패",true,issued); }
+            }
+            Check();
+            if (plan.Deck is {} targetDeck && (retry==null || retry.Any(s=>s.Index==-1 && s.Failed)))
+            {
+                var ok=deck(targetDeck);
+                bool missing=scan.Screens.All(s=>s.Id!=targetDeck.Frame.Display);
+                steps.Add(new(-1,"그뚠뎃",!ok?"위치 미확인":missing?"임시 배치 · 화면 변경":"배치 확인",!ok||missing,false,true));
+            }
+            if (focus!=null && current() && !token.IsCancellationRequested) ops.Focus(focus);
+        }
+        catch (OperationCanceledException) { canceled=true; }
+        catch (Exception e) when (Recoverable(e)) { steps.Add(new(-2,group.Name,"창 확인 실패 · 건너뜀",true)); }
+        return new(steps.ToArray(),moves.ToArray(),canceled);
+    }
+
+    internal static bool Recoverable(Exception e) => e is IOException or InvalidDataException or InvalidOperationException or
+        UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception or
+        System.Runtime.InteropServices.COMException or TimeoutException or NotSupportedException or System.Text.Json.JsonException;
+
+    // Placement only. Never start an application during undo, monitor changes or resume.
+    internal async Task<WorkspaceMove[]> Reflow(WorkspaceMove[] moves,bool undo,Func<bool> current,CancellationToken token)
+    {
+        if (moves.Length==0) return [];
+        var scan=await ops.Scan(token);
+        var next=new List<WorkspaceMove>();
+        foreach (var move in moves)
+        {
+            if (!current() || token.IsCancellationRequested) break;
+            var live=scan.Windows.FirstOrDefault(w=>move.After.SameLife(w));
+            var home=undo?move.Before.Frame:move.Home;
+            if (live==null || undo && !move.Existing || Target(scan.Screens,home) is not {} screen) continue;
+            var last=scan.Screens.FirstOrDefault(s=>s.Id==move.After.Frame.Display);
+            if (last!=null && (live.Frame.Display!=last.Id || live.Frame.Show!=move.After.Frame.Show ||
+                !WorkspaceFrame.Near(live.Frame.Fit(last),move.After.Frame.Fit(last)))) continue;
+            var frame=home with { Display=screen.Id };
+            if (live.Frame.Display==screen.Id && live.Frame.Show==frame.Show && WorkspaceFrame.Near(live.Frame.Fit(screen),frame.Fit(screen)) ||
+                await ops.Move(live,screen,frame,token))
+                next.Add(move with { After=live with { Frame=WorkspaceFrame.Capture(screen,frame.Fit(screen),frame.Show,frame.RestoreMax) } });
+        }
+        return next.ToArray();
+    }
+}
