@@ -16,6 +16,8 @@
 
 ## 데이터와 검증
 
+- 그뚠뎃에서 런처로 단일 버튼을 복사하면 검증한 사용자 그림도 함께 저장합니다. 런처에서 다시 그뚠뎃으로 복사해도 그림이 유지됩니다. 런처에서 웹 아이콘을 새로 고르면 새 선택이 우선합니다.
+- 이전 버전에서 연결한 위젯이 현재 숨겨져 있어도 다른 칸의 붙여넣기·실행 취소·다시 실행은 기존 연결을 파일에 보존합니다. 해당 칸을 직접 덮어쓴 경우에는 실행 취소로 이전 연결을 복원할 수 있습니다.
 - `ProgramTransfer`는 Windows 클립보드에 무작위 참조만 기록합니다. 원본 창과 계정이 유효할 때에만 프로세스 안에서 대상 데이터를 읽고 등록 규칙을 적용합니다. 개인 경로·웹 주소·키 설정을 클립보드에 쓰지 않습니다.
 - `ProgramLibrary`는 계정별 런처 폴더에 있는 `favorites.json`에 동작과 대상의 SHA-256 식별자를 저장합니다. 별표를 바꿔도 `xl.json`, `groups.json`의 형식과 버전, 변경 이력은 유지됩니다. 경로 검사는 별도 스레드에서 로컬 고정 디스크의 대상에 한해 실행합니다. 웹 주소의 접속 여부는 검사하지 않습니다.
 - `apps/habit-windows`에서 `dotnet build checks/WidgetChecks.csproj -c Release -warnaserror`로 빌드합니다. WidgetChecks의 `--program-library`는 별도 Windows 데스크톱에서 임시 프로필 둘과 테스트용 클립보드로 두 창을 검사합니다. 기본 검사에도 포함됩니다. `--deck-edge`, `--quick-launcher-layouts`, `--desktop-shortcut-drop`, `--launcher-clipboard`로 기존 동작을 따로 점검할 수 있습니다.

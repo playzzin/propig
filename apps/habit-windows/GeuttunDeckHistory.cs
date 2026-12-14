@@ -26,7 +26,11 @@ internal sealed class GeuttunDeckHistory
 
     internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid, bool PinNext)
     {
-        internal static Layout Capture(GeuttunDeckState state, Layout? previous)
+        // History compares the visible layout. Replacing the page dictionaries on undo/redo
+        // also needs the unprojected bindings from that exact side of the edit.
+        private Dictionary<(string Page, int Slot), GeuttunDeckKey>? originals;
+
+        internal static Layout Capture(GeuttunDeckState state, Layout? previous, IReadOnlyList<ReservedDeckKey> reserved)
         {
             // Share unchanged pages and immutable keys, including thumbnail strings, across edits.
             var pages = state.Pages.Select(page =>
@@ -41,7 +45,20 @@ internal sealed class GeuttunDeckHistory
                     Background = old?.Background is { } kept && kept == page.Background ? kept : page.Background
                 };
             }).ToArray();
-            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages, GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
+            var layout = new Layout(state.Version, state.ActivePageId, state.SelectedMonitorId, pages,
+                GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
+            if (reserved.Count == 0) return layout;
+            // Inactive profiles may use identical page IDs. Use the active dictionaries
+            // to select the bindings but never retain those dictionaries in history.
+            var active = state.Pages.ToDictionary(p => p.Keys, p => p.Id);
+            foreach (var key in reserved)
+            {
+                if (!key.Unchanged || !active.TryGetValue(key.Keys, out var page)) continue;
+                var location = (page, key.Slot);
+                var old = previous?.originals?.GetValueOrDefault(location);
+                (layout.originals ??= [])[location] = old == key.Original ? old : key.Original;
+            }
+            return layout;
         }
 
         internal bool Matches(GeuttunDeckState state) =>
@@ -51,8 +68,14 @@ internal sealed class GeuttunDeckHistory
         private static bool SamePage(GeuttunDeckPage left, GeuttunDeckPage right) =>
             left.Id == right.Id && left.Name == right.Name && left.Background == right.Background && left.Group == right.Group && left.Keys.SequenceEqual(right.Keys);
 
-        internal List<GeuttunDeckPage> CopyPages() =>
-            Pages.Select(page => page with { Keys = new(page.Keys) }).ToList();
+        internal List<GeuttunDeckPage> CopyPages()
+        {
+            var pages = Pages.Select(page => page with { Keys = new(page.Keys) }).ToList();
+            if (originals == null) return pages;
+            var byId = pages.ToDictionary(page => page.Id);
+            foreach (var ((page, slot), key) in originals) byId[page].Keys[slot] = key;
+            return pages;
+        }
     }
 
     private readonly List<Entry> entries = [];
@@ -132,17 +155,18 @@ internal sealed partial class GeuttunDeckStore
     private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null)
     {
         GeuttunDeckHistory.Layout? before = null;
+        List<ReservedDeckKey> reserved = [];
         string? label = null;
         bool changed = false;
         return displayed = Load(state =>
         {
-            before = GeuttunDeckHistory.Layout.Capture(state, history.Current);
+            before = GeuttunDeckHistory.Layout.Capture(state, history.Current, reserved);
             label = edit(state);
             RefreshGroups(state);
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
-                GeuttunDeckHistory.Layout.Capture(state, before), registration, editGroup)));
+                GeuttunDeckHistory.Layout.Capture(state, before, reserved), registration, editGroup)), historyKeys: reserved);
     }
 
     internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>

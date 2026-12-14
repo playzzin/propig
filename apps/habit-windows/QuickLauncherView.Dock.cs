@@ -402,6 +402,8 @@ internal sealed partial class QuickLauncherView
     private static readonly uint[] InitialColours = [0x4f6ef2, 0xdc6a52, 0x2f9268, 0x9b5fd0, 0xc8912c, 0x3a8fb0, 0xc9557a];
     private FrameworkElement ItemPicture(LauncherItem item, double size)
     {
+        if (!SystemParameters.HighContrast && GeuttunDeckArtwork.Preview(item.DeckImage?.Text) is { } picture)
+            return new Image { Source = picture, Width = size, Height = size, Stretch = Stretch.Uniform };
         bool small = size < 20;
         var title = item.Title.Trim();
         var letter = title.Length == 0 ? "?" : System.Globalization.StringInfo.GetNextTextElement(title).ToUpperInvariant();

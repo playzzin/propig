@@ -9,11 +9,21 @@ internal static partial class QuickLauncherChecks
 {
     private static void CheckProgramLibrary(string root)
     {
+        var legacy = new GeuttunDeckStore(root, Owner, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
+        var page = legacy.AddPage("업무").ActivePageId;
         var store = new GeuttunDeckStore(root, Owner, GeuttunDeckKind.XL);
-        var page = store.AddPage("업무").ActivePageId;
+        void CheckLegacy()
+        {
+            Check(legacy.Read().Pages.SelectMany(p => p.Keys.Values).Count(k => k.Action == "widget") == 7 &&
+                !store.Read().Pages.SelectMany(p => p.Keys.Values).Any(k => k.Action == "widget"),
+                "The same seven older widget bindings must remain on disk only.");
+        }
         var doc = Path.Combine(root, "notes.txt");
         File.WriteAllText(doc, "fixture");
-        var original = new GeuttunDeckKey("자료 보관", "web", FirstUrl, "#245544", "folder");
+        using var stream = Application.GetResourceStream(new Uri(
+            "pack://application:,,,/ProPig.Habits;component/Assets/Launcher/geuttun-wave.png"))!.Stream;
+        var picture = GeuttunDeckArtwork.Import(stream);
+        var original = new GeuttunDeckKey("자료 보관", "web", FirstUrl, "#245544", "folder", picture);
         store.SetKey(page, 1, original);
         var launcher = store.LinkedLauncher;
         var state = launcher.SetButtonCount(0, 8);
@@ -60,12 +70,33 @@ internal static partial class QuickLauncherChecks
             Check(dock.HandleTransferKey(Key.V, Tile("Empty-3")), "Paste onto a precise launcher cell.");
             Until(() => Group(2) != null);
             var copy = Group(2)!;
+            Check(copy.Items.Single().DeckImage?.Text == picture, "The launcher file keeps the embedded key image.");
+            if (!SystemParameters.HighContrast)
+                Until(() => Descendants(Tile("Run-" + copy.Id)).OfType<Image>().Any(i => i.Source == GeuttunDeckArtwork.Preview(picture)));
+            var export = Path.Combine(root, "program" + QuickLauncherStore.ProfileExtension);
+            launcher.ExportProfile(export, launcher.Read().Revision, QuickLauncherSkins.DefaultMascot, () => true);
+            Check(QuickLauncherStore.InspectProfile(export).Groups.Single(g => g.Slot == 2).Items.Single().ValidImage?.Text == picture,
+                "The exported profile preserves valid button artwork.");
+            var broken = copy.Items.Single() with { DeckImage = new(null, "42") };
+            Check(ProgramTransfer.AsKey(state.ActiveProfileId, copy with { Items = [broken] }).Image == null,
+                "Unsupported optional art never leaves the launcher.");
             Check(copy.Items.Single() is { Title: "자료 보관", Target: FirstUrl, Icon: "folder" } && Group(1) == null,
                 "Key name, icon, URL and destination survive.");
             Check(dock.HandleTransferKey(Key.V, Tile("Run-" + id)) && Group(0)!.Items.Count == 2, "No replacement on occupied group.");
             Check(dock.HandleTransferKey(Key.C, Tile("Run-" + copy.Id)), "Copy back a single program.");
             deck.RegisterFrom(4, () => data).GetAwaiter().GetResult();
             Until(() => KeyAt(4)?.Target == FirstUrl);
+            Check(KeyAt(4)?.Image == picture, "The same artwork returns from the launcher.");
+            CheckLegacy();
+            a.Activate(); Pump();
+            Check(Slot(4).Focus() && GeuttunDeckInspectorChecks.SendKey(Slot(4), Key.Z, ModifierKeys.Control),
+                "Ctrl+Z after pasting a launcher button.");
+            Until(() => KeyAt(4) == null);
+            CheckLegacy();
+            Check(GeuttunDeckInspectorChecks.SendKey(Slot(4), Key.Y, ModifierKeys.Control), "Ctrl+Y replays the copy.");
+            Until(() => KeyAt(4)?.Image == picture);
+            CheckLegacy();
+            Console.WriteLine("PASS copied artwork: visible tile, reopened profile, portable copy and Ctrl+Z/Y preserve all seven hidden bindings.");
             Check(dock.HandleTransferKey(Key.C, Tile("Run-" + id)), "Copy a group as a reference.");
             deck.RegisterFrom(1, () => data).GetAwaiter().GetResult();
             Check(KeyAt(1) == original, "Occupied XL key is protected.");

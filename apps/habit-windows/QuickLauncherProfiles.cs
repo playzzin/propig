@@ -151,7 +151,8 @@ internal sealed partial class QuickLauncherStore
     // 12 × 24 × 8 bounded items (including the worst UTF-8 JSON escaping for a path and a
     // label) occupy less than the file limit. Avoid a second serialization in normal edits.
     private static bool HasExtensions(ProfilesFile data) => data.Extra is { Count: > 0 } || data.Profiles!.Any(p =>
-        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Extra is { Count: > 0 } || g.Items.Any(i => i.Extra is { Count: > 0 })));
+        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Extra is { Count: > 0 } ||
+            g.Items.Any(i => i.DeckImage != null || i.Extra is { Count: > 0 })));
 
     private static string ProfileName(string value) => GeuttunDeckTargets.ValidLabel(value) ? value.Trim() :
         throw new ArgumentException($"프로필 이름은 1~{GeuttunDeckTargets.LabelLimit}자로 입력해 주세요.");

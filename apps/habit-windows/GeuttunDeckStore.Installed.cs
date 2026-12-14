@@ -1,11 +1,17 @@
 namespace ProPig.Habits;
 
+// References to the live dictionaries last only for the duration of one locked update.
+internal readonly record struct ReservedDeckKey(Dictionary<int, GeuttunDeckKey> Keys, int Slot,
+    GeuttunDeckKey Original, GeuttunDeckKey? Visible)
+{
+    internal bool Unchanged => Keys.GetValueOrDefault(Slot) == Visible;
+}
+
 internal sealed partial class GeuttunDeckStore
 {
     // An older XL file may contain widget actions in a folder, in another profile,
     // on a secondary gesture, or in a sequence. Preserve slot numbers and identities.
-    private void ProjectInstalledKeys(GeuttunDeckState state,
-        List<(Dictionary<int, GeuttunDeckKey> Keys, int Slot, GeuttunDeckKey Original, GeuttunDeckKey? Visible)>? reserved)
+    private void ProjectInstalledKeys(GeuttunDeckState state, List<ReservedDeckKey>? reserved)
     {
         bool Retired(string action, string target) => action == "widget" && !catalog.Includes(WidgetEntry.ById(target));
         bool Unavailable(GeuttunDeckStep? step) => step != null && Retired(step.Action, step.Target);
@@ -33,7 +39,7 @@ internal sealed partial class GeuttunDeckStore
                 page.Keys.Remove(slot);
             }
             else page.Keys[slot] = visible;
-            reserved?.Add((page.Keys, slot, key, visible));
+            reserved?.Add(new(page.Keys, slot, key, visible));
         }
     }
 }

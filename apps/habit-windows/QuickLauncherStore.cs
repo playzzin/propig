@@ -12,10 +12,15 @@ internal sealed record LauncherAppearance(string Theme = "system", string Mascot
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }
+    // Optional embedded XL artwork. Older launcher versions preserve it as extension data.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public GeuttunDeckStoredArtwork? DeckImage { get; init; }
+    internal GeuttunDeckStoredArtwork? ValidImage =>
+        GeuttunDeckArtwork.IsThumbnail(DeckImage?.Text) ? DeckImage : null;
     // Preserve extensions across unrelated edits. The visible launch target defines runtime identity.
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action && Target == other.Target && Icon == other.Icon;
-    public override int GetHashCode() => HashCode.Combine(Title, Action, Target, Icon);
+    public bool Equals(LauncherItem? other) => other != null && Title == other.Title && Action == other.Action &&
+        Target == other.Target && Icon == other.Icon && DeckImage == other.DeckImage;
+    public override int GetHashCode() => HashCode.Combine(Title, Action, Target, Icon, DeckImage);
 }
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
 {

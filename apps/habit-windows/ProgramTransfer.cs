@@ -45,7 +45,11 @@ internal sealed class ProgramTransfer
     {
         if (source.Action is not ("web" or "app" or "folder" or "file") || source.Hold != null || source.Double != null)
             throw new ArgumentException("앱·파일·폴더·웹 주소 한 가지로 연결된 키를 복사해 주세요.");
-        return new(source.Title, source.Action, source.Target) { Icon = source.Action == "web" ? source.Icon : null };
+        return new(source.Title, source.Action, source.Target)
+        {
+            Icon = source.Action == "web" ? source.Icon : null,
+            DeckImage = source.HasValidArtwork ? source.StoredImage : null
+        };
     }
 
     internal static GeuttunDeckKey AsKey(string profile, LauncherGroup group)
@@ -53,7 +57,8 @@ internal sealed class ProgramTransfer
         if (group.Items.Count == 0) throw new ArgumentException("빈 실행 그룹은 붙여넣을 수 없어요.");
         if (group.Items.Count > 1)
             return new(group.Name, GeuttunDeckActions.LauncherGroup, $"{profile}/{group.Id}", "#27554F", "grid");
-        return ItemKey(group.Name, group.Items[0]);
+        var item = group.Items[0];
+        return ItemKey(group.Name, item with { DeckImage = item.ValidImage });
     }
 
     internal static GeuttunDeckKey ItemKey(string name, LauncherItem item)
@@ -61,6 +66,6 @@ internal sealed class ProgramTransfer
         return new(name, item.Action, item.Target, "#27554F", item.Icon ?? item.Action switch
         {
             "web" => "globe", "folder" => "folder", "app" => "app", _ => "note"
-        });
+        }, item.DeckImage?.Text);
     }
 }

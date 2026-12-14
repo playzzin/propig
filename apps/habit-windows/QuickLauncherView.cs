@@ -297,7 +297,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
                 for (int i = 0; i < items.Length; i++)
                 {
                     if (items[i].Action != copied[i].Action) throw new ArgumentException("바로가기 종류가 바뀌었어요. 다시 등록해 주세요.");
-                    items[i] = items[i] with { Title = copied[i].Title, Icon = copied[i].Icon };
+                    items[i] = items[i] with { Title = copied[i].Title, Icon = copied[i].Icon, DeckImage = copied[i].DeckImage };
                 }
             }
             if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };

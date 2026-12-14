@@ -148,6 +148,7 @@ internal sealed partial class QuickLauncherView
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
         string? iconId = original.Icon;
+        bool choseIcon = false;
         if (original.Action == "web")
         {
             var row = new DockPanel { Margin = new(0,5,0,4) };
@@ -158,7 +159,8 @@ internal sealed partial class QuickLauncherView
             {
                 if (!Valid(at) || !form.IsAncestorOf(row)) return;
                 iconId = id;
-                preview.Content = ItemPicture(original with { Icon = id, Title = name.Text }, 24);
+                choseIcon = true;
+                preview.Content = ItemPicture(original with { Icon = id, DeckImage = null, Title = name.Text }, 24);
             }
             row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
             form.Children.Add(row);
@@ -180,7 +182,10 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with { Title = title, Icon = next.Action == "web" ? iconId : null });
+                state = store.EditItem(at.Revision, group.Id, index, next with
+                {
+                    Title = title, Icon = next.Action == "web" ? iconId : null, DeckImage = choseIcon ? null : next.DeckImage
+                });
                 CloseForm();
                 RenderGroups();
                 Say("항목을 변경했습니다.");

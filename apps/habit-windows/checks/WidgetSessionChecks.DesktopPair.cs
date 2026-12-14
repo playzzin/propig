@@ -86,9 +86,32 @@ internal static partial class WidgetSessionChecks
         fresh.SelectProfile(profile);
         Check(legacy.Read().Pages.Single(p => p.Id == "home").Keys[0] == stale,
             "A round trip through another profile preserves the original slots.");
-        fresh.SetKey("home", 0, retained, null);
+        var second = fresh.AddPage("복사 확인").ActivePageId;
+        var pasted = fresh.ApplySlotChanges(profile, second, [new(10, null, retained)], kind: GeuttunDeckBatchKind.Paste);
+        void CheckHiddenBindings(GeuttunDeckState visible, bool hasPaste)
+        {
+            var saved = legacy.Read().Pages.Single(p => p.Id == "home");
+            var shown = visible.Pages.Single(p => p.Id == "home");
+            Check(saved.Keys.GetValueOrDefault(0) == stale && saved.Keys[10] == original.Keys[10] && saved.Keys[11] == original.Keys[11] &&
+                !shown.Keys.ContainsKey(0) && shown.Keys[10].Hold == null && shown.Keys[11].Action == "none" &&
+                visible.Pages.Single(p => p.Id == second).Keys.ContainsKey(10) == hasPaste,
+                "Paste history on another page must keep hidden widgets, secondary gestures and sequences on disk only.");
+        }
+        CheckHiddenBindings(pasted, true);
+        var undone = fresh.ApplyHistory(false, pasted)!.Value.State;
+        CheckHiddenBindings(undone, false);
+        var redone = fresh.ApplyHistory(true, undone)!.Value.State;
+        CheckHiddenBindings(redone, true);
+        CheckHiddenBindings(fresh.ApplyHistory(false, redone)!.Value.State, false);
+        fresh.SelectPage("home");
+        var filled = fresh.SetKey("home", 0, retained, null);
         Check(fresh.Read().Pages[0].Keys[0] == retained && legacy.Read().Pages[0].Keys[0] == retained,
             "A released slot can be filled in place.");
+        var vacant = fresh.ApplyHistory(false, filled)!.Value.State;
+        CheckHiddenBindings(vacant, false);
+        Check(fresh.ApplyHistory(true, vacant)!.Value.State.Pages[0].Keys[0] == retained &&
+            legacy.Read().Pages[0].Keys[0] == retained, "Redo keeps the user's explicit replacement ahead of a retired binding.");
+        Console.WriteLine("PASS deck history: hidden bindings survive cross-page paste, undo, redo and explicit slot replacement.");
         Console.WriteLine("PASS Windows pair catalog, guest/member restore, presets, legacy protocols, bindings and preserved data.");
     }
 
