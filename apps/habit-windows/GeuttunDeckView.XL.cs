@@ -21,6 +21,7 @@ internal sealed partial class GeuttunDeckView
     private GeuttunDeckLiveSampler? liveSampler;
     private Window? liveWindow;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
+    private readonly DispatcherTimer successTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private Button? litKey;
     private bool launching;
     private int revision;
@@ -41,7 +42,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -107,6 +108,12 @@ internal sealed partial class GeuttunDeckView
         };
         IsVisibleChanged += XLLiveVisibilityChanged;
         keyLight.Tick += (_, _) => ExtinguishKey();
+        successTimer.Tick += (_, _) =>
+        {
+            successTimer.Stop();
+            if (IsLoaded && !editing && !feedbackWarning && Feedback.Text.StartsWith('✓') && !IsSequenceRunning)
+                Say("", announce: false);
+        };
     }
 
     private void LoadXL()
@@ -120,6 +127,7 @@ internal sealed partial class GeuttunDeckView
 
     private void UnloadXL()
     {
+        successTimer.Stop();
         RefreshPressContext(unloading: true);
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
         if (liveWindow != null) liveWindow.StateChanged -= XLLiveWindowStateChanged;
@@ -421,6 +429,31 @@ internal sealed partial class GeuttunDeckView
         "LauncherFace", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
     public static bool GetLauncherFace(DependencyObject target) => (bool)target.GetValue(LauncherFaceProperty);
 
+    private void ShowAddTile(Grid grid, bool small)
+    {
+        var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M1,10 H19 M10,1 V19"),
+            StrokeThickness = 1.8, Width = 20, Height = 20, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "HabitText");
+        var tile = new Border { Width = 54 * scale, Height = 54 * scale, CornerRadius = new(15),
+            HorizontalAlignment = HorizontalAlignment.Center, Child = icon };
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        tile.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccentSoft");
+        var plus = new Viewbox { StretchDirection = StretchDirection.DownOnly, Margin = new(2, small ? 1 : 3, 2, 0), Child = tile };
+        AutomationProperties.SetAutomationId(plus, "DeckAddHere");
+        grid.Children.Add(plus);
+        if (showLabels)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var caption = new TextBlock { Text = "키 추가", FontSize = (keySize == 0 ? 9 : small ? 10 : 12) * scale,
+                FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(1,0,1,small ? 0 : 2) };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            Grid.SetRow(caption, 1);
+            grid.Children.Add(caption);
+        }
+    }
+
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
         liveFaces.Remove(slot);
@@ -442,24 +475,22 @@ internal sealed partial class GeuttunDeckView
         var showCaption = key != null && (showLabels || editing || disconnected);
         grid.RowDefinitions.Add(new RowDefinition());
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        if (key == null)
+        if (key == null && slot == addSlot)
         {
-            var empty = new TextBlock { Text = editing || CompactVisit ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
+            ShowAddTile(grid, small);
+        }
+        else if (key == null)
+        {
+            var empty = new TextBlock { Text = editing ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
                 FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            if (CompactVisit && slot == packedFree)
-            {
-                empty.Text = "＋\n키 추가";
-                empty.FontSize = 12;
-                empty.TextAlignment = TextAlignment.Center;
-            }
-            else if (editing && !small && slot == FirstFreeSlot())
+            if (editing && !small && slot == FirstFreeSlot())
             {
                 empty.Text = "＋\n파일·링크 놓기";
                 empty.FontSize = 11;
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.TextAlignment = TextAlignment.Center;
             }
-            else if (!SystemParameters.HighContrast) empty.Opacity = editing ? .65 : .48;
+            else if (!SystemParameters.HighContrast) empty.Opacity = editing ? .65 : launcherFace ? .24 : .48;
             empty.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(empty);
         }
@@ -478,6 +509,16 @@ internal sealed partial class GeuttunDeckView
             }
             var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            Border? readingPlate = null;
+            if (launcherFace && GeuttunDeckLiveFace.Supports(key))
+            {
+                // Readings replace the icon. Give them a stable theme surface independent of the saved key colour.
+                readingPlate = new Border { CornerRadius = new(15), Margin = box.Margin, MaxWidth = 74 * scale,
+                    MaxHeight = 54 * scale, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+                readingPlate.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceRaised");
+                grid.Children.Add(readingPlate);
+                box.Margin = new Thickness(4, box.Margin.Top, 4, 0);
+            }
             grid.Children.Add(box);
             if (key.Action == "group")
             {
@@ -489,12 +530,16 @@ internal sealed partial class GeuttunDeckView
                 grid.Children.Add(mark);
             }
             if (GeuttunDeckLiveFace.Supports(key))
-                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
+                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale,
+                    launcherFace ? null : ink, readingPlate);
             if (showCaption)
             {
-                var caption = new TextBlock { Text = LinkedCaption(key, small || key.Title.EndsWith(" 전체 보기", StringComparison.Ordinal) ? CompactTitle(key) : key.Title), TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
+                var label = LinkedCaption(key, small || key.Title.EndsWith(" 전체 보기", StringComparison.Ordinal) ? CompactTitle(key) : key.Title);
+                if (launcherFace && key.Action == "launcher-group" && linkedChoices.GetValueOrDefault(key.Target) is { Count: 1 } single)
+                    label = single.Name;
+                var caption = new TextBlock { Text = label, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : launcherFace ? 12 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
+                    TextWrapping = small || launcherFace ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
                 if (ink != null && !launcherFace) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
                 Grid.SetRow(caption, 1); grid.Children.Add(caption);

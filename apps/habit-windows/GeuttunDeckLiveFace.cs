@@ -15,6 +15,7 @@ internal sealed class GeuttunDeckLiveFace
 
     private readonly Button button;
     private readonly Viewbox box;
+    private readonly Border? readingPlate;
     private readonly UIElement? icon;
     private readonly double iconSize, textSize;
     private readonly string name, help;
@@ -23,11 +24,13 @@ internal sealed class GeuttunDeckLiveFace
 
     internal string Target { get; }
 
-    internal GeuttunDeckLiveFace(string target, Button button, Viewbox box, int keySize, double scale, Brush? ink)
+    internal GeuttunDeckLiveFace(string target, Button button, Viewbox box, int keySize, double scale, Brush? ink,
+        Border? readingPlate = null)
     {
         Target = target;
         this.button = button;
         this.box = box;
+        this.readingPlate = readingPlate;
         icon = box.Child;
         iconSize = box.MaxWidth;
         textSize = 64 * scale;
@@ -99,6 +102,7 @@ internal sealed class GeuttunDeckLiveFace
         value ??= Audio(Target, GeuttunDeckAudioState.Unavailable);
         if (displayed == value) return;
         displayed = value;
+        if (readingPlate != null) readingPlate.Visibility = value == null ? Visibility.Collapsed : Visibility.Visible;
         if (value is { } reading)
         {
             text.Text = reading.Text;

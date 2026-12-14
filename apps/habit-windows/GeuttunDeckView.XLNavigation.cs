@@ -105,6 +105,7 @@ internal sealed partial class GeuttunDeckView
     private void FitXL()
     {
         FitStatusText();
+        if (Gathered && !CompactVisit) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
         ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;
         ProfileRail.HorizontalAlignment = SingleRow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
@@ -113,6 +114,10 @@ internal sealed partial class GeuttunDeckView
         Grid.SetColumnSpan(XlPager, SingleRow ? 1 : 4);
         XlPager.Margin = SingleRow ? new Thickness(ProfileWidth + 8,0,0,0) : new Thickness(0,3,0,2);
         DeckTools.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
+        FindKey.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
+        FindKey.IsEnabled = state != null;
+        FindLabel.Visibility = ActualWidth >= 700 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
+        FindHotkey.Visibility = ActualWidth >= 900 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
         ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null ? Visibility.Visible : Visibility.Collapsed;
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings || CompactVisit ? Visibility.Collapsed : Visibility.Visible;
@@ -130,7 +135,39 @@ internal sealed partial class GeuttunDeckView
         var text = new TextBlock { Text = (selected && (editing || appearance.Classic || SystemParameters.HighContrast) ? "✓ " : "") + caption, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             FontWeight = selected ? FontWeights.Bold : FontWeights.Normal };
-        var chip = new Button { Style = (Style)FindResource("XlNavigation"), Content = text, ToolTip = name, MaxWidth = maxWidth };
+        var chip = new Button { Style = (Style)FindResource("XlNavigation"), ToolTip = name, MaxWidth = maxWidth };
+        if (!editing && !appearance.Classic && !SystemParameters.HighContrast)
+        {
+            if (id.StartsWith("GeuttunXLProfile-", StringComparison.Ordinal) && selected && maxWidth >= 85)
+            {
+                var profile = new DockPanel();
+                var person = new System.Windows.Shapes.Path
+                {
+                    Data = System.Windows.Media.Geometry.Parse("M7,1 A3,3 0 1 1 6.99,1 M1,14 C1,7 13,7 13,14"),
+                    Stretch = System.Windows.Media.Stretch.Uniform, StrokeThickness = 1.4,
+                    Width = 12, Height = 14, Margin = new Thickness(0,0,6,0), VerticalAlignment = VerticalAlignment.Center
+                };
+                person.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "HabitText");
+                profile.Children.Add(person);
+                profile.Children.Add(text);
+                chip.Content = profile;
+            }
+            if (id.StartsWith("GeuttunXLPage-", StringComparison.Ordinal))
+            {
+                text.FontSize = 12.5;
+                if (selected)
+                {
+                    var label = new Grid { Margin = new Thickness(0,1,0,0) };
+                    label.Children.Add(text);
+                    var marker = new Border { Height = 2, Width = 13, CornerRadius = new(1),
+                        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0,0,0,-3) };
+                    marker.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccent");
+                    label.Children.Add(marker);
+                    chip.Content = label;
+                }
+            }
+        }
+        chip.Content ??= text;
         if (selected)
         {
             chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
@@ -214,7 +251,8 @@ internal sealed partial class GeuttunDeckView
         AutomationProperties.SetName(PageCounter, PageCounter.ToolTip as string);
         var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
         var count = pages.Count;
-        var room = Math.Max(105, ActualWidth - (SingleRow ? ProfileWidth + 217 : editing ? 260 : 186));
+        var findWidth = FindHotkey.Visibility == Visibility.Visible ? 112 : FindLabel.Visibility == Visibility.Visible ? 66 : 36;
+        var room = Math.Max(105, ActualWidth - (SingleRow ? ProfileWidth + 217 + findWidth : editing ? 260 : 186));
         var asChips = count > 0 && count <= Math.Clamp((int)(room / (SingleRow ? 61 : 71)), 1, SingleRow ? 8 : 5);
         PageCounter.Visibility = !SingleRow && !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
         Previous.Visibility = Next.Visibility = count > 1 && !SingleRow ? Visibility.Visible : Visibility.Collapsed;

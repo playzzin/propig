@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 namespace ProPig.Habits;
@@ -14,12 +15,16 @@ internal sealed partial class GeuttunDeckView
     private bool visitingEdge;
     private string? packedPage;
     private int packedFree = -1;
+    private int addSlot = -1;
+    private bool Gathered => appearance.Gather && !appearance.Classic && !editing && Page is { Background: null };
+    private bool Packed => CompactVisit || Gathered;
     private bool CompactVisit => visitingEdge && !editing && !appearance.Classic && Page is { Background: null };
 
     private Size? EdgeSize(string pageId)
     {
         if (appearance.Classic || state?.Pages.FirstOrDefault(p => p.Id == pageId) is not { Background: null } page) return null;
-        var rows = Math.Clamp((Math.Min(buttons.Count, page.Keys.Count + 1) + 3) / 4, 1, 6);
+        var count = page.Keys.Keys.Count(slot => slot < buttons.Count);
+        var rows = Math.Clamp((Math.Min(buttons.Count, count + 1) + 3) / 4, 1, 6);
         return new Size(376, 147 + 83 * rows);
     }
 
@@ -28,38 +33,39 @@ internal sealed partial class GeuttunDeckView
         if (visitingEdge == value) return;
         visitingEdge = value;
         if (!IsLoaded || state == null) return;
-        var oldFree = packedFree;
+        var oldFree = addSlot;
         ArrangeRunKeys();
         FitXL();
-        var slot = packedFree >= 0 ? packedFree : oldFree;
-        if (slot >= 0 && slot < buttons.Count && Page?.Keys.ContainsKey(slot) == false && !IsBackSlot(slot))
-            buttons[slot].Content = XLFace(slot, null, null);
+        if (addSlot == oldFree) return;
+        foreach (var slot in new[] { oldFree, addSlot })
+            if (slot >= 0 && slot < buttons.Count && Page?.Keys.ContainsKey(slot) == false && !IsBackSlot(slot))
+            {
+                buttons[slot].Content = XLFace(slot, null, null);
+                AutomationProperties.SetName(buttons[slot], SlotName(slot) + EmptyCaption(slot));
+            }
     }
 
     // Only the visual flow changes. The same button and slot number keep their click, drop,
     // hold and device bindings. Editing and pages with a background always use the real grid.
     private void ArrangeRunKeys()
     {
-        var compact = CompactVisit;
+        var compact = Packed;
         packedFree = -1;
         // Prefer the free slot just after the last populated key instead of a hole above it.
         var page = Page;
         if (compact && page != null)
         {
-            var trailing = page.Keys.Keys.DefaultIfEmpty(-1).Max() + 1;
+            var trailing = page.Keys.Keys.Where(i => i < buttons.Count).DefaultIfEmpty(-1).Max() + 1;
             packedFree = trailing < buttons.Count && !IsBackSlot(trailing) ? trailing : FirstFreeSlot();
         }
-        var shown = 0;
+        addSlot = !editing && !appearance.Classic && page is { Background: null }
+            ? compact ? packedFree : FirstFreeSlot() : -1;
         for (var i = 0; i < buttons.Count; i++)
         {
             var visible = !compact || i == packedFree || IsBackSlot(i) || page?.Keys.ContainsKey(i) == true;
             buttons[i].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (visible) shown++;
         }
-        Keys.Columns = compact ? 4 : boundGrid.Columns;
-        Keys.Rows = compact ? Math.Max(1, (shown + 3) / 4) : boundGrid.Rows;
-        Keys.Height = compact ? 83 * Keys.Rows : double.NaN;
-        Keys.VerticalAlignment = compact ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+        FitRunKeys();
         KeyViewport.VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (compact) KeyViewport.PanningMode = PanningMode.VerticalOnly;
         else KeyViewport.PanningMode = KeyViewport.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto
@@ -67,6 +73,32 @@ internal sealed partial class GeuttunDeckView
         var next = compact ? page?.Id : null;
         if (next != packedPage) KeyViewport.ScrollToTop();
         packedPage = next;
+    }
+
+    private void FitRunKeys()
+    {
+        if (!Packed)
+        {
+            Keys.Columns = boundGrid.Columns;
+            Keys.Rows = boundGrid.Rows;
+            Keys.Height = Keys.Width = double.NaN;
+            Keys.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Keys.VerticalAlignment = VerticalAlignment.Stretch;
+            return;
+        }
+        var count = Math.Max(1, buttons.Count(b => b.Visibility == Visibility.Visible));
+        var width = Math.Max(1, ActualWidth - 38);
+        var columns = CompactVisit ? 4 : Math.Clamp((int)(width / (76 * scale)), 2, 10);
+        // Balance the last row without adding rows. Ten entries become five plus five instead of eight plus two.
+        var rows = (count + columns - 1) / columns;
+        if (!CompactVisit) columns = (count + rows - 1) / rows;
+        Keys.Columns = columns;
+        Keys.Rows = rows;
+        var pitch = Math.Clamp((ActualHeight - 132) / rows, 82 * scale, 102 * scale);
+        Keys.Height = rows * (CompactVisit ? 83 : Math.Floor(pitch));
+        Keys.Width = CompactVisit ? double.NaN : Math.Min(width, Math.Round(columns * 118 * scale));
+        Keys.HorizontalAlignment = CompactVisit ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        Keys.VerticalAlignment = CompactVisit ? VerticalAlignment.Top : VerticalAlignment.Center;
     }
 
     internal void ConnectEdge(Func<(int X, int Y), Size?, bool> open, Action park)
@@ -135,7 +167,8 @@ internal sealed partial class GeuttunDeckView
         var profile = store.ActiveProfile(state);
         var active = GeuttunDeckStore.GroupOwner(state, state.ActivePageId)?.Page.Id ?? state.ActivePageId;
         var pages = GeuttunDeckStore.VisiblePages(state).Select((p, i) =>
-            new DeckTab(profile, p.Id, showPageName ? p.Name : $"페이지 {i+1}", p.Id == active)).ToArray();
+            new DeckTab(profile, p.Id, showPageName ? p.Name : $"페이지 {i+1}", p.Id == active,
+                p.Keys.Keys.Count(index => index < buttons.Count))).ToArray();
         if (pages.Length == 0) { CloseEdges(); return; }
         SetSide(false);
         SetSide(true);
@@ -156,7 +189,7 @@ internal sealed partial class GeuttunDeckView
     {
         bool Valid() => host is { IsVisible: true, IsEditingLayout: false } && IsLoaded && state != null &&
             store.ActiveProfile(state) == tab.ProfileId && GeuttunDeckStore.VisiblePages(state).Any(p => p.Id == tab.Id) &&
-            !editorDialogOpen && !RegistrationInProgress && !IsSequenceRunning && !launching && !InWidgetSettings;
+            !FinderPopup.IsOpen && !editorDialogOpen && !RegistrationInProgress && !IsSequenceRunning && !launching && !InWidgetSettings;
         if (!Valid() || edgeOpen?.Invoke(point, EdgeSize(tab.Id)) != true || !current() || !Valid()) return;
         if (Page?.Id != tab.Id) SelectPageFromView(tab.Id);
     }

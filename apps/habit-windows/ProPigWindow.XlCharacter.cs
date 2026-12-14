@@ -13,6 +13,17 @@ internal sealed partial class ProPigWindow
     internal GeuttunDeckView? CurrentDeck { get; set; }
     private DeckPreferences? quickDeckPreferences;
 
+    internal DeckPreferences? CreateDeckStylePicker(GeuttunDeckView source, Func<bool> accept)
+    {
+        if (!IsXlCharacterEnabled || source != CurrentDeck) return null;
+        var picker = new DeckPreferences(change =>
+        {
+            if (IsLoaded && CurrentDeck == source && accept()) changeWidgetOptions?.Invoke(change);
+        }, styleOnly: true);
+        picker.Refresh(presentation?.Window ?? new());
+        return picker;
+    }
+
     internal void OpenDeckTools(Button source)
     {
         if (IsXlCharacterEnabled)
