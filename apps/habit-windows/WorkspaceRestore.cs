@@ -79,7 +79,7 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
                     steps.Add(new(i,name,status,failure,issued,placement));
                 try
                 {
-                    if (!await ops.ValidTarget(item)) { Step("실행 실패 · 경로 수정",true); continue; }
+                    if (!await ops.ValidTarget(item).WaitAsync(TimeSpan.FromSeconds(5),token)) { Step("실행 실패 · 경로 수정",true); continue; }
                     Check();
                     if (plan.Seats[i] is not {} seat)
                     {
@@ -134,6 +134,8 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
                     bool temporary=screen.Id!=seat.Frame.Display;
                     Step(action+(temporary?" · 임시 배치 · 화면 변경":" · 배치 확인"),temporary,true);
                 }
+                catch (UnauthorizedAccessException) { Step("접근 권한 부족 · 건너뜀",true,issued); }
+                catch (TimeoutException) { Step("경로 확인 제한 시간 초과",true,issued); }
                 catch (Exception e) when (Recoverable(e)) { Step(issued?"실행 요청 · 위치 미확인":"실행 실패",true,issued); }
             }
             Check();

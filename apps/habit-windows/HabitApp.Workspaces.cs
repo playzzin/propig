@@ -11,7 +11,7 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer workspaceDebounce=new() { Interval=TimeSpan.FromSeconds(2) };
     private ProPigWindow? placedDeck;
     private WorkspaceFrame? oldDeckFrame, placedFrame;
-    private bool temporaryDeck;
+    private bool temporaryDeck,oldDeckFolded;
     private ProPigWindow? WorkspaceDeckWindow => WidgetWindow(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL)) as ProPigWindow;
     internal WorkspaceFrame? CurrentDeckFrame() => WorkspaceDeckWindow is {} w ?
         WindowsLaunchMonitor.Frame(new WindowInteropHelper(w).Handle,WindowsLaunchMonitor.ReadDisplays()) : null;
@@ -39,7 +39,15 @@ internal sealed partial class HabitApp
     }
     private void PowerChanged(object? sender,PowerModeChangedEventArgs e)
     {
-        if (e.Mode==PowerModes.Resume) DisplaysChanged(sender,e);
+        if(e.Mode==PowerModes.StatusChange) return;
+        main.Dispatcher.InvokeAsync(()=>
+        {
+            if(exiting) return;
+            searchLauncher?.ResetPendingDial();
+            if(WorkspaceDeckWindow is {} window) DeckView(window)?.ResetPendingPress();
+            if(e.Mode==PowerModes.Suspend) LauncherWorkspaceSession.CancelActive();
+            else DisplaysChanged(sender,e);
+        },DispatcherPriority.Send);
     }
     private void DisplaysChanged(object? sender,EventArgs e) => main.Dispatcher.InvokeAsync(()=>
     {
@@ -102,6 +110,7 @@ internal sealed partial class HabitApp
         if (first)
         {
             if (window?.IsLayoutLocked==true) return false;
+            oldDeckFolded=window?.IsWidgetCollapsed==true;
             oldDeckFrame=CurrentDeckFrame();
             var library=store.LinkedDeck;
             var state=library.Read();
@@ -116,14 +125,22 @@ internal sealed partial class HabitApp
             window=WorkspaceDeckWindow;
             if (window==null) return false;
             DeckView(window)?.ReloadProfiles();
-            window.SetWidgetCollapsed(false);
         }
         else if (window==null || !window.IsVisible || window!=placedDeck || !DeckUnchanged(CurrentDeckFrame(),screens)) return false;
         if (window.IsLayoutLocked) return false;
         placedDeck=window;
         temporaryDeck=target.Id!=deck.Frame.Display;
+        window.SetWidgetCollapsed(false);
         placedFrame=temporaryDeck ? new(target.Id,.08,.6,.84,.4,1) : deck.Frame;
         if (!WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(window).Handle,target,placedFrame)) return false;
+        if(temporaryDeck)
+        {
+            window.SetWidgetCollapsed(true);
+            var size=CurrentDeckFrame();
+            if(size!=null)
+                WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(window).Handle,target,size with
+                    { Display=target.Id,Y=Math.Max(0,1-size.Height-.01) });
+        }
         placedFrame=CurrentDeckFrame();
         return placedFrame?.Display==target.Id;
     }
@@ -134,8 +151,10 @@ internal sealed partial class HabitApp
         if (placedDeck!=null && placedDeck==WorkspaceDeckWindow && !placedDeck.IsLayoutLocked && oldDeckFrame!=null &&
             DeckUnchanged(CurrentDeckFrame(),screens) && screens.FirstOrDefault(d=>d.Id==oldDeckFrame.Display) is {} target)
         {
+            placedDeck.SetWidgetCollapsed(false);
             temporaryDeck=false;
             WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(placedDeck).Handle,target,oldDeckFrame);
+            placedDeck.SetWidgetCollapsed(oldDeckFolded);
         }
     }
 }

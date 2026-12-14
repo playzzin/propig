@@ -66,7 +66,7 @@ internal sealed partial class QuickLauncherView
     private void WorkspaceDetails(At at,LauncherGroup group)
     {
         if(!Valid(at) || LauncherWorkspaceSession.Find(store,state!,group) is not {} h) return;
-        LauncherWorkspaceSession.Details(h,store,()=>EditGroup(at,group),()=>
+        LauncherWorkspaceSession.Details(h,store,index=>_ = RepairStep(at,h,index),()=>
         {
             retryGroup=new(at,group.Id,h.Result.Steps.Where(s=>s.Failed && s.Index>=0).Select(s=>s.Index).ToArray());
             _=Run(at,group.Id,null,retryGroup);

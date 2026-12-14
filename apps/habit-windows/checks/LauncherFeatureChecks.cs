@@ -111,17 +111,20 @@ internal static partial class LauncherFeatureChecks
         internal List<WorkspaceWindow> Windows=[Window(0,91),Window(0,90,true),Window(1,92),Window(2,93)];
         internal Screen[] Current=Screens;
         internal int Ticks,FocusHandle;
-        internal bool Missing;
+        internal bool Missing,Denied,Timeout;
+        internal Action? Moved;
         internal override Task<WorkspaceScan> Scan(CancellationToken token) => Task.FromResult(new WorkspaceScan(Current,Windows.ToList(),true));
         internal override Task<bool> ValidTarget(LauncherItem item) => Task.FromResult(!(Missing && item==Items[2]));
         internal override Task Wait(CancellationToken token)
         {
-            if (++Ticks==4) Windows.Add(Window(2,101));
+            if (++Ticks==4 && !Timeout) Windows.Add(Window(2,101));
             return Task.CompletedTask;
         }
         internal override void Focus(WorkspaceWindow w) => FocusHandle=(int)w.Handle;
         internal override Task<bool> Move(WorkspaceWindow w,Screen d,WorkspaceFrame frame,CancellationToken token)
         {
+            if (Denied && w.Handle==92) throw new UnauthorizedAccessException();
+            Moved?.Invoke();
             Windows[Windows.IndexOf(w)]=w with { Frame=frame };
             return Task.FromResult(true);
         }
@@ -171,6 +174,37 @@ internal static partial class LauncherFeatureChecks
             if (WorkspaceFrame.Capture(monitor,bounds,3).Fit(monitor)!=bounds) throw new Exception();
         }
         Pass(true,"workspace 100/125/150/200 percent, portrait and negative coordinates");
+        fake=new Fake {Denied=true};
+        engine=new WorkspaceRestore(fake);
+        var denied=await Run();
+        Pass(denied.Steps.Count(step=>step.Failed)==1 && denied.Steps[1].Status.Contains("권한") &&
+            denied.Moves.Length==2,"access denied isolated from remaining windows");
+        fake.Denied=false;
+        fake.Windows[0]=fake.Windows[0] with {Frame=new(Screens[1].Id,.3,.3,.4,.4,1)};
+        var moved=fake.Windows[0];
+        await engine.Reflow(denied.Moves,true,()=>true,default);
+        Pass(fake.Windows[0]==moved,"manual move protected at undo");
+        using var stop=new CancellationTokenSource();
+        fake.Moved=stop.Cancel;
+        var partial=await engine.Restore(group,()=>true,Start,_=>false,Deck,stop.Token);
+        Pass(partial.Canceled && partial.Moves.Length==1,"mid-restore cancellation prevents following moves");
+        fake=new Fake {Timeout=true};
+        fake.Windows.RemoveAt(3);
+        engine=new WorkspaceRestore(fake);
+        var before=launches;
+        var timed=await Run();
+        var late=await engine.Restore(group,()=>true,Start,_=>false,Deck,default,timed.Steps);
+        Pass(launches==before+1 && late.Steps is [{Index:2,OnlyPlace:true,Failed:true}] && fake.Ticks==30,
+            "timeout marks unverifiable placement and retry does not relaunch");
+        var history=new LauncherWorkspaceSession.History(store.FilePath,s.ActiveProfileId,s.Revision,group,timed);
+        var newWindow=Window(2,150);
+        fake.Windows.Add(newWindow);
+        s=LauncherWorkspaceSession.Repair(store,history,2,null,newWindow,Screens[1]);
+        group=s.Groups.Single();
+        var repair=LauncherWorkspaceSession.Find(store,s,group)!;
+        var fixedResult=await engine.Restore(group,()=>true,Start,_=>false,Deck,default,repair.Result.Steps);
+        Pass(fixedResult.Steps is [{Index:2,Failed:false}] && fixedResult.Moves.Single().After.Frame.Display==Screens[1].Id
+            && launches==before+1,"repair only failed seat and change display, successful windows skipped");
         var undo=store.UndoForNextEdit(s.Revision);
         store.Remove(s.Revision,group.Id);
         Pass(undo().Groups.Single().Id==group.Id,"workspace delete and undo preserve link");

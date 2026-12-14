@@ -312,6 +312,8 @@ internal sealed partial class GeuttunDeckView
         else _ = RunXL(source, null, null);
     }
 
+    internal void ResetPendingPress() => RefreshPressContext(unloading:true);
+
     private void RefreshPressContext(bool unloading = false)
     {
         var clearContacts = unloading || !XLVisible;

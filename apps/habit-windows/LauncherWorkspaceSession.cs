@@ -6,7 +6,7 @@ using static ProPig.Habits.LauncherTools;
 namespace ProPig.Habits;
 
 // All entry points (including linked deck keys) call this on the WPF dispatcher after group approval.
-internal static class LauncherWorkspaceSession
+internal static partial class LauncherWorkspaceSession
 {
     internal sealed record History(string Path,string Profile,long Revision,LauncherGroup Group,WorkspaceResult Result);
     private static readonly Dictionary<string,History> Results=new();
@@ -14,6 +14,7 @@ internal static class LauncherWorkspaceSession
     private static CancellationTokenSource? session;
     internal static bool Busy => session!=null;
     internal static HabitApp? Host;
+    internal static void CancelActive()=>session?.Cancel();
     internal static void Reset()
     {
         session?.Cancel();
@@ -22,7 +23,7 @@ internal static class LauncherWorkspaceSession
     }
     internal static History? Find(QuickLauncherStore store,LauncherState state,LauncherGroup group) =>
         Results.TryGetValue(group.Id,out var h) && h.Path==store.FilePath && h.Profile==state.ActiveProfileId &&
-        h.Revision==state.Revision && LauncherWorkspace.Signature(group)==LauncherWorkspace.Signature(h.Group) ? h : null;
+        LauncherWorkspace.Signature(group)==LauncherWorkspace.Signature(h.Group) ? h with { Revision=state.Revision,Group=group } : null;
 
     internal static async Task<LauncherRunResult> Run(QuickLauncherStore store,LauncherState state,LauncherGroup group,
         Func<bool> current,Func<int,Task<bool>> launch,bool retry,WorkspaceOps? fixture=null)
@@ -58,13 +59,15 @@ internal static class LauncherWorkspaceSession
             {
                 var replaced=result.Steps.Select(s=>s.Index).ToHashSet();
                 result=result with { Steps=[..previous.Result.Steps.Where(s=>!replaced.Contains(s.Index)),..result.Steps],
-                    Moves=[..previous.Result.Moves,..result.Moves.Where(m=>!previous.Result.Moves.Any(p=>p.Before.SameLife(m.Before)))] };
+                    Moves=[..previous.Result.Moves.Where(p=>!result.Moves.Any(m=>p.Before.SameLife(m.Before))),
+                        ..result.Moves.Select(m=>previous.Result.Moves.FirstOrDefault(p=>p.Before.SameLife(m.Before)) is {} prior
+                            ?m with {Before=prior.Before,Existing=prior.Existing}:m)] };
             }
             long rev=state.Revision;
             if (fixture==null && !result.Canceled && group.Workspace!.Machine==LauncherWorkspace.Here && group.Workspace.Bound(group))
             {
                 var target=group.Workspace.SwitchTo??state.ActiveProfileId;
-                if (store.Read().ActiveProfileId!=target && state.Profiles.Any(p=>p.Id==target) && !store.LinkedDeck.Read().AutoProfilesLocked)
+                if (result.Steps.All(s=>!s.Failed) && store.Read().ActiveProfileId!=target && state.Profiles.Any(p=>p.Id==target) && !store.LinkedDeck.Read().AutoProfilesLocked)
                 {
                     rev=store.SelectProfile(rev,target).Revision;
                     Host?.RefreshWorkspaceProfile();
@@ -86,18 +89,22 @@ internal static class LauncherWorkspaceSession
         }
     }
 
-    internal static void Details(History h,QuickLauncherStore store,Action? repair=null,Action? retry=null)
+    internal static void Details(History h,QuickLauncherStore store,Action<int>? repair=null,Action? retry=null)
     {
         if (h.Path!=store.FilePath) return;
         var dialog=Dialog("작업 결과",478,400);
         var actions=Row(Action("닫기",dialog.Close));
         var panel=Body(dialog,actions);
         panel.Children.Add(Text(h.Group.Name,false,17));
-        foreach(var s in h.Result.Steps)
-            panel.Children.Add(Text((s.Failed?"!  ":"✓  ")+s.Name+"   ·   "+s.Status));
+        foreach(var s in h.Result.Steps.OrderBy(s=>s.Index<0?int.MaxValue:s.Index))
+        {
+            var row=Row(Text((s.Failed?"!  ":"✓  ")+s.Name+"   ·   "+s.Status));
+            if(s.Failed && s.Index>=-1 && repair!=null)
+                row.Children.Add(Action(s.Index<0?"화면 변경":"경로 수정 · 화면 변경",()=>{dialog.Close();repair(s.Index);}));
+            panel.Children.Add(row);
+        }
         if (repair!=null)
         {
-            actions.Children.Add(Action("경로 수정 · 화면 변경",()=>{dialog.Close();repair();}));
             if (h.Result.Steps.Any(s=>s.Failed && s.Index>=-1) && retry!=null)
                 actions.Children.Add(Action(h.Result.Steps.Where(s=>s.Failed).All(s=>s.OnlyPlace) ?
                     "배치만 다시 시도":"실패 항목 다시 시도",()=>{dialog.Close();retry();},true));
