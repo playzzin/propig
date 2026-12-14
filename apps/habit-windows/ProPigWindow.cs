@@ -246,6 +246,7 @@ internal sealed partial class ProPigWindow : Window
     internal void ApplyPresentation(DesktopWidgetPlacement current)
     {
         presentation = current;
+        quickDeckPreferences?.Refresh(current.Window);
         SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
         if (IsXlCharacterEnabled && IsLoaded && Template?.FindName("SettingsButton", this) is WidgetCharacterButton face)
             RefreshXlCharacter(face);

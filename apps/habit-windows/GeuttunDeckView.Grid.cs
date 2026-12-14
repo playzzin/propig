@@ -136,13 +136,15 @@ internal sealed partial class GeuttunDeckView
         focus?.Focus();
     }
 
+    private GeuttunDeckGrid boundGrid;
     private void FitKeyGrid()
     {
         var grid = state == null ? GeuttunDeckGrid.Default : GeuttunDeckGrid.For(state);
         ModelPitch.IsEnabled = state != null;
         GridLabel.Text = grid.Label;
         AutomationProperties.SetName(ModelPitch,$"키 배열 {grid.Label} 변경");
-        if (grid.Columns == Keys.Columns && grid.Rows == Keys.Rows && buttons.Count == grid.Capacity) return;
+        if (grid == boundGrid) return;
+        boundGrid = grid;
         GridPicker.IsOpen = false;
         if (buttons.Count != 0)
         {

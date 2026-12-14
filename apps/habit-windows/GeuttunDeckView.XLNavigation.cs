@@ -99,12 +99,23 @@ internal sealed partial class GeuttunDeckView
     internal void ReloadProfiles() { if (current()) LoadState(); }
     internal void ShowProfileStatus(string message) { if (current()) Say(message, message.StartsWith('!')); }
 
+    private bool SingleRow => !editing && !appearance.Classic && ActualWidth >= (CompactVisit ? 332 : 580);
+    private double ProfileWidth => CompactVisit ? 135 :
+        ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166;
     private void FitXL()
     {
         FitStatusText();
-        var roomy = ActualWidth >= 430;
+        var roomy = ActualWidth >= 430 && !SingleRow;
+        ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;
+        ProfileRail.HorizontalAlignment = SingleRow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        Grid.SetRow(XlPager, SingleRow ? 0 : 1);
+        Grid.SetColumn(XlPager, SingleRow ? 1 : 0);
+        Grid.SetColumnSpan(XlPager, SingleRow ? 1 : 4);
+        XlPager.Margin = SingleRow ? new Thickness(ProfileWidth + 8,0,0,0) : new Thickness(0,3,0,2);
+        DeckTools.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
+        ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null ? Visibility.Visible : Visibility.Collapsed;
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
-        ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
+        ModelPitch.Visibility = InWidgetSettings || CompactVisit ? Visibility.Collapsed : Visibility.Visible;
         ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
         MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";
@@ -116,7 +127,7 @@ internal sealed partial class GeuttunDeckView
 
     private Button Chip(string caption, string name, string id, bool selected, Action click, double maxWidth)
     {
-        var text = new TextBlock { Text = (selected ? "✓ " : "") + caption, TextTrimming = TextTrimming.CharacterEllipsis,
+        var text = new TextBlock { Text = (selected && (editing || appearance.Classic || SystemParameters.HighContrast) ? "✓ " : "") + caption, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             FontWeight = selected ? FontWeights.Bold : FontWeights.Normal };
         var chip = new Button { Style = (Style)FindResource("XlNavigation"), Content = text, ToolTip = name, MaxWidth = maxWidth };
@@ -168,7 +179,7 @@ internal sealed partial class GeuttunDeckView
         int index = Math.Max(0, profiles.ToList().FindIndex(p => p.Id == active));
         // Only the overflow arrow uses the full list. The selected profile stays a direct button.
         double room = ProfileRail.ActualWidth;
-        bool add = room >= 160 && profiles.Count < GeuttunDeckStore.MaxProfiles;
+        bool add = !SingleRow && room >= 160 && profiles.Count < GeuttunDeckStore.MaxProfiles;
         NewProfile.IsEnabled = add;
         NewProfile.Visibility = add ? Visibility.Visible : Visibility.Collapsed;
         room = Math.Max(0, room - (add ? 60 : 30));
@@ -203,10 +214,10 @@ internal sealed partial class GeuttunDeckView
         AutomationProperties.SetName(PageCounter, PageCounter.ToolTip as string);
         var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
         var count = pages.Count;
-        var room = Math.Max(105, ActualWidth - (editing ? 260 : 186));
-        var asChips = count > 0 && count <= Math.Clamp((int)(room / 71), 1, 5);
-        PageCounter.Visibility = !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        Previous.Visibility = Next.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var room = Math.Max(105, ActualWidth - (SingleRow ? ProfileWidth + 217 : editing ? 260 : 186));
+        var asChips = count > 0 && count <= Math.Clamp((int)(room / (SingleRow ? 61 : 71)), 1, SingleRow ? 8 : 5);
+        PageCounter.Visibility = !SingleRow && !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        Previous.Visibility = Next.Visibility = count > 1 && !SingleRow ? Visibility.Visible : Visibility.Collapsed;
         PageChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
         Pages.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;
         if (!asChips || state == null) { if (chipHadFocus) Pages.Focus(); return; }
@@ -272,7 +283,8 @@ internal sealed partial class GeuttunDeckView
         MonitorRow.ToolTip = help;
         if (oldNotice != notice && notice.Length > 0)
             UIElementAutomationPeer.FromElement(ScreenNotice)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        var room = Math.Max(88, ActualWidth - (missing || screenReadFailed ? 185 : 105));
+        var room = Math.Max(88, ActualWidth - (missing || screenReadFailed ? 185 : 105)
+            - (ParkDeck.Visibility == Visibility.Visible ? 128 : 45));
         var asChips = choices.Length <= Math.Clamp((int)(room / 91), 1, 6);
         MonitorChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
         MonitorChoices.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;

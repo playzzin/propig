@@ -165,7 +165,9 @@ internal sealed partial class GeuttunDeckView
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (!IsLoaded || !current()) return;
+            if (!IsLoaded) return;
+            RefreshEdges(force: true);
+            if (!current()) return;
             ReadScreens();
             if (state != null) PaintScreens();
         });
@@ -408,10 +410,16 @@ internal sealed partial class GeuttunDeckView
         Feedback.MaxHeight = wrap ? 38 : double.PositiveInfinity;
     }
 
+    public static readonly DependencyProperty LauncherFaceProperty = DependencyProperty.RegisterAttached(
+        "LauncherFace", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
+    public static bool GetLauncherFace(DependencyObject target) => (bool)target.GetValue(LauncherFaceProperty);
+
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
         liveFaces.Remove(slot);
         if (slot == 0) PreparePageBackground();
+        var launcherFace = !editing && !appearance.Classic && backdropPicture == null && !SystemParameters.HighContrast;
+        buttons[slot].SetValue(LauncherFaceProperty, launcherFace);
         if (IsBackSlot(slot))
         {
             var back = new TextBlock { Text = BackCaption, FontSize = 13, FontWeight = FontWeights.SemiBold,
@@ -429,10 +437,15 @@ internal sealed partial class GeuttunDeckView
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         if (key == null)
         {
-            var empty = new TextBlock { Text = editing ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
+            var empty = new TextBlock { Text = editing || CompactVisit ? "+" : "·", FontFamily = new FontFamily("Segoe UI"),
                 FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            if (editing && Page is { } page && !small &&
-                slot == Enumerable.Range(0, buttons.Count).FirstOrDefault(i => !IsBackSlot(i) && !page.Keys.ContainsKey(i), -1))
+            if (CompactVisit && slot == packedFree)
+            {
+                empty.Text = "＋\n키 추가";
+                empty.FontSize = 12;
+                empty.TextAlignment = TextAlignment.Center;
+            }
+            else if (editing && !small && slot == FirstFreeSlot())
             {
                 empty.Text = "＋\n파일·링크 놓기";
                 empty.FontSize = 11;
@@ -450,6 +463,11 @@ internal sealed partial class GeuttunDeckView
             FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
                 GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
             double size = (custom == null && brand == null ? 34 : 64) * scale;
+            if (launcherFace && custom == null && brand == null)
+            {
+                symbol = new Border { Background = color, CornerRadius = new CornerRadius(15), Padding = new Thickness(10), Child = symbol };
+                size = 54 * scale;
+            }
             var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             grid.Children.Add(box);
@@ -470,7 +488,7 @@ internal sealed partial class GeuttunDeckView
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
                     TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
-                if (ink != null) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+                if (ink != null && !launcherFace) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
                 Grid.SetRow(caption, 1); grid.Children.Add(caption);
             }
         }
@@ -499,7 +517,7 @@ internal sealed partial class GeuttunDeckView
         {
             var mark = new TextBlock { Text = "!", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 2, 0),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
-            if (ink != null) mark.Foreground = ink;
+            if (ink != null && !launcherFace) mark.Foreground = ink;
             else mark.SetResourceReference(TextBlock.ForegroundProperty, "GeuttunBrushStatusAttention");
             AutomationProperties.SetAutomationId(mark, missingTarget ? "XLKeyNeedsTarget" : "XLKeyNeedsArtwork");
             if (missingArt) AutomationProperties.SetName(mark, GeuttunDeckArtwork.MissingArtworkHint);

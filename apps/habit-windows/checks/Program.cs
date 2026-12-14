@@ -793,6 +793,7 @@ try
         GeuttunDeckShortcutViewChecks.Run(false);
         GeuttunDeckEditorFlowChecks.Run(false);
         XLStartScreenChecks.Run();
+        XLStartScreenChecks.TryRun(["--deck-edge"]);
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();

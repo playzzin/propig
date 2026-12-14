@@ -16,6 +16,29 @@ internal sealed class QuickLauncherCompanion : IDisposable
 
     internal static bool Supports(string? id) => id is "geuttun-basic" or "geuttun-wave" or "geuttun-think" or "geuttun-cheer" or "geuttun-rest";
     internal static Thickness Insets(string? id, bool folded) => new(0, Supports(id) ? folded ? 34 : 56 : 0, 0, 0);
+    internal static StackPanel PoseChoice(string id, TextBlock caption, Brush? muted = null)
+    {
+        var face = new StackPanel();
+        if (Portrait(id) is { } portrait)
+        {
+            var image = new Image { Source = portrait, Width = 55, Height = 46, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            face.Children.Add(image);
+        }
+        else
+        {
+            var glyph = new TextBlock { Text = id == "none" ? "\uED1A" : "\uE77B", Height = 46, FontSize = 22,
+                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), TextAlignment = TextAlignment.Center,
+                Padding = new Thickness(0,11,0,0) };
+            if (muted != null) glyph.Foreground = muted;
+            face.Children.Add(glyph);
+        }
+        caption.HorizontalAlignment = HorizontalAlignment.Center;
+        caption.Margin = new(0, 3, 0, 1);
+        face.Children.Add(caption);
+        return face;
+    }
+
     internal static BitmapSource? Portrait(string? id)
     {
         if (id == null || !Supports(id)) return null;

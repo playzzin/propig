@@ -10,6 +10,14 @@ namespace ProPig.Habits;
 internal sealed partial class ProPigWindow
 {
     internal Popup? XlCharacterPicker { get; private set; }
+    internal GeuttunDeckView? CurrentDeck { get; set; }
+    private DeckPreferences? quickDeckPreferences;
+
+    internal void OpenDeckTools(Button source)
+    {
+        if (IsXlCharacterEnabled)
+            ShowXlCharacterPicker(source, () => WidgetSettingsCommand.Execute(WidgetSettingsTab.Display, this));
+    }
     private bool IsXlCharacterEnabled => widgetEntry?.Surface == DesktopSurface.GeuttunXL && changeWidgetOptions != null;
     private string XlPose => QuickLauncherCompanion.Supports(presentation?.Window.XlCharacter)
         ? presentation!.Window.XlCharacter! : QuickLauncherSkins.DefaultMascot;
@@ -27,22 +35,27 @@ internal sealed partial class ProPigWindow
             image.Source = portrait;
     }
 
-    private void ShowXlCharacterPicker(WidgetCharacterButton face, Action settings)
+    private void ShowXlCharacterPicker(FrameworkElement face, Action settings)
     {
         if (XlCharacterPicker is { IsOpen: true } open) { open.IsOpen = false; return; }
         if (!IsLoaded || !face.IsVisible || Window.GetWindow(face) != this) return;
-        var body = new StackPanel { Width = 248 };
+        var form = new StackPanel { Width = 274 };
+        var actions = new UniformGrid { Columns = 2, Margin = new Thickness(0,0,0,8) };
+        form.Children.Add(actions);
+        var body = new ScrollViewer { Content = form, MaxHeight = Math.Min(602,
+            Math.Max(160, MonitorWorkArea().Height * .68)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var panel = new Grid();
         var surface = new Border { Margin = new Thickness(7) };
         surface.SetResourceReference(StyleProperty, "WidgetFlyoutSurface");
         panel.Children.Add(surface);
         body.Margin = new Thickness(18);
         panel.Children.Add(body);
-        var title = new TextBlock { Text = "XL 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
+        var title = new TextBlock { Text = "제목줄 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-        body.Children.Add(title);
+        form.Children.Add(title);
         var choices = new UniformGrid { Columns = 3 };
-        body.Children.Add(choices);
+        form.Children.Add(choices);
         var popup = new Popup
         {
             Placement = PlacementMode.Bottom, PlacementTarget = face, VerticalOffset = 4,
@@ -50,6 +63,25 @@ internal sealed partial class ProPigWindow
         };
         KeyboardNavigation.SetTabNavigation(panel, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetDirectionalNavigation(panel, KeyboardNavigationMode.Cycle);
+        var deck = CurrentDeck;
+        void ActionChip(string id, string text, Action run)
+        {
+            var chip = new Button { Content = text, MinHeight = 32, Margin = new Thickness(2) };
+            chip.SetResourceReference(StyleProperty, "XlChip");
+            AutomationProperties.SetAutomationId(chip, id);
+            chip.Click += (_, _) =>
+            {
+                if (!Current() || deck != CurrentDeck) return;
+                popup.IsOpen = false;
+                run();
+            };
+            actions.Children.Add(chip);
+        }
+        if (deck != null && !IsWidgetCollapsed)
+        {
+            if (!deck.InWidgetSettings) ActionChip("DeckQuickAdd", "＋ 키 추가", deck.AddFromFlyout);
+            ActionChip("DeckQuickEdit", deck.IsEditing ? "편집 완료" : "키 편집", deck.QuickEdit);
+        }
         Button? focus = null;
         var active = ShowHeaderCharacter ? XlPose : "none";
         foreach (var (id, label) in QuickLauncherSkins.Mascots)
@@ -57,19 +89,8 @@ internal sealed partial class ProPigWindow
             bool selected = id == active;
             var option = new Button { Margin = new Thickness(2), Padding = new Thickness(2,4,2,5), ToolTip = label };
             option.SetResourceReference(StyleProperty, "XlChip");
-            var stack = new StackPanel();
-            if (QuickLauncherCompanion.Portrait(id) is { } portrait)
-            {
-                var image = new Image { Source = portrait, Width = 52, Height = 43, Stretch = Stretch.Uniform };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-                stack.Children.Add(image);
-            }
-            else stack.Children.Add(new TextBlock { Text = "\uED1A", Height = 43, FontSize = 19,
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), TextAlignment = TextAlignment.Center,
-                Padding = new Thickness(0,10,0,0) });
-            stack.Children.Add(new TextBlock { Text = (selected ? "✓ " : "") + label,
-                FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center });
-            option.Content = stack;
+            option.Content = QuickLauncherCompanion.PoseChoice(id,
+                new TextBlock { Text = (selected ? "✓ " : "") + label, FontSize = 11 });
             AutomationProperties.SetName(option, id == "none" ? "그뚠이 숨기기" : label + " 표정 선택");
             AutomationProperties.SetAutomationId(option, "XLCharacter-" + id);
             if (selected)
@@ -89,7 +110,14 @@ internal sealed partial class ProPigWindow
             };
             choices.Children.Add(option);
         }
-        var configure = new Button { Content = "위젯 설정", Margin = new Thickness(2,7,2,1) };
+        var preferences = new DeckPreferences(change =>
+        {
+            if (Current() && deck == CurrentDeck) changeWidgetOptions?.Invoke(change);
+        });
+        quickDeckPreferences = preferences;
+        preferences.Refresh(presentation?.Window ?? new());
+        form.Children.Add(preferences);
+        var configure = new Button { Content = "전체 위젯 설정  ›", Margin = new Thickness(2,7,2,1) };
         configure.SetResourceReference(StyleProperty, "XlChip");
         AutomationProperties.SetAutomationId(configure, "XLCharacterSettings");
         configure.Click += (_, _) =>
@@ -98,7 +126,7 @@ internal sealed partial class ProPigWindow
             popup.IsOpen = false;
             settings();
         };
-        body.Children.Add(configure);
+        form.Children.Add(configure);
         bool Current() => XlCharacterPicker == popup && popup.IsOpen && face.IsVisible && IsLoaded;
         void ClosePicker(object? sender, EventArgs e) => popup.IsOpen = false;
         panel.PreviewKeyDown += (_, e) =>
@@ -115,6 +143,7 @@ internal sealed partial class ProPigWindow
             Closed -= ClosePicker;
             if (XlCharacterPicker != popup) return;
             XlCharacterPicker = null;
+            quickDeckPreferences = null;
             SetWidgetMenuActive(false);
         };
         LocationChanged += ClosePicker;

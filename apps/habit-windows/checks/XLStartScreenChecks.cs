@@ -22,6 +22,21 @@ internal static class XLStartScreenChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--xl-start-screen"]) { Run(); return true; }
+        if (args is ["--deck-edge"])
+        {
+            var profile = Directory.CreateTempSubdirectory(Prefix);
+            try
+            {
+                var root = profile.FullName;
+                File.WriteAllText(Path.Combine(root, Marker), profile.Name);
+                File.WriteAllText(Path.Combine(root,"widget.json"), """{"DesktopShortcutCreated":true}""");
+                try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen edge \"{root}\"",60_000); }
+                catch (Exception error) when (File.Exists(Path.Combine(root,".failure")))
+                { throw new InvalidOperationException(File.ReadAllText(Path.Combine(root,".failure")), error); }
+            }
+            finally { profile.Delete(true); }
+            return true;
+        }
         if (args is not ["--xl-start-screen", var phase, var path]) return false;
         var directory = new DirectoryInfo(Path.GetFullPath(path));
         if (!DesktopLayerChecks.OnFixtureDesktop() || !string.Equals(directory.Parent?.FullName,
@@ -119,7 +134,7 @@ internal static partial class WidgetSessionChecks
                 return gate.Task.WaitAsync(cancel);
             }, firebaseEndpoints: new(local, "projects/demo-xl-start/databases/pppp", local, local, "unused", local));
         Rect? expectedBounds = null;
-        if (phase is "manual" or "summon")
+        if (phase is "manual" or "summon" or "edge")
         {
             var monitor = ProPigWindow.WidgetMonitors().First(m => m.Primary);
             var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
@@ -371,6 +386,12 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             if(phase=="summon") { await ExerciseSummon(); return; }
+            if (phase == "edge")
+            {
+                await WaitFor(() => XL()?.CurrentDeck != null, "Native deck must load for edge checks.");
+                await ExerciseDeckEdge(XL()!, directory, controller, Escape);
+                return;
+            }
             Check(phase=="manual","Unknown XL startup check phase.");
             await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Bare manual launch must open the saved guest XL.");
             var xl=XL()!;
