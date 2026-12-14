@@ -108,7 +108,7 @@ internal static partial class WidgetThemeChecks
                 {
                     Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
                 });
-                var controller = new HabitApp(profile);
+                var controller = new HabitApp(profile, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: phase != "switch");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

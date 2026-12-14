@@ -13,7 +13,7 @@ internal static class GeuttunXLStarterChecks
             string retired = Path.Combine(Path.GetDirectoryName(xl.FilePath)!, "n4.json");
             var originalId = xl.ActiveProfile(xl.Read());
             var mine = xl.AddPage("내가 만든 페이지");
-            var myKey = new GeuttunDeckKey("내 키", "widget", "calculator", "#125A6C", "star");
+            var myKey = new GeuttunDeckKey("내 키", "widget", "quick-launcher", "#125A6C", "star");
             mine = xl.SetKey(mine.ActivePageId, 6, myKey);
             var originalPages = JsonSerializer.Serialize(mine.Pages);
             var first = GeuttunXLStarter.Add(xl);

@@ -22,15 +22,16 @@ internal static class XLStartScreenChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--xl-start-screen"]) { Run(); return true; }
-        if (args is ["--deck-edge"])
+        if (args is ["--deck-edge" or "--deck-launcher-only"])
         {
+            string scenario = args[0] == "--deck-edge" ? "edge" : "pair";
             var profile = Directory.CreateTempSubdirectory(Prefix);
             try
             {
                 var root = profile.FullName;
                 File.WriteAllText(Path.Combine(root, Marker), profile.Name);
                 File.WriteAllText(Path.Combine(root,"widget.json"), """{"DesktopShortcutCreated":true}""");
-                try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen edge \"{root}\"",60_000); }
+                try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen {scenario} \"{root}\"",60_000); }
                 catch (Exception error) when (File.Exists(Path.Combine(root,".failure")))
                 { throw new InvalidOperationException(File.ReadAllText(Path.Combine(root,".failure")), error); }
             }
@@ -60,8 +61,8 @@ internal static class XLStartScreenChecks
     {
         bool Route(string[] args, bool automatic, string? expected) => PcWidgetWindows.LaunchTarget(args, automatic) == expected;
         if (!Route([],false,PcWidgetWindows.StartScreen) || !Route([],true,null) || !Route(["--startup-widgets"],true,null) ||
-            !Route(["propig-widgets:main"],false,"main") || !Route(["propig-widgets:calendar"],false,"calendar") ||
-            !Route(["propig-widgets:settings/calendar"],false,"settings/calendar") || !Route(["propig-widgets:mirabox-n4"],false,null) ||
+            !Route(["propig-widgets:main"],false,"main") || !Route(["propig-widgets:calendar"],false,null) ||
+            !Route(["propig-widgets:settings/calendar"],false,null) || !Route(["propig-widgets:mirabox-n4"],false,null) ||
             !Route(["--unknown"],false,"main")) throw new InvalidOperationException("Bare starts and explicit activation routes must stay distinct.");
         foreach (var value in new[]{"{}", """{"StartScreen":false}""", """{"StartScreen":"future"}""", """{"StartScreen":["main"]}"""})
             if (JsonSerializer.Deserialize<Choices>(value)!.StartInManager) throw new InvalidOperationException("Legacy or unknown preferences should open XL.");
@@ -79,7 +80,7 @@ internal static class XLStartScreenChecks
                 {
                     var xl = l.Placement("geuttun-xl");
                     xl.Width = 843; xl.Height = 429;
-                    if (phases[0] == "auto") WidgetEntry.ForSurface(DesktopSurface.Calendar).SetOpen(l,null,true);
+                    if (phases[0] == "auto") WidgetEntry.QuickLauncher.SetOpen(l,null,true);
                 });
                 var stores = new[] {new GeuttunDeckStore(root,null,GeuttunDeckKind.XL),new GeuttunDeckStore(root,Uid,GeuttunDeckKind.XL)};
                 foreach (var (store,title) in stores.Zip(new[]{GuestKey,AccountKey}))
@@ -148,9 +149,10 @@ internal static partial class WidgetSessionChecks
                 position.MonitorAnchor = new(monitor.Device, bounds.Left-monitor.Work.Left, bounds.Top-monitor.Work.Top);
             });
         }
+        if (phase == "pair") SeedDesktopPair(directory);
         var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
-        var automatic = phase is "auto" or "delayed-hot";
-        var args = phase switch { "explicit" => new[]{"propig-widgets:clock"}, "settings" => ["propig-widgets:settings/clock"],
+        var automatic = phase is "auto" or "delayed-hot" or "pair";
+        var args = phase switch { "explicit" => new[]{"propig-widgets:quick-launcher"}, "settings" => ["propig-widgets:settings/quick-launcher"],
             _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
         controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
         controller.Attach(app,automatic);
@@ -162,7 +164,7 @@ internal static partial class WidgetSessionChecks
         Exception? failure = null;
         app.Startup += (_,_)=>app.Dispatcher.InvokeAsync(async () =>
         {
-            try { await Exercise(); Check(webSessions == 0,"XL and calendar startup cannot require a web session."); }
+            try { await Exercise(); Check(webSessions == 0,"XL and launcher startup cannot require a web session."); }
             catch(Exception error) { failure = error; }
             finally { gate.TrySetCanceled(); app.Shutdown(); }
         },DispatcherPriority.ApplicationIdle);
@@ -170,8 +172,7 @@ internal static partial class WidgetSessionChecks
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
 
         ProPigWindow? XL() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label);
-        // The standalone calendar is retired; its saved window and links open the combined clock.
-        bool Calendar() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.Clock).Label && w.IsVisible);
+        bool Launcher() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName==WidgetEntry.QuickLauncher.Label && w.IsVisible);
         bool OpenFor(string? owner) => WidgetEntry.ToRestore(new WidgetLayoutStore(directory,null).ReadOrUpdate(),owner).Any(e=>e.Id=="geuttun-xl");
         ComboBox Preference() { app.MainWindow.UpdateLayout(); return Visuals<ComboBox>(app.MainWindow).Single(c=>AutomationProperties.GetName(c)=="앱 시작 화면"); }
         bool HasKey(ProPigWindow? window,string title) => window is { IsVisible:true } &&
@@ -249,13 +250,13 @@ internal static partial class WidgetSessionChecks
             Check(!xl.IsVisible,"Ending the visit must hide the XL again.");
             controller.ToggleWidgetVisibility();
             Check(xl.IsVisible && Near(Dips(xl),home),"Showing hidden widgets must bring the XL back to its saved placement.");
-            controller.ActivatePanel("calendar");
-            await WaitFor(()=>Calendar(),"The fixture needs a second widget in the hidden group.");
+            controller.ActivatePanel("quick-launcher");
+            await WaitFor(()=>Launcher(),"The fixture needs a second widget in the hidden group.");
             controller.ToggleWidgetVisibility();
-            Check(!xl.IsVisible && !Calendar(),"Both widgets must be group-hidden.");
+            Check(!xl.IsVisible && !Launcher(),"Both widgets must be group-hidden.");
             controller.ToggleXLSummon(middle);
             controller.ToggleWidgetVisibility();
-            Check(Calendar(),"Show All during a visit must show the other hidden widgets.");
+            Check(Launcher(),"Show All during a visit must show the other hidden widgets.");
             Escape(xl);
             Check(xl.IsVisible && Near(Dips(xl),home),"Show All during a visit must leave the XL shown at home afterwards.");
             xl.WindowState = WindowState.Maximized;
@@ -362,13 +363,20 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             await WaitFor(()=>controller.SessionRestored,"Guest restore did not finish.");
+            if (phase == "pair")
+            {
+                await WaitFor(() => XL()?.CurrentDeck != null && Launcher(), "Restore deck and launcher together.");
+                Check(mainShows == 0, "Background launch must not open the manager.");
+                await ExerciseDesktopPair(app, controller, directory, XL()!);
+                return;
+            }
             if(phase=="auto")
             {
-                Check(Calendar() && XL()==null && mainShows==0,"Windows startup must restore just the saved windows."); return;
+                Check(Launcher() && XL()==null && mainShows==0,"Windows startup must restore just the saved windows."); return;
             }
             if(phase=="explicit")
             {
-                Check(Calendar() && XL()==null,"An explicit widget shortcut must not open XL."); return;
+                Check(Launcher() && XL()==null,"An explicit widget shortcut must not open XL."); return;
             }
             if(phase=="settings")
             {

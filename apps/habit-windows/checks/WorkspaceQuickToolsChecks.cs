@@ -62,7 +62,7 @@ internal static class WorkspaceQuickToolsChecks
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
         var sessions=0;
-        var controller=new HabitApp(root.FullName,createWidgetSession:(_,_)=>{sessions++;throw new InvalidOperationException("Unexpected login.");});
+        var controller=new HabitApp(root.FullName,createWidgetSession:(_,_)=>{sessions++;throw new InvalidOperationException("Unexpected login.");}, widgetCatalog: LegacyWidgetFixtures.Catalog);
         controller.Attach(app,startup:true);
         Exception? failure=null;
         app.Startup+=(_,_)=>app.Dispatcher.InvokeAsync(async () =>

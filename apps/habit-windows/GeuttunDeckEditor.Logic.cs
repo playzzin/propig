@@ -21,7 +21,7 @@ internal static partial class GeuttunDeckEditor
 
     private sealed class ActionPicker
     {
-        private readonly ComboBox widget, page, audio, media, profile;
+        private readonly ComboBox page, audio, media, profile;
         private ComboBox? linkedGroup;
         private readonly Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices;
         private IReadOnlyList<LauncherGroupChoice> availableGroups = [];
@@ -44,19 +44,21 @@ internal static partial class GeuttunDeckEditor
         private string SelectedTarget => KindId switch
         {
             "launcher-group" when linkedGroup != null => Selection(linkedGroup),
-            "widget" => Selection(widget), "page" => Selection(page), "audio" => Selection(audio),
+            "widget" when initial is { Action: "widget", Target.Length: > 0 } => initial.Target,
+            "widget" => WidgetEntry.QuickLauncher.Id,
+            "page" => Selection(page), "audio" => Selection(audio),
             GeuttunDeckActions.Media => Selection(media), GeuttunDeckActions.Profile => Selection(profile),
             "hotkey" => shortcut.Value, "group" => initial.Target,
             _ => Kind(KindId).TypedTarget ? address.Text.Trim() : ""
         };
         internal string Target => KindId == initial.Action &&
-            (KindId == "widget" && WidgetEntry.CurrentId(initial.Target) == SelectedTarget ||
-             KindId == "hotkey" && GeuttunDeckHotkey.Named(initial.Target)?.Name == SelectedTarget) ? initial.Target : SelectedTarget;
+            KindId == "hotkey" && GeuttunDeckHotkey.Named(initial.Target)?.Name == SelectedTarget ? initial.Target : SelectedTarget;
 
         internal string TargetName => KindId switch
         {
             "launcher-group" => availableGroups.FirstOrDefault(g => g.Target == Target)?.Name ?? "",
-            "widget" => SelectedName(widget), "page" => SelectedName(page), "audio" => SelectedName(audio),
+            "widget" => GeuttunDeckStore.KnownWidgetTargets.GetValueOrDefault(WidgetEntry.CurrentId(Target) ?? Target) ?? WidgetEntry.QuickLauncher.Label,
+            "page" => SelectedName(page), "audio" => SelectedName(audio),
             GeuttunDeckActions.Media => SelectedName(media), GeuttunDeckActions.Profile => SelectedName(profile),
             _ => Target
         };
@@ -84,7 +86,6 @@ internal static partial class GeuttunDeckEditor
             panel.Children.Add(targetHint);
             ComboBox Targets(string name, IEnumerable<(string, string)> items, string? target = null) => Choices(name,
                 items.Prepend(("", "대상 선택…")), target ?? initial.Target);
-            widget = Targets("열 위젯", GeuttunDeckStore.WidgetTargets.Select(pair => (pair.Key, pair.Value)), WidgetEntry.CurrentId(initial.Target));
             page = Targets("이동할 페이지", pages.Select(p => (p.Id, p.Name)));
             audio = Targets("음소거 전환 대상", AudioTargets);
             media = Targets("재생·음량 항목", GeuttunDeckMedia.All.Select(item => (item.Id, item.Name)));
@@ -95,7 +96,7 @@ internal static partial class GeuttunDeckEditor
             profile = Targets("전환할 프로필", destinations);
             shortcut = Shortcut(initial.Action == "hotkey" ? initial.Target : null);
             if (targetContext == null)
-                foreach (var control in new FrameworkElement[] { widget, page, audio, media, profile, address })
+                foreach (var control in new FrameworkElement[] { page, audio, media, profile, address })
                     AutomationProperties.SetLabeledBy(control, targetLabel);
             addresses[initial.Action] = initial.Target;
 
@@ -146,7 +147,6 @@ internal static partial class GeuttunDeckEditor
                 NotifyChanged();
                 if (record) shortcut.BeginRecording(deferFocus: true);
             };
-            widget.SelectionChanged += (_, _) => NotifyChanged();
             page.SelectionChanged += (_, _) => NotifyChanged();
             audio.SelectionChanged += (_, _) => NotifyChanged();
             media.SelectionChanged += (_, _) => NotifyChanged();
@@ -226,7 +226,7 @@ internal static partial class GeuttunDeckEditor
 
             FrameworkElement control = lastAction switch
             {
-                "widget" => widget, "page" => page, "audio" => audio, "hotkey" => shortcut,
+                "page" => page, "audio" => audio, "hotkey" => shortcut,
                 GeuttunDeckActions.Media => media, GeuttunDeckActions.Profile => profile,
                 GeuttunDeckActions.LauncherGroup => LinkedGroups(),
                 _ => address
@@ -275,8 +275,7 @@ internal static partial class GeuttunDeckEditor
             {
                 if (pick.Target != null)
                 {
-                    if (pick.Action == "widget") Choose(widget, pick.Target);
-                    else if (pick.Action == "page") Choose(page, pick.Target);
+                    if (pick.Action == "page") Choose(page, pick.Target);
                     else if (pick.Action == "audio") Choose(audio, pick.Target);
                     else if (pick.Action == GeuttunDeckActions.Media) Choose(media, pick.Target);
                     else if (pick.Action == "hotkey") shortcut = Shortcut(pick.Target);
@@ -289,8 +288,7 @@ internal static partial class GeuttunDeckEditor
             finally { updating = false; }
             NotifyChanged();
 
-            if (KindId == "widget" && pick.Quick) { widget.Focus(); widget.IsDropDownOpen = true; }
-            else if (KindId == "launcher-group" && linkedGroup != null && pick.Quick)
+            if (KindId == "launcher-group" && linkedGroup != null && pick.Quick)
             { linkedGroup.Focus(); linkedGroup.IsDropDownOpen = linkedGroup.Items.Count > 1; }
             else if (KindId == "hotkey" && pick.Target == null) shortcut.BeginRecording(deferFocus: true);
             else if (KindId == "hotkey") shortcut.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));

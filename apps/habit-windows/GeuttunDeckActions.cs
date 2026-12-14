@@ -32,10 +32,10 @@ internal static class GeuttunDeckActions
 
     internal static IReadOnlyList<GeuttunDeckAction> All { get; } =
     [
-        new("widget", "그뚠뎃 위젯 열기", "그뚠뎃", "시계 날씨 메모 할 일 달력 시스템", "아래에서 열 위젯을 선택하세요.")
+        new("widget", "그뚠 런처 열기", "그뚠뎃", "그뚠런처 빠른 실행", "그뚠 런처 창을 엽니다.")
         {
-            Accepts = target => WidgetEntry.CurrentId(target) is { } widget && GeuttunDeckStore.WidgetTargets.ContainsKey(widget),
-            NeedsTarget = true, TargetCaption = "위젯", InSteps = true
+            Accepts = target => WidgetEntry.CurrentId(target) is { } widget && GeuttunDeckStore.KnownWidgetTargets.ContainsKey(widget),
+            NeedsTarget = true, InSteps = true
         },
         new(LauncherGroup, "실행 그룹 연결", "그뚠뎃", "그뚠런처 그룹 바로가기 한 번에 실행", "런처에서 그룹을 편집하면 이 키에도 반영됩니다.")
         {

@@ -164,7 +164,7 @@ internal static class WidgetInteractionChecks
                 // WM_HOTKEY handling and collision behavior use a fixture key while the installed app owns F11.
                 WidgetVisibilityHotkey FixtureHotkey(Action toggle) => new(toggle, key: 0x87);
                 using var blocker = phase == "restore" ? FixtureHotkey(() => { }) : null;
-                var controller = new HabitApp(profile, createVisibilityHotkey: FixtureHotkey);
+                var controller = new HabitApp(profile, createVisibilityHotkey: FixtureHotkey, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: phase != "exercise");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

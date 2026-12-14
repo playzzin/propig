@@ -103,7 +103,7 @@ internal sealed partial class HabitApp
     private WidgetSettingsCards ReadWidgetSettingsCards(string? uid, bool ready)
     {
         if (!ready) return new([], [], []);
-        var cards = WidgetEntry.Listed.Where(entry => entry.CanOpen(uid)).Select(entry =>
+        var cards = catalog.Listed.Where(entry => entry.CanOpen(uid)).Select(entry =>
         {
             var window = WidgetWindow(entry) as ProPigWindow;
             var placement = savedLayout.FindPlacement(entry.Id) ?? new();
@@ -111,7 +111,7 @@ internal sealed partial class HabitApp
                 window is { IsVisible: true, WindowState: not WindowState.Minimized } ? ProPigWindow.WidgetScreenBounds(window) : Rect.Empty);
         }).ToArray();
         string[] presets;
-        try { presets = layoutStore.ReadPresets(uid).Select(preset => preset.Name).ToArray(); }
+        try { presets = layoutStore.ReadPresets(uid).Where(catalog.Supports).Select(preset => preset.Name).ToArray(); }
         catch (Exception error) when (IsLayoutStorageError(error)) { presets = []; }
         return new(cards, ProPigWindow.WidgetMonitors().ToArray(), presets);
     }

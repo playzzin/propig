@@ -111,10 +111,11 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
 
     private static bool CanApplyWindow(string id) => !WidgetEntry.IsRetiredWidgetId(id) && !GeuttunDeckRoutes.IsRetired(id) && !WidgetEntry.IsLegacyHabitId(id);
 
-    internal bool CanApply(string? uid)
+    internal bool CanApply(string? uid, DesktopWidgetCatalog? catalog = null)
     {
         if (Windows == null) return false;
-        var windows = Windows.Where(pair => CanApplyWindow(pair.Key)).ToArray();
+        var windows = Windows.Where(pair => CanApplyWindow(pair.Key) &&
+            (catalog == null || WidgetEntry.ById(pair.Key) is not { } known || catalog.Includes(known))).ToArray();
         return (windows.Length > 0 || Name == PreviousName && Windows.Count == 0) && windows.All(pair =>
             WidgetEntry.ById(pair.Key)?.CanOpen(uid) == true && pair.Value is { IsValid: true });
     }

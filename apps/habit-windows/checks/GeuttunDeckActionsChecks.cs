@@ -76,7 +76,7 @@ internal static class GeuttunDeckActionsChecks
         var work = store.ActiveProfile(store.AddProfile("작업"));
         store.SelectProfile(home);
         var page = store.Read().ActivePageId;
-        store.SetKey(page, 0, new("메모", "widget", "memo", "#335577", "note"));
+        store.SetKey(page, 0, new("그뚠 런처", "widget", "quick-launcher", "#335577", "note"));
         var before = Version();
         Check(before < GeuttunDeckStore.ProfileAndMediaVersion, "새 동작이 없는 배치는 이전 앱도 열 수 있는 버전을 유지합니다.");
 
@@ -107,9 +107,9 @@ internal static class GeuttunDeckActionsChecks
             Check(Run(2) == "✓ " + media.Id && sent[^1] == media.Id, "재생·음량 키가 선택한 항목을 보냅니다.");
         }
         store.SetKey(page, 3, new("재생 후 메모", "sequence", "", "#75BCFF", "music", Hold: new("media", "volume-down"),
-            Steps: new([new("media", "play-pause"), new("widget", "memo", 100)])));
+            Steps: new([new("media", "play-pause"), new("widget", "quick-launcher", 100)])));
         Check(Version() == GeuttunDeckStore.ProfileAndMediaVersion, "연속 동작과 길게 누르기에도 재생·음량을 쓸 수 있습니다.");
-        Reject(() => store.SetKey(page, 4, new("긴 키", "widget", "memo", "#335577", "note", Hold: new("profile", home))),
+        Reject(() => store.SetKey(page, 4, new("긴 키", "widget", "quick-launcher", "#335577", "note", Hold: new("profile", home))),
             "프로필 전환은 기본 동작에만 지정합니다.");
         Console.WriteLine("PASS 그뚠뎃 프로필 전환·재생·음량 저장: 버전 10, 전환과 복귀, 삭제된 프로필, 연속 동작과 이전 버전 위조 거부");
     }

@@ -91,7 +91,7 @@ internal static class GeuttunDeckLiveFaceChecks
         var window = new Window { Width = 720, Height = 395, ShowInTaskbar = false, ShowActivated = false };
         try
         {
-            var store = new GeuttunDeckStore(profile.FullName, null, GeuttunDeckKind.XL);
+            var store = new GeuttunDeckStore(profile.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var state = store.Read();
             var page = state.Pages.Single(item => item.Id == state.ActivePageId);
             var clock = new GeuttunDeckKey("집중 시계", "widget", "clock", "#164A42", "clock");

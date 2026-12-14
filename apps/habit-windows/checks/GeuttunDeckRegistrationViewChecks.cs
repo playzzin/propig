@@ -23,7 +23,7 @@ internal static class GeuttunDeckRegistrationViewChecks
         var dir = Directory.CreateTempSubdirectory("xl-registration-wpf-");
         var store = new GeuttunDeckStore(dir.FullName, null, GeuttunDeckKind.XL);
         var first = store.AddPage("등록 확인"); var page = first.ActivePageId;
-        var old = new GeuttunDeckKey("기존 시계", "widget", "clock", "#244533", "clock");
+        var old = new GeuttunDeckKey("기존 런처", "widget", "quick-launcher", "#244533", "clock");
         store.SetKey(page,1,old);
         var calls = 0; var clipboardReads=0; bool current = true;
         IDataObject clip = Data(DataFormats.UnicodeText, "https://example.test/paste");
@@ -71,7 +71,7 @@ internal static class GeuttunDeckRegistrationViewChecks
             Press(Named<Button>("Edit"));Check(Named<Button>("Edit").Content as string=="편집 완료","edit mode enabled");
             Send(Slot(4),DragDrop.PreviewDropEvent,list);Until(()=>Get(5)!=null,"edit-mode drop");
             Check(Get(4)?.Target=="https://example.test/a" && Get(5)?.Target=="https://example.test/b","URI list order is preserved in edit mode.");
-            var edited = new GeuttunDeckKey("나중에 바꾼 키","widget","clock","#244533","clock");
+            var edited = new GeuttunDeckKey("나중에 바꾼 키","widget","quick-launcher","#244533","clock");
             store.SetKey(page,5,edited);
             Press(undo);Check(Get(4)?.Target=="https://example.test/a"&&Get(5)==edited,"Stale undo cannot partially roll back another edit.");
             Press(Named<Button>("Edit"));

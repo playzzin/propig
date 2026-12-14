@@ -14,7 +14,7 @@ using Ole = System.Runtime.InteropServices.ComTypes;
 
 internal static class GeuttunDeckCatalogDragChecks
 {
-    private static readonly ActionId Clock = new("widget", "clock");
+    private static readonly ActionId Launcher = new("widget", "quick-launcher");
     private static readonly ConstructorInfo DragArgs = typeof(DragEventArgs).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
         [typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point)], null)!;
 
@@ -69,7 +69,7 @@ internal static class GeuttunDeckCatalogDragChecks
         store.SelectPage(page);
         var original = new GeuttunDeckKey("내 연속 동작", "sequence", "", "#40586A", "globe",
             Hold: new("audio", "speaker"), Double: new("audio", "mic"),
-            Steps: new([new("widget", "clock"), new("widget", "memo-workspace", 300)]));
+            Steps: new([new("widget", "quick-launcher"), new("next-page", "", 300)]));
         store.SetKey(page, 15, original);
         store.SetKey(page, 7, original);
         var outside = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
@@ -81,8 +81,8 @@ internal static class GeuttunDeckCatalogDragChecks
         var notice = (TextBlock)view.FindName("LayoutNoticeText");
         var feedback = (TextBlock)view.FindName("Feedback");
         var undo = (Button)view.FindName("UndoNotice");
-        var clockTitle = GeuttunDeckStore.WidgetTargets["clock"];
-        var clockHistory = $"‘{clockTitle}’ 등록";
+        var launcherTitle = GeuttunDeckStore.WidgetTargets["quick-launcher"];
+        var launcherHistory = $"‘{launcherTitle}’ 등록";
         Button Slot(int index) => (Button)grid.Children[index];
         GeuttunDeckKey? KeyAt(int index) => store.Read().Pages.Single(p => p.Id == page).Keys.GetValueOrDefault(index);
         string? History() => store.HistoryLabel(store.Read());
@@ -120,8 +120,8 @@ internal static class GeuttunDeckCatalogDragChecks
             host.Show();
             host.Activate();
             Pump();
-            var forged = GeuttunDeckCatalogDrag.CreateData(Clock);
-            view.DragCatalogAction(Clock, _ => throw new InvalidOperationException("실행 모드에서는 카탈로그를 끌 수 없습니다."));
+            var forged = GeuttunDeckCatalogDrag.CreateData(Launcher);
+            view.DragCatalogAction(Launcher, _ => throw new InvalidOperationException("실행 모드에서는 카탈로그를 끌 수 없습니다."));
             Check(RaiseDrag(Slot(5), forged, DragDrop.PreviewDropEvent, DragDropEffects.Copy) == DragDropEffects.None && KeyAt(5) == null,
                 "카탈로그가 열린 드래그 세션 없이 보낸 ID는 등록되지 않습니다.");
             view.OpenEditor();
@@ -131,14 +131,14 @@ internal static class GeuttunDeckCatalogDragChecks
 
             Press(Slot(5));
             Press(ById<Button>(panel, "XLBrowseActions"));
-            Press(ById<Button>(panel, "XLActionResult-widget-clock"));
+            Press(ById<Button>(panel, "XLActionResult-widget-quick-launcher"));
             var editorDefaults = KeyAt(5);
-            Check(editorDefaults is { Action: "widget", Target: "clock" } && editorDefaults.Title == clockTitle && executions == 0,
+            Check(editorDefaults is { Action: "widget", Target: "quick-launcher" } && editorDefaults.Title == launcherTitle && executions == 0,
                 "카탈로그 검색 결과 클릭은 실행 없이 선택한 키에 적용됩니다.");
             Press(ById<Button>(panel, "XLInspectorUndo"));
             var previousLabel = History();
-            Drop(Clock, 5);
-            Check(KeyAt(5) == editorDefaults && History() == clockHistory && undo.IsVisible, "빈 키에 등록하고 실행 취소를 표시합니다.");
+            Drop(Launcher, 5);
+            Check(KeyAt(5) == editorDefaults && History() == launcherHistory && undo.IsVisible, "빈 키에 등록하고 실행 취소를 표시합니다.");
             Press(undo);
             Check(KeyAt(5) == null && History() == previousLabel, "등록 알림에서 한 번에 복원합니다.");
 
@@ -196,19 +196,19 @@ internal static class GeuttunDeckCatalogDragChecks
                 KeyAt(9)?.Action == "none" && Visuals<Button>(panel).All(button => AutomationProperties.GetAutomationId(button) != missingResultId),
                 "삭제된 대상은 목록에서 제거하고 놓으려던 키는 그대로 둡니다.");
 
-            Drop(Clock, 12, beforeOleReturns: () => outside.SelectPage(other));
+            Drop(Launcher, 12, beforeOleReturns: () => outside.SelectPage(other));
             Check(KeyAt(12) == null && store.Read().Pages.Single(p => p.Id == other).Keys.Count == 0, "외부 페이지 전환 뒤 들어온 드롭은 적용하지 않습니다.");
             outside.SelectPage(page);
             view.ReloadProfiles();
             Pump();
-            Drop(Clock, 13, beforeOleReturns: () => outside.SelectProfile(otherProfile));
+            Drop(Launcher, 13, beforeOleReturns: () => outside.SelectProfile(otherProfile));
             Check(store.ActiveProfile(store.Read()) == otherProfile && store.Read().Pages.All(p => p.Keys.Count == 0),
                 "이전 프로필에서 가져온 드롭은 새 프로필에 쓰지 않습니다.");
             outside.SelectProfile(profile);
             view.ReloadProfiles();
             Pump();
             Check(KeyAt(13) == null, "프로필이 바뀌면 옛 프로필에도 적용하지 않습니다.");
-            Drop(Clock, 14, beforeOleReturns: () => current = false);
+            Drop(Launcher, 14, beforeOleReturns: () => current = false);
             Check(KeyAt(14) == null, "세션이 바뀌면 진행 중이던 드롭을 적용하지 않습니다.");
             current = true;
 

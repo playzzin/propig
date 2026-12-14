@@ -11,15 +11,15 @@ internal sealed partial class HabitApp
     {
         void Open(string id)
         {
-            if (current() && WidgetEntry.ById(id) is {} entry && entry.CanOpen(uid)) OpenMenuWidget(entry);
+            if (current() && WidgetEntry.ById(id) is {} entry && catalog.CanOpen(entry, uid)) OpenMenuWidget(entry);
         }
         GeuttunDeckHotkeyTarget? shortcuts = null;
         GeuttunDeckView? deck = null;
-        var store = new GeuttunDeckStore(directory, uid, kind)
+        var store = new GeuttunDeckStore(directory, uid, kind, widgetCatalog: catalog)
         {
             OpenWidgetOnMonitor = (id, selected, host) =>
             {
-                if (!current() || WidgetEntry.ById(id) is not {} entry || !entry.CanOpen(uid)) return "! 위젯을 열 수 없습니다.";
+                if (!current() || WidgetEntry.ById(id) is not {} entry || !catalog.CanOpen(entry, uid)) return "! 위젯을 열 수 없습니다.";
                 OpenMenuWidget(entry);
                 if (WidgetWindow(entry) is not ProPigWindow target || !target.IsVisible) return "! 위젯 창을 찾을 수 없습니다.";
                 return PlaceDeckWidget(target, selected, host);

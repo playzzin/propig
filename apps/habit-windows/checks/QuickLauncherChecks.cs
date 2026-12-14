@@ -390,6 +390,8 @@ internal static partial class QuickLauncherChecks
             QuickLauncherEntry.IsBundledKey(Path.Combine(AppContext.BaseDirectory, companion)) && QuickLauncherEntry.IsBundledKey(previous) &&
             !QuickLauncherEntry.IsBundledKey(companion) && !QuickLauncherEntry.IsBundledKey(Path.Combine(root, companion)),
             "Only an app key in this bundle or a matching previous preview routes internally.");
+        // A new deck now ships with a native launcher key. Remove it to isolate the older companion format.
+        store.SetKey(page, 0, null);
         store.SetKey(page, 16, key with { Action = "app", Target = appFixture });
         Check(store.Read().Version < 7, "The ordinary app-key format remains compatible with earlier XL readers.");
         // Model a previously installed app key after the old preview was removed. Create nothing in the preview folder.

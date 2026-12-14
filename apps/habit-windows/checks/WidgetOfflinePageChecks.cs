@@ -167,7 +167,7 @@ internal static class WidgetOfflinePageChecks
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                     { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                var controller = new HabitApp(directory);
+                var controller = new HabitApp(directory, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

@@ -24,6 +24,12 @@ internal sealed partial class GeuttunDeckView
     internal void SetWidgetSettingsSource(GeuttunDeckWidgetSettings source)
     {
         widgetSettings = source;
+        if (store.CompactCatalog)
+        {
+            WidgetMode.Content = "창 설정";
+            AutomationProperties.SetName(WidgetMode, "그뚠뎃과 런처 창 설정");
+            AddWidget.Visibility = Visibility.Collapsed;
+        }
         PaintWidgetMode();
     }
 
@@ -100,6 +106,11 @@ internal sealed partial class GeuttunDeckView
         }
         if (enabled && id != null && WidgetEntry.ById(id) is { } entry) SelectWidget(entry);
         Display();
+        if (store.CompactCatalog)
+        {
+            if (enabled) Say("");
+            else EditingHint();
+        }
         if (enabled && WidgetCards.IsKeyboardFocusWithin == false && !InspectorHost.IsKeyboardFocusWithin)
             widgetCards.FirstOrDefault(button => Equals(button.Tag, selectedWidget))?.Focus();
         else if (!enabled) FocusInspectorDeck();

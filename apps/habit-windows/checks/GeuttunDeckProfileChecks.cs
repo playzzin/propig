@@ -10,11 +10,11 @@ internal static class GeuttunDeckProfileChecks
         var root = Directory.CreateTempSubdirectory("propig-xl-profiles-check-");
         try
         {
-            var xl = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
+            var xl = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var retired = Path.Combine(Path.GetDirectoryName(xl.FilePath)!, "n4.json");
             Directory.CreateDirectory(Path.GetDirectoryName(retired)!);
             File.WriteAllText(retired, "archived personal keys");
-            var other = new GeuttunDeckStore(root.FullName, "fixture-owner", GeuttunDeckKind.XL);
+            var other = new GeuttunDeckStore(root.FullName, "fixture-owner", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var n4Bytes = File.ReadAllBytes(retired);
             var guest = xl.Read();
             string home = guest.ActivePageId, original = xl.ActiveProfile(guest);
@@ -47,7 +47,7 @@ internal static class GeuttunDeckProfileChecks
             bool launched = false;
             xl.Run(page, 17, () => true, _ => launched = true, binding);
             Equal(!launched, "A stale click cannot run a key from another profile.");
-            var reopen = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
+            var reopen = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             Equal(reopen.ActiveProfile(reopen.Read()) == copyId, "The selected profile survives restart.");
             var source = reopen.SelectProfile(original);
             Equal(source.ActivePageId == page && source.Pages.Single(p => p.Id == page).Keys[17] == binding, "Editing a cloned page never changes its source.");

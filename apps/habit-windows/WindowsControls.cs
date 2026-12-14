@@ -14,7 +14,8 @@ internal sealed record WindowsControlReport(WindowsControlSnapshot Snapshot, lon
 /// <summary>Shares the registration scheduler. A device never publishes an ordinary copy over its saved result.</summary>
 internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job, Func<DesktopLayout> layout,
     Action<Action<DesktopLayout>> save, Func<ControlDisplay[]> screens, Func<bool> editing,
-    Func<bool> canReplace, Action<WindowsControlPlan?> show, ControlTheme? legacyTheme, WindowsControlReport? previousReport)
+    Func<bool> canReplace, Action<WindowsControlPlan?> show, ControlTheme? legacyTheme, WindowsControlReport? previousReport,
+    DesktopWidgetCatalog catalog)
 {
     private readonly string user = rest.User(job.Account);
     private string Device => user + "/devices/" + job.DeviceId;
@@ -127,7 +128,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
     };
 
     private DeviceWidgetCopy[] LocalWidgets(DesktopLayout current) =>
-        DeviceRegistry.ReadWidgets(current, job.Account).Take(64).ToArray();
+        DeviceRegistry.ReadWidgets(current, job.Account, catalog).Take(64).ToArray();
 
     private WindowsControlSnapshot ReportSignature(ControlDocument device, DeviceWidgetCopy[] widgets, ControlDisplay[] displays) => new(
         job.Account, job.DeviceId, device.Text("createdAt"),
@@ -161,7 +162,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
         if (device == null) clock.Add("createdAt");
 
         bool InFlight(string id) => applying.Any(row => row.Text("widgetId") == id);
-        var deletions = copies.Where(copy => live.All(widget => widget.Id != copy.Id) && !InFlight(copy.Id)).ToArray();
+        var deletions = copies.Where(copy => catalog.OwnsCopy(copy.Id) && live.All(widget => widget.Id != copy.Id) && !InFlight(copy.Id)).ToArray();
         if (deletions.Length != 0) clock.Add("widgetSyncAt");
         fields["widgetCount"] = live.Length + copies.Count(copy => InFlight(copy.Id) && live.All(item => item.Id != copy.Id));
         writes.Add(WindowsControlRest.Write(Device, fields, device, clock.ToArray(), device == null ? null : mask.ToArray()));
@@ -223,7 +224,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
                 WindowsControlPlanning.Preset(changes, out _) is { } preset)
                 rows = await ReadPreset(preset);
             plan = WindowsControlPlanning.Build(request, device, copies, layout(), job.Account, screens(), editing(),
-                rows == null || canReplace(), rows);
+                rows == null || canReplace(), rows, catalog);
         }
         catch (ControlRejected error)
         {
@@ -332,7 +333,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
                 WidgetEntry.IsLegacyHabitId(plan.WidgetId) || plan.Placements.Keys.Any(WidgetEntry.IsLegacyHabitId) ||
                 GeuttunDeckRoutes.IsLegacy(plan.WidgetId) || plan.Placements.Keys.Any(GeuttunDeckRoutes.IsLegacy))
                 throw new ControlRejected("conflict");
-            if (WidgetEntry.IsRetiredWidgetId(plan.WidgetId) ||
+            if (plan.Versions.Keys.Any(id => !catalog.OwnsCopy(id)) || WidgetEntry.IsRetiredWidgetId(plan.WidgetId) ||
                 plan.Placements.Keys.Any(WidgetEntry.IsRetiredWidgetId) || plan.Open?.Any(WidgetEntry.IsRetiredWidgetId) == true)
                 throw new ControlRejected("unsupported");
             if (plan.WidgetId == null && device.Number("settingsVersion") != plan.BaseVersion)
@@ -443,7 +444,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             var state = current.ControlState(job.Account, true)!;
             if (state.Pending?.RequestId != plan.RequestId) return;
             var matching = plan.LocalBefore.Where(row =>
-                WidgetEntry.ById(row.Key)?.Id == row.Key &&
+                catalog.OwnsCopy(row.Key) && WidgetEntry.ById(row.Key)?.Id == row.Key &&
                 row.Value == WindowsControlPlanning.LocalFingerprint(current, job.Account, row.Key)).Select(row => row.Key).ToHashSet();
             var changed = plan.Placements.Where(row => matching.Contains(row.Key)).ToDictionary();
             foreach (var (id, placement) in changed) current.SetRemotePlacement(job.Account, id, placement);

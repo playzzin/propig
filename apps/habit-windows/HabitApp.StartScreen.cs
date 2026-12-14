@@ -92,7 +92,7 @@ internal sealed partial class HabitApp
         label.SetResourceReference(Control.ForegroundProperty, "HabitMuted");
         selector.SetResourceReference(FrameworkElement.StyleProperty, "WidgetWeatherCities");
         selector.Items.Add("그뚠뎃");
-        selector.Items.Add("위젯 관리");
+        selector.Items.Add(catalog.Compact ? "내 프로그램" : "위젯 관리");
         selector.SelectedIndex = choices.StartInManager ? 1 : 0;
         label.Target = selector;
         AutomationProperties.SetName(selector, "앱 시작 화면");

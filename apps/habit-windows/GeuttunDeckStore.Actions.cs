@@ -97,6 +97,7 @@ internal sealed partial class GeuttunDeckStore
                     openWidget(WidgetEntry.QuickLauncher.Id);
                     return "✓";
                 case "widget":
+                    if (!catalog.Includes(WidgetEntry.ById(key.Target))) return "! Windows에서 지원이 종료된 위젯입니다.";
                     if (WidgetEntry.ById(key.Target)?.CanOpen(account) != true) return "! 이 위젯을 열려면 그뚠뎃에 로그인해 주세요.";
                     if (launcher != null && OpenWidgetOnMonitor != null) return OpenWidgetOnMonitor(key.Target, monitor, hostMonitor);
                     openWidget(key.Target);

@@ -89,7 +89,7 @@ internal static partial class WidgetSessionChecks
                 using var client = new HttpClient(writes) { Timeout = TimeSpan.FromSeconds(6) };
                 TodoFirestore Open(string uid, Action guard) => fixture == null ? throw new InvalidOperationException("Unexpected account.") :
                     new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid, (_, _) => Task.FromResult(fixture.Token!), guard, transport.NewWatchHandler);
-                var controller = new HabitApp(profile, openTodoFirestore: Open);
+                var controller = new HabitApp(profile, openTodoFirestore: Open, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 if (sessionWindow) controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

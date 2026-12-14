@@ -92,7 +92,7 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
+        if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !catalog.CanOpen(entry, uid)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
         {
@@ -143,7 +143,9 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
+        if (!market && memo == null && catalog.HasRecords) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
+        else if (surface == DesktopSurface.QuickLauncher)
+            window.AddWidgetAction("그뚠뎃 열기", () => ActivatePanel("geuttun-xl"), "\uE80F");
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,

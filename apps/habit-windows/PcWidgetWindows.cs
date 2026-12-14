@@ -22,7 +22,7 @@ internal static class PcWidgetWindows
         surface == DesktopSurface.Calendar ? "clock" : Panels.FirstOrDefault(p => p.Surface == surface).Id;
 
     internal static WidgetEntry? SettingsEntry(string target) =>
-        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)))
+        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.QuickLauncher.Id || panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)))
             ? WidgetEntry.ById(panel) : null;
 
     internal static bool IsRetiredTarget(string? target) => GeuttunDeckRoutes.IsRetired(target) ||
@@ -30,13 +30,17 @@ internal static class PcWidgetWindows
 
     internal static bool IsRetiredActivation(string[] args) => args is [var uri] &&
         uri.StartsWith("propig-widgets:", StringComparison.OrdinalIgnoreCase) &&
-        IsRetiredTarget(uri["propig-widgets:".Length..].ToLowerInvariant());
+        !DesktopWidgetCatalog.Windows.Accepts(uri["propig-widgets:".Length..].ToLowerInvariant());
 
     internal const string StartScreen = "open-app";
     internal static string? LaunchTarget(string[] args, bool automatic) => automatic || IsRetiredActivation(args) ? null :
         FromCommandLine(args) ?? (args.Length == 0 ? StartScreen : "main");
 
-    internal static string? FromCommandLine(string[] args)
+    internal static string? FromCommandLine(string[] args) =>
+        ParseTarget(args) is { } id && DesktopWidgetCatalog.Windows.Accepts(id) ? id : null;
+
+    // Decoding an old protocol identifier doesn't make it an installed activation target.
+    internal static string? ParseTarget(string[] args)
     {
         const string scheme = "propig-widgets:";
         if (args.Length != 1 || args[0].Length > 140 || !args[0].StartsWith(scheme,StringComparison.Ordinal)) return null;

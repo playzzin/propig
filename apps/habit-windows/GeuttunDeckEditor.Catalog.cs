@@ -24,7 +24,7 @@ internal static partial class GeuttunDeckEditor
     {
         var target = step.Action switch
         {
-            "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(step.Target),
+            "widget" => GeuttunDeckStore.KnownWidgetTargets.GetValueOrDefault(step.Target),
             "launcher-group" => "실행 그룹",
             "page" => pages.FirstOrDefault(page => page.Id == step.Target)?.Name,
             "audio" => AudioTargets.FirstOrDefault(choice => choice.Id == step.Target).Name,
@@ -41,7 +41,7 @@ internal static partial class GeuttunDeckEditor
     internal static readonly (string Id, string Label, string Glyph)[] QuickActions =
     [
         ("app","앱","\uE71D"), ("folder","폴더","\uE8B7"), ("file","파일","\uE7C3"),
-        ("web","링크","\uE71B"), ("hotkey","단축키","\uE765"), ("widget","위젯","\uECA5")
+        ("web","링크","\uE71B"), ("hotkey","단축키","\uE765"), ("widget","런처","\uECA5")
     ];
 
     internal sealed record CatalogPlacement(GeuttunDeckKey? Key);
@@ -108,14 +108,14 @@ internal static partial class GeuttunDeckEditor
     private static TextBox AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip,
         bool includeGroups, Func<string> currentAction, out Action refreshTiles)
     {
-        var actions = GeuttunDeckActions.All.Where(kind => kind.Id != "group" || includeGroups).Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
-        var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
-            kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
+        var actions = GeuttunDeckActions.All.Where(kind => kind.Id != "group" || includeGroups)
+            .Select(k => new Pick(k.Id, k.Id == "widget" ? WidgetEntry.QuickLauncher.Id : null,
+                k.Id == "widget" ? WidgetEntry.QuickLauncher.Label : k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var audio = AudioTargets.Select(target => new Pick("audio", target.Id, target.Name, "오디오",
             target.Name + " 오디오 소리 mute")).ToArray();
         var media = GeuttunDeckMedia.All.Select(target => new Pick(GeuttunDeckActions.Media, target.Id, target.Name, "재생 · 음량",
             target.Name + " " + Kind(GeuttunDeckActions.Media).Keywords)).ToArray();
-        var browseRows = actions.Concat(widgets).Concat(media).Concat(audio).ToArray();
+        var browseRows = actions.Concat(media).Concat(audio).ToArray();
         var index = browseRows
             .Concat(pages.Where(page => !page.IsGroup).Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckShortcutField.Presets.Select(preset =>

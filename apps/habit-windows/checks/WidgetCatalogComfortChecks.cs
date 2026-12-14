@@ -22,7 +22,7 @@ internal static class WidgetCatalogComfortChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
         _ = new WidgetThemeResources(app);
-        var entries = WidgetEntry.Listed.Append(WidgetEntry.DetachedMemo).ToArray();
+        var entries = LegacyWidgetFixtures.Catalog.Listed.Append(WidgetEntry.DetachedMemo).ToArray();
         foreach (var entry in entries)
         {
             var window = new ProPigWindow("Fixture", 290, 300);
