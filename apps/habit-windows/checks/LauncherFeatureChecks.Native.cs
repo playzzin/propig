@@ -98,9 +98,12 @@ internal static partial class LauncherFeatureChecks
                 if(request.FileName!=exe || ++starts!=1) throw new Exception("unexpected launch target");
                 child=Process.Start(config);
             },confirm:_=>GroupApproval.Once,fixture:ops);
+            // Placement can finish while the fixture is still bringing up its other project.
+            // Wait outside the app's restore path and assert both windows after startup settles.
+            if(!ready.WaitOne(10000)) throw new TimeoutException("fixture did not finish opening both projects");
             var actual=await ops.Scan(default);
             var moves=LauncherWorkspaceSession.Find(reopened,reopened.Read(),group)!.Result.Moves;
-            Pass(launched.Requested==1 && launched.Failed==0 && starts==1 && ready.WaitOne(0) &&
+            Pass(launched.Requested==1 && launched.Failed==0 && starts==1 && actual.Windows.Count(w=>w.Pid==child!.Id)==2 &&
                 moves is [{Existing:false}] && actual.Windows.Any(w=>w.Pid==child!.Id &&
                     w.Caption.StartsWith("청연") && WorkspaceFrame.Near(w.Frame.Fit(screen),frame.Fit(screen))),
                 "missing program started once, real isolated child observed and placed");
