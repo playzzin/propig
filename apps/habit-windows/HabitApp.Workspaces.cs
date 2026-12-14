@@ -29,6 +29,7 @@ internal sealed partial class HabitApp
     }
     private void StopWorkspaces()
     {
+        ReleaseSearch();
         workspaceDebounce.Stop();
         SystemEvents.DisplaySettingsChanged-=DisplaysChanged;
         SystemEvents.PowerModeChanged-=PowerChanged;

@@ -46,6 +46,7 @@ internal sealed partial class GeuttunDeckView
         if (state.Pages.Any(p => p.Keys.Values.Any(k => k.Action == GeuttunDeckActions.LauncherGroup)))
             ReadLinkedChoices();
         var matches = DeckMatch.Index(state, MissingProfile, linkedChoices, linksLoaded, showPageName);
+        DeckMatch.Annotate(matches,profile,name);
         var focus = Keyboard.FocusedElement as UIElement;
         var openedAt = revision;
         DeckFinder? finder = null;
@@ -67,6 +68,8 @@ internal sealed partial class GeuttunDeckView
                 if (focus?.Focus() != true) FindKey.Focus();
                 return;
             }
+            if (match.Launcher) { LauncherWorkspaceSession.Host?.RouteResult(match,edit,store.LinkedLauncher); return; }
+            if (!match.Hidden && (match.ProfileId!=profile || match.Execute)) { FromFinder(match,edit); return; }
             if (match.Hidden)
             {
                 if (ModelPitch.IsVisible) OpenGridPicker();

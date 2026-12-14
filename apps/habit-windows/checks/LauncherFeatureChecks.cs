@@ -19,12 +19,15 @@ internal static partial class LauncherFeatureChecks
                 DesktopLayerChecks.RunSta(NativePlacement);
             }
         }
+        else if(args is ["--launcher-search"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-search-child");
+        else if(args is ["--launcher-search-child"]) DesktopLayerChecks.RunSta(Search);
         else return false;
         return true;
     }
     internal static void All()
     {
         Workspaces();
+        TryRun(["--launcher-search"]);
     }
     private static void Pass(bool condition,string text)
     {

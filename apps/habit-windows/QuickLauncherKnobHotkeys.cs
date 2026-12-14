@@ -35,11 +35,11 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
         return null;
     }
 
-    internal QuickLauncherKnobHotkeys(Action<int> dispatch, LauncherKnobKeys? keys = null)
+    internal QuickLauncherKnobHotkeys(Action<int> dispatch, LauncherKnobKeys? keys = null, bool single=false)
     {
         this.dispatch = dispatch;
         Keys = keys ?? new();
-        for (int id = 1; id <= 3; id++)
+        for (int id = 1; id <= (single?1:3); id++)
         {
             var chord = Keys.For(id);
             if (Invalid(chord) is { } reason) { errors[id] = reason; continue; }
