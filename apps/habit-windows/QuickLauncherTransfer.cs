@@ -15,7 +15,8 @@ internal sealed partial class QuickLauncherStore
 
     // Transfer visible settings only. Never export account information, app links or unknown extension data.
     private static List<LauncherGroup> PortableGroups(IEnumerable<LauncherGroup> groups) => groups.Select(g =>
-        new LauncherGroup(Guid.NewGuid().ToString("N"), g.Name, g.Items.Select(i => new LauncherItem(i.Title, i.Action, i.Target) { Icon = i.Icon }).ToList())
+        new LauncherGroup(Guid.NewGuid().ToString("N"), g.Name, g.Items.Select(i =>
+            new LauncherItem(i.Title, i.Action, i.Target) { Icon = i.Icon, DeckImage = i.ValidImage }).ToList())
             { Slot = g.Slot }).ToList();
 
     private static void RequireTransferFile(string path)

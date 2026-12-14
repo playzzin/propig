@@ -115,7 +115,8 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false)
+        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false,
+        List<ReservedDeckKey>? historyKeys = null)
     {
         lock (history)
         {
@@ -124,7 +125,7 @@ internal sealed partial class GeuttunDeckStore
                 throw new InvalidDataException("덱 설정 파일이 너무 큽니다.");
             var beforeRead = change != null && history.Profile != null ? ReadHistoryRevision() : null;
             string? profile = null;
-            var reserved = new List<(Dictionary<int, GeuttunDeckKey> Keys, int Slot, GeuttunDeckKey Original, GeuttunDeckKey? Visible)>();
+            var reserved = historyKeys ?? [];
             void Inspect(GeuttunDeckState state)
             {
                 ValidateProfiles(state);
@@ -162,8 +163,8 @@ internal sealed partial class GeuttunDeckStore
                 }
                 // Keep an old binding for older builds on a page switch, rename or unrelated edit.
                 // If the owner populated that slot, the new key takes its place.
-                foreach (var (keys, slot, original, visible) in reserved)
-                    if (keys.GetValueOrDefault(slot) == visible) keys[slot] = original;
+                foreach (var key in reserved)
+                    if (key.Unchanged) key.Keys[key.Slot] = key.Original;
                 MarkExtensions(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
