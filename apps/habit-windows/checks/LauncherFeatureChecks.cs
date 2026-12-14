@@ -25,6 +25,7 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-activity-child"]) DesktopLayerChecks.RunSta(Activity);
         else if(args is ["--launcher-aigit"]) Rooms();
         else if(args is ["--launcher-share"]) Share();
+        else if(args is ["--launcher-home-voice"]) HomeVoice().GetAwaiter().GetResult();
         else return false;
         return true;
     }
@@ -35,6 +36,7 @@ internal static partial class LauncherFeatureChecks
         TryRun(["--launcher-activity"]);
         Rooms();
         Share();
+        HomeVoice().GetAwaiter().GetResult();
     }
     private static void Pass(bool condition,string text)
     {
