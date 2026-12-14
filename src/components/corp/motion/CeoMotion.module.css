@@ -1,0 +1,53 @@
+.curtain { position: absolute; max-height: 100dvh; z-index: 8; inset: 0; overflow: hidden; pointer-events: none; border-radius: inherit; }
+.curtain i { position: absolute; inset: 0 49.8% 0 0; --side: -1; animation: curtain 920ms both; }
+.curtain i + i { inset: 0 0 0 49.8%; --side: 1; }
+.curtain i::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, #480a21, #941531 13px, #bd2a3d 24px, #790e2a 38px, #40081b 52px); box-shadow: inset 0 0 45px #210015ac, inset 0 6px #dda94f; }
+.curtain strong { position: absolute; top: clamp(65px, 16vh, 145px); left: 50%; translate: -50% -50%; white-space: nowrap; color: #fff3c9; font-size: clamp(21px, 3vw, 38px); text-shadow: 0 2px 6px #350717; animation: spotlight 920ms both; }
+.curtain strong::before { position: absolute; content: ''; inset: -130px -100px; z-index: -1; background: radial-gradient(ellipse,#ffd78766,transparent 68%); }
+@keyframes curtain {
+  0%,100% { transform: translateX(calc(var(--side) * 101%)); animation-timing-function: var(--pull); }
+  31%,54% { transform: translateX(0); animation-timing-function: var(--settle); }
+  86% { transform: translateX(calc(var(--side) * 101%)); }
+  93% { transform: translateX(calc(var(--side) * 98%)); }
+}
+@keyframes spotlight { 0%,23%,63%,100% { opacity: 0; scale: .82; } 33% { opacity: 1; scale: 1.07; } 45%,54% { opacity: 1; scale: 1; } }
+.instrument { width: min(100%, 152px); display: block; margin: 5px 0; }
+.tape { transform-origin: 20px 49px; animation: extendTape 1.3s var(--settle) both; }
+@keyframes extendTape { 0%,14% { scale: 1 .1; } 62% { scale: 1 1.1; } 75% { scale: 1 .91; } }
+.needle { transform-origin: 68px 47px; rotate: 57deg; animation: weigh 1.35s var(--settle) both, breathe 4s 1.35s ease-in-out infinite; }
+@keyframes weigh { 0%,12% { transform: rotate(-131deg); } 47% { transform: rotate(28deg); } 60% { transform: rotate(-12deg); } 72%,88% { transform: rotate(4deg); } 80%,95% { transform: rotate(-3deg); } 100% { transform: rotate(0); } }
+@keyframes breathe { 25% { rotate: 66deg; } 75% { rotate: 48deg; } }
+.start { position: relative; height: 8px; margin: 20px 18px 8px 0; background: #dae5f8; border-radius: 10px; }
+.start i { display: block; height: 100%; border-radius: inherit; background: #f58139; transform-origin: left; animation: ignition 2.2s both; }
+.start svg { position: absolute; top: -11px; right: -13px; color: #ed5517; animation: ignite 2.2s both; }
+@keyframes ignition { 0% { scale: 0 1; } 68% { scale: .32 1; } 75% { scale: .29 1; } 86% { scale: 1.05 1.3; } }
+@keyframes ignite { 0%,75% { scale: 0; } 88% { scale: 1.6; rotate: 12deg; } }
+.runner { position: relative; height: 44px; overflow: hidden; margin-top: 2px; }
+.runner img { position: absolute; right: 30%; max-width: none; filter: brightness(.35); animation: dash 1.65s both; }
+.runner::after, .vehicle::after { content: ''; position: absolute; inset: auto 38% 5px auto; width: 10px; height: 10px; border-radius: 50%; background: #bed0e2; box-shadow: -7px 2px #d1dfea,-16px -3px 0 3px #e4ebf5; animation: dust .7s .95s both; }
+@keyframes dash { 0%,48% { translate: 0; } 56% { translate: -8px; rotate: -8deg; } 78%,100% { translate: 340%; rotate: 20deg; } }
+@keyframes dust { 0%,100% { opacity: 0; scale: .3; } 42% { opacity: 1; } 100% { translate: -24px -12px; scale: 1.7; } }
+.prop { display: inline-grid; width: 26px; height: 26px; border-radius: 8px; background: #e5efff; place-items: center; color: #285ba8; margin-right: 7px; vertical-align: middle; }
+.vehicle { display: block; position: relative; width: 100%; height: 27px; overflow: hidden; color: #285ba8; }
+.vehicle svg { position: absolute; left: calc(50% - 12px); }
+.vehicle::after { animation: none; opacity: 0; }
+.approval { margin: 24px 14px 8px; display: flex; justify-content: flex-end; font-size: 23px; }
+.approval small { font-size: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .approval[data-motion-seen] { animation: thump 290ms .48s both; }
+  :global(li):is(:hover,:focus-visible,:active) .prop { animation: tip 440ms var(--pop); }
+  :global(li):is(:hover,:focus-visible,:active) .vehicle svg { animation: drive 1.2s both; }
+  :global(li):is(:hover,:focus-visible,:active) .vehicle::after { animation: dust .6s .25s both; }
+}
+@media (hover: none) and (prefers-reduced-motion: no-preference) {
+  .vehicle[data-motion-seen] svg { animation: drive 1.2s var(--drive-delay) both; }
+  .vehicle[data-motion-seen]::after { animation: dust .6s calc(var(--drive-delay) + .25s) both; }
+}
+@keyframes drive { 14% { translate: -8px; rotate: -6deg; } 48% { translate: 400%; } 49%,50% { opacity: 0; } 51% { translate: -400%; } 85% { translate: 6px; } }
+@keyframes tip { 30% { rotate: -17deg; } 65% { rotate: 12deg; } }
+@keyframes thump { 25% { translate: 3px 3px; } 58% { translate: -2px -1px; } }
+@media (prefers-reduced-motion: reduce) {
+  .curtain { display: none; }
+  .needle, .tape, .start i, .start svg, .runner img, .runner::after { animation: none; }
+  .runner::after { display: none; }
+}

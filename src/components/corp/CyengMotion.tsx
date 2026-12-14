@@ -1,7 +1,8 @@
 'use client';
 
 import { ClipboardList, HardHat, MapPin, Package, PenLine } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { useScene } from './motion/Motion';
 import styles from './CyengMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -385,8 +386,7 @@ export default function CyengMotion() {
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [reduced, setReduced] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
+  const { ref: rootRef, visible: inView } = useScene<HTMLDivElement>();
   const [screen, setScreen] = useState(0);
   const [phone, setPhone] = useState(0);
 
@@ -399,14 +399,6 @@ export default function CyengMotion() {
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, []);
-
-  useEffect(() => {
-    const node = rootRef.current;
-    if (!node) return undefined;
-    const observer = new IntersectionObserver(([entry]) => setInView(Boolean(entry?.isIntersecting)), { threshold: 0.35 });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -443,7 +435,7 @@ export default function CyengMotion() {
   const scene = SCENES[step] ?? SCENES[0];
 
   return (
-    <div ref={rootRef} className={styles.motion} aria-label="청연 ERP 소개 모션그래픽">
+    <div data-motion-scene ref={rootRef} className={styles.motion} aria-label="청연 ERP 소개 모션그래픽">
       <div className={styles.stage} data-step={step} aria-hidden="true">
         <svg className={styles.flows} viewBox="0 0 100 100" preserveAspectRatio="none">
           <path className={styles.flowWeb} d="M 24 50 C 38 50, 44 30, 58 30" />

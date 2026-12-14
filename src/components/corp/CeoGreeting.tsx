@@ -1,5 +1,7 @@
 'use client';
 
+import { Stamp, useScene } from './motion/Motion';
+
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import Image from 'next/image';
 import { ChevronDown, Cpu, Fuel, MapPin, MonitorSmartphone, Pause, Play, RotateCcw, ScanBarcode, SkipBack, SkipForward, Star, Tv } from 'lucide-react';
@@ -381,40 +383,14 @@ function Ending({ s, onReplay, onLetter }: { s: number; onReplay: () => void; on
 export default function CeoGreeting() {
   const reduced = useReducedMotion();
   const [{ act, t }, dispatch] = useReducer(playheadReducer, { act: 0, t: 0 });
-  const [playing, setPlaying] = useState(false);
-  const started = useRef(false);
-  const pausedByView = useRef(false);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const [playing, setPlaying] = useState(true);
+  const { ref: stageRef, visible } = useScene<HTMLDivElement>();
   const letterRef = useRef<HTMLElement>(null);
   const current = CEO_ACTS[act] ?? CEO_ACTS[0]!;
   const last = act === CEO_ACTS.length - 1;
   const finished = last && t >= current.ms;
 
-  // 무대가 화면에 들어오면 자동 재생, 벗어나면 멈춤
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage || reduced) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry) return;
-      if (entry.isIntersecting) {
-        // 처음 보이면 자동 재생, 스크롤로 벗어났다 돌아오면 이어서 재생 (직접 멈춘 경우는 그대로)
-        if (!started.current || pausedByView.current) {
-          started.current = true;
-          pausedByView.current = false;
-          setPlaying(true);
-        }
-      } else {
-        setPlaying(value => {
-          if (value) pausedByView.current = true;
-          return false;
-        });
-      }
-    }, { threshold: .45 });
-    observer.observe(stage);
-    return () => observer.disconnect();
-  }, [reduced]);
-
-  const running = playing && !finished;
+  const running = playing && visible && !reduced && !finished;
   useEffect(() => {
     if (!running) return;
     const id = window.setInterval(() => dispatch({ type: 'tick' }), TICK_MS);
@@ -423,7 +399,6 @@ export default function CeoGreeting() {
 
   const goTo = useCallback((index: number) => {
     dispatch({ type: 'go', act: index, reduced });
-    started.current = true;
   }, [reduced]);
 
   const replay = useCallback(() => {
@@ -437,7 +412,6 @@ export default function CeoGreeting() {
   }, [reduced]);
 
   const togglePlay = () => {
-    pausedByView.current = false;
     if (finished) replay();
     else setPlaying(value => !value);
   };
@@ -461,7 +435,7 @@ export default function CeoGreeting() {
 
       <div className={styles.stageWrap}>
       <div
-        ref={stageRef}
+        ref={stageRef} data-motion-scene
         className={styles.stage}
         data-act={current.id}
         data-reduced={reduced}
@@ -525,11 +499,12 @@ export default function CeoGreeting() {
           <p>이제는 더 물러설 곳도, 더 도망갈 곳도 없습니다. 그래서 그냥 열심히 합니다. 망가져 본 사람은 일이 어디서 무너지는지 압니다. 현장에서 구르고, 배달하다 엎어 보고, 밤새 에러와 싸워 본 경험을 전부 쏟아서 맡겨 주신 일이 다시는 무너지지 않도록 끝까지 붙잡겠습니다.</p>
           <p className={styles.closing}>거창한 약속 대신, 오늘 맡은 일 하나를 제대로 끝내는 것부터 하겠습니다.<br />뚠뚠한 몸으로 끝까지 버티는 그냥돼지가 되겠습니다. 고맙습니다.</p>
         </div>
-        <footer className={styles.signoff}>
+        <footer data-motion-scene className={styles.signoff}>
           <span>그냥돼지 대표</span>
           <span className={styles.signature}>
             <Image src="/images/corp/founder-story/geuttun-signature.png" alt="그뚠이 손글씨 사인" width={1774} height={887} sizes="360px" className={styles.signatureImage} />
           </span>
+          <span className={styles.ink} aria-hidden="true"><Stamp delay={1100}>그냥<br />돼지</Stamp></span>
         </footer>
       </article>
     </section>

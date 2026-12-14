@@ -219,35 +219,109 @@
   box-shadow: inset 0 1px 0 #ffffff12, 0 14px 32px -18px #000a1fcc;
 }
 
-.map { display: block; width: 100%; height: auto; }
-.mapFrame[data-company-reel] .map { opacity: 0.18; filter: blur(2px); transition: opacity 500ms ease, filter 500ms ease; }
+/* 지도는 세 겹이다. 바다·해안(한 번만 그림) / 땅(누르거나 올릴 때만 다시 그림) / 경로·핀(계속 움직임).
+   계속 움직이는 층이 아래 두 층을 매번 다시 그리지 않도록 위 두 층을 따로 떼어 놓는다. */
+.mapStack { position: relative; aspect-ratio: 895.92 / 471.76; }
+.mapStack > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.map, .mapLive { will-change: transform; }
+.mapSea { pointer-events: none; }
+.mapLive { pointer-events: none; }
+.mapFrame[data-company-reel] .mapStack { opacity: 0.18; filter: blur(2px); transition: opacity 500ms ease, filter 500ms ease; }
 .mapFrame[data-company-reel] .mapSweep { display: none; }
+/* 휴대폰에서는 '왜 그뚠인가' 모션이 열려 있는 동안만 무대를 세로로 키운다. 가로로는 글씨가 너무 작아진다. */
+@media (max-width: 600px) {
+  .mapFrame:has([data-why-show]) .mapStack { aspect-ratio: 3 / 4; }
+}
 .mapSweep {
   position: absolute;
   z-index: 2;
   inset: 0;
   pointer-events: none;
+  will-change: opacity;
   background: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--scene-color), transparent 78%) 47%, #ffffff24 50%, transparent 58%);
   background-size: 260% 100%;
   animation: mapSweep 1300ms 120ms ease-out both;
 }
-.map[data-map-scope='world'] { transform-origin: 85% 44%; animation: worldReveal 730ms cubic-bezier(0.2, 0.66, 0.22, 1) both; }
-.mapFrame[data-wake='true'] .map { transform-origin: 45% 23%; animation: mapWake 900ms ease-out both; }
-.land use {
-  fill: #386182;
-  stroke: #0d2c48;
+.mapStack[data-map-scope='world'] { transform-origin: 85% 44%; animation: worldReveal 730ms cubic-bezier(0.2, 0.66, 0.22, 1) both; }
+.mapFrame[data-wake='true'] .mapStack { transform-origin: 45% 23%; animation: mapWake 900ms ease-out both; }
+
+/* 바다: 경위선·거리 고리·바다 이름·나침반, 그리고 해안 물결과 땅 두께(필터) */
+.seaLine { fill: none; stroke: #86bfe6; stroke-opacity: 0.1; stroke-width: 0.9; }
+.seaLine[data-kind='equator'] { stroke-opacity: 0.22; stroke-dasharray: 7 6; }
+.seaLine[data-kind='ring'] { stroke-opacity: 0.15; stroke-dasharray: 3 8; }
+.seaLabel { fill: #a9d3ee; fill-opacity: 0.38; font-size: 17px; font-weight: 800; letter-spacing: 0.55em; }
+.frameMarks { fill: none; stroke: #8cc2e6; stroke-opacity: 0.42; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.compass circle { fill: #0a2440; fill-opacity: 0.55; stroke: #8cc2e6; stroke-opacity: 0.45; stroke-width: 1.2; }
+.compass path[data-needle='north'] { fill: #ffe1a0; }
+.compass path[data-needle='south'] { fill: #5f8fb3; }
+.compass text { fill: #cfe6f6; fill-opacity: 0.8; font-size: 13px; font-weight: 850; }
+.coast use { fill: #0b2742; }
+
+/* 땅: 권역 색을 옅게 입히고, 위에서 비추는 빛과 결을 한 겹씩 덧댄다 */
+.region {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 260ms cubic-bezier(0.2, 1.4, 0.4, 1), filter 260ms ease;
+}
+.regionFill {
+  fill: color-mix(in srgb, var(--region-color) 20%, #41759b);
+  stroke: #0a2238;
   stroke-width: 1;
   stroke-linejoin: round;
-  cursor: pointer;
   transition: fill 250ms ease;
 }
+.regionGrain { fill: url('#company-global-grain'); pointer-events: none; }
+.regionLight { fill: url('#company-global-light'); pointer-events: none; }
+.regionRim {
+  fill: none;
+  stroke: color-mix(in srgb, var(--scene-color), transparent 28%);
+  stroke-width: 7;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.map[data-map-scope='world'] .regionRim { stroke-width: 5; }
+.region:hover { transform: translateY(-3px) scale(1.012); filter: drop-shadow(0 5px 4px #020d1c99); }
+.region:hover .regionFill { fill: color-mix(in srgb, var(--region-color) 44%, #5a90b6); }
+.hero[data-intro-chapter='korea'] .region { animation: landPower 1200ms var(--land-delay) ease-out backwards; }
+.region[data-selected='true'] { animation: landSelect 640ms cubic-bezier(0.2, 1.3, 0.4, 1) backwards; }
+.hero[data-intro-chapter='korea'] .region[data-selected='false'] .regionFill { fill: color-mix(in srgb, var(--region-color) 32%, #274965); }
+.region[data-selected='true'] .regionFill { fill: var(--scene-color); stroke: #153548; }
 
-.land use { transform-box: fill-box; transform-origin: center; transition: fill 250ms ease, transform 260ms cubic-bezier(0.2, 1.4, 0.4, 1), filter 260ms ease; }
-.land use:hover { fill: #608faf; transform: translateY(-3px) scale(1.012); filter: drop-shadow(0 5px 4px #020d1c99); }
-.hero[data-intro-chapter='korea'] .land use { animation: landPower 1200ms var(--land-delay) ease-out backwards; }
-.land use[data-selected='true'] { animation: landSelect 640ms cubic-bezier(0.2, 1.3, 0.4, 1) backwards; }
-.hero[data-intro-chapter='korea'] .land use[data-selected='false'] { fill: color-mix(in srgb, var(--region-color) 30%, #274965); }
-.land use[data-selected='true'] { fill: var(--scene-color); stroke: #153548; }
+/* 귀퉁이 길잡이 지도 */
+.inset { cursor: pointer; }
+.insetFrame { fill: #071b33; fill-opacity: 0.88; stroke: #4f86ac; stroke-opacity: 0.8; stroke-width: 1.2; transition: stroke 200ms ease, fill-opacity 200ms ease; }
+.insetLand use { fill: #5587ab; stroke: #5587ab; stroke-width: 0.5; transition: fill 200ms ease, stroke 200ms ease; }
+.insetRing { fill: none; stroke: #ffdd88; stroke-opacity: 0.75; stroke-width: 1.3; }
+.insetPin { fill: #ffdd88; stroke: #0a2238; stroke-width: 1.2; }
+.insetLabel { fill: #cfe6f6; font-size: 13px; font-weight: 850; }
+.insetHint { fill: none; stroke: #cfe6f6; stroke-opacity: 0.85; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.inset:hover .insetFrame { fill-opacity: 0.97; stroke: #ffe39a; stroke-opacity: 1; }
+.inset:hover .insetLand use { fill: #7fb0d3; stroke: #7fb0d3; }
+.inset:hover :is(.insetLabel) { fill: #fff0bd; }
+.inset:hover .insetHint { stroke: #fff0bd; }
+
+/* 출발지 신호와 도시 불빛 */
+.sonar circle {
+  fill: none;
+  stroke: var(--pin-color);
+  stroke-width: 1.4;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: sonar 4400ms ease-out infinite;
+}
+.sonar circle + circle { animation-delay: 2200ms; }
+.mapFrame[data-map-state='waiting'] .sonar { display: none; }
+.cityLight { animation: twinkle 3400ms var(--twinkle) ease-in-out infinite; }
+.hero[data-intro-chapter='korea'] .cityLight {
+  animation:
+    lightOn 700ms var(--light-delay) ease-out backwards,
+    twinkle 3400ms calc(var(--light-delay) + 700ms + var(--twinkle)) ease-in-out infinite;
+}
+.mapFrame[data-map-state='waiting'] .cityLight { animation: none; opacity: 0.3; }
+.lightGlow { fill: #ffe9a8; fill-opacity: 0.2; }
+.lightCore { fill: #fff6d6; }
 .poseFill {
   fill: url('#company-global-pose-fill');
   pointer-events: none;
@@ -256,11 +330,19 @@
 
 .routeLayer, .plugMoment, .mapLabel { pointer-events: none; }
 .mapFrame[data-map-state='waiting'] .route { opacity: 0.24; }
-.mapFrame[data-map-state='waiting'] :is(.routeLine, .routeTip) { display: none; }
+.mapFrame[data-map-state='waiting'] :is(.routeLine, .routeTip, .routeGlow, .routeShadow) { display: none; }
 .route { opacity: 0.25; }
 .route[data-highlighted='true'] { opacity: 1; }
 .routeTrail, .routeLine { fill: none; stroke: var(--route-color); stroke-linecap: round; }
 .routeTrail { stroke-width: 1.5; opacity: 0.35; stroke-dasharray: 2 6; }
+.routeShadow, .routeGlow {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  animation: draw 820ms var(--route-delay) cubic-bezier(0.32, 0.05, 0.19, 1) both;
+}
+.routeShadow { stroke: #010a18; stroke-opacity: 0.3; stroke-width: 4.5; }
+.routeGlow { stroke: var(--route-color); stroke-opacity: 0.2; stroke-width: 10; }
 .routeLine {
   stroke-width: 3;
   stroke-dasharray: 1;
@@ -281,7 +363,9 @@
 .mapFrame[data-map-state='waiting'] .routeComet { display: none; }
 .routeTip { fill: var(--route-color); animation: fillIn 240ms calc(var(--route-delay) + 610ms) both; }
 .hitArea { fill: transparent; }
-.destinationLayer g[data-map-destination] { cursor: pointer; }
+.destinationLayer g[data-map-destination] { pointer-events: auto; cursor: pointer; }
+.pinGlow { fill: var(--pin-color); fill-opacity: 0.14; pointer-events: none; }
+.destinationLayer g[data-selected='true'] > .pinGlow { fill-opacity: 0.3; }
 .pinPing {
   fill: none;
   stroke: var(--pin-color);
@@ -300,16 +384,13 @@
 .socket { fill: var(--pin-color); }
 .socketSlots { fill: none; stroke: #15304b; stroke-width: 1.7; stroke-linecap: round; }
 .destinationLayer :is(g:hover, g[data-selected='true']) > .pinHalo { fill: var(--pin-color); fill-opacity: 0.35; stroke-width: 3; opacity: 1; }
-.mapLabel text {
-  fill: #dbedf8;
-  stroke: #0d2942;
-  stroke-width: 5;
-  stroke-linejoin: round;
-  paint-order: stroke;
-  font-size: 22px;
-  font-weight: 900;
-}
-.mapLabel[data-selected='true'] text { fill: #fff0bd; }
+.labelChip { transform-box: view-box; }
+.labelChip rect { fill: #08203a; fill-opacity: 0.88; stroke: var(--pin-color); stroke-opacity: 0.62; stroke-width: 1.2; }
+.labelChip circle { fill: var(--pin-color); }
+.labelChip text { fill: #e8f3fb; font-size: 19px; font-weight: 850; }
+.mapLabel[data-selected='true'] .labelChip rect { fill: var(--pin-color); fill-opacity: 1; stroke-opacity: 1; }
+.mapLabel[data-selected='true'] .labelChip circle { fill: #10243b; }
+.mapLabel[data-selected='true'] .labelChip text { fill: #10243b; }
 
 .plugMascot { animation: plugIn 1060ms var(--plug-delay) both; }
 .plugFlash { animation: plugSpark 550ms calc(var(--plug-delay) + 415ms) both; }
@@ -453,6 +534,9 @@
   71%, 100% { opacity: 0; stroke-dashoffset: -0.97; }
 }
 @keyframes ping { from { opacity: 0.9; transform: scale(0.9); } to { opacity: 0; transform: scale(2.6); } }
+@keyframes sonar { from { opacity: 0.6; transform: scale(0.5); } to { opacity: 0; transform: scale(7); } }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes lightOn { from { opacity: 0; } }
 @keyframes dotPulse { from { scale: 0.8; } to { scale: 1.35; } }
 @keyframes chapterProgress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes worldReveal { from { opacity: 0.32; transform: scale(1.19); } to { opacity: 1; transform: scale(1); } }
@@ -511,6 +595,10 @@
   .mapFrame { border-radius: 11px; padding: 4px; }
   .plugMascot { scale: 1.2; }
   .plugFlash text { font-size: 26px; }
+  .labelChip { scale: 1.3; }
+  .mapStack[data-map-scope='world'] .labelChip { scale: 1.16; }
+  .seaLabel { font-size: 22px; }
+  .insetLabel { font-size: 17px; }
   .regionList { margin-block: 8px; }
   .regionList button { font-size: 11px; }
   .scene { min-height: 109px; padding: 9px 10px 11px; }

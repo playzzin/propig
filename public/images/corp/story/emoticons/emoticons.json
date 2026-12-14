@@ -1,0 +1,144 @@
+{
+  "done": true,
+  "version": 2,
+  "frameSize": 384,
+  "items": [
+    {
+      "id": "base",
+      "frames": 4,
+      "file": "base.webp",
+      "bytes": 108866
+    },
+    {
+      "id": "hello",
+      "frames": 4,
+      "file": "hello.webp",
+      "bytes": 111096
+    },
+    {
+      "id": "ok",
+      "frames": 4,
+      "file": "ok.webp",
+      "bytes": 110800
+    },
+    {
+      "id": "lol",
+      "frames": 4,
+      "file": "lol.webp",
+      "bytes": 121050
+    },
+    {
+      "id": "angry",
+      "frames": 4,
+      "file": "angry.webp",
+      "bytes": 104874
+    },
+    {
+      "id": "cry",
+      "frames": 4,
+      "file": "cry.webp",
+      "bytes": 119660
+    },
+    {
+      "id": "heart",
+      "frames": 4,
+      "file": "heart.webp",
+      "bytes": 105344
+    },
+    {
+      "id": "sleep",
+      "frames": 4,
+      "file": "sleep.webp",
+      "bytes": 111298
+    },
+    {
+      "id": "eat",
+      "frames": 4,
+      "file": "eat.webp",
+      "bytes": 110808
+    },
+    {
+      "id": "work",
+      "frames": 4,
+      "file": "work.webp",
+      "bytes": 118590
+    },
+    {
+      "id": "run",
+      "frames": 4,
+      "file": "run.webp",
+      "bytes": 129104
+    },
+    {
+      "id": "bow",
+      "frames": 4,
+      "file": "bow.webp",
+      "bytes": 83368
+    },
+    {
+      "id": "shock",
+      "frames": 4,
+      "file": "shock.webp",
+      "bytes": 115108
+    },
+    {
+      "id": "think",
+      "frames": 4,
+      "file": "think.webp",
+      "bytes": 99362
+    },
+    {
+      "id": "dance",
+      "frames": 4,
+      "file": "dance.webp",
+      "bytes": 107312
+    },
+    {
+      "id": "no",
+      "frames": 4,
+      "file": "no.webp",
+      "bytes": 98374
+    },
+    {
+      "id": "fighting",
+      "frames": 4,
+      "file": "fighting.webp",
+      "bytes": 112310
+    },
+    {
+      "id": "phone",
+      "frames": 4,
+      "file": "phone.webp",
+      "bytes": 99880
+    },
+    {
+      "id": "coffee",
+      "frames": 4,
+      "file": "coffee.webp",
+      "bytes": 108148
+    },
+    {
+      "id": "wallet",
+      "frames": 4,
+      "file": "wallet.webp",
+      "bytes": 110278
+    }
+  ],
+  "props": [
+    "heart",
+    "star",
+    "coin",
+    "flame",
+    "anger",
+    "drop",
+    "puff",
+    "dust",
+    "note",
+    "bang",
+    "question",
+    "bulb",
+    "moth",
+    "cross",
+    "paper"
+  ]
+}
