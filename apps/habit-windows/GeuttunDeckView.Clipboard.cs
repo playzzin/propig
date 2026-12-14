@@ -6,7 +6,8 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
-    private const string BindingFormat = "ProPig.XL.KeyReference.v1";
+    private const string BindingFormat = ProgramTransfer.DeckFormat;
+    private ProgramTransfer? transfer;
     private readonly record struct CopiedKey(int Row, int Column, GeuttunDeckKey Key);
     private sealed record CopiedBinding(Guid Token, string Profile, CopiedKey[] Keys, int Rows, int Columns, bool IsBlock,
         GeuttunDeckPage[] Groups);
@@ -21,7 +22,7 @@ internal sealed partial class GeuttunDeckView
         CopyBindings([.. selectedSlots], isBlock: true);
     }
 
-    // Place only a random reference on the Windows clipboard. Paths, URLs and custom artwork stay in this view.
+    // Place only a random reference on the Windows clipboard. Only explicit paste can request an in-process copy.
     private void CopyBindings(int[] slots, bool isBlock)
     {
         if (!IsLoaded || !current() || launching || RegistrationInProgress || !FlushInspectorEdit() || state == null || Page is not { } page) return;
@@ -54,8 +55,12 @@ internal sealed partial class GeuttunDeckView
             writeClipboard(data);
             if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != profile) return;
             copiedBinding = copy;
+            transfer = new(store.LinkedLauncher, copy.Token,
+                () => ReferenceEquals(copiedBinding, copy) && IsLoaded && current() && state != null &&
+                    store.ActiveProfile(state) == profile,
+                items: () => keys.Select(item => ProgramTransfer.AsButton(item.Key)).ToArray());
             Say(isBlock ? $"✓ 키 {keys.Length}개 복사됨 · 왼쪽 위에 놓을 키를 선택하고 Ctrl+V를 누르세요."
-                : $"✓ ‘{keys[0].Key.Title}’ 복사됨 · 같은 프로필에서 붙일 키를 선택하고 Ctrl+V를 누르세요.");
+                : $"✓ ‘{keys[0].Key.Title}’ 복사됨 · 키나 런처 빈칸에서 Ctrl+V");
         }
         catch (ExternalException) { Say("! 클립보드를 사용할 수 없습니다. 잠시 후 다시 복사하세요.", warning: true); }
         catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }

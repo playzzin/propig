@@ -151,6 +151,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Leave()
     {
+        if (ProgramFinder is { } finder) finder.IsOpen = false;
         StopKnob();
         GeuttunDeckStore.RoutingChanged -= OnRoutingChanged;
         routing = null;
@@ -227,7 +228,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         try
         {
             var previous=state!;
-            state = write();
+            state = cleared == null ? RememberEdit(at, write, message) : write();
             if (cleared != null)
             {
                 moveSource = null;
@@ -238,7 +239,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
             CloseForm();
             RenderGroups();
-            Say(message, cleared: cleared);
+            Say(message, cleared: cleared, offerUndo: cleared == null && state.Revision != at.Revision);
             FocusGroup(focus);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
@@ -275,7 +276,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Say(error.Message, true);
     }
 
-    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null, bool directSlot = false)
+    private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null, bool directSlot = false,
+        LauncherItem[]? copied = null)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -290,25 +292,34 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             // Copy the OLE data on the UI thread before resolving the user's chosen paths.
             var items = await Task.Run(() => entries.Select(QuickLauncherStore.FromEntry).ToArray());
             if (!Valid(at)) return;
+            if (copied != null)
+            {
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (items[i].Action != copied[i].Action) throw new ArgumentException("바로가기 종류가 바뀌었어요. 다시 등록해 주세요.");
+                    items[i] = items[i] with { Title = copied[i].Title, Icon = copied[i].Icon };
+                }
+            }
             if (chosenName != null && items.Length == 1) items[0] = items[0] with { Title = chosenName };
             var before = state!;
             bool spread = directSlot && emptySlot.HasValue && groupId == null && items.Length > 1 &&
-                items.All(i => i.Action == "app" && i.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
-            state = spread ? store.AddSeparately(at.Revision, items, emptySlot) :
+                (copied != null || items.All(i => i.Action == "app"));
+            LauncherState AddItems() => spread ? store.AddSeparately(at.Revision, items, emptySlot) :
                 emptySlot is {} slot && groupId == null ? store.AddAt(at.Revision, slot, chosenName, items) :
                 insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
                 store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
+            state = RememberEdit(at, AddItems, copied != null ? "그뚠뎃에서 복사" : "바로가기 등록");
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
                 state.Groups.First(g => g.Id == groupId);
             if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
             CloseForm();
             RenderGroups();
-            if (spread) Say($"{saved.Slot + 1}번부터 빈칸에 바로가기 {state.Groups.Count - before.Groups.Count}개를 등록했어요.");
-            else if (created && compact) Say($"{saved.Slot + 1}번 칸에 ‘{saved.Name}’을 등록했어요.");
+            if (spread) Say($"{saved.Slot + 1}번부터 빈칸에 바로가기 {state.Groups.Count - before.Groups.Count}개를 등록했어요.", offerUndo: true);
+            else if (created && compact) Say($"{saved.Slot + 1}번 칸에 ‘{saved.Name}’을 등록했어요.", offerUndo: true);
             else if (created) Say($"‘{saved.Name}’ 바로가기를 만들었습니다.");
             else if (state.Revision == before.Revision) Say("이미 그룹에 등록된 항목입니다.");
-            else Say($"‘{saved.Name}’에 항목을 추가했습니다.");
+            else Say($"‘{saved.Name}’에 항목을 추가했습니다.", offerUndo: true);
             if (restoreFocus) FocusGroup(saved.Id);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
@@ -387,7 +398,14 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (e.Handled || busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (compact && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control &&
+            Keyboard.FocusedElement is not TextBox && (ManagerWindow == null || showingConfiguration))
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) FindProgram();
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
             HandleTransferKey(e.Key, e.OriginalSource as DependencyObject, e.IsRepeat))
         { e.Handled = true; return; }

@@ -14,17 +14,17 @@ internal sealed partial class DeckMatch
     public string? Warning { get; init; }
     public bool Hidden { get; init; }
     public bool CanEdit => Key != null && !Hidden;
-    public bool NeedsReview => Warning != null;
-    public string? Badge => Warning switch
+    public bool NeedsReview => Notice != null;
+    public string? Badge => Notice switch
     {
         "실행 그룹 연결 끊김" or "프로필 연결 끊김" => "연결 끊김",
         "실행 그룹 확인 필요" => "확인 필요",
-        "현재 배열 밖" or "동작 미설정" or null => Warning,
+        "현재 배열 밖" or "동작 미설정" or "경로 확인" or "중복" or null => Notice,
         _ => "동작 확인"
     };
     public string Location => Slot is int slot ? $"{slot + 1:00}" : "페이지";
     public string Accessible => $"{Title} · {Detail}" + (Slot is int ? $" · {Location}번 키" : "") +
-        (Warning == null ? "" : $" · {Warning}");
+        (Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "");
 
     private const string Consonants = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
     private static string Initials(string value) => string.Create(value.Length, value, (chars, text) =>

@@ -31,20 +31,36 @@ internal sealed partial class DeckFinder : UserControl
 {
     private readonly List<DeckMatch> index;
     private readonly Action<DeckMatch?, bool> accept;
+    private readonly ProgramLibrary library;
+    private readonly Func<bool> current;
+    private readonly CancellationTokenSource stop = new();
     private Button filter;
     private bool composing;
     private DeckMatch? pressed;
 
-    internal DeckFinder(List<DeckMatch> index, string profile, Action<DeckMatch?, bool> accept)
+    internal DeckFinder(List<DeckMatch> index, string profile, Action<DeckMatch?, bool> accept,
+        QuickLauncherStore owner, Func<bool> current, bool launcher = false)
     {
+        library = new(owner);
+        this.current = current;
         this.index = index;
         this.accept = accept;
         InitializeComponent();
         Context.Text = profile;
         Context.ToolTip = $"현재 프로필 · {profile}";
+        if (launcher)
+        {
+            PageFilter.Visibility = Visibility.Collapsed;
+            Hint.Text = "버튼·그룹 이름, 초성, #번호";
+            AutomationProperties.SetName(Query, Hint.Text);
+        }
+        foreach (var row in index) row.ProgramId = ProgramLibrary.Identity(row.Key);
+        foreach (var group in index.Where(r => r.ProgramId != null).GroupBy(r => r.ProgramId).Where(g => g.Count() > 1))
+            foreach (var row in group) row.Duplicate = true;
         filter = Everything;
-        Review.Content = $"점검 {index.Count(m => m.NeedsReview)}";
-        foreach (var choice in new[] { Everything, PageFilter, Review })
+        Loaded += LoadIndicators;
+        Unloaded += (_, _) => stop.Cancel();
+        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review })
             choice.Click += (_, _) => { filter = choice; Refresh(); Query.Focus(); };
         Dismiss.Click += (_, _) => accept(null, false);
         ResetFilter.Click += (_, _) =>
@@ -80,28 +96,78 @@ internal sealed partial class DeckFinder : UserControl
         Refresh();
     }
 
+    private async void LoadIndicators(object sender, RoutedEventArgs e)
+    {
+        Loaded -= LoadIndicators;
+        if (!index.Any(m => m.CanStar)) return;
+        try
+        {
+            var saved = await Task.Run(library.Read);
+            if (!stop.IsCancellationRequested && current() && !starChanged && saved.Count > 0) ApplyStars(saved);
+        }
+        catch (Exception error) when (ProgramLibrary.StorageError(error)) { StarError(); }
+        if (stop.IsCancellationRequested || !current()) return;
+        var missing = await Task.Run(() => ProgramLibrary.CheckPaths(index, stop.Token));
+        if (stop.IsCancellationRequested || !current() || missing.Count == 0) return;
+        foreach (var row in index) row.Missing = row.ProgramId is { } id && missing.Contains(id);
+        Refresh(Results.SelectedItem as DeckMatch);
+    }
+
+    private bool starChanged;
+    private void StarClicked(object sender, RoutedEventArgs e)
+    {
+        pressed = null;
+        if (sender is Button { DataContext: DeckMatch match }) ToggleStar(match);
+    }
+
+    private void ToggleStar(DeckMatch match)
+    {
+        if (match.ProgramId is not { } id || !IsLoaded || !current()) return;
+        try
+        {
+            var saved = library.Set(id, !match.Favorite);
+            starChanged = true;
+            ApplyStars(saved, match);
+            Query.Focus();
+        }
+        catch (Exception error) when (ProgramLibrary.StorageError(error)) { StarError(); }
+    }
+
+    private void ApplyStars(HashSet<string> saved, DeckMatch? focus = null)
+    {
+        foreach (var row in index) row.Favorite = row.ProgramId is { } id && saved.Contains(id);
+        Refresh(focus ?? Results.SelectedItem as DeckMatch);
+    }
+
+    private void StarError()
+    {
+        Context.Text = "즐겨찾기 확인 필요";
+        Context.ToolTip = "이 계정의 즐겨찾기 파일을 확인한 뒤 다시 시도해 주세요.";
+    }
+
     private DeckMatch? RowAt(object source) => source is DependencyObject child &&
         ItemsControl.ContainerFromElement(Results, child) is ListBoxItem { DataContext: DeckMatch row } ? row : null;
 
-    private void Refresh()
+    private void Refresh(DeckMatch? keep = null)
     {
         pressed = null;
+        Review.Content = $"점검 {index.Count(m => m.NeedsReview)}";
         Hint.Visibility = Query.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var choice in new[] { Everything, PageFilter, Review })
+        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review })
         {
             if (choice == filter) choice.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
             else choice.ClearValue(BackgroundProperty);
             AutomationProperties.SetItemStatus(choice, choice == filter ? "선택됨" : "");
         }
         var rows = DeckMatch.Filter(index.Where(row => filter == Everything ||
-            (filter == PageFilter ? row.Key == null : row.NeedsReview)), Query.Text).ToList();
+            (filter == PageFilter ? row.Key == null : filter == Favorites ? row.Favorite : row.NeedsReview)), Query.Text).ToList();
         Count.Text = $"{rows.Count}개";
         Results.Height = Math.Clamp(rows.Count, 2, 6) * 48 + 6;
         Results.ItemsSource = rows;
-        Results.SelectedIndex = rows.Count > 0 ? 0 : -1;
+        Results.SelectedIndex = rows.Count == 0 ? -1 : keep == null ? 0 : Math.Max(0, rows.IndexOf(keep));
         Empty.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
-        EmptyTitle.Text = filter == Review && string.IsNullOrWhiteSpace(Query.Text)
-            ? "점검할 키가 없어요" : "일치하는 키나 페이지가 없어요";
+        EmptyTitle.Text = string.IsNullOrWhiteSpace(Query.Text) && filter == Favorites ? "별표를 눌러 즐겨찾기에 추가하세요" :
+            filter == Review && string.IsNullOrWhiteSpace(Query.Text) ? "점검할 항목이 없어요" : "일치하는 항목이 없어요";
         RefreshSelection();
     }
 
@@ -121,7 +187,14 @@ internal sealed partial class DeckFinder : UserControl
 
     private void Navigate(object sender, KeyEventArgs e)
     {
-        if (e.Handled || composing || e.Key is Key.ImeProcessed or Key.DeadCharProcessed || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (e.Handled || composing || e.Key is Key.ImeProcessed or Key.DeadCharProcessed) return;
+        if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control && Results.SelectedItem is DeckMatch match)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ToggleStar(match);
+            return;
+        }
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
         if (e.Key == Key.Escape) { e.Handled = true; accept(null, false); return; }
         if (e.Key == Key.F2) { e.Handled = true; Submit(true); return; }
         if (!Query.IsKeyboardFocusWithin && !Results.IsKeyboardFocusWithin) return;

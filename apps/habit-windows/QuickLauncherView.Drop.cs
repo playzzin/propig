@@ -72,7 +72,7 @@ internal sealed partial class QuickLauncherView
             e.Handled = true;
             if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates);
             if (e.Effects == DragDropEffects.None) { ClearHighlight(); return; }
             bool managerArea = ReferenceEquals(target, managerRoot) || ReferenceEquals(target, drop);
             var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard || emptySlot.HasValue || firstVacancy ? target : compact && !managerArea ? CharacterButton! : drop);
@@ -80,7 +80,7 @@ internal sealed partial class QuickLauncherView
                 e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
             Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null,
-                e.Effects == DragDropEffects.Move ? "이동" : "등록");
+                e.Effects == DragDropEffects.Move ? "이동" : drag != null ? "복사" : "등록");
         }
         target.DragEnter += Over;
         target.DragOver += Over;
@@ -95,10 +95,10 @@ internal sealed partial class QuickLauncherView
             e.Handled = true;
             if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates);
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
-            if (e.Effects == DragDropEffects.Move && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
+            if (e.Effects is DragDropEffects.Move or DragDropEffects.Copy && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
             else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (firstVacancy ? FirstFreeInView() : null),
                 directSlot: emptySlot.HasValue);
         };
@@ -107,7 +107,7 @@ internal sealed partial class QuickLauncherView
     private bool OverInput(object source) => input != null && source is Visual visual &&
         (ReferenceEquals(visual, input) || visual.IsDescendantOf(input));
 
-    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot)
+    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot, DragDropKeyStates modifiers)
     {
         if (busy || !Live || state == null) return DragDropEffects.None;
         var at = new At(lifetime, state.Revision);
@@ -119,7 +119,10 @@ internal sealed partial class QuickLauncherView
                 // The serialized value is only a nonce. The active in-process drag supplies source and revision.
                 return drag is { } own && own.Position == at && (emptySlot.HasValue || (groupId != null && groupId != own.Source)) &&
                     data.TryGetData<string>(GroupFormat, false, out var token) && token == own.Token
-                    ? allowed & DragDropEffects.Move : DragDropEffects.None;
+                    ? modifiers.HasFlag(DragDropKeyStates.ControlKey)
+                        ? emptySlot.HasValue ? allowed & DragDropEffects.Copy : DragDropEffects.None
+                        : allowed & DragDropEffects.Move
+                    : DragDropEffects.None;
             }
             if (drag != null || !GeuttunDeckDropData.Advertised(data)) return DragDropEffects.None;
             if ((groupId == null || edge.HasValue) && state.Groups.Count >= QuickLauncherStore.MaxGroups) return DragDropEffects.None;
@@ -216,7 +219,7 @@ internal sealed partial class QuickLauncherView
             anchor = null;
             e.Handled = true;
             origin.ReleaseMouseCapture();
-            DragGroup(id, payload => DragDrop.DoDragDrop(origin, payload, DragDropEffects.Move));
+            DragGroup(id, payload => DragDrop.DoDragDrop(origin, payload, DragDropEffects.Move | DragDropEffects.Copy));
         };
     }
 
@@ -230,8 +233,13 @@ internal sealed partial class QuickLauncherView
         try
         {
             var effect = performDrag(data);
-            if (effect == DragDropEffects.Move && ReferenceEquals(drag, session) &&
-                Valid(at))
+            if (!ReferenceEquals(drag, session) || !Valid(at) || state == null) return;
+            if (effect == DragDropEffects.Copy && session.EmptySlot is int free)
+            {
+                var source = state.Groups.Single(g => g.Id == groupId);
+                PlaceButton(at, CopyOf(state, source, false), state.ActiveProfileId, free);
+            }
+            else if (effect == DragDropEffects.Move)
             {
                 if(session.EmptySlot is {} vacant) Save(at,()=>store.MoveTo(at.Revision,groupId,vacant),$"{vacant+1}번 칸으로 옮겼습니다.",groupId);
                 else if(session.Destination is {} target)

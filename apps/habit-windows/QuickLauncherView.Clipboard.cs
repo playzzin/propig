@@ -7,7 +7,8 @@ namespace ProPig.Habits;
 
 internal sealed partial class QuickLauncherView
 {
-    private const string TicketFormat = "ProPig.QuickLauncher.Clipboard.v1";
+    private const string TicketFormat = ProgramTransfer.LauncherFormat;
+    private ProgramTransfer? transfer;
     private sealed record LauncherClip(byte[] Ticket, QuickLauncherStore.ProfileCopy? Profile = null,
         QuickLauncherStore.ButtonCopy? Button = null, string? Reorder = null);
     private sealed record LastEdit(long Revision, Func<LauncherState> Restore, string Description);
@@ -24,6 +25,10 @@ internal sealed partial class QuickLauncherView
         writeClipboard(data);
         if (!Valid(at)) return;
         clip = next;
+        transfer = next.Button is { Move: false } copied
+            ? new(store, new Guid(next.Ticket), () => ReferenceEquals(clip, next) && Valid(at) &&
+                state?.ActiveProfileId == copied.Profile && store.Read().Revision == at.Revision,
+                key: () => ProgramTransfer.AsKey(copied.Profile, copied.Group)) : null;
         if (InProfiles) DrawConfiguration("", message, "QuickLauncherProfileSelect-" + focusProfile);
         else Say(message);
     }
@@ -143,6 +148,16 @@ internal sealed partial class QuickLauncherView
                 Say("런처 프로필 또는 내보낸 .geuttun-launcher.json 파일을 복사해 주세요.", true);
                 return;
             }
+            if (data?.GetDataPresent(ProgramTransfer.DeckFormat, false) == true)
+            {
+                if (groupId != null || emptySlot == null)
+                    throw new ArgumentException("런처의 빈칸을 선택하고 Ctrl+V를 눌러 주세요.");
+                var source = ProgramTransfer.Resolve(data, ProgramTransfer.DeckFormat, store);
+                var copied = source.Buttons();
+                var entries = copied.Select(item => new GeuttunDeckDropData.Entry(item.Action != "web", item.Target)).ToArray();
+                _ = Register(at, null, entries, emptySlot: emptySlot, directSlot: true, copied: copied);
+                return;
+            }
             Capture(at, groupId, () => data, emptySlot: emptySlot, directSlot: emptySlot.HasValue);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
@@ -156,7 +171,8 @@ internal sealed partial class QuickLauncherView
         try
         {
             var data = readClipboard();
-            if (data == null || !data.GetDataPresent(TicketFormat, false) && !data.GetDataPresent(DataFormats.FileDrop, false))
+            if (data == null || !data.GetDataPresent(TicketFormat, false) && !data.GetDataPresent(ProgramTransfer.DeckFormat, false) &&
+                !data.GetDataPresent(DataFormats.FileDrop, false))
                 return false;
             Paste(at, null, slot, slotOnly: true, payload: data);
         }

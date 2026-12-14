@@ -135,7 +135,7 @@ internal sealed partial class GeuttunDeckView
             if (Focused()) _ = RegisterFrom(slot, readClipboard);
             e.Handled = true;
         }, (_, e) => { e.CanExecute = Focused() && !launching && !RegistrationInProgress && !IsBackSlot(slot); e.Handled = true; }));
-        DragDropEffects Inspect(IDataObject data, DragDropEffects allowed, out DropSource source)
+        DragDropEffects Inspect(IDataObject data, DragDropEffects allowed, DragDropKeyStates modifiers, out DropSource source)
         {
             source = DropSource.External;
             if (!current() || !IsLoaded || launching || RegistrationInProgress || Page == null || IsBackSlot(slot)) return DragDropEffects.None;
@@ -144,7 +144,11 @@ internal sealed partial class GeuttunDeckView
                 if (data.GetDataPresent(DragFormat, false))
                 {
                     source = DropSource.Swap;
-                    return CanDropKey(data, slot) ? allowed & DragDropEffects.Move : DragDropEffects.None;
+                    if (!CanDropKey(data, slot)) return DragDropEffects.None;
+                    if (modifiers.HasFlag(DragDropKeyStates.ControlKey))
+                        return !Page.Keys.ContainsKey(slot) && dragging?.Origin.Key.Action != "group"
+                            ? allowed & DragDropEffects.Copy : DragDropEffects.None;
+                    return allowed & DragDropEffects.Move;
                 }
                 if (catalogDrag is { } catalog && data.GetDataPresent(GeuttunDeckCatalogDrag.Format, false))
                 {
@@ -162,11 +166,17 @@ internal sealed partial class GeuttunDeckView
         }
         void Over(object sender, DragEventArgs e)
         {
-            e.Effects = Inspect(e.Data, e.AllowedEffects, out var source);
+            e.Effects = Inspect(e.Data, e.AllowedEffects, e.KeyStates, out var source);
             e.Handled = true;
             if (e.Effects == DragDropEffects.None) { CancelKeyHover(); ClearDropHint(); return; }
             if (source == DropSource.Swap)
             {
+                if (e.Effects == DragDropEffects.Copy)
+                {
+                    CancelKeyHover();
+                    PaintDropHint(button, "add", $"{slot + 1}번 복사", $"{slot + 1}번 복사");
+                    return;
+                }
                 ConsiderKeyHover(button, slot);
                 if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
                 else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 폴더에 놓기");
@@ -191,12 +201,12 @@ internal sealed partial class GeuttunDeckView
         };
         button.PreviewDrop += (_, e) =>
         {
-            e.Effects = Inspect(e.Data, e.AllowedEffects, out var kind);
+            e.Effects = Inspect(e.Data, e.AllowedEffects, e.KeyStates, out var kind);
             e.Handled = true;
             ClearDropHint();
             if (e.Effects == DragDropEffects.None) return;
             if (kind == DropSource.Swap && dragging is { } source)
-                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot), ReadyToGroup(slot));
+                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot), ReadyToGroup(slot), e.Effects == DragDropEffects.Copy);
             else if (kind == DropSource.Catalog && catalogDrag is { } catalog)
                 catalog.Destination = catalog.At with { Slot = slot };
             else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
@@ -316,6 +326,13 @@ internal sealed partial class GeuttunDeckView
             if (data.GetDataPresent(BindingFormat, false))
             {
                 OfferCopiedBinding(at, data);
+                return;
+            }
+            if (data.GetDataPresent(ProgramTransfer.LauncherFormat, false))
+            {
+                if (at.Keys.ContainsKey(slot)) throw new ArgumentException("비어 있는 키에 붙여넣어 주세요.");
+                var key = ProgramTransfer.Resolve(data, ProgramTransfer.LauncherFormat, store.LinkedLauncher).Key();
+                if (SameRegistration(at)) OfferRegistration(at, [new(slot, null, key)], label: "런처에서 복사");
                 return;
             }
             var entries = GeuttunDeckDropData.Capture(data, buttons.Count);

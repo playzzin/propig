@@ -49,7 +49,7 @@ internal sealed partial class GeuttunDeckView
         var focus = Keyboard.FocusedElement as UIElement;
         var openedAt = revision;
         DeckFinder? finder = null;
-        finder = new DeckFinder(matches, name, Accept);
+        finder = new DeckFinder(matches, name, Accept, store.LinkedLauncher, () => CanLocate && openedAt == revision);
         var work = host?.MonitorWorkArea() ?? SystemParameters.WorkArea;
         finder.Width = Math.Min(work.Width, Math.Clamp(ActualWidth - 8, 336, 456));
         finder.MaxHeight = Math.Clamp(work.Height - 16, 195, 460);

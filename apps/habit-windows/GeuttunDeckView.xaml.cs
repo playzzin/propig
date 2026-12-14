@@ -165,7 +165,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         else if (value && state != null) EditingHint();
     }
 
-    private void EditingHint() => Say("Ctrl+클릭으로 키를 고르고 Shift+클릭으로 범위를 선택하세요. Ctrl+A로 모두 선택합니다.");
+    private void EditingHint() => Say("끌어서 이동 · Ctrl+끌기로 빈칸에 복사 · Shift+클릭으로 범위 선택 · Ctrl+A 전체 선택");
 
     private Button CreateSlot(int slot)
     {
@@ -231,18 +231,18 @@ internal sealed partial class GeuttunDeckView : UserControl
                 e.Handled = true;
                 return;
             }
-            dragStart = Keyboard.Modifiers == ModifierKeys.None ? e.GetPosition(this) : null;
+            dragStart = Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Control ? e.GetPosition(this) : null;
         };
         button.PreviewMouseMove += (_, e) =>
         {
-            if (!editing || !current() || RegistrationInProgress || Keyboard.Modifiers != ModifierKeys.None ||
+            if (!editing || !current() || RegistrationInProgress || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Control) ||
                 e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
                 Page is not { } page || !page.Keys.ContainsKey(slot)) return;
             var here = e.GetPosition(this);
             if (Math.Abs(here.X - p.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(here.Y - p.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             dragStart = null;
-            DragKey(slot, data => DragDrop.DoDragDrop(button, data, DragDropEffects.Move));
+            DragKey(slot, data => DragDrop.DoDragDrop(button, data, DragDropEffects.Move | DragDropEffects.Copy));
             e.Handled = true;
         };
         BindSelectionCopy(button);
