@@ -64,6 +64,23 @@ internal static partial class QuickLauncherChecks
         try
         {
             a.Show(); b.Show(); Pump();
+            a.Activate(); Pump();
+            bool PressAt(int i, Key key, ModifierKeys mods = ModifierKeys.Control) =>
+                Slot(i).Focus() && GeuttunDeckInspectorChecks.SendKey(Slot(i), key, mods);
+            Check(PressAt(1, Key.X) && KeyAt(1) == original, "A cut leaves its source intact.");
+            Reject(() => ProgramTransfer.Resolve(data!, ProgramTransfer.DeckFormat, launcher));
+            Check(PressAt(2, Key.Escape, ModifierKeys.None) && PressAt(2, Key.V) &&
+                KeyAt(1) == original && KeyAt(2) == null, "Esc cancels cut without deleting anything.");
+            Check(PressAt(1, Key.X) && PressAt(2, Key.Insert, ModifierKeys.Shift) &&
+                KeyAt(1) == null && KeyAt(2) == original, "Shift+Insert moves the button including its artwork.");
+            Check(PressAt(3, Key.V) && KeyAt(3) == null && KeyAt(2) == original, "Only one paste can consume a cut.");
+            Check(PressAt(2, Key.Z) && KeyAt(1) == original && KeyAt(2) == null, "Ctrl+Z restores both ends together.");
+            Check(PressAt(1, Key.Insert) && PressAt(3, Key.V) && KeyAt(3) == original, "Ctrl+Insert copies.");
+            Check(PressAt(1, Key.X) && PressAt(3, Key.V) && KeyAt(1) == original && KeyAt(3) == original,
+                "Moving onto an occupied slot never overwrites its key.");
+            Check(PressAt(1, Key.Z) && KeyAt(3) == null && KeyAt(1) == original && runs == 0, "No accidental activation.");
+            CheckLegacy();
+            Console.WriteLine("PASS deck cut, paste, cancellation, occupied keys, Insert aliases, undo, artwork and legacy bindings.");
             CopyToLauncher();
             var other = new QuickLauncherStore(root, "other");
             Reject(() => ProgramTransfer.Resolve(data!, ProgramTransfer.DeckFormat, other));

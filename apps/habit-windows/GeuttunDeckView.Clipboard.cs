@@ -10,7 +10,7 @@ internal sealed partial class GeuttunDeckView
     private ProgramTransfer? transfer;
     private readonly record struct CopiedKey(int Row, int Column, GeuttunDeckKey Key);
     private sealed record CopiedBinding(Guid Token, string Profile, CopiedKey[] Keys, int Rows, int Columns, bool IsBlock,
-        GeuttunDeckPage[] Groups);
+        GeuttunDeckPage[] Groups, string? MovePage, int[] Origins);
     private readonly Action<IDataObject> writeClipboard;
     private CopiedBinding? copiedBinding;
 
@@ -23,7 +23,7 @@ internal sealed partial class GeuttunDeckView
     }
 
     // Place only a random reference on the Windows clipboard. Only explicit paste can request an in-process copy.
-    private void CopyBindings(int[] slots, bool isBlock)
+    private void CopyBindings(int[] slots, bool isBlock, bool move = false)
     {
         if (!IsLoaded || !current() || launching || RegistrationInProgress || !FlushInspectorEdit() || state == null || Page is not { } page) return;
         var occupied = slots.Where(page.Keys.ContainsKey).ToArray();
@@ -49,16 +49,22 @@ internal sealed partial class GeuttunDeckView
             var keys = occupied.Select(slot => new CopiedKey(slot / columns - top, slot % columns - left, page.Keys[slot])).ToArray();
             var targets = keys.Where(entry => entry.Key.Action == "group").Select(entry => entry.Key.Target).ToHashSet();
             var groups = saved.Pages.Where(group => targets.Contains(group.Id)).Select(group => group with { Keys = new(group.Keys) }).ToArray();
-            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock, groups);
+            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock, groups,
+                move ? page.Id : null, move ? occupied : []);
             var data = new DataObject();
             data.SetData(BindingFormat, new MemoryStream(copy.Token.ToByteArray(), writable: false), autoConvert: false);
             writeClipboard(data);
             if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != profile) return;
             copiedBinding = copy;
-            transfer = new(store.LinkedLauncher, copy.Token,
+            transfer = move ? null : new(store.LinkedLauncher, copy.Token,
                 () => ReferenceEquals(copiedBinding, copy) && IsLoaded && current() && state != null &&
                     store.ActiveProfile(state) == profile,
                 items: () => keys.Select(item => ProgramTransfer.AsButton(item.Key)).ToArray());
+            if (move)
+            {
+                Say($"키 {keys.Length}개 이동 준비 · 이 페이지의 빈칸에서 Ctrl+V · Esc 취소");
+                return;
+            }
             Say(isBlock ? $"✓ 키 {keys.Length}개 복사됨 · 왼쪽 위에 놓을 키를 선택하고 Ctrl+V를 누르세요."
                 : $"✓ ‘{keys[0].Key.Title}’ 복사됨 · 키나 런처 빈칸에서 Ctrl+V");
         }
@@ -73,6 +79,11 @@ internal sealed partial class GeuttunDeckView
             !data.TryGetData<MemoryStream>(BindingFormat, false, out var stream) || stream == null || stream.Length != 16 ||
             new Guid(stream.ToArray()) != copy.Token)
             throw new ArgumentException("이 창의 현재 프로필에서 키를 다시 복사하세요.");
+        if (copy.MovePage != null)
+        {
+            MoveCopiedKeys(at, copy);
+            return;
+        }
         if (copy.Groups.Length > 0 && Page?.IsGroup == true)
             throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
         var currentPages = state!.Pages.Where(page => !page.IsGroup).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
@@ -95,6 +106,41 @@ internal sealed partial class GeuttunDeckView
         // Store validation still verifies the active profile, destination page and expected contents atomically.
         if (copy.IsBlock) OfferCopiedBlock(at, copy);
         else OfferRegistration(at, [new(at.Slot, at.Keys.GetValueOrDefault(at.Slot), copy.Keys[0].Key)], existingBinding: true, addedGroups: copy.Groups);
+    }
+
+    private void CutKeys(int slot)
+    {
+        if (HasMultiSelection && selectedSlots.Contains(slot)) CopyBindings([.. selectedSlots], true, move: true);
+        else CopyBindings([slot], false, move: true);
+    }
+
+    // Cut is a pending intent. Delete and insert in one checked store edit after a valid paste.
+    // Never export a move as a copy to another window or clone the IDs of a moved folder.
+    private void MoveCopiedKeys(RegisterAt at, CopiedBinding copy)
+    {
+        if (at.Page != copy.MovePage || copy.Origins.Where((origin, i) =>
+                at.Keys.GetValueOrDefault(origin) != copy.Keys[i].Key).Any())
+            throw new InvalidOperationException("원본 키와 같은 페이지에서 다시 이동해 주세요.");
+        int columns = Keys.Columns;
+        if (at.Slot / columns + copy.Rows > Keys.Rows || at.Slot % columns + copy.Columns > columns)
+            throw new InvalidOperationException("선택한 키가 모두 들어갈 위치를 고르세요.");
+        var targets = copy.Keys.ToDictionary(k => at.Slot + k.Row * columns + k.Column, k => k.Key);
+        if (targets.Keys.Any(id => IsBackSlot(id) || at.Keys.ContainsKey(id) && !copy.Origins.Contains(id)))
+            throw new InvalidOperationException("다른 키가 있어요. 비어 있는 칸으로 옮겨 주세요.");
+        var changes = copy.Origins.Union(targets.Keys).Select(id =>
+            new GeuttunDeckSlotChange(id, at.Keys.GetValueOrDefault(id), targets.GetValueOrDefault(id))).ToArray();
+        if (changes.All(c => c.Value == c.Expected)) { Say("이미 그 자리에 있어요."); return; }
+        if (!CommitSlotChanges(at with { Kind = GeuttunDeckBatchKind.Edit }, changes,
+                restoring: true, label: $"키 {copy.Keys.Length}개 이동")) return;
+        copiedBinding = null;
+        // The inspector can reselect the destination only after RegisterFrom releases its busy guard.
+        var placedAt = RegistrationAt(targets.Keys.Min(), GeuttunDeckBatchKind.Edit);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!SameRegistration(placedAt) || RegistrationInProgress) return;
+            FollowPlacedKey(placedAt.Slot);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+        ShowLayoutNotice($"키 {copy.Keys.Length}개를 옮겼어요");
     }
 
     private void OfferCopiedBlock(RegisterAt at, CopiedBinding copy)

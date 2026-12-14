@@ -63,12 +63,11 @@ internal sealed class QuickLauncherArrangement
     internal bool Centered => Layout is "radial" or "honeycomb";
     internal double HubDiameter => Layout == "radial" ? Math.Clamp(Size.Width - 110, 44, 76) : 44;
 
-    internal const double FrameMargin = 8, HeaderHeight = 35, PageHeight = 28, SettingsHeight = 28;
+    internal const double FrameMargin = 8, PageHeight = 28, SettingsHeight = 28;
     internal double ShellWidth => Math.Max(138,Size.Width+16);
-    // A single profile needs no selector. Leave a small inset under the square dock's portrait.
-    internal double ProfileHeight(bool multiple) => multiple ? HeaderHeight : Centered ? 0 : 8;
+    internal double TopInset => Centered ? 0 : 8;
     internal double BottomHeight(bool overflow) => overflow ? PageHeight : Centered ? 0 : 8;
-    internal double ShellHeight(bool multiple, bool overflow) => ProfileHeight(multiple) + Size.Height + BottomHeight(overflow);
+    internal double ShellHeight(bool overflow) => TopInset + Size.Height + BottomHeight(overflow);
 
     internal static Thickness OpenInsets(string layout, string? mascot)
     {
@@ -89,28 +88,42 @@ internal sealed class QuickLauncherArrangement
     internal static bool HasOverflow(LauncherState? state) => PagesFor(state)>1;
 
     internal static Size Desired(string? layout,int buttonCount,string? mascot,bool folded = false,
-        bool multipleProfiles = false,bool overflow = false)
+        bool overflow = false)
     {
         if(IsStrip(layout))
         {
             if(folded) return new(StripBreadth,StripBreadth);
             int n=Math.Clamp(buttonCount,1,12);
             double length=n*StripCell+(n-1)*StripGap+2*StripPadding+StripSectionGap+
-                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSectionGap+StripSplit:0);
+                StripProfile+(overflow?StripSectionGap+StripSplit:0);
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }
         var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
         var dimensions=Create(layout,buttonCount);
         return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
-            dimensions.ShellHeight(multipleProfiles,overflow)+FrameMargin*2+inset.Top+inset.Bottom);
+            dimensions.ShellHeight(overflow)+FrameMargin*2+inset.Top+inset.Bottom);
+    }
+
+    // Earlier multi-profile docks split the portrait into arrows or reserved a 35 DIP heading.
+    // Only use this for recognizing zoom in saved bounds, never for a new live layout.
+    internal static Size PreviousProfileSize(string layout, int count, string mascot, bool overflow)
+    {
+        var size = Desired(layout, count, mascot, overflow: overflow);
+        const double extra = StripSplit - StripProfile;
+        return layout switch
+        {
+            "vertical" => new(size.Width, size.Height + extra),
+            "horizontal" => new(size.Width + extra, size.Height),
+            _ => new(size.Width, size.Height + 35 - Create(layout, count).TopInset)
+        };
     }
 
     // Before the character took over the toolbar, a strip ended in a 21 DIP menu and
     // a panel reserved 33 DIPs even on page one. Preserve zoom without reserving that space.
     internal static Size PreviousToolbarSize(string layout, int count, string mascot, bool multiple)
     {
-        var current = Desired(layout, count, mascot, multipleProfiles: multiple);
+        var current = multiple ? PreviousProfileSize(layout, count, mascot, false) : Desired(layout, count, mascot);
         if (layout == "vertical") return new(current.Width, current.Height + StripSectionGap + 21);
         if (layout == "horizontal") return new(current.Width + StripSectionGap + 21, current.Height);
         var panel = Create(layout, count);

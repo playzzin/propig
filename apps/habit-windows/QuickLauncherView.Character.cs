@@ -33,6 +33,23 @@ internal sealed partial class QuickLauncherView
         actions.Children.Add(manage);
         Row(1).Children.Add(option("프로그램 찾기    Ctrl+K", "QuickLauncherFind",
             "이 프로필에서 검색 · 즐겨찾기 · 중복과 경로 점검", FindProgram, false));
+        if (Window.GetWindow(this) is ProPigWindow host)
+        {
+            var desktop = Row(host.PetControl == null ? 1 : 2);
+            desktop.Children.Add(option(host.UseGlass ? "✓ 유리 효과" : "유리 효과", "QuickLauncherGlass",
+                "유리 질감과 단색 배경 전환", () =>
+                {
+                    host.ToggleGlass();
+                    if (showingConfiguration) DrawConfiguration("", "", "QuickLauncherGlass");
+                }, host.UseGlass));
+            if (host.PetControl is { } pet)
+                desktop.Children.Add(option(pet.Visible() ? "✓ 바탕화면 그뚠이" : "바탕화면 그뚠이", "QuickLauncherDesktopPet",
+                    "끌어서 옮기고 누르면 두 프로그램을 여는 그뚠이 표시", () =>
+                    {
+                        ManagerWindow?.Close();
+                        pet.Toggle();
+                    }, pet.Visible()));
+        }
         heading("이 프로필의 그뚠이");
         var poses = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Mascots)

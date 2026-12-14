@@ -23,11 +23,12 @@ internal sealed partial class QuickLauncherView
     private Action<string>? shapeHost;
     private QuickLauncherPalette Colors { get; set; } = QuickLauncherSkins.Palette(new(), true, SystemParameters.HighContrast);
     private bool dockDark;
+    private bool flatSurface;
     private Border? dockShell;
     private Canvas? dockList;
     private Action<Size,Size>? extentHost;
     private Button? dockMascot, foldedMascot;
-    private Button? CharacterButton => stripActive ? profileName : dockMascot;
+    private Button? CharacterButton => stripActive ? stripMascot : dockMascot;
     private TextBlock? dockStatus;
     private Popup? notification;
     private DispatcherTimer? noticeTimer;
@@ -89,7 +90,7 @@ internal sealed partial class QuickLauncherView
         dockShell = Shell();
         expandedDock.Children.Add(dockShell);
         dockBody = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.HeaderHeight) });
+        dockBody.RowDefinitions.Add(new() { Height = new(0) });
         dockBody.RowDefinitions.Add(new() { Height = GridLength.Auto });
         dockBody.RowDefinitions.Add(new() { Height = new(0) });
         expandedDock.Children.Add(dockBody);
@@ -174,7 +175,7 @@ internal sealed partial class QuickLauncherView
     }
     private void LauncherPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
-        if (appearance.Theme == "system" && (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color))
+        if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color)
             QueueDockRefresh();
     }
     private void DetachDockEvents()
@@ -242,6 +243,16 @@ internal sealed partial class QuickLauncherView
     {
         dockDark = QuickLauncherSkins.Dark(appearance.Theme);
         Colors = QuickLauncherSkins.Palette(appearance, dockDark, SystemParameters.HighContrast);
+        if (!SystemParameters.HighContrast)
+        {
+            var solid = flatSurface || !WidgetGlass.TransparencyEnabled();
+            Colors = Colors with
+            {
+                Panel = WidgetGlass.Panel(Colors.Panel, Colors.Accent, dockDark, solid, dockDark ? (byte)211 : (byte)226),
+                Ring = solid ? Colors.Edge : WidgetGlass.Rim(dockDark),
+                Sheet = WidgetGlass.Panel(Colors.Sheet, Colors.Accent, dockDark, solid, 246)
+            };
+        }
         if (dockShell == null) return;
         RemoveArt();
         bool skin = QuickLauncherCompanion.Supports(appearance.Mascot);
@@ -264,7 +275,7 @@ internal sealed partial class QuickLauncherView
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1), Child = Mark("up", Colors.Dim) };
         panelFoldHandle = handle; foldedMascot!.Content = handle;
-        TintArrangementChrome();
+        pageLabel!.Foreground = Colors.Dim;
         ArrangeDockArt();
         shapeHost?.Invoke(appearance.Mascot);
     }
@@ -310,13 +321,19 @@ internal sealed partial class QuickLauncherView
         };
         run.PreviewKeyDown += (_, e) =>
         {
-            if (busy || !Valid(at)) return;
-            if (e.Key is Key.F2 or Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
+            if (busy || !Valid(at) || !ReferenceEquals(dockButtons.GetValueOrDefault(group.Id), run)) return;
+            if ((e.Key is Key.F2 or Key.Apps && Keyboard.Modifiers == ModifierKeys.None) ||
+                (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
             {
-                EditGroup(at, group);
                 e.Handled = true;
+                if (!e.IsRepeat) EditGroup(at, group);
             }
-            else if (e.Key == Key.Delete) { ShowRemove(at, group, null); e.Handled = true; }
+            else if ((e.Key == Key.Delete || e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Delete) &&
+                Keyboard.Modifiers == ModifierKeys.None && run.IsKeyboardFocused)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && ManagerWindow == null) ShowRemove(at, group, null);
+            }
             else if ((e.Key is Key.Up or Key.Down or Key.Left or Key.Right) && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 BumpGroup(at, group.Id, e.Key is Key.Down or Key.Right);
@@ -524,29 +541,16 @@ internal sealed partial class QuickLauncherView
                 amount.BeginAnimation(ScaleTransform.ScaleXProperty,
                     new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
         }
-        if (cleared != null && Position() is { } at && state is { } after)
-        {
-            var profile = after.ActiveProfileId;
-            void Undo()
-            {
-                if (undoClear != Undo || !Valid(at) || busy || ManagerWindow != null || dockFolded) return;
-                StopNotice();
-                Save(at, () => store.RestoreCleared(at.Revision, profile, cleared), $"{cleared.Slot + 1}번 칸을 복원했어요", cleared.Id);
-            }
-            undoClear = Undo;
-            var restore = Command("실행 취소", "QuickLauncherUndoClear", $"{cleared.Name} 복원 (Ctrl+Z)", Undo);
-            AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
-            restore.Margin = new(0, 5, 0, 1);
-            content.Children.Add(restore);
-        }
-        else if (offerUndo && Position() is { } afterEdit && lastEdit?.Revision == afterEdit.Revision)
+        if ((cleared != null || offerUndo) && Position() is { } afterEdit && lastEdit?.Revision == afterEdit.Revision)
         {
             void Undo()
             {
                 if (undoClear == Undo && !dockFolded && ManagerWindow == null) UndoEdit(afterEdit);
             }
             undoClear = Undo;
-            var restore = Command("실행 취소", "QuickLauncherUndoEdit", "마지막 변경 되돌리기 (Ctrl+Z)", Undo);
+            var restore = Command("실행 취소", cleared == null ? "QuickLauncherUndoEdit" : "QuickLauncherUndoClear",
+                (cleared == null ? "마지막 변경 되돌리기" : $"{cleared.Name} 복원") + " (Ctrl+Z)", Undo);
+            AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
             restore.Margin = new(0, 5, 0, 1);
             content.Children.Add(restore);
         }

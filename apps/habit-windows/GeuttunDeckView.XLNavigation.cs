@@ -41,7 +41,7 @@ internal sealed partial class GeuttunDeckView
         };
         Unloaded += (_, _) =>
         {
-            if (ProfileMenu.ContextMenu is { } menu) menu.IsOpen = false;
+            if (ProfileActions is { } menu) menu.IsOpen = false;
             autoProfiles?.Disconnect();
             autoProfiles = null;
             autoProfileFeedback.Stop();
@@ -69,7 +69,7 @@ internal sealed partial class GeuttunDeckView
         editing || editorDialogOpen || RegistrationInProgress ||
         launching || HasMultiSelection || choosingSnapshot || choosingBackground ||
         IsXLDropDownOpen ||
-        ProfileMenu.ContextMenu?.IsOpen == true || buttons.Any(button => button.ContextMenu?.IsOpen == true) ||
+        ProfileActions?.IsOpen == true || buttons.Any(button => button.ContextMenu?.IsOpen == true) ||
         InputManager.Current.IsInMenuMode || Mouse.Captured is MenuBase or MenuItem || ComponentDispatcher.IsThreadModal ||
         (Window.GetWindow(this) is { } owner && GeuttunDeckWindowsForegroundSource.IsDisabledOwner(new WindowInteropHelper(owner).Handle));
 
@@ -81,7 +81,7 @@ internal sealed partial class GeuttunDeckView
         var active = store.ActiveProfile(updated);
         var name = store.Profiles(updated).First(profile => profile.Id == active).Name;
         var message = $"{app.Name} 앱 → ‘{name}’ 프로필";
-        // Keep a warning (for example from a key run) in place; the profile box already shows the new profile.
+        // Keep a warning (for example from a key run) in place; the character tooltip reflects the new profile.
         if (feedbackWarning && Feedback.Text.Length > 0) return;
         // Announce only while the user is in this window, not over the app that just came to the front.
         if (Feedback.Text != message) Say(message, announce: Window.GetWindow(this)?.IsActive == true);
@@ -90,29 +90,31 @@ internal sealed partial class GeuttunDeckView
         autoProfileFeedback.Start();
     }
 
-    // The profile selector wires this callback in ConfigureXL.
-    private void Change(Func<GeuttunDeckState> selectProfile) =>
-        ChangeLayout(selectProfile, "");
+    internal string? ActiveProfileId => state == null ? null : store.ActiveProfile(state);
+    internal string? ActiveProfileName => state == null ? null :
+        store.Profiles(state).FirstOrDefault(p => p.Id == ActiveProfileId).Name;
+
+    internal void SelectProfileFromCharacter(string id)
+    {
+        if (!IsLoaded || !current() || InWidgetSettings || state == null || ActiveProfileId == id ||
+            !store.Profiles(state).Any(p => p.Id == id)) return;
+        ChangeLayout(() => store.SelectProfile(id), "");
+    }
 
     internal event Action? ImportProfileRequested;
     internal event Action? ExportProfileRequested;
     internal void ReloadProfiles() { if (current()) LoadState(); }
     internal void ShowProfileStatus(string message) { if (current()) Say(message, message.StartsWith('!')); }
 
-    private bool SingleRow => !editing && !appearance.Classic && ActualWidth >= (CompactVisit ? 332 : 580);
-    private double ProfileWidth => CompactVisit ? 135 :
-        ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166;
+    private bool SingleRow => !appearance.Classic && ActualWidth >= (editing ? 508 : CompactVisit ? 260 : 300);
     private void FitXL()
     {
         FitStatusText();
         if (Gathered && !CompactVisit) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
-        ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;
-        ProfileRail.HorizontalAlignment = SingleRow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
         Grid.SetRow(XlPager, SingleRow ? 0 : 1);
-        Grid.SetColumn(XlPager, SingleRow ? 1 : 0);
-        Grid.SetColumnSpan(XlPager, SingleRow ? 1 : 4);
-        XlPager.Margin = SingleRow ? new Thickness(ProfileWidth + 8,0,0,0) : new Thickness(0,3,0,2);
+        Grid.SetColumnSpan(XlPager, SingleRow ? 1 : 3);
+        XlPager.Margin = SingleRow ? new Thickness(0,0,4,0) : new Thickness(0,3,0,2);
         DeckTools.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.IsEnabled = state != null;
@@ -121,50 +123,32 @@ internal sealed partial class GeuttunDeckView
         ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null ? Visibility.Visible : Visibility.Collapsed;
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings || CompactVisit ? Visibility.Collapsed : Visibility.Visible;
-        ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
-        MonitorLabel.Text = ActualWidth < 380 ? "화면" : "실행 화면";
+        MonitorLabel.Visibility = ActualWidth >= 415 ? Visibility.Visible : Visibility.Collapsed;
+        ParkDeck.Content = ActualWidth >= 415 ? "탭만 보기" : "탭";
         DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
-        PaintProfiles();
         PaintPages();
-        PaintScreens();
     }
 
-    private Button Chip(string caption, string name, string id, bool selected, Action click, double maxWidth)
+    private Button Chip(string caption, string name, string id, bool selected, Action click, double maxWidth, bool monitor = false)
     {
         var text = new TextBlock { Text = (selected && (editing || appearance.Classic || SystemParameters.HighContrast) ? "✓ " : "") + caption, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             FontWeight = selected ? FontWeights.Bold : FontWeights.Normal };
-        var chip = new Button { Style = (Style)FindResource("XlNavigation"), ToolTip = name, MaxWidth = maxWidth };
-        if (!editing && !appearance.Classic && !SystemParameters.HighContrast)
+        var chip = new Button { Style = (Style)FindResource(monitor ? "XlChip" : "XlNavigation"),
+            ToolTip = name, MaxWidth = maxWidth };
+        if (!monitor && !editing && !appearance.Classic && !SystemParameters.HighContrast)
         {
-            if (id.StartsWith("GeuttunXLProfile-", StringComparison.Ordinal) && selected && maxWidth >= 85)
+            text.FontSize = 12.5;
+            if (selected)
             {
-                var profile = new DockPanel();
-                var person = new System.Windows.Shapes.Path
-                {
-                    Data = System.Windows.Media.Geometry.Parse("M7,1 A3,3 0 1 1 6.99,1 M1,14 C1,7 13,7 13,14"),
-                    Stretch = System.Windows.Media.Stretch.Uniform, StrokeThickness = 1.4,
-                    Width = 12, Height = 14, Margin = new Thickness(0,0,6,0), VerticalAlignment = VerticalAlignment.Center
-                };
-                person.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "HabitText");
-                profile.Children.Add(person);
-                profile.Children.Add(text);
-                chip.Content = profile;
-            }
-            if (id.StartsWith("GeuttunXLPage-", StringComparison.Ordinal))
-            {
-                text.FontSize = 12.5;
-                if (selected)
-                {
-                    var label = new Grid { Margin = new Thickness(0,1,0,0) };
-                    label.Children.Add(text);
-                    var marker = new Border { Height = 2, Width = 13, CornerRadius = new(1),
-                        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0,0,0,-3) };
-                    marker.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccent");
-                    label.Children.Add(marker);
-                    chip.Content = label;
-                }
+                var label = new Grid { Margin = new Thickness(0,1,0,0) };
+                label.Children.Add(text);
+                var marker = new Border { Height = 2, Width = 13, CornerRadius = new(1),
+                    VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0,0,0,-3) };
+                marker.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccent");
+                label.Children.Add(marker);
+                chip.Content = label;
             }
         }
         chip.Content ??= text;
@@ -182,64 +166,57 @@ internal sealed partial class GeuttunDeckView
     private void PaintXLNavigation()
     {
         autoProfiles?.Refresh(state);
-        choosingXL = true;
-        try
-        {
-            XlProfiles.Items.Clear();
-            if (state != null)
-            {
-                var active = store.ActiveProfile(state);
-                foreach (var (id, name) in store.Profiles(state))
-                {
-                    var choice = new ComboBoxItem { Tag = id, Content = name, ToolTip = name, MinWidth = 140 };
-                    XlProfiles.Items.Add(choice);
-                    if (id == active) XlProfiles.SelectedItem = choice;
-                }
-            }
-            XlProfiles.IsEnabled = ProfileMenu.IsEnabled = state != null;
-        }
-        finally { choosingXL = false; }
+        host?.RefreshDeckProfile();
         FitXL();
+        PaintScreens();
     }
 
-    private void PaintProfiles()
+    internal ContextMenu? ProfileActions { get; private set; }
+
+    internal FrameworkElement? ProfilePicker(FrameworkElement face, Func<bool> open, Action close)
     {
-        if (InWidgetSettings || !IsLoaded) return;
-        bool hadFocus = ProfileChips.IsKeyboardFocusWithin;
-        ProfileChips.Children.Clear();
-        XlProfiles.Visibility = Visibility.Collapsed;
-        NewProfile.IsEnabled = false;
-        if (state == null) return;
-        var profiles = store.Profiles(state);
-        if (profiles.Count == 0) return;
-        var active = store.ActiveProfile(state);
-        int index = Math.Max(0, profiles.ToList().FindIndex(p => p.Id == active));
-        // Only the overflow arrow uses the full list. The selected profile stays a direct button.
-        double room = ProfileRail.ActualWidth;
-        bool add = !SingleRow && room >= 160 && profiles.Count < GeuttunDeckStore.MaxProfiles;
-        NewProfile.IsEnabled = add;
-        NewProfile.Visibility = add ? Visibility.Visible : Visibility.Collapsed;
-        room = Math.Max(0, room - (add ? 60 : 30));
-        bool overflow = profiles.Count > 1 && room < profiles.Count * 90;
-        XlProfiles.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
-        if (overflow) room = Math.Max(0, room - 29);
-        int count = overflow ? Math.Clamp((int)(room / 90), 1, profiles.Count) : profiles.Count;
-        int start = Math.Clamp(index - count / 2, 0, profiles.Count - count);
-        int width = (int)Math.Clamp(room / count - 4, 1, 154);
-        for (int i = start; i < start + count; i++)
+        if (!current() || state is not { } snapshot || InWidgetSettings) return null;
+        var active = store.ActiveProfile(snapshot);
+        var profiles = store.Profiles(snapshot);
+        var body = new StackPanel { Margin = new Thickness(0,0,0,9) };
+        Button Option(string caption, string key, string hint, Action action, bool selected)
         {
-            var (id, name) = profiles[i];
-            bool selected = id == active;
-            var chip = Chip(name, $"{name} 프로필", "GeuttunXLProfile-" + id, selected, () =>
+            var button = new Button { Content = caption, ToolTip = hint, Padding = new(8,3,8,3),
+                Margin = new(2), MinHeight = 28 };
+            button.SetResourceReference(StyleProperty, "XlChip");
+            if (selected) button.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+            AutomationProperties.SetAutomationId(button, key);
+            AutomationProperties.SetName(button, hint);
+            button.Click += (_, _) =>
             {
-                if (!current() || state == null || store.ActiveProfile(state) == id ||
-                    !store.Profiles(state).Any(p => p.Id == id)) return;
-                Change(() => store.SelectProfile(id));
-            }, width);
-            chip.Tag = id;
-            ProfileChips.Children.Add(chip);
-            if (selected && hadFocus) chip.Focus();
+                if (!open() || !current() || !IsLoaded || !button.IsVisible || !ReferenceEquals(state, snapshot)) return;
+                if (selected) return;
+                close();
+                action();
+            };
+            return button;
         }
+        var header = new DockPanel { Margin = new Thickness(2,0,0,2) };
+        var manage = Option("관리  ›", "GeuttunXLProfileManage", "프로필 관리 · 앱 연결과 백업",
+            () => ShowProfileMenu(face), false);
+        manage.TabIndex = 1;
+        DockPanel.SetDock(manage, Dock.Right);
+        header.Children.Add(manage);
+        var label = new TextBlock { Text = profiles.Count == 1 ? profiles[0].Name : "프로필",
+            TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(3,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+        if (profiles.Count == 1)
+        {
+            label.ToolTip = profiles[0].Name + " · 현재 프로필";
+            AutomationProperties.SetName(label, (string)label.ToolTip);
+        }
+        header.Children.Add(label);
+        body.Children.Add(header);
+        if (profiles.Count > 1)
+            body.Children.Add(CharacterProfilePicker.Create(profiles, active,
+                "GeuttunXLProfile-", Option, SelectProfileFromCharacter));
+        return body;
     }
 
     private void PaintPages()
@@ -252,7 +229,8 @@ internal sealed partial class GeuttunDeckView
         var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
         var count = pages.Count;
         var findWidth = FindHotkey.Visibility == Visibility.Visible ? 112 : FindLabel.Visibility == Visibility.Visible ? 66 : 36;
-        var room = Math.Max(105, ActualWidth - (SingleRow ? ProfileWidth + 217 + findWidth : editing ? 260 : 186));
+        var toolWidth = CompactVisit ? 106 : editing ? 266 : 192;
+        var room = Math.Max(68, ActualWidth - (SingleRow ? toolWidth + findWidth : editing ? 260 : 186));
         var asChips = count > 0 && count <= Math.Clamp((int)(room / (SingleRow ? 61 : 71)), 1, SingleRow ? 8 : 5);
         PageCounter.Visibility = !SingleRow && !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
         Previous.Visibility = Next.Visibility = count > 1 && !SingleRow ? Visibility.Visible : Visibility.Collapsed;
@@ -277,6 +255,13 @@ internal sealed partial class GeuttunDeckView
         var target = pages.FindIndex(p => p.Id == id);
         if (target < 0) return;
         ChangeLayout(() => store.SelectPage(id), "");
+    }
+
+    internal void RefreshScreens()
+    {
+        if (!IsLoaded || !current()) return;
+        ReadScreens();
+        if (state != null) PaintScreens();
     }
 
     private void ReadScreens()
@@ -309,7 +294,7 @@ internal sealed partial class GeuttunDeckView
         var choices = ScreenChoices().ToArray();
         var selectedId = state?.SelectedMonitorId;
         var missing = choices.Any(s => s.Missing);
-        var notice = missing ? (screenReadFailed ? "! 화면 확인 필요" : "! 화면 분리됨") : screenReadFailed ? "! 화면 확인 필요" : "";
+        var notice = screenReadFailed ? "! 화면 확인 필요" : missing ? "! 화면 분리됨" : "";
         var oldNotice = ScreenNotice.Text;
         ScreenNotice.Text = notice;
         var help = screenReadFailed ? "연결된 화면을 확인할 수 없습니다. Windows 디스플레이 설정을 확인하세요."
@@ -321,36 +306,56 @@ internal sealed partial class GeuttunDeckView
         MonitorRow.ToolTip = help;
         if (oldNotice != notice && notice.Length > 0)
             UIElementAutomationPeer.FromElement(ScreenNotice)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        var room = Math.Max(88, ActualWidth - (missing || screenReadFailed ? 185 : 105)
-            - (ParkDeck.Visibility == Visibility.Visible ? 128 : 45));
-        var asChips = choices.Length <= Math.Clamp((int)(room / 91), 1, 6);
-        MonitorChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
-        MonitorChoices.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;
-        choosingXL = true;
-        try
+        MonitorRow.IsEnabled = state != null;
+        MonitorChips.Children.Clear();
+        Button? focused = null;
+        foreach (var screen in choices)
         {
-            MonitorChips.Children.Clear(); MonitorChoices.Items.Clear();
-            MonitorRow.IsEnabled = state != null;
-            foreach (var screen in choices)
+            bool selected = string.Equals(screen.Id, selectedId, StringComparison.OrdinalIgnoreCase);
+            var description = "실행 화면 " + screen.Label + (screen.Primary ? " · 주 화면" : "") +
+                (screen.Missing ? " · 연결되지 않음" : "") + (selected ? " · 선택됨" : "");
+            var chip = Chip(screen.Label, description, "GeuttunXLMonitor-" + (screen.Id ?? "auto"),
+                selected, () => SelectScreen(screen), 122, monitor: true);
+            chip.Tag = screen;
+            if (!selected) chip.SetResourceReference(BackgroundProperty, "GeuttunBrushSurfaceSunken");
+            chip.Margin = new Thickness(1,2,2,2);
+            chip.Padding = new Thickness(1,2,1,2);
+            chip.MinHeight = 28;
+            chip.IsEnabled = !screen.Missing;
+            ToolTipService.SetShowOnDisabled(chip, true);
+            if (screen.Id == null || screen.Missing) chip.ToolTip = description + "\n" + help;
+            if (selected)
             {
-                var selected = string.Equals(screen.Id, selectedId, StringComparison.OrdinalIgnoreCase);
-                var description = screen.Label + (screen.Primary ? " · 주 화면" : "") + (screen.Missing ? " · 연결되지 않음" : "") +
-                    (selected ? " · 선택됨" : "");
-                var choice = new ComboBoxItem { Content = screen.Label + (screen.Missing ? " (분리됨)" : ""), Tag = screen,
-                    IsEnabled = !screen.Missing, ToolTip = description };
-                AutomationProperties.SetName(choice, description);
-                MonitorChoices.Items.Add(choice);
-                if (selected) MonitorChoices.SelectedItem = choice;
-                if (!asChips) continue;
-                var chip = Chip(screen.Label, $"실행 화면 {description}", "GeuttunXLMonitor-" + (screen.Id ?? "auto"), selected,
-                    () => SelectScreen(screen), Math.Min(134, room / choices.Length - 3));
-                chip.IsEnabled = !screen.Missing;
-                MonitorChips.Children.Add(chip);
-                if (selected && hadFocus && !screen.Missing) chip.Focus();
+                chip.SetResourceReference(BorderBrushProperty, "GeuttunBrushAccent");
+                focused = chip;
             }
+            MonitorChips.Children.Add(chip);
         }
-        finally { choosingXL = false; }
-        if (!asChips && hadFocus) MonitorChoices.Focus();
+        FitScreenButtons();
+        if (hadFocus && MonitorChips.Children.Count > 0)
+            (focused is { IsEnabled: true } ? focused : MonitorChips.Children[0]).Focus();
+    }
+
+    // Use the real space left after the edge and settings buttons. Never change a saved display
+    // when reducing a caption to its ordinal, wrapping to a second row or reconnecting a monitor.
+    private void FitScreenButtons()
+    {
+        int count = MonitorChips.Children.Count;
+        double width = MonitorViewport.ViewportWidth;
+        if (count == 0 || width < 1) return;
+        bool full = width >= count * 92;
+        int columns = Math.Clamp((int)(width / 40), 1, count);
+        MonitorChips.Columns = columns;
+        MonitorChips.Width = Math.Min(width, columns * (full ? 116 : 48));
+        for (int i = 0; i < count; i++)
+        {
+            if (MonitorChips.Children[i] is not Button { Content: TextBlock label, Tag: ScreenChoice screen } chip) continue;
+            bool selected = string.Equals(state?.SelectedMonitorId, screen.Id, StringComparison.OrdinalIgnoreCase);
+            var caption = screen.Missing ? "분리" : screen.Id == null || full ? screen.Label : i.ToString();
+            label.Text = (selected ? "✓ " : "") + caption;
+            label.FontSize = full ? 12 : 11;
+            if (selected && MonitorViewport.ScrollableHeight > 0) chip.BringIntoView();
+        }
     }
 
     private void SelectScreen(ScreenChoice target)
@@ -375,14 +380,14 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    private void ShowProfileMenu()
+    internal ContextMenu? ShowProfileMenu(FrameworkElement anchor)
     {
-        if (!current() || state is not { } snapshot || ProfileMenu.ContextMenu?.IsOpen == true ||
-            Window.GetWindow(this) is not { } owner) return;
+        if (!current() || state is not { } snapshot || ProfileActions?.IsOpen == true || !anchor.IsVisible ||
+            Window.GetWindow(this) is not { } owner || Window.GetWindow(anchor) != owner) return null;
         var profiles = store.Profiles(snapshot);
         var id = store.ActiveProfile(snapshot);
         var name = profiles.First(p => p.Id == id).Name;
-        var menu = new ContextMenu { PlacementTarget = ProfileMenu, Placement = PlacementMode.Bottom };
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
         AddAutoProfileItems(menu, owner, snapshot, id, name);
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "프로필 추가…", () => EditProfileName(owner, id, "프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles, "\uE710");
@@ -411,12 +416,13 @@ internal sealed partial class GeuttunDeckView
                 ChangeLayout(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
         }, profiles.Count > 1, "\uE74D");
         WidgetFlyout.Attach(menu);
-        ProfileMenu.ContextMenu = menu;
+        ProfileActions = menu;
         menu.Closed += (_, _) =>
         {
-            if (ReferenceEquals(ProfileMenu.ContextMenu, menu)) ProfileMenu.ClearValue(ContextMenuProperty);
+            if (ReferenceEquals(ProfileActions, menu)) ProfileActions = null;
         };
         menu.IsOpen = true;
+        return menu;
     }
 
     private void AddAutoProfileItems(ContextMenu menu, Window owner, GeuttunDeckState snapshot, string id, string name)

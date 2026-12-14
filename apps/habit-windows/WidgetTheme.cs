@@ -135,6 +135,8 @@ internal sealed class WidgetThemeResources
         AddManagerBrushes(palette, colors);
         // Keep layout measurements stable when Windows contrast mode restores visible edges.
         palette.Add("WidgetFlatEdge", colors == null ? Brushes.Transparent : (Brush)palette["GeuttunBrushBorderStrong"]);
+        palette.Add("DeckGlassSurface", colors != null ? (Brush)palette["GeuttunBrushSurface"] :
+            WidgetGlass.Panel((Brush)palette["GeuttunBrushSurface"], (Brush)palette["GeuttunBrushAccent"], isDark, false));
         palette.Add("WidgetChromeAppearance", appearance);
         palette.Add("GeuttunFontSans", font);
         palette.Add("WidgetDeviceSkinSurface", deviceSurface);

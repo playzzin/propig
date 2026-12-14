@@ -84,19 +84,19 @@ internal static class GeuttunDeckAutoProfilesChecks
             AutoProfilesSource = foreground
         };
         var host = new Window { Width = 1040, Height = 630, Content = view, ShowInTaskbar = false };
-        var profileButton = (Button)view.FindName("ProfileMenu");
+        var profileButton = (Button)view.FindName("DeckTools");
         var edit = (Button)view.FindName("Edit");
         var feedback = (TextBlock)view.FindName("Feedback");
         var grid = (UniformGrid)view.FindName("Keys");
         Button Slot(int index) => (Button)grid.Children[index];
         string Active() => store.ActiveProfile(store.Read());
         void WaitForProfile(string id) => Until(() => Active() == id &&
-            ((ComboBoxItem?)((ComboBox)view.FindName("XlProfiles")).SelectedItem)?.Tag as string == id, "target profile");
+            view.ActiveProfileId == id, "target profile");
         ContextMenu OpenMenu()
         {
-            Press(profileButton);
-            Check(profileButton.ContextMenu is { IsOpen: true }, "The profile button opens the app profile menu.");
-            return profileButton.ContextMenu!;
+            var actions = view.ShowProfileMenu(profileButton);
+            Check(actions is { IsOpen: true }, "Profile management opens the app profile menu.");
+            return actions!;
         }
         void Pause(bool paused)
         {
@@ -162,8 +162,7 @@ internal static class GeuttunDeckAutoProfilesChecks
             WaitForProfile(home);
             foreground.Show(Code);
             WaitForProfile(development);
-            var profiles = (ComboBox)view.FindName("XlProfiles");
-            profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, manual));
+            view.SelectProfileFromCharacter(manual);
             WaitForProfile(manual);
             foreground.Show(Code);
             Wait(380);

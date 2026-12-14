@@ -202,16 +202,22 @@ internal static partial class WidgetSessionChecks
             ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
-        var screen = (ComboBox)xl.FindName("MonitorChoices");
-        if (screen.Items.Count > 1)
+        var screens = (System.Windows.Controls.Primitives.UniformGrid)xl.FindName("MonitorChips");
+        var display = screens.Children.OfType<Button>().Skip(1).FirstOrDefault(b => b.IsEnabled);
+        if (display != null)
         {
             if (!restore)
             {
-                screen.SelectedIndex = 1;
+                ClickButton(display);
                 Check(xs.Read().SelectedMonitorId != null, "Choosing a real screen persists its stable identity.");
             }
-            else Check(screen.SelectedIndex == 1 && xs.Read().SelectedMonitorId != null,
-                "XL restores the selected launch screen after a process restart.");
+            else
+            {
+                var selectedId = xs.Read().SelectedMonitorId;
+                Check(selectedId != null && screens.Children.OfType<Button>().Any(button =>
+                    AutomationProperties.GetAutomationId(button) == "GeuttunXLMonitor-" + selectedId &&
+                    AutomationProperties.GetItemStatus(button) == "선택됨"), "XL restores the launch screen button by ID after restart.");
+            }
         }
         if (!restore)
         {

@@ -52,6 +52,11 @@ internal sealed partial class ProPigWindow : Window
     private static readonly DependencyPropertyKey HasXlFramePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(HasXlFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty HasXlFrameProperty = HasXlFramePropertyKey.DependencyProperty;
+    public static readonly DependencyProperty UseGlassProperty = DependencyProperty.Register(
+        nameof(UseGlass), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(true));
+    public bool UseGlass => (bool)GetValue(UseGlassProperty);
+    internal (Func<bool> Visible, Action Toggle)? PetControl { get; set; }
+    internal void ToggleGlass() => changeWidgetOptions?.Invoke(options => options with { FlatSurface = !options.FlatSurface });
     public bool HasXlFrame => (bool)GetValue(HasXlFrameProperty);
     private static readonly DependencyPropertyKey HasMiraSkinFramePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(HasMiraSkinFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
@@ -246,6 +251,7 @@ internal sealed partial class ProPigWindow : Window
     internal void ApplyPresentation(DesktopWidgetPlacement current)
     {
         presentation = current;
+        SetValue(UseGlassProperty, !current.Window.FlatSurface);
         quickDeckPreferences?.Refresh(current.Window);
         SetValue(ShowHeaderCharacterPropertyKey, !current.Window.HideHeaderCharacter);
         if (IsXlCharacterEnabled && IsLoaded && Template?.FindName("SettingsButton", this) is WidgetCharacterButton face)
@@ -437,9 +443,12 @@ internal sealed partial class ProPigWindow : Window
     }
 
     // Mixed scaling can map the same WPF coordinates onto two physical displays.
-    private void PositionOnMonitor(WidgetMonitor monitor, Rect bounds, bool clamp = true)
+    private void PositionOnMonitor(WidgetMonitor monitor, Rect bounds, bool clamp = true) =>
+        PositionOnMonitor(this, monitor, bounds, clamp);
+
+    internal static void PositionOnMonitor(Window window, WidgetMonitor monitor, Rect bounds, bool clamp = true)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
+        var hwnd = new WindowInteropHelper(window).Handle;
         var work = monitor.WorkPixels;
         int width = (int)Math.Round(bounds.Width * monitor.Scale), height = (int)Math.Round(bounds.Height * monitor.Scale);
         int x = ClampPixel(bounds.Left, work.Left, work.Right, width);

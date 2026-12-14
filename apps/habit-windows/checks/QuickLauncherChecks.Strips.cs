@@ -29,7 +29,7 @@ internal static partial class QuickLauncherChecks
                 state = store.SetLayout(state.Revision, "square");
                 state = store.SelectProfile(state.Revision, original);
             }
-            var size = QuickLauncherArrangement.Desired(mode, n, pet, false, profiles, pages);
+            var size = QuickLauncherArrangement.Desired(mode, n, pet, false, pages);
             var line = QuickLauncherArrangement.Create(mode, n);
             var axis = mode == "horizontal";
             var thickness = axis ? size.Height : size.Width;
@@ -37,8 +37,8 @@ internal static partial class QuickLauncherChecks
             var occupied = axis ? line.Size.Width : line.Size.Height;
             Check(Math.Abs(thickness - 44) <= .5 && line.Slots.All(c => c.Bounds.Width is >= 32 and <= 36 && c.Bounds.Height is >= 32 and <= 36) &&
                 railLength - occupied > 0 && railLength - occupied <= (profiles || pages ? 90 : 85) && (n != 4 || railLength <= (profiles && pages ? 232 : 235)) &&
-                QuickLauncherSkins.Mascots.All(p => QuickLauncherArrangement.Desired(mode,n,p.Id,false,profiles,pages) == size &&
-                    QuickLauncherArrangement.Desired(mode,n,p.Id,true,profiles,pages) == new Size(44,44)),
+                QuickLauncherSkins.Mascots.All(p => QuickLauncherArrangement.Desired(mode,n,p.Id,false,pages) == size &&
+                    QuickLauncherArrangement.Desired(mode,n,p.Id,true,pages) == new Size(44,44)),
                 $"{mode} with {n} slots fits its natural strip without a separate portrait cap.");
             var host = new ProPigWindow("Strip fixture", size.Width, size.Height, "그뚠 런처");
             using var view = new QuickLauncherView(store, () => true,
@@ -79,31 +79,19 @@ internal static partial class QuickLauncherChecks
                     var face = slot.TransformToAncestor(host).TransformBounds(new Rect(slot.RenderSize));
                     Check(face.Width is >= 32 and <= 36 && face.Height is >= 32 and <= 36, "The displayed icon remains a usable square target.");
                 }
-                foreach (var id in new[] { "QuickLauncherProfilePrevious", "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" })
+                Check(Locate<ButtonBase>(view,"QuickLauncherProfilePrevious") == null &&
+                    Locate<ButtonBase>(view,"QuickLauncherProfileNext") == null, "The portrait replaces both profile arrows.");
+                foreach (var id in new[] { "QuickLauncherPagePrevious", "QuickLauncherPageNext" })
                 {
-                    bool needed = id.StartsWith("QuickLauncherProfile",StringComparison.Ordinal) ? profiles : pages;
-                    Check((Locate<ButtonBase>(view,id)?.IsVisible == true) == needed, "Profile and page arrows only occupy space when useful.");
-                    if (needed) Usable(id);
+                    Check((Locate<ButtonBase>(view,id)?.IsVisible == true) == pages, "Only overflowing slots have page arrows.");
+                    if (pages) Usable(id);
                 }
-                if (profiles && !axis)
-                {
-                    Rect Frame(string id)
-                    {
-                        var control = Usable(id);
-                        return control.TransformToAncestor(host).TransformBounds(new Rect(control.RenderSize));
-                    }
-                    var face = Frame("QuickLauncherProfileName");
-                    var left = Frame("QuickLauncherProfilePrevious");
-                    var right = Frame("QuickLauncherProfileNext");
-                    var first = Frame(pages ? "QuickLauncherRun-"+state.Groups[0].Id : "QuickLauncherEmpty-1");
-                    Check(Math.Abs(face.Left+face.Width/2-host.ActualWidth/2) <= 1 &&
-                        face.Bottom <= left.Top+.05 && Math.Abs(left.Top-right.Top) < .1 &&
-                        left.Right < right.Left && Math.Max(left.Bottom,right.Bottom) <= first.Top+.05 &&
-                        Math.Abs((left.Left+right.Right)/2-(face.Left+face.Width/2)) <= 1,
-                        "The vertical dock centers the portrait first, then left/right arrows in one row, then its first launch button.");
-                }
-                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherProfilePrevious",
-                    "QuickLauncherProfileNext", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
+                var portrait = profile.TransformToAncestor(host).TransformBounds(new Rect(profile.RenderSize));
+                var firstSlot = Usable(pages ? "QuickLauncherRun-"+state.Groups[0].Id : "QuickLauncherEmpty-1");
+                var bounds = firstSlot.TransformToAncestor(host).TransformBounds(new Rect(firstSlot.RenderSize));
+                Check(axis ? portrait.Right <= bounds.Left && bounds.Left - portrait.Right <= 6 :
+                    portrait.Bottom <= bounds.Top && bounds.Top - portrait.Bottom <= 6, "No reserved gap after the portrait.");
+                var visibleTargets = new[] { "QuickLauncherProfileName", "QuickLauncherPagePrevious", "QuickLauncherPageNext" }
                     .Concat(Enumerable.Range(0,n).Select(i => pages ? "QuickLauncherRun-"+state.Groups[i].Id : "QuickLauncherEmpty-"+(i+1)))
                     .Select(id=>Locate<ButtonBase>(view,id)).Where(b=>b?.IsVisible==true)
                     .Select(b=>b!.TransformToAncestor(host).TransformBounds(new Rect(b.RenderSize))).ToList();
@@ -129,9 +117,9 @@ internal static partial class QuickLauncherChecks
                 }
                 if (profiles)
                 {
-                    Click(Usable("QuickLauncherProfileNext"));
+                    SwitchFromCharacter(view,second!);
                     Until(() => store.Read().ActiveProfileId == second && store.Read().Layout == "square" && host.ActualWidth > 48 && host.ActualHeight > 48);
-                    Click(Usable("QuickLauncherProfilePrevious"));
+                    SwitchFromCharacter(view,original);
                     Until(() => store.Read().ActiveProfileId == original && Fits(size));
                 }
                 else if (!pages && n == 4)

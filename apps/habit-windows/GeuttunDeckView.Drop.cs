@@ -79,20 +79,30 @@ internal sealed partial class GeuttunDeckView
 
     private void AddRegistrationMenu(ContextMenu menu, int slot)
     {
+        var openedAt = revision;
+        bool Ready() => openedAt == revision && current() && IsLoaded && !editorDialogOpen && !launching && !RegistrationInProgress;
         var add = new MenuItem { Header = "직접 등록", Icon = WidgetFlyout.Icon("\uE710") };
         foreach (var (title, action) in new[] { ("파일 등록…", "file"), ("폴더 등록…", "folder"),
             ("앱 열기", "app"), ("웹 열기", "web") })
         {
             var item = new MenuItem { Header = title };
             AutomationProperties.SetName(item, title.TrimEnd('…'));
-            item.Click += (_, _) => EditSlot(slot, action);
+            item.Click += (_, _) => { if (Ready()) EditSlot(slot, action); };
             add.Items.Add(item);
         }
         menu.Items.Add(add);
-        AddMenuItem(menu, "단축키", () => EditSlot(slot, "hotkey"), icon: "\uE765");
+        AddMenuItem(menu, "단축키", () => { if (Ready()) EditSlot(slot, "hotkey"); }, icon: "\uE765");
         if (Page?.Keys.ContainsKey(slot) == true)
-            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot), icon: "\uE8C8");
-        AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard), icon: "\uE77F");
+        {
+            AddMenuItem(menu, "키 복사", () =>
+            {
+                if (!Ready()) return;
+                if (HasMultiSelection && selectedSlots.Contains(slot)) CopySelection();
+                else CopyBinding(slot);
+            }, icon: "\uE8C8").InputGestureText = "Ctrl+C";
+            AddMenuItem(menu, "빈칸으로 이동", () => { if (Ready()) CutKeys(slot); }, icon: "\uE8C6").InputGestureText = "Ctrl+X";
+        }
+        AddMenuItem(menu, "붙여넣어 등록", () => { if (Ready()) _ = RegisterFrom(slot, readClipboard); }, icon: "\uE77F").InputGestureText = "Ctrl+V";
         menu.Items.Add(new Separator());
     }
 
@@ -105,7 +115,7 @@ internal sealed partial class GeuttunDeckView
             key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift);
         if ((!redo && (key != Key.Z || mods != ModifierKeys.Control)) || !HistoryKeyFocus()) return false;
         e.Handled = true;
-        if (!ime) ApplyLayoutHistory(redo);
+        if (!ime && !e.IsRepeat) ApplyLayoutHistory(redo);
         return true;
     }
 
@@ -125,6 +135,12 @@ internal sealed partial class GeuttunDeckView
     private void WireRegistration(Button button, int slot)
     {
         bool Focused() => current() && IsLoaded && ReferenceEquals(Keyboard.FocusedElement, button);
+        button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Cut, (_, e) =>
+        {
+            if (Focused()) CutKeys(slot);
+            e.Handled = true;
+        }, (_, e) => { e.CanExecute = Focused() && !launching && !RegistrationInProgress && !IsBackSlot(slot) &&
+            (Page?.Keys.ContainsKey(slot) == true || HasMultiSelection && selectedSlots.Contains(slot)); e.Handled = true; }));
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {
             if (Focused()) CopyBinding(slot);

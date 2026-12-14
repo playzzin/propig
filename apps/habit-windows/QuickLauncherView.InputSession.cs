@@ -72,6 +72,7 @@ internal sealed partial class QuickLauncherView
             resettingInput = false;
             if (!Live || !IsVisible) return;
             PaintDock();
+            ApplySheetPalette();
             if (!dockFolded) RenderDock();
             if (inputSuspended) StopInputObservation();
         }, DispatcherPriority.Loaded);

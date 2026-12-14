@@ -19,6 +19,19 @@ internal static partial class QuickLauncherChecks
         Until(() => AutomationProperties.GetItemStatus(Find<ButtonBase>(sheet, id)) == "선택됨", "selected tab " + tab);
     }
 
+    private static void SwitchFromCharacter(QuickLauncherView view, string id)
+    {
+        var face = CharacterHandle(view);
+        Check(face.IsVisible && AutomationProperties.GetName(face).Contains("프로필 전환"), "Character explains profile switching.");
+        Click(face);
+        var option = "QuickLauncherSwitch-" + id;
+        var sheet = Manager(view, option);
+        var choice = Find<ButtonBase>(sheet, option);
+        Check(choice.IsVisible && choice.IsEnabled && choice.IsTabStop, "Profile is reachable from the character.");
+        Click(choice);
+        Until(() => view.ManagerWindow == null, "quick profile switch dismisses the character sheet");
+    }
+
     private static void SelectConfigProfile(Window sheet,string id)
     {
         Click(Find<ButtonBase>(sheet,"QuickLauncherProfileSelect-" + id)); Pump();

@@ -72,7 +72,7 @@ internal sealed partial class HabitApp
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp,
-            compact: catalog.Compact);
+            compact: catalog.Compact, pet: DesktopPetControl);
         // A direct launcher activation should present the small dock without opening the dashboard.
         if (!startup && !pendingStartScreen && pendingPanel != WidgetEntry.QuickLauncher.Id) ShowMain();
         if (pendingStartScreen && choices.StartInManager) { pendingStartScreen = false; ShowManager(); }
@@ -102,6 +102,7 @@ internal sealed partial class HabitApp
                 {
                     if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();
                     CompleteEarlyStartScreen();
+                    if (catalog.Compact && choices.ShowDesktopPet) ShowDesktopPet();
                     if (!ActiveCleanupPending()) RestoreWidgets();
                     else if (pendingStartScreen) { pendingStartScreen = false; ShowManager(); }
                 }
@@ -510,7 +511,7 @@ internal sealed partial class HabitApp
                 {
                     var p=store.Read();
                     var natural = QuickLauncherArrangement.Desired(p.Layout, p.ButtonCount, p.ProfileMascot ?? store.ReadAppearance().Mascot,
-                        false, p.Profiles.Count > 1, QuickLauncherArrangement.HasOverflow(p));
+                        overflow: QuickLauncherArrangement.HasOverflow(p));
                     double factor = ProPigWindow.LauncherPresetScale(requested);
                     size=ProPigWindow.FitLauncherRectangle(new(natural.Width*factor,natural.Height*factor),work.Size);
                 }
@@ -731,6 +732,7 @@ internal sealed partial class HabitApp
             if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds(window)) return;
             SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
         }
+        window.PetControl = DesktopPetControl;
         window.AddWidgetMenu(target.Entry, ShowManager, tab => ShowWidgetSettings(target, window, tab),
             () => SetWindowOptions(target, options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
             () => SetWindowOptions(target, options => options with { LockPosition = !options.LockPosition }),

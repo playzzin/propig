@@ -14,6 +14,11 @@
     <SolidColorBrush x:Key="HabitMuted" Color="{StaticResource GeuttunColorTextSecondary}" />
     <SolidColorBrush x:Key="HabitLine" Color="{StaticResource GeuttunColorBorder}" />
     <SolidColorBrush x:Key="HabitControlLine" Color="{StaticResource GeuttunColorBorderStrong}" />
+    <LinearGradientBrush x:Key="DeckGlassSurface" StartPoint="0,0" EndPoint="0.78,1">
+        <GradientStop Color="{StaticResource GeuttunGlassSurface0}" Offset="0"/>
+        <GradientStop Color="{StaticResource GeuttunGlassSurface1}" Offset="0.36"/>
+        <GradientStop Color="{StaticResource GeuttunGlassSurface2}" Offset="1"/>
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="HabitWidgetSurface" Color="{StaticResource GeuttunColorSurface}" />
     <SolidColorBrush x:Key="HabitChartCpu" Color="{StaticResource GeuttunColorChart2}" />
     <SolidColorBrush x:Key="HabitChartGpu" Color="{StaticResource GeuttunColorChart4}" />
@@ -710,6 +715,13 @@
                             <Setter TargetName="Frame" Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource WidgetFlatEdge}" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="HasXlFrame" Value="True"/>
+                                <Condition Property="UseGlass" Value="True"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource DeckGlassSurface}" />
+                        </MultiTrigger>
                         <Trigger Property="HasMiraSkinFrame" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WidgetDeviceSkinSurface}" />
                             <Setter TargetName="TitleBar" Property="Background" Value="{DynamicResource GeuttunBrushChromeTitleBar}" />

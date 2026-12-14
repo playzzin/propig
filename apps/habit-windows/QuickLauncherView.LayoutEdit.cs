@@ -24,13 +24,14 @@ internal sealed partial class QuickLauncherView
     {
         if (CharacterButton is not { } handle) return;
         string title = QuickLauncherCompanion.Supports(appearance.Mascot) ? "그뚠이" : "런처 설정";
-        string prefix = stripActive ? (state?.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId)?.Name ?? "기본") + " · " : "";
-        string action = editingLayout ? "배치 편집 중 · 메뉴에서 완료 (Esc)" : "클릭하면 바로가기 추가와 런처 관리";
+        string prefix = (state?.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId)?.Name ?? "기본") + " · ";
+        string keys = state?.Profiles.Count > 1 ? " (Alt+←/→)" : "";
+        string action = editingLayout ? "배치 편집 중 · 메뉴에서 완료 (Esc)" : "프로필 전환" + keys + " · 바로가기 추가";
         string help = "끌어서 이동 · 우클릭으로 메뉴" + (showDropHint ? " · 파일이나 링크를 놓아 등록" : "");
         handle.ToolTip = $"{prefix}{title} · {action}\n{help}";
         handle.Background = editingLayout ? Colors.Hover : Brushes.Transparent;
         handle.ClearValue(BorderBrushProperty);
-        AutomationProperties.SetName(handle, $"{prefix}{title} · 바로가기 추가 및 런처 관리");
+        AutomationProperties.SetName(handle, $"{prefix}{title} · 프로필 전환, 바로가기 추가 및 런처 관리");
         AutomationProperties.SetItemStatus(handle, editingLayout ? "배치 편집 중" : "");
         AutomationProperties.SetHelpText(handle, action + " · " + help);
     }

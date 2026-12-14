@@ -53,10 +53,10 @@ internal sealed partial class QuickLauncherView
             stripLane.Children.Add(stripStartLine);stripLane.Children.Add(stripEndLine);
         }
         stripLane.Visibility=Visibility.Visible;
-        profilePlate!.Visibility=pagePlate!.Visibility=Visibility.Collapsed;
+        pagePlate!.Visibility=Visibility.Collapsed;
         dockBody!.RowDefinitions[0].Height=new(1,GridUnitType.Star);
         dockBody.RowDefinitions[1].Height=dockBody.RowDefinitions[2].Height=new(0);
-        foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!,dockList!,pagePrev!,pageNext!})
+        foreach(var child in new FrameworkElement[]{stripMascot!,dockList!,pagePrev!,pageNext!})
             ParentIn(child,stripLane);
     }
 
@@ -69,7 +69,7 @@ internal sealed partial class QuickLauncherView
         }
     }
 
-    private void LayOutStrip(bool horizontal,Size natural,bool multipleProfiles,bool overflow)
+    private void LayOutStrip(bool horizontal,Size natural,bool overflow)
     {
         EnterStrip();
         var shorter=QuickLauncherArrangement.StripBreadth;
@@ -91,26 +91,17 @@ internal sealed partial class QuickLauncherView
         foldedMascot.HorizontalAlignment=HorizontalAlignment.Left;foldedMascot.VerticalAlignment=VerticalAlignment.Top;
         foldedMascot.Margin=new(rim,rim,0,0);
         EnsureStripPortrait();
-        profileName!.Content=stripProfileFace;
+        stripMascot!.Content=stripProfileFace;
         foldedMascot.Content=stripFoldFace;
-        profilePrev!.Visibility=profileNext!.Visibility=multipleProfiles?Visibility.Visible:Visibility.Collapsed;
         pagePrev!.Visibility=pageNext!.Visibility=overflow?Visibility.Visible:Visibility.Collapsed;
         string pages=$"{dockPage+1} / {PageCount()}";
         pagePrev.ToolTip=$"이전 버튼 페이지 · {pages} (Page Up)";
         pageNext.ToolTip=$"다음 버튼 페이지 · {pages} (Page Down)";
         AutomationProperties.SetItemStatus(pagePrev,$"버튼 페이지 {pages}");
         AutomationProperties.SetItemStatus(pageNext,$"버튼 페이지 {pages}");
-        int profileIndex=state?.Profiles.ToList().FindIndex(p=>p.Id==state.ActiveProfileId) ?? -1;
-        if(multipleProfiles && profileIndex>=0)
-        {
-            int n=state!.Profiles.Count;
-            profilePrev.ToolTip="이전 프로필 · "+state.Profiles[(profileIndex+n-1)%n].Name+" (Alt+←)";
-            profileNext.ToolTip="다음 프로필 · "+state.Profiles[(profileIndex+1)%n].Name+" (Alt+→)";
-        }
         TintStripArrows(pagePrev,horizontal,false);TintStripArrows(pageNext,horizontal,true);
 
-        bool portraitAboveArrows = !horizontal && multipleProfiles;
-        double cursor = portraitAboveArrows ? QuickLauncherArrangement.StripRim : QuickLauncherArrangement.StripPadding;
+        double cursor = QuickLauncherArrangement.StripPadding;
         double cross=shorter, slotSide=QuickLauncherArrangement.StripCell;
         void At(FrameworkElement element,double start,double span,double crossStart,double depth)
         {
@@ -122,41 +113,20 @@ internal sealed partial class QuickLauncherView
         {
             At(element,cursor,span,(cross-depth)/2,depth);cursor+=span;
         }
-        void EndCap(Button primary,Button prev,Button next,bool split,double simple)
+        void Divider(Border line)
         {
-            if(!split) { Place(primary,simple,34); return; }
-            double span=QuickLauncherArrangement.StripSplit, arrow=QuickLauncherArrangement.StripArrow;
-            // The thin cross-axis is shared. At native size, primary = 34×25 DIP and each arrow = 17×17.
-            At(primary,cursor,span,.5,25);
-            At(prev,cursor,arrow,26.5,arrow);At(next,cursor+arrow,arrow,26.5,arrow);
-            cursor+=span;
+            line.Background=Colors.Edge; line.Opacity=SystemParameters.HighContrast?1:.85;
+            const double gap = (QuickLauncherArrangement.StripSectionGap-1)/2;
+            cursor+=gap; Place(line,1,16); cursor+=gap;
         }
-        void Divider(Border line, double gap = QuickLauncherArrangement.StripSectionGap)
-        {
-            line.Background=Colors.Edge;line.Opacity=SystemParameters.HighContrast?1:.85;
-            cursor+=(gap-1)/2;Place(line,1,16);cursor+=(gap-1)/2;
-        }
-        stripProfileFace!.Width=stripProfileFace.Height=multipleProfiles?24:27;
-        if (portraitAboveArrows)
-        {
-            // A vertical dock reads top to bottom. Keep both profile arrows on the same row below the portrait.
-            const double portraitHeight = 24, arrowWidth = 19, rowGap = 1, columnGap = 2;
-            double side = (cross - 2 * arrowWidth - columnGap) / 2;
-            At(profileName,cursor,portraitHeight,side,cross-2*side);
-            cursor += portraitHeight + rowGap;
-            At(profilePrev,cursor,QuickLauncherArrangement.StripArrow,side,arrowWidth);
-            At(profileNext!,cursor,QuickLauncherArrangement.StripArrow,side+arrowWidth+columnGap,arrowWidth);
-            cursor += QuickLauncherArrangement.StripArrow;
-        }
-        else EndCap(profileName,profilePrev,profileNext!,multipleProfiles,QuickLauncherArrangement.StripProfile);
-        // In the vertical strip, trade a little padding for the profile arrows below the face.
-        Divider(stripStartLine!,portraitAboveArrows ? 1 : QuickLauncherArrangement.StripSectionGap);
+        Place(stripMascot,QuickLauncherArrangement.StripProfile,34);
+        Divider(stripStartLine!);
         var cellSpan=slotSide*CountPerPage+QuickLauncherArrangement.StripGap*(CountPerPage-1);
         Place(dockList!,cellSpan,slotSide);
         stripEndLine!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         if (overflow)
         {
-            Divider(stripEndLine, portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
+            Divider(stripEndLine);
             Place(pagePrev, QuickLauncherArrangement.StripArrow, slotSide);
             Place(pageNext, QuickLauncherArrangement.StripArrow, slotSide);
         }
@@ -203,7 +173,6 @@ internal sealed partial class QuickLauncherView
 
     private void TintStripArrows(Button button,bool horizontal,bool next)
     {
-        // Page buttons carry a second stroke, visually distinct from the profile arrows at the other end.
         var ink=SystemParameters.HighContrast?DockInk:Colors.Dim;
         var glyph=new System.Windows.Shapes.Path { Width=8.5,Height=7,Stretch=Stretch.Fill,IsHitTestVisible=false,
             Data=Geometry.Parse(next?"M1 1 L4.5 4.5 1 8 M5 1 L8.5 4.5 5 8":"M8.5 1 L5 4.5 8.5 8 M4.5 1 L1 4.5 4.5 8"),
@@ -218,19 +187,9 @@ internal sealed partial class QuickLauncherView
         if(stripActive)
         {
             stripActive=false;
-            var header=(Grid)profilePlate!.Child;
-            foreach(var child in new FrameworkElement[]{profilePrev!,profileName!,profileNext!}) ParentIn(child,header);
-            ParentIn(pagePrev!,dockBody!);ParentIn(pageNext!,dockBody!);ParentIn(dockList!,dockBody!);
+            ParentIn(pagePrev!,dockBody!); ParentIn(pageNext!,dockBody!); ParentIn(dockList!,dockBody!);
             stripLane!.Visibility=Visibility.Collapsed;
-            profilePlate.Visibility=Visibility.Visible;
-            dockBody!.RowDefinitions[0].Height=new(QuickLauncherArrangement.HeaderHeight);
-            dockBody.RowDefinitions[1].Height=GridLength.Auto;
-            foreach(var (button,w,h) in new[]{(profilePrev!,22d,24d),(profileName!,double.NaN,24d),(profileNext!,22d,24d),
-                (pagePrev!,20d,23d),(pageNext!,20d,23d)})
-            {button.Width=w;button.Height=h;button.Visibility=Visibility.Visible;}
-            pagePrev!.ToolTip="이전 버튼 페이지 (Page Up)";pageNext!.ToolTip="다음 버튼 페이지 (Page Down)";
-            profilePrev!.ToolTip="이전 프로필 (Alt+←)";profileNext!.ToolTip="다음 프로필 (Alt+→)";
-            TintArrangementChrome();
+            dockBody!.RowDefinitions[1].Height=GridLength.Auto;
             dockShell!.CornerRadius=((Border)dockShell.Child).CornerRadius=new(14);
             Shadow(dockShell,false);Shadow(foldedShell!,false);
         }

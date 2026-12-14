@@ -55,6 +55,32 @@ internal sealed partial class GeuttunDeckView
         var slot = button?.Tag as int?;
         var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         var modifiers = Keyboard.Modifiers;
+        if (slot is int target && button?.IsKeyboardFocused == true && !InWidgetSettings && !IsBackSlot(target))
+        {
+            if (key == Key.Escape && modifiers == ModifierKeys.None && copiedBinding?.MovePage != null)
+            {
+                copiedBinding = null;
+                Say("이동을 취소했어요.");
+                e.Handled = true;
+                return;
+            }
+            var transferKey = ButtonShortcuts.Transfer(key, modifiers);
+            if (transferKey is Key.C or Key.X or Key.V)
+            {
+                e.Handled = true;
+                if (e.IsRepeat || editorDialogOpen) return;
+                switch (transferKey)
+                {
+                    case Key.C:
+                        if (HasMultiSelection) CopySelection();
+                        else CopyBinding(target);
+                        break;
+                    case Key.X: CutKeys(target); break;
+                    case Key.V: _ = RegisterFrom(target, readClipboard); break;
+                }
+                return;
+            }
+        }
         if (key == Key.Delete && modifiers == ModifierKeys.None && slot is int focused)
         {
             if (button?.IsKeyboardFocused != true || InWidgetSettings || IsBackSlot(focused)) return;
@@ -72,7 +98,7 @@ internal sealed partial class GeuttunDeckView
         if (HasMultiSelection && modifiers == ModifierKeys.Control && key == Key.C)
         {
             e.Handled = true;
-            CopySelection();
+            if (!e.IsRepeat) CopySelection();
             return;
         }
         if (key == Key.A && modifiers == ModifierKeys.Control &&

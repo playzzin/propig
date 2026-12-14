@@ -195,7 +195,7 @@ internal sealed partial class QuickLauncherView
         var info = new DockPanel { Margin = new(1, 1, 0, 7) };
         foreach (bool move in new[] { false, true })
         {
-            var pick = Command(move ? "이동" : "복사", move ? "QuickLauncherMoveButton" : "QuickLauncherCopyButton",
+            var pick = Command(move ? "이동" : "다른 칸에 복제", move ? "QuickLauncherMoveButton" : "QuickLauncherCopyButton",
                 move ? "프로필과 빈칸을 골라 이동 (Ctrl+X → Ctrl+V)" : "프로필과 빈칸을 골라 복사 (Ctrl+C → Ctrl+V)", () =>
                 {
                     if (Valid(at) && !busy && groups.IsAncestorOf(card))
@@ -212,8 +212,33 @@ internal sealed partial class QuickLauncherView
         badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
         badge.VerticalAlignment = VerticalAlignment.Center;
         info.Children.Add(badge);
-        info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
+        var count = Label(group.Items.Count > 0 ? $"{group.Items.Count}개" : "비어 있음", 11, "HabitMuted");
+        count.ToolTip = group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹";
+        Identify(count, "QuickLauncherItemCount", (string)count.ToolTip);
+        info.Children.Add(count);
         list.Children.Add(info);
+        var tools = new UniformGrid { Columns = group.Items.Count == 1 ? 1 : 2, Margin = new(-2, 0, -2, 7) };
+        var copy = Command("클립보드 복사", "QuickLauncherCopyToClipboard", "버튼 복사 (Ctrl+C) · 그뚠뎃이나 런처의 빈칸에서 Ctrl+V", () =>
+        {
+            if (!Valid(at) || busy || !groups.IsAncestorOf(card)) return;
+            var previous = clip;
+            if (HandleTransferKey(Key.C, card) && clip != previous && clip?.Button?.Group.Id == group.Id)
+            {
+                ManagerWindow?.Close();
+                Say("복사했어요 · 그뚠뎃이나 런처 빈칸에서 Ctrl+V");
+            }
+        });
+        AutomationProperties.SetAcceleratorKey(copy, "Ctrl+C");
+        var clear = Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id, "이 칸의 실행 그룹 비우기 (Delete)", () =>
+        {
+            if (Valid(at) && !busy && groups.IsAncestorOf(card)) ShowRemove(at, group, null);
+        });
+        AutomationProperties.SetAcceleratorKey(clear, "Delete");
+        copy.Margin = clear.Margin = new(2, 0, 2, 0);
+        tools.Children.Add(copy);
+        // The last member already offers clear-or-keep. Avoid showing a second clear action.
+        if (group.Items.Count != 1) tools.Children.Add(clear);
+        list.Children.Add(tools);
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };
@@ -227,8 +252,6 @@ internal sealed partial class QuickLauncherView
         groupButtons[group.Id] = group.Items.Count > 0 ? run : append;
         if (group.Items.Count > 0) AddTo(footer, run);
         AddTo(footer, append);
-        if (group.Items.Count == 0) AddTo(footer, Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id,
-            "빈 실행 그룹을 삭제하고 칸 비우기", () => ShowRemove(at, group, null)));
         if (group.Items.Count >= 2) AddTo(footer, Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
         list.Children.Add(footer);
         if (group.Items.Count > 1)

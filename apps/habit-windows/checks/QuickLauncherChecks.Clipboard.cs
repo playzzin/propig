@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -64,7 +65,19 @@ internal static partial class QuickLauncherChecks
         try
         {
             window.Show(); Pump();
-            Click(Dock("ProfileName"));
+            Click(CharacterHandle(view));
+            var options = Manager(view, "QuickLauncherSwitch-" + original);
+            var staleSwitch = Control("Switch-" + work);
+            Check(AutomationProperties.GetItemStatus(Control("Switch-" + original)) == "선택됨" &&
+                Locate<ButtonBase>(view, "QuickLauncherProfileName")?.IsVisible != true &&
+                Locate<ButtonBase>(view, "QuickLauncherProfileNext")?.IsVisible != true, "Only the character sheet shows profile choices.");
+            Tap("Switch-" + original);
+            Check(store.Read().Revision == state.Revision && options.IsVisible, "Selecting the same profile is a no-op.");
+            GeuttunDeckEditorFlowChecks.Capture(options, "launcher-character-profiles.png");
+            SwitchTab(options, "Profiles");
+            Click(staleSwitch); Pump();
+            Check(store.Read().Revision == state.Revision && options.IsVisible, "A switch from a discarded tab cannot save.");
+
             var sheet = Manager(view, "QuickLauncherProfileCopy");
             Tap("ProfileCopy");
             Check(data != null && !data.GetDataPresent(DataFormats.UnicodeText) && !data.GetDataPresent(DataFormats.FileDrop),
@@ -98,6 +111,8 @@ internal static partial class QuickLauncherChecks
 
             PressDock(Dock("Run-" + id), Key.F2);
             sheet = Manager(view, "QuickLauncherMoveButton");
+            var countLabel = Find<TextBlock>(sheet, "QuickLauncherItemCount");
+            Check(countLabel.Text == "2개" && countLabel.IsVisible && countLabel.ActualWidth >= 22, "The button count must remain legible beside both actions.");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-clipboard-button.png");
             Tap("CopyButton");
             Tap("Destination-" + work);
@@ -122,7 +137,24 @@ internal static partial class QuickLauncherChecks
             Click(FromPopup<ButtonBase>("QuickLauncherUndoEdit")!); Pump();
             Check(store.Read().ActiveProfileId == original && store.Read().Groups.Single().Slot == 1,
                 "One undo restores both profiles after a move.");
-            Shortcut(Key.C, Dock("Run-" + id));
+            PressDock(Dock("Run-" + id), Key.F2);
+            sheet = Manager(view, "QuickLauncherCopyToClipboard");
+            var rename = Find<TextBox>(sheet, "QuickLauncherGroupName-" + id);
+            Check(!view.HandleTransferKey(Key.X, rename), "Cut in a name field belongs to the text editor.");
+            var runButton = Control("Run-" + id);
+            Check(runButton.Focus() && GeuttunDeckInspectorChecks.SendKey(runButton, Key.Delete),
+                "Delete on a focused group must go through its confirmation.");
+            Check(Control("Confirm").IsVisible && store.Read().Groups.Count == 1, "No write before confirmation.");
+            Tap("Cancel");
+            view.ManagerWindow?.Close(); Pump();
+            PressDock(Dock("Run-" + id), Key.F2);
+            sheet = Manager(view, "QuickLauncherCopyToClipboard");
+            Tap("CopyToClipboard");
+            Check(view.ManagerWindow == null && data?.GetDataPresent(ProgramTransfer.LauncherFormat, false) == true,
+                "Copy directly from a group sheet.");
+            var unchanged = store.Read().Revision;
+            Check(view.HandleTransferKey(Key.V, Dock("Empty-4"), repeat: true) && store.Read().Revision == unchanged,
+                "Repeated paste cannot add a second button.");
             Shortcut(Key.V, Dock("Run-" + id));
             Check(store.Read().Groups.Count == 1, "Clipboard buttons never merge with occupied slots.");
             Shortcut(Key.V, Dock("Empty-4"));
@@ -152,5 +184,48 @@ internal static partial class QuickLauncherChecks
             Console.WriteLine("PASS launcher button UI: exact placement, stale control, undo, cut once, copy, URL paste, session boundary, zero launches.");
         }
         finally { window.Close(); }
+        CheckManyCharacterProfiles(root);
+    }
+
+    private static void CheckManyCharacterProfiles(string root)
+    {
+        var store = new QuickLauncherStore(root, "character-profiles");
+        var saved = store.Read();
+        string first = saved.ActiveProfileId;
+        while (saved.Profiles.Count < QuickLauncherStore.MaxProfiles)
+            saved = store.AddProfile(saved.Revision, $"화면 공유와 영상 편집을 위한 긴 프로필 {saved.Profiles.Count + 1}");
+        saved = store.SetLayout(saved.Revision, "honeycomb");
+        saved = store.SetProfileMascot(saved.Revision, "none");
+        bool active = true;
+        using var dock = new QuickLauncherView(store, () => active, _ => throw new InvalidOperationException("Unexpected launch."));
+        var host = new Window { Content = dock, ShowInTaskbar = false, Width = 415, Height = 460 };
+        try
+        {
+            host.Show(); Pump();
+            var face = CharacterHandle(dock);
+            string title = saved.Profiles.Last().Name;
+            Check(face.ToolTip?.ToString()?.Contains(title) == true, "The gear names the active profile in full.");
+            Click(face);
+            var sheet = Manager(dock, "QuickLauncherSwitch-" + saved.ActiveProfileId);
+            var last = Find<ButtonBase>(sheet, "QuickLauncherSwitch-" + saved.ActiveProfileId);
+            var top = Find<ButtonBase>(sheet, "QuickLauncherSwitch-" + first);
+            var list = (ScrollViewer)((FrameworkElement)last.Parent).Parent;
+            Check(list.ScrollableHeight > 0 && list.VerticalOffset > 0 && last.TranslatePoint(new Point(), list).Y >= 0 &&
+                last.TranslatePoint(new Point(), list).Y + last.ActualHeight <= list.ActualHeight + 1, "The last active profile is in view.");
+            Check(last.ToolTip?.ToString()?.Contains(title) == true && AutomationProperties.GetName(last).Contains(title) &&
+                AutomationProperties.GetItemStatus(last) == "선택됨", "A long current profile remains readable and marked.");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-character-many.png");
+            active = false;
+            dock.RefreshSession(); Pump();
+            Click(top); Pump();
+            Check(store.Read().Revision == saved.Revision, "Account changes invalidate detached profile choices.");
+            active = true;
+            dock.RefreshSession(); Pump();
+            SwitchFromCharacter(dock, first);
+            Check(store.Read().ActiveProfileId == first && store.Read().Revision == saved.Revision + 1,
+                "Selecting from a full list is a single save.");
+            Console.WriteLine("PASS launcher character: 12 profiles, long names, hidden pose, account boundary and one save.");
+        }
+        finally { dock.ManagerWindow?.Close(); host.Close(); }
     }
 }

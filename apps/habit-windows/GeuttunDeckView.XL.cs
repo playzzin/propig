@@ -38,11 +38,10 @@ internal sealed partial class GeuttunDeckView
     private int keySize = 1;
     private int wheelDelta;
     private bool wheelPages;
-    private bool choosingXL;
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || host?.XlCharacterPicker?.IsOpen == true;
 
     private void ConfigureXL()
     {
@@ -59,26 +58,15 @@ internal sealed partial class GeuttunDeckView
         PageMenu.Margin = new Thickness(4,0,0,0);
         PageMenu.Style = (Style)FindResource("XlChip");
         PageMenu.MinHeight = 24;
-        ProfileMenu.Click += (_, _) => ShowProfileMenu();
-        NewProfile.Click += (_, _) =>
+        MonitorViewport.ScrollChanged += (_, e) =>
         {
-            if (current() && state != null && store.Profiles(state).Count < GeuttunDeckStore.MaxProfiles &&
-                Window.GetWindow(this) is { } owner)
-                EditProfileName(owner, store.ActiveProfile(state), "프로필 추가", "", store.AddProfile);
-        };
-        ProfileRail.SizeChanged += (_, e) => { if (e.WidthChanged) PaintProfiles(); };
-        XlProfiles.SelectionChanged += (_, _) =>
-        {
-            if (!choosingXL && state != null && XlProfiles.SelectedItem is ComboBoxItem { Tag: string id } && store.ActiveProfile(state) != id)
-                Change(() => store.SelectProfile(id));
-        };
-        MonitorChoices.SelectionChanged += (_, _) =>
-        {
-            if (!choosingXL && MonitorChoices.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: ScreenChoice target })
-                SelectScreen(target);
+            if (e.ViewportWidthChange != 0) FitScreenButtons();
         };
         XlPager.PreviewMouseWheel += (_, e) => WheelXL(e, true);
-        MonitorRow.PreviewMouseWheel += (_, e) => WheelXL(e, false);
+        MonitorRow.PreviewMouseWheel += (_, e) =>
+        {
+            if (MonitorViewport.ScrollableHeight <= 0) WheelXL(e, false);
+        };
         PreviewKeyDown += (_, e) =>
         {
             // Open lists keep normal WPF selection semantics.
@@ -175,15 +163,13 @@ internal sealed partial class GeuttunDeckView
         {
             if (!IsLoaded) return;
             RefreshEdges(force: true);
-            if (!current()) return;
-            ReadScreens();
-            if (state != null) PaintScreens();
+            RefreshScreens();
         });
     }
 
     private void WheelXL(MouseWheelEventArgs args, bool pages)
     {
-        if (args.Handled || args.Delta == 0 || Pages.IsDropDownOpen || MonitorChoices.IsDropDownOpen || state == null) return;
+        if (args.Handled || args.Delta == 0 || Pages.IsDropDownOpen || state == null) return;
         if (wheelPages != pages) { wheelPages = pages; wheelDelta = 0; }
         if (Math.Sign(wheelDelta) != Math.Sign(args.Delta)) wheelDelta = 0;
         wheelDelta += args.Delta;

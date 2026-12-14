@@ -86,7 +86,7 @@ internal sealed partial class QuickLauncherView
         var active = state.Profiles.First(p => p.Id == state.ActiveProfileId);
         sheetGroup = null;
         BeginForm("런처 설정", null);
-        if (state.Profiles.Count > 1 && form.Children[0] is TextBlock heading)
+        if ((launcherTab == LauncherTab.Character ? state.Profiles.Count == 1 : state.Profiles.Count > 1) && form.Children[0] is TextBlock heading)
         {
             heading.Text += "   ·   " + active.Name;
             heading.ToolTip = active.Name;
@@ -178,6 +178,18 @@ internal sealed partial class QuickLauncherView
         knobProbe = null;
         if (launcherTab == LauncherTab.Character)
         {
+            if (state.Profiles.Count > 1)
+            {
+                var choices = CharacterProfilePicker.Create(
+                    state.Profiles.Select(p => (p.Id, p.Name)).ToArray(), active.Id, "QuickLauncherSwitch-", Option, id =>
+                    {
+                        if (KeepProfileDraft() || ManagerWindow?.IsVisible != true) return;
+                        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, id), "프로필을 전환했습니다.", false);
+                        if (ManagerWindow == null) CharacterButton?.Focus();
+                    });
+                choices.Margin = new Thickness(-2,5,-2,0);
+                form.Children.Add(choices);
+            }
             DrawCharacterChoices(Option, title => Heading(title));
         }
         else if (launcherTab == LauncherTab.Buttons)
@@ -554,7 +566,7 @@ internal sealed partial class QuickLauncherView
                     var routes = routing?.Profiles?.Where(p => p.LauncherProfileId == active.Id).Select(p => p.Name).ToArray() ?? [];
                     var info = Label(routing == null ? "그뚠뎃 설정을 읽을 수 없습니다. 그뚠뎃 배치 파일을 확인해 주세요." :
                         (routes.Length > 0 ? $"함께 전환할 그뚠뎃 프로필 · {string.Join(", ", routes)}\n" : "") +
-                        "그뚠뎃 프로필 메뉴에서 ‘앱 연결’과 ‘같이 바꿀 런처 프로필’을 선택하세요. 잠금과 자동 전환은 두 위젯에 함께 적용됩니다.",11,"HabitMuted");
+                        "그뚠뎃의 그뚠이 → 관리에서 ‘앱 연결’과 ‘같이 바꿀 런처 프로필’을 선택하세요. 잠금과 자동 전환은 두 위젯에 함께 적용됩니다.",11,"HabitMuted");
                     info.TextWrapping = TextWrapping.Wrap;
                     links.Children.Add(info);
                     if (routing is { } settings)

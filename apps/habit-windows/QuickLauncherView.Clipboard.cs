@@ -68,7 +68,7 @@ internal sealed partial class QuickLauncherView
             return true;
         }
         if (repeat) return true;
-        if (InProfiles || source != null && ReferenceEquals(source, profileName) && !stripActive)
+        if (InProfiles || source != null && ReferenceEquals(source, CharacterButton) && key != Key.V)
         {
             string id = source is Button { Tag: string tag } && state.Profiles.Any(p => p.Id == tag) ? tag : state.ActiveProfileId;
             if (key == Key.V) Paste(at, null, profile: id);
@@ -103,7 +103,7 @@ internal sealed partial class QuickLauncherView
             if (!Valid(at) || busy) return;
             if (data?.GetDataPresent(TicketFormat, false) == true)
             {
-                if (clip is not { } saved || data.GetData(TicketFormat, false) is not MemoryStream ticket ||
+                if (clip is not { } saved || data.GetData(TicketFormat, false) is not MemoryStream ticket || ticket.Length != 16 ||
                     !ticket.ToArray().AsSpan().SequenceEqual(saved.Ticket))
                 { Say("복사한 항목을 이 런처에서 다시 선택해 주세요.", true); return; }
                 if (!Valid(at)) return;

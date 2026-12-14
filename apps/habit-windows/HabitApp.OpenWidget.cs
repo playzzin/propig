@@ -135,7 +135,7 @@ internal sealed partial class HabitApp
             try { pet = currentLauncher.ReadAppearance().Mascot; profile = currentLauncher.Read(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
             window.UseLauncherDock(profile?.ProfileMascot ?? pet, profile?.Layout ?? "vertical", profile?.ButtonCount ?? 4,
-                profile != null && profile.Profiles.Count > 1, profile != null && QuickLauncherArrangement.HasOverflow(profile));
+                overflow: QuickLauncherArrangement.HasOverflow(profile));
             // The original profile's placement file can predate its first v2 group edit.
             window.RestoreLauncherZoom(placement.Width, placement.ScalePercent, profile?.ActiveProfileId == QuickLauncherStore.DefaultProfileId,
                 placement.Height, profile?.Groups.Count ?? 0);

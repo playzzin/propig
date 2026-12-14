@@ -86,6 +86,7 @@ internal sealed class WidgetCharacterButton : Button
         };
     }
 
+    internal Action? MoveHandle { get; set; }
     private Point? pressed;
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
@@ -103,7 +104,8 @@ internal sealed class WidgetCharacterButton : Button
         // Releasing capture cancels the button click even when moving a locked window.
         ReleaseMouseCapture();
         e.Handled = true;
-        (Window.GetWindow(this) as ProPigWindow)?.DragWidgetFromHandle();
+        if (MoveHandle != null) MoveHandle();
+        else (Window.GetWindow(this) as ProPigWindow)?.DragWidgetFromHandle();
     }
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
