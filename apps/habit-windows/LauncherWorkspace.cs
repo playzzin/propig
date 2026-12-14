@@ -50,6 +50,10 @@ internal sealed record LauncherWorkspace(string Machine, string Icon, WorkspaceS
     // The caption stays in the picker. Code changes its first title segment for every active file.
     internal static string Identity(LauncherItem item, string windowClass, string title)
     {
+        // WPF registers HwndWrapper[...;thread;guid] separately for every new window, and
+        // Windows Forms appends process-specific class suffixes. Neither is a project identity.
+        if(windowClass.StartsWith("HwndWrapper[",StringComparison.Ordinal)) windowClass="HwndWrapper";
+        if(windowClass.StartsWith("WindowsForms10.Window.",StringComparison.Ordinal)) windowClass="WindowsForms10.Window";
         var discriminator = "";
         if (item.Action == "app")
         {

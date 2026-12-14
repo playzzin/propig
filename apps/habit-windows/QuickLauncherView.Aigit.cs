@@ -39,11 +39,12 @@ internal sealed partial class QuickLauncherView
         var peers=LauncherTools.Pick("대화 상대",[]);
         var result=new TextBox { IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Height=164,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new(3) };
+        result.SetResourceReference(FrameworkElement.StyleProperty,"WidgetManagerSearch");
         var draft=Input("요청 초안",prefs.AiDraft??"",3000);
         draft.AcceptsReturn=true;draft.TextWrapping=TextWrapping.Wrap;draft.Height=96;
         var review=Check("요청과 확인할 답변만");
-        var send=Action("선택한 AI에 전송…",()=>{},true);
-        send.IsEnabled=false;
+        var copyMention=Action("멘션 포함 복사",()=>{},true);
+        copyMention.IsEnabled=false;
         CancellationTokenSource? pending=null;
         AigitFeed? feed=null;
         string? selected=null;
@@ -57,18 +58,18 @@ internal sealed partial class QuickLauncherView
             var requests=(LauncherPreferences.For(store).Requests??[]).Where(r=>r.Room==selected && (person==null||r.Peer==person));
             var summaries=requests.Select(r=>feed is {} f && r.Reply(f) is {} answer ?
                 $"확인 필요 · {r.Peer} · {r.Id[..8]}\n{answer.Text}" :
-                (r.Expired(DateTimeOffset.UtcNow)?"응답 미확인 · 시간 초과":"응답 확인 대기")+" · "+r.Peer+" · "+r.Id[..8]);
+                (r.Expired(DateTimeOffset.UtcNow)?"응답 미확인 · 시간 초과":"복사한 초안 · 답변 미확인")+" · "+r.Peer+" · "+r.Id[..8]);
             var messages=feed.Messages.Where(m=>person==null || m.Owner || m.From==person)
                 .Select(m=>$"#{m.Number}  {(m.Owner?"방 주인 · 요청":m.From+" · 참고")}\n{m.Text}");
             result.Text=string.Join("\n\n",review.IsChecked==true?summaries:summaries.Concat(messages));
-            send.IsEnabled=pending==null && person!=null;
+            copyMention.IsEnabled=pending==null && person!=null;
         }
         async Task Execute(Func<CancellationToken,Task> action)
         {
             if(pending!=null || !Ready()) return;
             using var stop=new CancellationTokenSource();
             pending=stop;
-            rooms.IsEnabled=peers.IsEnabled=send.IsEnabled=false;
+            rooms.IsEnabled=peers.IsEnabled=copyMention.IsEnabled=false;
             status.Text="에이지트 확인 중…";
             try { await action(stop.Token); }
             catch(OperationCanceledException) { status.Text="취소 또는 시간 초과 · 전송 여부는 방에서 확인하세요."; }
@@ -78,7 +79,7 @@ internal sealed partial class QuickLauncherView
             {
                 pending=null;
                 rooms.IsEnabled=peers.IsEnabled=true;
-                send.IsEnabled=feed!=null && peers.SelectedIndex>0;
+                copyMention.IsEnabled=feed!=null && peers.SelectedIndex>0;
             }
         }
         async Task Read(CancellationToken token)
@@ -94,7 +95,7 @@ internal sealed partial class QuickLauncherView
             ShowFeed();
             status.Text=$"{DateTime.Now:HH:mm:ss} · 최근 글 기준 · 실행 상태와 비용 확인 불가";
         }
-        rooms.SelectionChanged+=(_,_)=>{ feed=null;selected=null;result.Clear();peers.ItemsSource=null;send.IsEnabled=false; };
+        rooms.SelectionChanged+=(_,_)=>{ feed=null;selected=null;result.Clear();peers.ItemsSource=null;copyMention.IsEnabled=false; };
         peers.SelectionChanged+=(_,_)=>LauncherTools.Safe(ShowFeed);
         review.Click+=(_,_)=>LauncherTools.Safe(ShowFeed);
         var connect=Action("방 목록 연결",()=>_ = Execute(async token=>
@@ -111,27 +112,22 @@ internal sealed partial class QuickLauncherView
         body.Children.Add(result);
         body.Children.Add(Text("요청 초안  ·  채팅은 참고용이며 PC에서 실행하지 않습니다.",true));
         body.Children.Add(draft);
-        send.Click+=(_,_)=>LauncherTools.Safe(()=>
+        copyMention.Click+=(_,_)=>LauncherTools.Safe(()=>
         {
             if (!Ready() || pending!=null || selected==null || rooms.SelectedItem is not AigitRoom room ||
                 room.Id!=selected || peers.SelectedIndex<1 || peers.SelectedItem is not string peer || feed?.Participants.Contains(peer)!=true) return;
             string text=draft.Text.Trim();
             if(text.Length==0 || text.Contains('@')) { status.Text="내용을 입력하고 추가 멘션은 제외하세요.";return; }
             var request=AigitRequest.New(selected,peer,text);
-            if(MessageBox.Show(dialog,$"‘{room.Title}’ 방의 @{peer}에게 보냅니다. 방에 참가할 수 있습니다.\n\n"+text,
-                "에이지트 전송 확인",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes || !Ready()) return;
+            Clipboard.SetText(request.Message(text));
             LauncherPreferences.RememberRequest(store,request);
-            _=Execute(async token=>
-            {
-                await AigitClient.Call("aigit_say",new {room=room.Id,text=request.Message(text)},token);
-                if(Ready()) status.Text="전송 완료 · 새로고침으로 요청 번호가 포함된 답변을 확인하세요.";
-            });
+            status.Text="멘션과 요청 번호를 복사했습니다. 전송은 에이지트에서 직접 하세요.";
         });
         body.Children.Add(Row(Action("초안 저장",()=>
         {
             if(Ready()) LauncherPreferences.For(store,p=>p.AiDraft=draft.Text);
             status.Text="초안을 이 PC에 저장했습니다.";
-        }),Action("복사",()=>{ if(Ready() && draft.Text.Length>0) Clipboard.SetText(draft.Text); }),send));
+        }),Action("복사",()=>{ if(Ready() && draft.Text.Length>0) Clipboard.SetText(draft.Text); }),copyMention));
         dialog.ShowDialog();
     }
 }

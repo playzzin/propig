@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Threading;
+using ProPig.Habits;
+
+// Two native windows owned by a separate short-lived fixture application on the same unswitched
+// desktop. An apphost with its own name is required because the picker excludes WidgetChecks.
+internal static partial class LauncherFeatureChecks
+{
+    private static void NativeHost(string key)
+    {
+        if(!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+        var app=new Application();
+        using var ready=EventWaitHandle.OpenExisting("Local\\WorkspaceReady"+key);
+        using var stop=EventWaitHandle.OpenExisting("Local\\WorkspaceStop"+key);
+        var clock=Stopwatch.StartNew();
+        var timer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
+        timer.Tick+=(_,_)=>{ if (stop.WaitOne(0) || clock.Elapsed.TotalSeconds>35) app.Shutdown(); };
+        timer.Start();
+        foreach(var project in new[]{"청연","그뚠"})
+            new Window { Title=project+" - fixture",Width=400,Height=300,WindowStartupLocation=WindowStartupLocation.CenterScreen }.Show();
+        ready.Set();
+        app.Run();
+    }
+
+    private static async Task NativePair()
+    {
+        if(!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+        var root=Directory.CreateTempSubdirectory("propig-native-workspace-");
+        string key=Guid.NewGuid().ToString("N");
+        using var stop=new EventWaitHandle(false,EventResetMode.ManualReset,"Local\\WorkspaceStop"+key);
+        using var ready=new EventWaitHandle(false,EventResetMode.ManualReset,"Local\\WorkspaceReady"+key);
+        Process? child=null;
+        try
+        {
+            string exe=Path.Combine(root.FullName,"TestWorkspace.exe");
+            File.Copy(Path.Combine(AppContext.BaseDirectory,"ProPig.WidgetChecks.exe"),exe);
+            foreach(var file in Directory.EnumerateFiles(AppContext.BaseDirectory,"ProPig.*"))
+                if(file.EndsWith(".dll") || file.EndsWith(".json"))
+                    File.Copy(file,Path.Combine(root.FullName,Path.GetFileName(file)));
+            child=Process.Start(new ProcessStartInfo(exe) { UseShellExecute=false,CreateNoWindow=true,
+                ArgumentList={"--workspace-host",key} });
+            if(child==null || !ready.WaitOne(10000)) throw new InvalidOperationException("private desktop host unavailable");
+            var ops=new WorkspaceOps();
+            var scan=await ops.Scan(default);
+            var pair=scan.Windows.Where(w=>w.Pid==child.Id).ToArray();
+            Pass(pair.Length==2 && pair[0].Identity!=pair[1].Identity,"native same executable both project windows visible");
+            var chosen=pair.Single(w=>w.Caption.StartsWith("청연"));
+            var other=pair.Single(w=>w!=chosen);
+            var screen=scan.Screens.First(d=>d.Primary);
+            var frame=new WorkspaceFrame(screen.Id,.14,.10,.54,.57,1);
+            var store=new QuickLauncherStore(root.FullName,null);
+            var state=store.SaveWorkspace(0,null,0,"fixture",[chosen.Item],
+                new(LauncherWorkspace.Here,"★",[new(LauncherWorkspace.Key(chosen.Item),chosen.Identity,frame,"main")],-1,null,true));
+            var group=state.Groups.Single();
+            int starts=0;
+            var first=store.RunLinkAsync("default/"+group.Id,()=>true,_=>starts++,confirm:_=>GroupApproval.Once,fixture:ops);
+            var again=await QuickLauncherRunner.RunAsync(store,state,group.Id,null,()=>true,_=>starts++,fixture:ops);
+            var completed=await first;
+            var after=await ops.Scan(default);
+            Pass(again.Canceled && completed.Failed==0 && starts==0 &&
+                WorkspaceFrame.Near(after.Windows.Single(w=>w.Handle==chosen.Handle).Frame.Fit(screen),frame.Fit(screen)) &&
+                after.Windows.Single(w=>w.Handle==other.Handle).Frame==other.Frame,
+                "native linked key duplicate guard, verified placement, second project unchanged");
+            var history=LauncherWorkspaceSession.Find(store,state,group)!;
+            await new WorkspaceRestore(ops).Reflow(history.Result.Moves,true,()=>true,default);
+            var restored=await ops.Scan(default);
+            var original=scan.Screens.Single(s=>s.Id==chosen.Frame.Display);
+            Pass(WorkspaceFrame.Near(chosen.Frame.Fit(original),restored.Windows.Single(w=>w.Handle==chosen.Handle).Frame.Fit(original)),
+                "native placement undo");
+            stop.Set();
+            if(!child.WaitForExit(7000)) throw new InvalidOperationException();
+            var config=child.StartInfo;
+            child.Dispose();
+            ready.Reset();stop.Reset();
+            child=Process.Start(config);
+            if(child==null || !ready.WaitOne(10000)) throw new InvalidOperationException();
+            var reopened=new QuickLauncherStore(root.FullName,null);
+            var next=await reopened.RunLinkAsync("default/"+group.Id,()=>true,_=>starts++,confirm:_=>GroupApproval.Once,fixture:ops);
+            var newScan=await ops.Scan(default);
+            var newProject=newScan.Windows.Single(w=>w.Pid==child.Id && w.Caption.StartsWith("청연"));
+            Pass(starts==0 && next.Failed==0 && WorkspaceFrame.Near(newProject.Frame.Fit(screen),frame.Fit(screen)),
+                "native new process identity and profile reopen");
+        }
+        finally
+        {
+            stop.Set();
+            bool exited=child==null || child.WaitForExit(8000);
+            child?.Dispose();
+            if(exited) root.Delete(true);
+        }
+    }
+}

@@ -26,7 +26,7 @@ internal static class LauncherTools
     internal static ProPigWindow Dialog(string title,double width,double height,Window? owner=null)
     {
         owner ??= Application.Current?.Windows.OfType<ProPigWindow>().FirstOrDefault(w=>w.IsVisible && w.IsActive);
-        return new ProPigWindow(title,width,height) { Owner=owner, ShowInTaskbar=owner==null,
+        return new ProPigWindow(title,width,height,title) { Owner=owner, ShowInTaskbar=owner==null,
             WindowStartupLocation=owner==null?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner };
     }
 
@@ -63,17 +63,38 @@ internal static class LauncherTools
     internal static TextBox Input(string label,string value="",int length=64)
     {
         var input=new TextBox { Text=value, MaxLength=length, ToolTip=label, Padding=new(6),Margin=new(3),MinWidth=96 };
+        input.SetResourceReference(FrameworkElement.StyleProperty,"WidgetManagerSearch");
         AutomationProperties.SetName(input,label);
         return input;
     }
     internal static ComboBox Pick(string name,IEnumerable<string> labels,int index=0)
     {
         var box=new ComboBox { ItemsSource=labels.ToArray(),SelectedIndex=index,ToolTip=name,MinWidth=90,MaxWidth=290,Margin=new(3) };
+        box.SetResourceReference(FrameworkElement.StyleProperty,"WidgetAppearancePicker");
         AutomationProperties.SetName(box,name);
         return box;
     }
-    internal static CheckBox Check(string title,bool enabled=false) => new()
-        { Content=title,IsChecked=enabled,Margin=new(5,8,5,8),VerticalAlignment=VerticalAlignment.Center };
+    internal static CheckBox Check(string title,bool enabled=false)
+    {
+        var check=new CheckBox { Content=title,IsChecked=enabled,Margin=new(3),Padding=new(5),VerticalAlignment=VerticalAlignment.Center };
+        check.SetResourceReference(FrameworkElement.StyleProperty,"HabitOption");
+        return check;
+    }
+    internal static Border Card(UIElement content)
+    {
+        var box=new Border { Child=content, Padding=new(8), Margin=new(2,4,2,4), CornerRadius=new(9),
+            BorderThickness=new(1) };
+        box.SetResourceReference(Border.BorderBrushProperty,"HabitLine");
+        box.SetResourceReference(Border.BackgroundProperty,"HabitWidgetSurface");
+        return box;
+    }
+    internal static TextBlock Heading(string title)
+    {
+        var text=Text(title,false,15);
+        text.FontWeight=FontWeights.SemiBold;
+        text.Margin=new(4,10,4,5);
+        return text;
+    }
     internal static StackPanel Body(Window dialog,FrameworkElement? footer=null)
     {
         var dock=new DockPanel { Margin=new(15,10,15,12) };

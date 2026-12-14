@@ -28,12 +28,13 @@ internal sealed partial class QuickLauncherView
     private void OnRoutingChanged(string path, GeuttunDeckState next, bool switched, bool automatic)
     {
         if (Dispatcher.HasShutdownStarted || !string.Equals(path, store.LinkedDeck.FilePath, StringComparison.OrdinalIgnoreCase)) return;
+        bool restoringWorkspace=LauncherWorkspaceSession.Busy;
         Dispatcher.InvokeAsync(() =>
         {
             if (!Live || !IsVisible || state == null) return;
             routing = next;
             RefreshAppSwitch();
-            if (LauncherWorkspaceSession.Busy || next.SwitchingBlocked || dockFolded) return;
+            if (restoringWorkspace || LauncherWorkspaceSession.Busy || next.SwitchingBlocked || dockFolded) return;
             if (switched)
             {
                 pendingPartner = next.Profiles?.FirstOrDefault(p => p.Id == next.ActiveProfileId)?.LauncherProfileId;

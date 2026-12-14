@@ -36,7 +36,7 @@ internal sealed class AigitClient
 
     internal static async Task<string> Call(string tool,object input,CancellationToken stop)
     {
-        if(tool is not ("aigit_rooms" or "aigit_read" or "aigit_say") || !File.Exists(Module) || Node() is not {} node)
+        if(tool is not ("aigit_rooms" or "aigit_read") || !File.Exists(Module) || Node() is not {} node)
             throw new InvalidOperationException("에이지트 연결 모듈과 Node.js 설치를 확인하세요.");
         var config=new ProcessStartInfo(node) { UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,

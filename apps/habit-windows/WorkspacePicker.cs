@@ -30,14 +30,21 @@ internal static class WorkspacePicker
         var profiles=state.Profiles.ToArray();
         var profile=Pick("복원할 런처 프로필",profiles.Select(p=>p.Name),Math.Max(0,Array.FindIndex(profiles,
             p=>p.Id==(plan?.SwitchTo??state.ActiveProfileId))));
+        panel.Children.Add(Heading("작업 버튼"));
+        icon.MinWidth=67;
         panel.Children.Add(Row(icon,name,Text("복원할 프로필",true),profile));
         var screens=scan.Screens;
         int Index(string? id) => Array.FindIndex(screens,d=>d.Id==id);
         var map=new Canvas { Width=648,Height=120,Background=Brushes.Transparent };
-        panel.Children.Add(new Viewbox { Child=map,Height=128,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly });
+        var preview=new StackPanel();
+        preview.Children.Add(new Viewbox { Child=map,Height=128,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly });
+        var legend=Text("",true,12);
+        preview.Children.Add(legend);
+        panel.Children.Add(Card(preview));
         var rows=new List<Choice>();
         var list=new StackPanel();
         var status=Text("창을 골라 순서와 화면을 정하세요. 현재 탭만 확인하며 문서 내용과 대화는 저장하지 않습니다.",true,12);
+        panel.Children.Add(Heading("복원할 창"));
         panel.Children.Add(status);
         panel.Children.Add(list);
         var deckStore=store.LinkedDeck;
@@ -52,8 +59,20 @@ internal static class WorkspacePicker
         int monitor=Index(plan?.Deck?.Frame.Display??basis?.Display);
         if (monitor<0) monitor=Array.FindIndex(screens,s=>s.Bounds is {Width:2560,Height:720});
         var deckMonitor=Pick("그뚠뎃 화면",screens.Select(Label),Math.Max(0,monitor));
-        var deckAlias=Input("화면 별칭",plan?.Deck?.Alias??"제논엣지",32);
-        panel.Children.Add(Text("그뚠뎃  ·  페이지와 화면",false,14));
+        var deckAlias=Input("화면 별칭",plan?.Deck?.Alias??"",32);
+        void DeckOptions()
+        {
+            deckAlias.IsEnabled=deckMonitor.IsEnabled=pageBox.SelectedIndex>0;
+            if(deckMonitor.SelectedIndex>=0 && string.IsNullOrWhiteSpace(deckAlias.Text))
+            {
+                var screen=screens[deckMonitor.SelectedIndex];
+                deckAlias.Text=screen.Bounds is { Width:2560,Height:720 }?"제논엣지":screen.Label;
+            }
+        }
+        pageBox.SelectionChanged+=(_,_)=>{DeckOptions();Draw();};
+        deckMonitor.SelectionChanged+=(_,_)=>{deckAlias.Clear();DeckOptions();Draw();};
+        DeckOptions();
+        panel.Children.Add(Heading("그뚠뎃  ·  페이지와 화면"));
         panel.Children.Add(Row(pageBox,deckMonitor,deckAlias));
         var reconnect=Check("화면이 다시 연결되면 원래 배치로 복귀",plan?.Reconnect??true);
         panel.Children.Add(reconnect);
@@ -65,6 +84,7 @@ internal static class WorkspacePicker
                 chosen.All(c=>GeuttunDeckTargets.ValidLabel(c.Title.Text.Trim()) && (c.Seat==null||c.Monitor.SelectedIndex>=0));
             info.Text=count>QuickLauncherStore.MaxItems ? $"한도 초과 · {count-QuickLauncherStore.MaxItems}개를 빼 주세요." :
                 $"창 {count} / {QuickLauncherStore.MaxItems}   ·   선택한 순서대로 실행";
+            legend.Text=count==0?"아래 목록에서 창을 선택하세요.":string.Join("    ",chosen.Select((c,i)=>$"{i+1}   {c.Title.Text}"));
             map.Children.Clear();
             int x=screens.Min(s=>s.Bounds.Left),y=screens.Min(s=>s.Bounds.Top);
             double k=Math.Min(638d/(screens.Max(s=>s.Bounds.Right)-x),110d/(screens.Max(s=>s.Bounds.Bottom)-y));
@@ -72,11 +92,23 @@ internal static class WorkspacePicker
             {
                 var b=new Border { BorderThickness=new(1),BorderBrush=border,Background=fill,
                     Width=Math.Max(2,r.Width*k-2),Height=Math.Max(2,r.Height*k-2),CornerRadius=new(4),ClipToBounds=true };
-                if (caption!="") b.Child=Text(caption,false,11);
+                if (caption!="")
+                {
+                    var label=Text(caption,false,11);
+                    label.VerticalAlignment=VerticalAlignment.Top;
+                    label.HorizontalAlignment=HorizontalAlignment.Center;
+                    b.Child=label;
+                }
                 Canvas.SetLeft(b,5+(r.Left-x)*k); Canvas.SetTop(b,5+(r.Top-y)*k);map.Children.Add(b);
             }
             foreach(var screen in screens)
                 Rect(screen.Bounds,Brushes.SlateGray,new SolidColorBrush(Color.FromArgb(48,110,140,146)),screen.Label);
+            if(pageBox.SelectedIndex>0 && deckMonitor.SelectedIndex>=0)
+            {
+                var display=screens[deckMonitor.SelectedIndex];
+                Rect((basis??new(display.Id,.04,.04,.92,.92,1)).Fit(display),Brushes.SkyBlue,
+                    new SolidColorBrush(Color.FromArgb(65,105,161,248)),"그뚠뎃");
+            }
             for(int i=0;i<count;i++)
                 if(chosen[i] is { Seat:{} seat, Monitor.SelectedIndex:>=0 } c)
                     Rect(seat.Frame.Fit(screens[c.Monitor.SelectedIndex]),Brushes.MediumAquamarine,
@@ -85,7 +117,11 @@ internal static class WorkspacePicker
         void Refresh()
         {
             list.Children.Clear();
-            foreach(var row in rows) list.Children.Add(row.Panel);
+            foreach(var row in rows)
+            {
+                if(row.Panel.Parent is Border old) old.Child=null;
+                list.Children.Add(Card(row.Panel));
+            }
             Draw();
         }
         void Add(LauncherItem item,WorkspaceSeat? seat,string caption,bool keep,bool focused)
@@ -103,6 +139,8 @@ internal static class WorkspacePicker
             alias.IsEnabled=seat!=null;
             var focus=new RadioButton { Content="마지막",IsChecked=focused,GroupName="Focus",IsEnabled=seat!=null,
                 VerticalAlignment=VerticalAlignment.Center,ToolTip="마지막에 이 창으로 돌아가기",Margin=new(4) };
+            focus.SetResourceReference(FrameworkElement.StyleProperty,"WidgetChoice");
+            System.Windows.Automation.AutomationProperties.SetName(check,"복원할 창 선택 · "+caption);
             var c=new Choice(item,check,display,alias,title,seat,focus,section);
             rows.Add(c);
             void Move(int by)
@@ -111,7 +149,9 @@ internal static class WorkspacePicker
                 if ((uint)(index+by)>=rows.Count) return;
                 rows.RemoveAt(index);rows.Insert(index+by,c);Refresh();
             }
-            section.Children.Add(Row(check,title,display,alias,focus,Action("↑",()=>Move(-1)),Action("↓",()=>Move(1))));
+            var up=Action("↑",()=>Move(-1));up.ToolTip="먼저 실행";
+            var down=Action("↓",()=>Move(1));down.ToolTip="나중에 실행";
+            section.Children.Add(Row(check,title,display,alias,focus,up,down));
             section.Children.Add(Text("   "+caption,true,11));
             if (seat!=null && item.Action=="app" && System.IO.Path.GetFileName(item.Target).Equals("Code.exe",StringComparison.OrdinalIgnoreCase))
             {

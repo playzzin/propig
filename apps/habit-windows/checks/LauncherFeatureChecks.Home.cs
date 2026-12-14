@@ -29,12 +29,10 @@ internal static partial class LauncherFeatureChecks
         var fake=new FakeHome();
         using var client=new HttpClient(fake);
         var state=await cfg.Query(client,"light.test","fixture",default);
-        Pass(state.State=="off" && state.Checked<=DateTimeOffset.Now && !cfg.CanControl("light.test",true,false) &&
-            !cfg.CanControl("light.test",false,true) && !cfg.CanControl("sensor.fixture",true,true) &&
-            cfg.CanControl("light.test",true,true),"allowlist status and light-only confirmation gate");
-        foreach(var entity in new[]{"light.other","light.test"})
+        Pass(state.State=="off" && state.Checked<=DateTimeOffset.Now,"read-only device status");
+        foreach(var (entity,token) in new[]{("light.other","fixture"),("light.test",""),("sensor.other","fixture")})
         {
-            try { await cfg.Query(client,entity,"fixture",default,true); throw new Exception(); }
+            try { await cfg.Query(client,entity,token,default); throw new Exception(); }
             catch(InvalidOperationException) {}
         }
         Pass(fake.Reads==1,"no device control requests");

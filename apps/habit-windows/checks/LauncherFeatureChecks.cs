@@ -26,6 +26,12 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-aigit"]) Rooms();
         else if(args is ["--launcher-share"]) Share();
         else if(args is ["--launcher-home-voice"]) HomeVoice().GetAwaiter().GetResult();
+        else if(args is ["--launcher-first-use"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-first-use-child");
+        else if(args is ["--launcher-first-use-child"]) DesktopLayerChecks.RunSta(QuickLauncherChecks.FirstUse);
+        else if(args is ["--launcher-native"]) DesktopLayerChecks.RunOnFixtureDesktop("--workspace-native-child",60000);
+        else if(args is ["--workspace-native-child"]) NativePair().GetAwaiter().GetResult();
+        else if(args is ["--workspace-host",var token] && Guid.TryParseExact(token,"N",out _))
+            DesktopLayerChecks.RunSta(()=>NativeHost(token));
         else return false;
         return true;
     }
@@ -33,6 +39,8 @@ internal static partial class LauncherFeatureChecks
     {
         Workspaces();
         TryRun(["--launcher-search"]);
+        TryRun(["--launcher-first-use"]);
+        TryRun(["--launcher-native"]);
         TryRun(["--launcher-activity"]);
         Rooms();
         Share();

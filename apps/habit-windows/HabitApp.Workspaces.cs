@@ -16,7 +16,7 @@ internal sealed partial class HabitApp
     internal WorkspaceFrame? CurrentDeckFrame() => WorkspaceDeckWindow is {} w ?
         WindowsLaunchMonitor.Frame(new WindowInteropHelper(w).Handle,WindowsLaunchMonitor.ReadDisplays()) : null;
 
-    private bool WorkspaceReady(QuickLauncherStore store) => !exiting && !suspendingWidgets && SessionRestored &&
+    internal bool WorkspaceReady(QuickLauncherStore store) => !exiting && !suspendingWidgets && SessionRestored &&
         !editingLayout && !applyingSavedLayout && !ActiveCleanupPending() &&
         store.FilePath==QuickLauncherStore.PathFor(firebase.DataDirectory,firebase.Uid);
     private void StartWorkspaces(bool startup)
@@ -52,7 +52,7 @@ internal sealed partial class HabitApp
         if (LauncherWorkspaceSession.Busy) return;
         workspaceDebounce.Stop();
         var store=new QuickLauncherStore(firebase.DataDirectory,firebase.Uid);
-        _=LauncherWorkspaceSession.Rearrange(store,false,()=>WorkspaceReady(store));
+        _=LauncherWorkspaceSession.Rearrange(store,false,()=>WorkspaceReady(store),automatic:true);
     }
 
     private async Task ResumeOnce()
@@ -98,6 +98,7 @@ internal sealed partial class HabitApp
         var target=WorkspaceRestore.Target(screens,deck.Frame);
         if (target==null) return false;
         var window=WorkspaceDeckWindow;
+        if (window!=null && (DeckView(window)?.IsEditing==true || window.IsLayoutLocked)) return false;
         if (first)
         {
             if (window?.IsLayoutLocked==true) return false;

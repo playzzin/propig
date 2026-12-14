@@ -47,9 +47,13 @@ internal static class LauncherWorkspaceSession
             bool Ask(LauncherItem item) => fixture==null && Application.Current!=null &&
                 MessageBox.Show($"‘{item.Title}’와 일치하는 창을 구분하지 못했습니다. 새로 열까요?\n기존 창은 옮기지 않습니다.",
                     "창 확인",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
-            var result=await engine.Restore(group,current,launch,Ask,d=>Host?.PlaceWorkspaceDeck(store,d,true)==true,
+            bool placed=false;
+            var result=await engine.Restore(group,current,launch,Ask,d=>placed=Host?.PlaceWorkspaceDeck(store,d,true)==true,
                 stop.Token,previous?.Result.Steps);
-            if (!current()) return new(0,0,true,"목록이 변경되어 중단했습니다.");
+            // A linked deck key can intentionally change its own source page as the last step.
+            // Confirm account and revision instead of treating that single transition as cancellation.
+            if (!current() && !(placed && Host?.WorkspaceReady(store)==true && !stop.IsCancellationRequested &&
+                store.Read().Revision==state.Revision)) return new(0,0,true,"목록이 변경되어 중단했습니다.");
             if (previous!=null)
             {
                 var replaced=result.Steps.Select(s=>s.Index).ToHashSet();
@@ -61,7 +65,10 @@ internal static class LauncherWorkspaceSession
             {
                 var target=group.Workspace.SwitchTo??state.ActiveProfileId;
                 if (store.Read().ActiveProfileId!=target && state.Profiles.Any(p=>p.Id==target) && !store.LinkedDeck.Read().AutoProfilesLocked)
+                {
                     rev=store.SelectProfile(rev,target).Revision;
+                    Host?.RefreshWorkspaceProfile();
+                }
                 if (result.Steps.All(s=>!s.Failed))
                     LauncherPreferences.For(store,p=> { p.Last=state.ActiveProfileId+"/"+group.Id; p.Signature=LauncherWorkspace.Signature(group); });
             }
@@ -99,10 +106,10 @@ internal static class LauncherWorkspaceSession
         dialog.ShowDialog();
     }
 
-    internal static async Task Rearrange(QuickLauncherStore store,bool undo,Func<bool> current)
+    internal static async Task Rearrange(QuickLauncherStore store,bool undo,Func<bool> current,bool automatic=false)
     {
         if (Busy || last is not {} h || h.Path!=store.FilePath || !current() ||
-            !undo && !h.Group.Workspace!.Reconnect) return;
+            automatic && !h.Group.Workspace!.Reconnect) return;
         using var stop=new CancellationTokenSource();
         session=stop;
         try

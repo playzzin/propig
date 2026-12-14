@@ -33,6 +33,8 @@ internal sealed partial class QuickLauncherView
         actions.Children.Add(manage);
         Row(1).Children.Add(option("프로그램 찾기    Ctrl+K", "QuickLauncherFind",
             "이 프로필에서 검색 · 즐겨찾기 · 중복과 경로 점검", FindProgram, false));
+        Row(1).Children.Add(option("현재 작업 환경 저장", "LauncherSaveCurrent", "창 선택과 화면 배치 미리보기",
+            ()=> { if(Position() is {} pos) _=SaveWorkspace(pos); }, false));
         heading("이 프로필의 그뚠이");
         var poses = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Mascots)

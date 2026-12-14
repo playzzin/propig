@@ -21,6 +21,8 @@ internal sealed partial class LauncherPreferences
 
 internal sealed partial class HabitApp
 {
+    internal void RefreshWorkspaceProfile() => main.Dispatcher.InvokeAsync(()=>searchLauncher?.RefreshWorkspaceProfile(),
+        System.Windows.Threading.DispatcherPriority.ContextIdle);
     private QuickLauncherKnobHotkeys? searchKey;
     private string? searchError;
     private void ReleaseSearch() { searchKey?.Dispose();searchKey=null;searchError=null; }

@@ -5,6 +5,12 @@ namespace ProPig.Habits;
 
 internal sealed partial class QuickLauncherView
 {
+    internal void RefreshWorkspaceProfile()
+    {
+        if(!Live || !IsVisible || dockFolded) return;
+        HoldManualProfile();
+        Reload();
+    }
     private async Task SaveWorkspace(At at,LauncherGroup? group=null,int? slot=null)
     {
         if (!Valid(at) || busy) return;
