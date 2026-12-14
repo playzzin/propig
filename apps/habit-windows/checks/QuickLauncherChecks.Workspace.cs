@@ -76,6 +76,35 @@ internal static partial class QuickLauncherChecks
             Console.WriteLine("PASS workspace picker visible, no side effects until confirmed");
             var work=store.SaveWorkspace(store.Read().Revision,null,2,selected!.Name,selected.Items,selected.Plan);
             var workId=work.Groups.Single(g=>g.Slot==2).Id;
+            var saved=work.Groups.Single(g=>g.Id==workId);
+            var library=store.LinkedDeck;
+            var deck=library.Read();
+            var target=new WorkspaceDeck(library.ActiveProfile(deck),deck.ActivePageId,new(screen.Id,.03,.12,.8,.65,1),"제논엣지");
+            var unplugged=saved with { Workspace=saved.Workspace! with { Deck=target } };
+            var primary=screen with { Id="b".PadLeft(32,'0') };
+            var fallback=new WorkspaceScan([primary],scan.Windows.Select(w=>w with
+                { Frame=new(primary.Id,.4,.2,.3,.6,1) }).ToList(),true);
+            WorkspacePicker.Definition? EditOffline(bool reassign)
+            {
+                Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+                {
+                    var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 창 배치 추가");
+                    var controls=Descendants(picker).OfType<ComboBox>().Where(c=>
+                        c.ToolTip?.ToString() is "배치 화면" or "그뚠뎃 화면").ToArray();
+                    Check(controls.Length==4 && controls.All(c=>c.SelectedIndex==1),"offline display choice selected");
+                    if (reassign) foreach (var c in controls) c.SelectedIndex=0;
+                    picker.UpdateLayout();
+                    if (!reassign) GeuttunDeckEditorFlowChecks.Capture(picker,"workspace-offline.png");
+                    Click(Descendants(picker).OfType<Button>().Single(b=>b.Content?.ToString()=="저장"));
+                },DispatcherPriority.ApplicationIdle);
+                return WorkspacePicker.Show(host,store,work,unplugged,fallback);
+            }
+            var retained=EditOffline(false);
+            var reassigned=EditOffline(true);
+            Check(retained?.Plan.Deck==target && retained!.Plan.Seats.SequenceEqual(saved.Workspace!.Seats) &&
+                reassigned?.Plan.Deck?.Frame.Display==primary.Id && reassigned.Plan.Seats.All(s=>s?.Frame.Display==primary.Id)
+                && store.Read().Revision==work.Revision,"offline editing must protect home frames until a display is explicitly selected");
+            Console.WriteLine("PASS WPF workspace retains missing monitor slots and deck, permits explicit remapping");
             dock.RefreshWorkspaceProfile();
             Until(()=>Locate<ButtonBase>(dock,"QuickLauncherRun-"+workId)?.IsVisible==true);
             var mascot=OpenCharacterMenu(dock);

@@ -161,6 +161,9 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
     {
         if (moves.Length==0) return [];
         var scan=await ops.Scan(token);
+        // During a KVM switch a partial scan must not consume the last valid placement or its undo.
+        if (!scan.Complete || scan.Screens.Length==0)
+            throw new InvalidOperationException("화면이 연결되면 다시 감지하세요.");
         var next=new List<WorkspaceMove>();
         foreach (var move in moves)
         {

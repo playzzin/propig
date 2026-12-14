@@ -36,6 +36,14 @@ internal static class WorkspacePicker
         panel.Children.Add(Row(icon,name,Text("복원할 프로필",true),profile));
         var screens=scan.Screens;
         int Index(string? id) => Array.FindIndex(screens,d=>d.Id==id);
+        // A disconnected destination is not an instruction to save the temporary primary-screen position.
+        bool Offline(WorkspaceFrame? frame) => frame!=null && Index(frame.Display)<0;
+        ComboBox DisplayChoice(string label,WorkspaceFrame? home,int fallback)
+        {
+            var labels=screens.Select(Label);
+            if (Offline(home)) return Pick(label,labels.Append("연결 대기 · 원래 화면 유지"),screens.Length);
+            return Pick(label,labels,home==null ? fallback : Index(home.Display));
+        }
         var mode=Pick("창 배치",WorkspaceZones.Names);
         Slider Edge(string caption)
         {
@@ -54,6 +62,7 @@ internal static class WorkspacePicker
         WorkspaceZones Zones()=>new(mode.SelectedIndex,(int)left.Value,(int)right.Value,(int)top.Value);
         WorkspaceFrame Frame(Choice row,Choice[] chosen)
         {
+            if (row.Monitor.SelectedIndex==screens.Length) return row.Seat!.Frame;
             int position=chosen.TakeWhile(c=>c!=row).Count(c=>c.Seat!=null && c.Monitor.SelectedIndex==row.Monitor.SelectedIndex);
             var original=row.Seat!.Frame with { Display=screens[row.Monitor.SelectedIndex].Id };
             return Zones().At(position,original);
@@ -78,15 +87,16 @@ internal static class WorkspacePicker
         var pageBox=Pick("그뚠뎃 페이지",new[]{"그뚠뎃 유지"}.Concat(pages.Select(p=>p.Label)),
             1+Array.FindIndex(pages,p=>p.Page==plan?.Deck?.Page && p.Profile==plan.Deck.Profile));
         var currentDeck=LauncherWorkspaceSession.Host?.CurrentDeckFrame();
-        var basis=currentDeck??plan?.Deck?.Frame;
+        var basis=plan?.Deck?.Frame??currentDeck;
         int monitor=Index(plan?.Deck?.Frame.Display??basis?.Display);
         if (monitor<0) monitor=Array.FindIndex(screens,s=>s.Bounds is {Width:2560,Height:720});
-        var deckMonitor=Pick("그뚠뎃 화면",screens.Select(Label),Math.Max(0,monitor));
+        var deckMonitor=DisplayChoice("그뚠뎃 화면",plan?.Deck?.Frame,Math.Max(0,monitor));
         var deckAlias=Input("화면 별칭",plan?.Deck?.Alias??"",32);
         void DeckOptions()
         {
             deckAlias.IsEnabled=deckMonitor.IsEnabled=pageBox.SelectedIndex>0;
-            if(deckMonitor.SelectedIndex>=0 && string.IsNullOrWhiteSpace(deckAlias.Text))
+            if(deckMonitor.SelectedIndex==screens.Length) deckAlias.Text=plan?.Deck?.Alias??"";
+            else if(deckMonitor.SelectedIndex>=0 && string.IsNullOrWhiteSpace(deckAlias.Text))
             {
                 var screen=screens[deckMonitor.SelectedIndex];
                 deckAlias.Text=screen.Bounds is { Width:2560,Height:720 }?"제논엣지":screen.Label;
@@ -104,7 +114,7 @@ internal static class WorkspacePicker
             var chosen=rows.Where(c=>c.Include.IsChecked==true).ToArray();
             int count=chosen.Length;
             var zones=Zones();
-            bool over=chosen.Where(c=>c.Seat!=null).GroupBy(c=>c.Monitor.SelectedIndex).Any(g=>g.Count()>zones.Capacity);
+            bool over=chosen.Where(c=>c.Seat!=null && c.Monitor.SelectedIndex<screens.Length).GroupBy(c=>c.Monitor.SelectedIndex).Any(g=>g.Count()>zones.Capacity);
             split.Text=zones.Mode switch {
                 2=>$"{zones.Left}%  ·  {zones.Right-zones.Left}%  ·  {100-zones.Right}%",
                 3=>$"가로 {zones.Left}%   세로 {zones.Top}%",
@@ -135,14 +145,14 @@ internal static class WorkspacePicker
             foreach(var screen in screens)
                 Rect(screen.Bounds,Brushes.SlateGray,new SolidColorBrush(Color.FromArgb(48,110,140,146)),
                     chosen.Any(c=>c.Monitor.SelectedIndex==Index(screen.Id)) ? "" : screen.Label);
-            if(pageBox.SelectedIndex>0 && deckMonitor.SelectedIndex>=0)
+            if(pageBox.SelectedIndex>0 && deckMonitor.SelectedIndex>=0 && deckMonitor.SelectedIndex<screens.Length)
             {
                 var display=screens[deckMonitor.SelectedIndex];
                 Rect((basis??new(display.Id,.04,.04,.92,.92,1)).Fit(display),Brushes.SkyBlue,
                     new SolidColorBrush(Color.FromArgb(65,105,161,248)),"그뚠뎃");
             }
             for(int i=0;i<count;i++)
-                if(!over && chosen[i] is { Seat:not null, Monitor.SelectedIndex:>=0 } c)
+                if(!over && chosen[i] is { Seat:not null, Monitor.SelectedIndex:>=0 } c && c.Monitor.SelectedIndex<screens.Length)
                     Rect(Frame(c,chosen).Fit(screens[c.Monitor.SelectedIndex]),Brushes.MediumAquamarine,
                         new SolidColorBrush(Color.FromArgb(58,39,195,130)),(i+1).ToString());
         }
@@ -163,9 +173,8 @@ internal static class WorkspacePicker
             check.IsEnabled=!keep;
             var title=Input("항목 이름",item.Title,GeuttunDeckTargets.LabelLimit);
             title.Width=142;
-            var display=Pick("배치 화면",screens.Select(Label),Index(seat?.Frame.Display));
+            var display=DisplayChoice("배치 화면",seat?.Frame,-1);
             display.IsEnabled=seat!=null;
-            if (seat!=null && display.SelectedIndex<0) display.Text="화면 변경";
             var alias=Input("화면 별칭",seat?.Alias??"",32);
             alias.Width=100;
             alias.IsEnabled=seat!=null;
@@ -211,7 +220,8 @@ internal static class WorkspacePicker
                 if (found.Length==1)
                 {
                     var w=found[0];remaining.Remove(w);
-                    seat=new(LauncherWorkspace.Key(item),w.Identity,w.Frame,seat?.Alias??"",seat?.Project);
+                    if (!Offline(seat?.Frame))
+                        seat=new(LauncherWorkspace.Key(item),w.Identity,w.Frame,seat?.Alias??"",seat?.Project);
                 }
                 Add(item,seat,found.Length==1?found[0].Caption:seat==null?"기존 대상 유지 · 실행만":"저장된 배치 유지 · "+seat.Alias,true,plan?.Focus==i);
             }
@@ -241,8 +251,8 @@ internal static class WorkspacePicker
         if(pageBox.SelectedIndex>0)
         {
             var page=pages[pageBox.SelectedIndex-1];
-            var d=screens[deckMonitor.SelectedIndex];
-            var frame=basis==null ? new WorkspaceFrame(d.Id,.04,.04,.92,.92,1) : basis with { Display=d.Id,Show=1 };
+            var frame=deckMonitor.SelectedIndex==screens.Length ? plan!.Deck!.Frame :
+                (basis??new WorkspaceFrame("",.04,.04,.92,.92,1)) with { Display=screens[deckMonitor.SelectedIndex].Id,Show=1 };
             target=new(page.Profile,page.Page,frame,deckAlias.Text.Trim());
         }
         return new(name.Text.Trim(),selected.Select(c=>c.Item with { Title=c.Title.Text.Trim() }).ToList(),

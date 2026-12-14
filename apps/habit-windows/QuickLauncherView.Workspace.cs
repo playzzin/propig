@@ -41,14 +41,17 @@ internal sealed partial class QuickLauncherView
         item.Click+=(_,_)=>_ = SaveWorkspace(at);
         var actions=Identify(new MenuItem { Header="작업 환경 · 도구" },"QuickLauncherTools","작업 환경 · 도구");
         actions.Items.Add(item);
-        void Add(string label,Action click)
+        MenuItem Add(string label,Action click)
         {
             var entry=new MenuItem { Header=label };
             entry.Click+=(_,_)=> { if(Valid(at)) LauncherTools.Safe(click); };
             actions.Items.Add(entry);
+            return entry;
         }
-        Add("배치 되돌리기",()=>_ = LauncherWorkspaceSession.Rearrange(store,true,()=>Valid(at)));
-        Add("화면 다시 감지",()=>_ = LauncherWorkspaceSession.Rearrange(store,false,()=>Valid(at)));
+        var undo=Add("배치 되돌리기",()=>_ = LauncherWorkspaceSession.Rearrange(store,true,()=>Valid(at)));
+        var detect=Add("화면 다시 감지",()=>_ = LauncherWorkspaceSession.Rearrange(store,false,()=>Valid(at)));
+        undo.ToolTip=detect.ToolTip="이 계정에서 마지막으로 복원한 배치에 적용합니다.";
+        actions.SubmenuOpened+=(_,_)=>undo.IsEnabled=detect.IsEnabled=LauncherWorkspaceSession.CanUndo(store);
         var startup=new MenuItem { Header="로그인 후 마지막 작업 복원", IsCheckable=true };
         actions.SubmenuOpened+=(_,_)=>LauncherTools.Safe(()=>startup.IsChecked=LauncherPreferences.For(store).Resume);
         startup.ToolTip="그뚠뎃이 로그인 시 시작될 때만 동작합니다. 시작 프로그램 등록은 유지합니다.";

@@ -72,7 +72,7 @@ internal sealed partial class QuickLauncherView
             rooms.IsEnabled=peers.IsEnabled=copyMention.IsEnabled=false;
             status.Text="에이지트 확인 중…";
             try { await action(stop.Token); }
-            catch(OperationCanceledException) { status.Text="취소 또는 시간 초과 · 전송 여부는 방에서 확인하세요."; }
+            catch(OperationCanceledException) { status.Text="조회를 중단했거나 시간이 초과됐습니다. 다시 읽어 주세요."; }
             catch(Exception e) when(WorkspaceRestore.Recoverable(e) || e is KeyNotFoundException or IndexOutOfRangeException or FormatException)
             { status.Text="연결 또는 응답 확인 필요 · 에이지트에서 확인하세요. 초안 복사는 가능합니다."; }
             finally

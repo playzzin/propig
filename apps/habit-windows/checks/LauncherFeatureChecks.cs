@@ -163,6 +163,11 @@ internal static partial class LauncherFeatureChecks
         Pass(!linked.Canceled && linked.Failed==1 && linked.FailedIndices.Length==0,"linked group routes through workspace, absent deck host reported");
         fake.Current=[Screens[1]];
         var degraded=await Run();
+        var temporary=fake.Windows.ToArray();
+        fake.Current=[];
+        try { await engine.Reflow(degraded.Moves,false,()=>true,default); throw new Exception("empty monitor list consumed history"); }
+        catch (InvalidOperationException) { }
+        Pass(fake.Windows.SequenceEqual(temporary),"empty KVM scan leaves the temporary positions intact");
         fake.Current=Screens;
         await engine.Reflow(degraded.Moves,false,()=>true,default);
         Pass(fake.Windows[0].Frame.Display==Screens[0].Id && degraded.Steps.Count(x=>x.Failed)==3 && launches==0,

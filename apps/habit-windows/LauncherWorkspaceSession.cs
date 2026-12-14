@@ -136,7 +136,11 @@ internal static partial class LauncherWorkspaceSession
             last=undo ? null : h with { Result=h.Result with { Moves=moved } };
             if (undo) MessageBox.Show($"기존 창 {moved.Length}개를 되돌렸습니다. 새 앱과 직접 이동한 창은 그대로 유지합니다.","배치 되돌리기");
         }
-        catch(Exception e) when (WorkspaceRestore.Recoverable(e)||e is OperationCanceledException) { }
+        catch(Exception e) when (WorkspaceRestore.Recoverable(e)||e is OperationCanceledException)
+        {
+            if (!automatic && !stop.IsCancellationRequested && current())
+                MessageBox.Show("창이나 화면 목록을 확인하지 못했습니다. 연결이 안정되면 다시 시도하세요.","작업 환경");
+        }
         finally { session=null; }
     }
 }
