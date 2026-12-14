@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { PageTrail, useMotionPage } from './motion/Motion';
 import styled from 'styled-components';
 import ProductMotionShowcase from '@/components/corp/ProductMotionShowcase';
 import ProductPackageStore, { type PackageFilter } from './ProductPackageStore';
@@ -11,7 +12,52 @@ import { findProductCategory } from './productCatalogData';
  * #iot · #automation · #web-app · #media · #partner 주소로 들어오면 해당 분류의 패키지만 보여 준다.
  */
 export default function ProductCatalogExperience() {
+  const page = useMotionPage();
   const [filter, setFilter] = useState<PackageFilter>('all');
+
+  const arrival = useRef<AbortController | null>(null);
+  useEffect(() => () => arrival.current?.abort(), []);
+
+  const scrollToPackage = (category: PackageFilter) => {
+    arrival.current?.abort();
+    const controller = new AbortController();
+    arrival.current = controller;
+    const { signal } = controller;
+    const frame = requestAnimationFrame(() => {
+      const main = page.current;
+      const card = main?.querySelector<HTMLButtonElement>(
+        category === 'web-app' ? '[data-product-id="pkg-web-launch"]' : '[data-product-id]'
+      );
+      if (!card || !main) return;
+      const quiet = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const landed = () => {
+        main.removeEventListener('scroll', end);
+        const bounds = card.getBoundingClientRect();
+        const viewport = main.getBoundingClientRect();
+        if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
+          card.focus({ preventScroll: true });
+          if (!quiet) {
+            card.setAttribute('data-arrival', '');
+            const reset = window.setTimeout(() => card.removeAttribute('data-arrival'), 1550);
+            signal.addEventListener('abort', () => {
+              window.clearTimeout(reset);
+              card.removeAttribute('data-arrival');
+            }, { once: true });
+          }
+        }
+      };
+      card.scrollIntoView({ behavior: quiet ? 'instant' : 'smooth', block: 'center' });
+      if (quiet) { card.focus({ preventScroll: true }); return; }
+      let timer = window.setTimeout(landed, 1200);
+      const end = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(landed, 100);
+      };
+      main.addEventListener('scroll', end, { signal, passive: true });
+      signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+    });
+    signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
+  };
 
   const scrollToCatalog = () => {
     const catalog = document.getElementById('product-catalog');
@@ -20,6 +66,7 @@ export default function ProductCatalogExperience() {
   };
 
   const changeFilter = useCallback((next: PackageFilter) => {
+    arrival.current?.abort();
     setFilter(next);
     const hash = next === 'all' ? '#product-catalog' : `#${next}`;
     if (window.location.hash !== hash) window.history.replaceState({}, '', hash);
@@ -30,8 +77,13 @@ export default function ProductCatalogExperience() {
     event.preventDefault();
     const hash = event.currentTarget.hash;
     const category = findProductCategory(hash.slice(1));
-    if (category) changeFilter(category.id);
-    else if (window.location.hash !== hash) window.history.pushState({}, '', hash);
+    arrival.current?.abort();
+    if (category) {
+      changeFilter(category.id);
+      scrollToPackage(category.id);
+      return;
+    }
+    if (window.location.hash !== hash) window.history.pushState({}, '', hash);
     scrollToCatalog();
   };
 
@@ -39,6 +91,7 @@ export default function ProductCatalogExperience() {
     let frameId = 0;
     const syncFromHash = () => {
       window.cancelAnimationFrame(frameId);
+      arrival.current?.abort();
       const hash = window.location.hash.slice(1);
       const category = findProductCategory(hash);
       if (category) setFilter(category.id);
@@ -59,7 +112,8 @@ export default function ProductCatalogExperience() {
   }, []);
 
   return (
-    <CatalogPage id="content-area" aria-labelledby="product-catalog-title">
+    <CatalogPage ref={page} id="content-area" aria-labelledby="product-catalog-title">
+      <PageTrail />
       <SkipLink href="#product-catalog" onClick={followCatalogLink}>제품구매로 건너뛰기</SkipLink>
       <ProductMotionShowcase onCatalogLink={followCatalogLink} />
       <ProductPackageStore filter={filter} onFilter={changeFilter} />

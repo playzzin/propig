@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import styled from 'styled-components';
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Clock3, Code2, Pause, Play, RotateCcw, Sparkles, Wallet, Weight } from 'lucide-react';
+import { RollingNumber } from './motion/Motion';
 import { CeoMetricChart, CeoTrendChart } from './CeoStatisticsCharts';
 import { CEO_METRICS, CEO_SCENARIOS, type CeoMetricId, type CeoStatisticsScenario } from './ceoStatisticsData';
 import { ceoCharacterStages } from './ceoCharacterStages';
@@ -93,7 +94,7 @@ export default function CeoStatisticsExperience() {
       // Resize and scroll can queue several crossings in one delivery.
       const entry = entries.filter(item => item.target === element).at(-1);
       if (entry) setVisible(entry.isIntersecting && entry.intersectionRatio > 0.01);
-    }, { threshold: [0, 0.01] });
+    }, { root: element.closest('main'), threshold: [0, 0.01] });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -169,14 +170,14 @@ export default function CeoStatisticsExperience() {
         <p>여러 작업 구간을 합한 누적 시간입니다. 시간을 누르면 그 단계로 이동합니다.</p>
       </div>
 
-      <dl className="metric-strip">
+      <dl data-motion-scene className="metric-strip">
         {CEO_METRICS.map(metric => {
           const Icon = icons[metric.id];
           const delta = scenario.values[metric.id] - CEO_SCENARIOS[0].values[metric.id];
-          return <div key={metric.id} style={{ '--metric-ink': metric.ink, '--metric-color': metric.color } as CSSProperties}>
+          return <div key={metric.id} data-deficit={metric.id === 'capital' && scenario.values.capital < 0 || undefined} style={{ '--metric-ink': metric.ink, '--metric-color': metric.color } as CSSProperties}>
             <dt><Icon size={16} aria-hidden="true" />{metric.label}<span>{metric.english}</span></dt>
             <dd className={scenario.values[metric.id] < 0 ? 'below-zero' : undefined} aria-label={`${metric.label} ${scenario.values[metric.id]} ${metric.unit}`}>
-              <span aria-hidden="true" data-ceo-stat-value={metric.id} data-value={scenario.values[metric.id]}>{scenario.values[metric.id].toLocaleString('ko-KR')}</span><small aria-hidden="true">{metric.unit}</small>
+              <span aria-hidden="true" data-ceo-stat-value={metric.id} data-value={scenario.values[metric.id]}><RollingNumber value={scenario.values[metric.id].toLocaleString('ko-KR')} revision={scenarioIndex} /></span><small aria-hidden="true">{metric.unit}</small>
               <em className={delta < 0 ? 'negative' : ''} aria-label={`시작 대비 ${delta > 0 ? '+' : ''}${delta} ${metric.unit}`}>{delta === 0 ? '시작값' : <>{delta > 0 ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowDownRight size={13} aria-hidden="true" />}{delta > 0 ? '+' : ''}{delta.toLocaleString('ko-KR')}</>}</em>
             </dd>
           </div>;
@@ -187,7 +188,7 @@ export default function CeoStatisticsExperience() {
         <div className="expense-heading"><h3>지출 한눈에 <small>만원</small></h3><span>{totalExpenses ? <>식대 <b>{foodShare}%</b></> : '지출 전'}</span></div>
         <table aria-label="자본 지출 요약">
           <thead><tr>{expenses.map(item => <th key={item.label} scope="col">{item.label}</th>)}</tr></thead>
-          <tbody><tr>{expenses.map(item => <td key={item.label} data-ceo-expense={item.label} data-expense-value={item.value}><strong>{item.value < 0 ? '−' : ''}{Math.abs(item.value).toLocaleString('ko-KR')}</strong><span className="expense-share" aria-hidden="true"><i style={{ width: `${Math.abs(item.value) / (totalExpenses || 1) * 100}%` }} /></span></td>)}</tr></tbody>
+          <tbody><tr>{expenses.map(item => <td key={item.label} data-ceo-expense={item.label} data-expense-value={item.value}><strong>{item.value < 0 ? '−' : ''}{Math.abs(item.value).toLocaleString('ko-KR')}</strong><span className="expense-share" aria-hidden="true"><i key={scenarioIndex} style={{ width: `${Math.abs(item.value) / (totalExpenses || 1) * 100}%` }} /></span></td>)}</tr></tbody>
         </table>
         <div className="expense-summary">
           <span>시작 <b>1,000만</b><span className="expense-separator" aria-hidden="true">−</span>지출 <b data-ceo-expense-total={totalExpenses}>{totalExpenses.toLocaleString('ko-KR')}만</b></span>
@@ -198,13 +199,13 @@ export default function CeoStatisticsExperience() {
       <div className="observatory">
         <div className="trend-panel">
           <div className="plot-heading"><div><span className="section-index">01 / THE BIG PICTURE</span><h3>세 곡선은 위로, 잔고는 아래로.</h3></div><span className="plot-unit">지표별 범위</span></div>
-          <div className="trend-canvas"><CeoTrendChart scenario={scenario} progress={progress} activeMetric={focus} /></div>
+          <div data-motion-scene className="trend-canvas"><CeoTrendChart scenario={scenario} progress={progress} activeMetric={focus} /></div>
           <div className="plot-legend" aria-label="통합 그래프 범례">{CEO_METRICS.map(metric => <span key={metric.id}><i style={{ background: metric.color }} />{metric.label} {scenario.values[metric.id].toLocaleString('ko-KR')}{metric.unit}</span>)}</div>
           <p className="plot-note">단위별 범위를 맞춘 변화 곡선입니다. 잔고 0선 아래는 적자입니다.</p>
         </div>
-        <aside className="character-panel" aria-label="그뚠이의 한마디">
+        <aside data-motion-scene className="character-panel" aria-label="그뚠이의 한마디">
           <div className="character-title"><span>오늘의 그뚠이</span><b>{scenario.shortLabel}</b></div>
-          <div className="character-picture">
+          <div key={scenarioIndex} className="character-picture">
             {failedImage === character.src ? <Weight size={76} strokeWidth={1} aria-hidden="true" /> : <img src={character.src} alt={character.alt} width={180} height={180} onError={() => setFailedImage(character.src)} />}
             <span className="character-spark" aria-hidden="true">✳</span>
           </div>
@@ -287,6 +288,22 @@ const Statistics = styled.section`
   .stage-comparison td.is-negative { color: #a34132; font-weight: 650; }
   .stage-comparison small { font-size: 10px; margin-left: 2px; font-weight: 500; }
   .stage-comparison > p { margin-top: 7px; font-size: 10px; color: var(--lab-muted); line-height: 1.5; }
+  .metric-strip [data-deficit] { position: relative; }
+  .metric-strip [data-deficit]::after { content: ''; position: absolute; right: 12%; top: 0; width: 16px; height: 16px; border: 3px double #a35c06; border-radius: 50%; background: #ffca53; opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .metric-strip [data-deficit] { animation: deficit .3s ease-out; }
+    .metric-strip [data-deficit]::after { animation: looseChange 1.44s var(--pull) both; }
+    .character-picture { transform-origin: bottom; animation: chair .65s var(--settle) both; }
+    .character-picture img { animation: swell .58s var(--pop) both; }
+    .expense-share i { transform-origin: left; animation: fillLedger .75s var(--settle) both; }
+    .trend-canvas [data-draw-line] { stroke-dasharray: 1; animation: drawCurve 1.8s var(--settle) both; }
+  }
+  @keyframes drawCurve { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes deficit { 15% { background-color: #ff735e66; translate: -3px; } 45% { translate: 4px; } 70% { translate: -2px; } }
+  @keyframes looseChange { 0% { opacity: 0; } 14% { opacity: 1; translate: -6px -8px; } 42%,72% { translate: -16px 75px; } 56% { translate: -20px 51px; } 86% { opacity: 1; } 100% { opacity: 0; translate: -96px 75px; rotate: -540deg; } }
+  @keyframes chair { 24% { rotate: 6deg; } 55% { rotate: -5deg; } 79% { rotate: 2deg; } }
+  @keyframes swell { 0% { scale: .8 .66; } 60% { scale: 1.1 1.08; } }
+  @keyframes fillLedger { 0% { scale: 0 1; } 75% { scale: 1.08 1; } }
   .metric-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 20px 0; }
   .metric-strip > div { min-width: 0; padding: 0 20px; border-right: 1px solid var(--lab-rule); }
   .metric-strip > div:first-child { padding-left: 0; }

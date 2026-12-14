@@ -1,0 +1,182 @@
+/* 창업배경 웹툰을 책처럼 넘겨 보는 뷰어.
+   corp 레이아웃이 div/span/i/b/button 의 background-image 를 지우므로 그라데이션은 ::before/::after 에만 쓰고 요소에는 단색을 쓴다.
+   책장(.face)이 컨테이너라서 쪽 안의 글자 · 여백은 cqw(쪽 폭의 1%)로 잡아 책 크기에 맞춰 같이 커진다. */
+.root {
+  --paper: #fffdf6;
+  --ink: #1b2437;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --cover: #1d2b4f;
+  --gold: #f3c969;
+  --turn: 900ms;
+  --ease: cubic-bezier(0.3, 0.1, 0.2, 1);
+  --book-w: min(100% - 64px, 940px, max(600px, calc((100vh - 230px) * 1.3333)));
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 30px 0 4px;
+  color: var(--ink);
+}
+.root[data-fast] { --turn: 420ms; }
+.root[data-view='single'] { --book-w: min(100% - 4px, 560px, max(280px, calc((100vh - 210px) * 0.6))); }
+
+/* ───────── 책 ───────── */
+.book { position: relative; width: var(--book-w); aspect-ratio: 4 / 3; perspective: 2600px; outline: none; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: translate 760ms var(--ease); }
+.root[data-closed] .book { translate: -25% 0; }
+.root[data-view='single'] .book { aspect-ratio: 2 / 3.36; perspective-origin: 30% 50%; translate: none; }
+.book:focus-visible { outline: 3px solid var(--accent); outline-offset: 16px; border-radius: 12px; }
+
+/* 딱딱한 겉표지 판과 종이 더미 옆면 */
+.board { position: absolute; z-index: 0; inset: -10px -12px; border-radius: 12px; background: #16213d; box-shadow: 0 28px 42px -20px #0b142c99, 0 5px 0 #0e1730; transition: left 760ms var(--ease); }
+.root[data-closed] .board { left: calc(50% - 5px); }
+.root[data-view='single'] .board { inset: -8px -9px; }
+.board::before, .board::after { position: absolute; top: 7px; bottom: 7px; width: 9px; background: repeating-linear-gradient(90deg, #f6efdd 0 1px, #d5c9ae 1px 2px); content: ''; }
+.board::before { right: 5px; border-radius: 0 4px 4px 0; }
+.board::after { left: 5px; border-radius: 4px 0 0 4px; opacity: 1; transition: opacity 300ms ease; }
+.root[data-closed] .board::after, .root[data-view='single'] .board::after { opacity: 0; }
+
+/* 가름끈 */
+.ribbon { position: absolute; z-index: 0; top: -26px; left: 58%; width: 16px; height: 46px; background: #e11d48; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); transform-origin: 50% 100%; translate: 0 34px; transition: translate 600ms 500ms var(--ease); }
+.root:not([data-closed]) .ribbon { translate: 0 0; }
+.root[data-view='single'] .ribbon { left: 78%; }
+
+/* ───────── 책장 ───────── */
+.leaf { position: absolute; top: 0; left: 50%; width: 50%; height: 100%; transform-origin: left center; transform-style: preserve-3d; transition: transform var(--turn) var(--ease); }
+.leaf[data-flipped] { transform: rotateY(-180deg); }
+.face { position: absolute; inset: 0; overflow: hidden; container-type: inline-size; backface-visibility: hidden; -webkit-backface-visibility: hidden; background: var(--paper); box-shadow: inset 0 0 0 1px #0000000f; }
+.front { border-radius: 2px 8px 8px 2px; }
+.back { border-radius: 8px 2px 2px 8px; transform: rotateY(180deg); }
+/* 책등 쪽 그늘 */
+.face::after { position: absolute; z-index: 3; inset: 0; pointer-events: none; content: ''; }
+.front::after { background: linear-gradient(90deg, #0000002e, #00000012 4%, transparent 11%, transparent 97%, #0000000d); }
+.back::after { background: linear-gradient(270deg, #0000002e, #00000012 4%, transparent 11%, transparent 97%, #0000000d); }
+/* 넘어가는 동안 지나가는 그림자 */
+.face::before { position: absolute; z-index: 4; inset: 0; background: #1b2437; opacity: 0; pointer-events: none; content: ''; }
+
+/* 한 쪽 보기: 책장이 왼쪽으로 넘어가며 사라진다 */
+.root[data-view='single'] .leaf { left: 0; width: 100%; transition: transform var(--turn) var(--ease), opacity calc(var(--turn) * 0.3) linear, visibility 0s; }
+.root[data-view='single'] .leaf[data-flipped] { transform: rotateY(-112deg); opacity: 0; visibility: hidden; transition: transform var(--turn) var(--ease), opacity calc(var(--turn) * 0.4) calc(var(--turn) * 0.5) linear, visibility 0s var(--turn); }
+.root[data-view='single'] .face { border-radius: 3px 10px 10px 3px; }
+.root[data-view='single'] .back > * { display: none; }
+
+/* 넘길 수 있다는 표시: 접힌 모서리 */
+.corner { position: absolute; z-index: 5; bottom: 0; width: 15%; aspect-ratio: 1; }
+.front > .corner { right: 0; }
+.back > .corner { left: 0; }
+.corner::before { position: absolute; bottom: 0; width: 46%; aspect-ratio: 1; content: ''; transition: scale 240ms var(--ease); }
+.front > .corner::before { right: 0; background: linear-gradient(135deg, transparent 0 49%, #b7aa8b 49% 51%, #efe5cf 51% 100%); box-shadow: -2px -2px 4px #0000001f; transform-origin: 100% 100%; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.back > .corner::before { left: 0; background: linear-gradient(225deg, transparent 0 49%, #b7aa8b 49% 51%, #efe5cf 51% 100%); box-shadow: 2px -2px 4px #0000001f; transform-origin: 0 100%; clip-path: polygon(0 0, 100% 100%, 0 100%); }
+
+/* ───────── 표지 ───────── */
+.leaf[data-cover] > .front { border-radius: 3px 10px 10px 3px; background: var(--cover); box-shadow: inset 0 0 0 1px #ffffff1a; }
+.cover { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 2.4cqw; padding: 9cqw 8cqw 8cqw 11cqw; color: #fff; text-align: center; }
+.cover::before { position: absolute; inset: 4cqw 4cqw 4cqw 8cqw; border: 0.5cqw solid var(--gold); border-radius: 1.6cqw; opacity: 0.8; pointer-events: none; content: ''; }
+.cover::after { position: absolute; top: 0; bottom: 0; left: 0; width: 5cqw; background: linear-gradient(90deg, #0b1227, #2a3f7a 55%, #16213d); content: ''; }
+.cover small { color: var(--gold); font-size: 2.7cqw; font-weight: 800; letter-spacing: 0.32em; }
+.cover strong { color: #fff; font-size: 12cqw; font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; }
+.coverLine { color: #c9d5f2; font-size: 3.2cqw; line-height: 1.6; word-break: keep-all; }
+.coverArt { display: grid; place-items: center; width: 42cqw; aspect-ratio: 1; margin: 1cqw 0; overflow: hidden; border: 0.8cqw solid var(--gold); border-radius: 50%; background: #edf3ff; }
+.coverArt img { display: block; width: 88%; max-width: none; height: auto; }
+.cover em { color: var(--gold); font-size: 2.9cqw; font-style: normal; font-weight: 800; }
+.coverHint { display: inline-flex; align-items: center; gap: 1.4cqw; padding: 1.5cqw 3.4cqw; border-radius: 999px; background: #ffffff24; font-size: 2.9cqw; font-weight: 800; }
+.coverHint svg { width: 3.6cqw; height: 3.6cqw; }
+
+/* ───────── 웹툰 쪽 ───────── */
+.sheet { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.sheetHead { display: none; }
+.root[data-view='single'] .sheetHead { display: grid; gap: 0.6cqw; padding: 3.6cqw 5cqw 0.4cqw; }
+.sheetHead small { color: var(--accent); font-size: clamp(11px, 3cqw, 13px); font-weight: 800; }
+.sheetHead strong { font-size: clamp(15px, 4.6cqw, 21px); font-weight: 900; line-height: 1.35; word-break: keep-all; }
+.sheetArt { position: relative; display: grid; place-items: center; min-height: 0; padding: 3cqw 3.4cqw 0 4.6cqw; }
+.sheetArt img { display: block; width: 100%; max-width: none; height: 100%; object-fit: contain; -webkit-user-drag: none; }
+.sheetError { padding: 0 8cqw; color: var(--muted); font-size: clamp(12px, 3.2cqw, 15px); line-height: 1.7; text-align: center; word-break: keep-all; }
+.sheetFoot { display: flex; align-items: center; justify-content: space-between; min-height: 6cqw; padding: 0.8cqw 4.6cqw 1.6cqw 5.6cqw; color: var(--muted); font-size: clamp(10px, 2.4cqw, 13px); font-weight: 700; }
+.sheetFoot a { position: relative; z-index: 6; display: inline-flex; align-items: center; gap: 0.6cqw; margin-right: 9cqw; color: var(--accent); font-weight: 800; text-decoration: none; }
+.sheetFoot a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sheetFoot svg { width: clamp(11px, 2.8cqw, 15px); height: clamp(11px, 2.8cqw, 15px); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ───────── 글 쪽 (왼쪽) ───────── */
+.intro { position: absolute; inset: 0; display: grid; align-content: center; gap: 2.4cqw; padding: 10cqw 10cqw 10cqw 9cqw; }
+.intro[data-kind='behind'] { background: #f8f3e6; }
+.introNo { position: absolute; top: 5cqw; left: 7cqw; color: color-mix(in srgb, var(--tab, #2563eb) 26%, #fffdf6); font-size: 34cqw; font-weight: 900; line-height: 0.9; }
+.intro small { position: relative; color: var(--accent); font-size: clamp(11px, 2.9cqw, 14px); font-weight: 800; letter-spacing: 0.04em; }
+.intro strong { position: relative; font-size: clamp(18px, 6.2cqw, 30px); font-weight: 900; line-height: 1.35; word-break: keep-all; }
+.intro em { position: relative; color: var(--muted); font-size: clamp(12px, 3.2cqw, 15px); font-style: normal; line-height: 1.6; word-break: keep-all; }
+.introRule { width: 12cqw; height: 0.9cqw; border-radius: 99px; background: var(--tab, var(--accent)); }
+.introSummary { position: relative; color: #334155; font-size: clamp(12px, 3.3cqw, 15.5px); line-height: 1.8; word-break: keep-all; }
+.introArt { justify-self: end; width: 34cqw; aspect-ratio: 1; margin-top: 2cqw; overflow: hidden; border: 0.9cqw solid #fff; border-radius: 4cqw; box-shadow: 0 1.2cqw 2.6cqw #1b243733; rotate: 3deg; }
+.introArt img { display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; }
+.introQuote { justify-self: end; color: color-mix(in srgb, var(--tab, #2563eb) 40%, #fffdf6); font-size: 22cqw; font-weight: 900; line-height: 0.6; }
+.signature { justify-self: end; width: 46cqw; }
+.signature img { display: block; width: 100%; max-width: none; height: auto; }
+
+/* ───────── 맺음 쪽 ───────── */
+.end { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 3cqw; padding: 10cqw; text-align: center; }
+.end small { color: var(--accent); font-size: clamp(11px, 2.8cqw, 13px); font-weight: 800; letter-spacing: 0.3em; }
+.end strong { font-size: clamp(20px, 7cqw, 34px); font-weight: 900; line-height: 1.3; word-break: keep-all; }
+.end > span { color: var(--muted); font-size: clamp(12px, 3.2cqw, 15px); line-height: 1.7; word-break: keep-all; }
+.end button { position: relative; z-index: 6; display: inline-flex; align-items: center; gap: 6px; margin-top: 2cqw; padding: 10px 18px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; box-shadow: 3px 3px 0 var(--ink); color: var(--ink); font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.end button svg { width: 16px; height: 16px; }
+
+/* ───────── 회차 책갈피 (책 오른쪽에 튀어나온 색인) ───────── */
+.indexTabs { position: absolute; z-index: 0; top: 7%; left: 100%; display: grid; gap: 6px; }
+.indexTabs button { width: 44px; margin-left: -8px; padding: 9px 0 9px 8px; border: 0; border-radius: 0 9px 9px 0; background: var(--tab); box-shadow: 2px 2px 0 #0000001f; color: var(--ink); font: inherit; font-size: 12px; font-weight: 900; cursor: pointer; translate: -5px 0; transition: translate 200ms var(--ease); }
+.indexTabs button:hover, .indexTabs button[aria-pressed='true'] { translate: 3px 0; }
+.root[data-view='single'] .indexTabs { display: none; }
+
+/* ───────── 아래 조작부 ───────── */
+.controls { display: flex; align-items: center; justify-content: center; gap: 10px; width: min(100%, 780px); margin-top: 8px; }
+.arrow { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid #dfe6ef; border-radius: 50%; background: #fff; color: var(--accent); cursor: pointer; transition: translate 160ms ease, box-shadow 160ms ease; }
+.arrow svg { width: 20px; height: 20px; }
+.arrow:hover:not(:disabled) { box-shadow: 0 4px 0 #cbd9f0; translate: 0 -2px; }
+.arrow:disabled { opacity: 0.35; cursor: default; }
+.progress { display: grid; flex: 1; justify-items: center; gap: 4px; min-width: 0; }
+.status { min-height: 1.5em; font-size: 13px; font-weight: 800; line-height: 1.5; text-align: center; word-break: keep-all; }
+.dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.dots button { position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; transition: width 200ms var(--ease); }
+.dots button::before { position: absolute; top: 7px; right: 0; bottom: 7px; left: 0; border-radius: 99px; background: color-mix(in srgb, var(--tab, #94a3b8) 40%, #e8edf5); content: ''; transition: background-color 200ms ease; }
+.dots button[data-kind='behind'], .dots button[data-kind='cover'] { width: 12px; }
+.dots button[data-kind='cover']::before { background: #cbd5e1; }
+.dots button[aria-pressed='true'] { width: 34px; }
+.dots button[data-kind='behind'][aria-pressed='true'], .dots button[data-kind='cover'][aria-pressed='true'] { width: 20px; }
+.dots button[aria-pressed='true']::before { background: var(--tab, #475569); box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--tab, #475569); }
+.viewToggle { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 9px 13px; border: 1px solid #dfe6ef; border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.viewToggle svg { width: 15px; height: 15px; color: var(--accent); }
+.arrow:focus-visible, .viewToggle:focus-visible, .dots button:focus-visible, .indexTabs button:focus-visible, .end button:focus-visible, .sheetFoot a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.root .help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; word-break: keep-all; }
+
+/* ───────── 움직임 ───────── */
+@media (prefers-reduced-motion: no-preference) {
+  .leaf[data-turning] > .face::before { animation: turnShade var(--turn) ease-in-out; }
+  /* 처음 한 번 넘기기 전까지 맨 위 책장이 살짝 들썩인다 */
+  .root[data-hint][data-view='spread'] .leaf[data-top] { animation: peek 3.8s 1.4s var(--ease) infinite; }
+  .root[data-hint][data-view='single'] .leaf[data-top] { animation: peekSingle 3.8s 1.4s var(--ease) infinite; }
+  .root[data-hint] .leaf[data-top] .corner::before { animation: cornerPulse 1.9s 0.4s ease-in-out infinite; }
+  .root:not([data-closed]) .ribbon { animation: ribbonSway 5s 1.2s ease-in-out infinite; }
+  .coverHint svg { animation: hintNudge 1.6s ease-in-out infinite; }
+  .leaf[data-top] .introArt, .leaf[data-under] .introArt { animation: artPop 620ms 380ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+  .leaf[data-under] .introNo { animation: numberIn 700ms 260ms var(--ease) both; }
+  .leaf[data-under] .introRule { animation: ruleIn 520ms 520ms var(--ease) both; transform-origin: left; }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* 모서리에 올리면 책장이 들린다 (쪽 전체가 아니라 모서리만이라 읽는 데 방해되지 않는다) */
+  .root[data-view='spread'] .leaf[data-top]:has(.front > .corner:hover) { transform: rotateY(-14deg); }
+  .root[data-view='spread'] .leaf[data-under]:has(.back > .corner:hover) { transform: rotateY(-166deg); }
+  .root[data-view='single'] .leaf[data-top]:has(.front > .corner:hover) { transform: rotateY(-9deg); }
+  .corner:hover::before { scale: 1.7; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .root *, .root *::before, .root *::after { animation: none !important; transition: none !important; }
+}
+
+@keyframes turnShade { 0%, 100% { opacity: 0; } 50% { opacity: 0.13; } }
+@keyframes peek { 0%, 62%, 100% { transform: rotateY(0deg); } 74% { transform: rotateY(-17deg); } 86% { transform: rotateY(-7deg); } 93% { transform: rotateY(-11deg); } }
+@keyframes peekSingle { 0%, 62%, 100% { transform: rotateY(0deg); } 74% { transform: rotateY(-10deg); } 86% { transform: rotateY(-4deg); } 93% { transform: rotateY(-7deg); } }
+@keyframes cornerPulse { 0%, 100% { scale: 1; } 50% { scale: 1.5; } }
+@keyframes ribbonSway { 0%, 100% { rotate: 0deg; } 30% { rotate: 5deg; } 60% { rotate: -4deg; } }
+@keyframes hintNudge { 0%, 100% { translate: 0 0; } 50% { translate: 0.8cqw 0; } }
+@keyframes artPop { 0% { opacity: 0; scale: 0.6; rotate: -8deg; } 100% { opacity: 1; scale: 1; rotate: 3deg; } }
+@keyframes numberIn { 0% { opacity: 0; translate: -6cqw 0; } 100% { opacity: 1; translate: 0 0; } }
+@keyframes ruleIn { 0% { transform: scaleX(0); } 100% { transform: scaleX(1); } }

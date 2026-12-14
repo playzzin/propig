@@ -71,11 +71,11 @@ export function CeoTrendChart({ scenario, progress, activeMetric }: ChartProps) 
             const selected = activeMetric === metric.id;
             return (
               <g key={metric.id} opacity={!activeMetric || selected ? 1 : .65}>
-                <path d={curve} fill="none" stroke={metric.color} strokeWidth="1.7" strokeOpacity=".18" vectorEffect="non-scaling-stroke" />
+                <path data-draw-line="" pathLength={1} d={curve} fill="none" stroke={metric.color} strokeWidth="1.7" strokeOpacity=".18" vectorEffect="non-scaling-stroke" />
                 <g clipPath={`url(#${id}-reveal)`}>
                   {metric.id === 'skill' && <path d={`${curve} L 712 188 L 8 188 Z`} fill={`url(#${id}-skill-area)`} />}
                   {selected && <path d={curve} fill="none" stroke={metric.color} strokeWidth="11" strokeOpacity=".1" vectorEffect="non-scaling-stroke" />}
-                  <path data-ceo-stat-series={metric.id} d={curve} fill="none" stroke={metric.color} strokeWidth={selected ? 3.5 : 2.4} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  <path data-draw-line="" pathLength={1} data-ceo-stat-series={metric.id} d={curve} fill="none" stroke={metric.color} strokeWidth={selected ? 3.5 : 2.4} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
                 </g>
                 {points.map((point, index) => (
                   <circle key={index} data-ceo-trend-point={metric.id} data-ceo-trend-value={scenario.trend[metric.id][index]} data-value={scenario.trend[metric.id][index]} cx={point.x} cy={point.y} r={selected ? 3.4 : 2.4} fill="#10231f" stroke={metric.color} strokeWidth="1.7" opacity={index <= reveal * (points.length - 1) ? 1 : .22} vectorEffect="non-scaling-stroke">

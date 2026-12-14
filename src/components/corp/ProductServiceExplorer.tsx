@@ -253,6 +253,7 @@ type ProductServiceExplorerProps = {
   sceneElapsedMs: number;
   onSelectShot: (milliseconds: number) => void;
   onToggleFilmPlayback?: () => void;
+  onInspectWebScreen: () => void;
   onInteract: () => void;
   selection?: { variant: number; platform?: number };
   onSelectionChange?: (selection: { variant: number; platform?: number }) => void;
