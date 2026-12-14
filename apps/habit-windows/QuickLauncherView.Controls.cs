@@ -456,15 +456,14 @@ internal sealed partial class QuickLauncherView
         field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
-            if (Keyboard.Modifiers != ModifierKeys.Control) return;
-            if (e.Key == Key.V && emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
+            if (ButtonShortcuts.Transfer(e.Key, Keyboard.Modifiers) == Key.V && emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
             {
                 e.Handled = !e.IsRepeat && form.IsAncestorOf(field) && PasteIntoBlank(at, slot);
                 return;
             }
-            if (e.Key != Key.Enter) return;
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
             e.Handled = true;
-            Submit();
+            if (!e.IsRepeat) Submit();
         };
     }
 

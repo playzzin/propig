@@ -155,6 +155,18 @@ internal static class GeuttunDeckSelectionChecks
             Pick(10, ModifierKeys.Control);
             Pick(2, ModifierKeys.Control);
             var before = Bytes();
+            Check(Slot(10).Focus() && KeyAt(10, Key.X, ModifierKeys.Control) && Bytes().SequenceEqual(before),
+                "Block cut does not clear the source.");
+            Paste(22);
+            Check(Saved(first)[22] == shortcut && Saved(first)[31] == link && Saved(first)[4] == unchanged &&
+                !Saved(first).ContainsKey(1) && !Saved(first).ContainsKey(10), "Preserve the offsets and skip selection gaps.");
+            Selection(22);
+            Check(Slot(22).Focus() && KeyAt(22, Key.Z, ModifierKeys.Control) && Bytes().SequenceEqual(before),
+                "Undo the whole move together.");
+            clipboard = null;
+            Pick(1);
+            Pick(10, ModifierKeys.Control);
+            Pick(2, ModifierKeys.Control);
             var priorLabel = store.HistoryLabel(store.Read());
             var colorInput = Find<TextBox>("MultiColor");
             Check(colorInput.Focus(), "Focus the colour input before starting a composition.");

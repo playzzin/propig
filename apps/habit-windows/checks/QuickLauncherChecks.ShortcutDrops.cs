@@ -288,6 +288,10 @@ internal static partial class QuickLauncherChecks
         Click(Action("QuickLauncherConfirm"));
         Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-13")?.IsVisible == true);
         Check(store.Read().Groups.All(g => g.Id != keep), "An existing empty group can be cleared from its editor.");
+        // Opening and dismissing a sheet ends the transient toast. Keyboard undo must still work.
+        Click(Find<ButtonBase>(view, "QuickLauncherEmpty-13")); Pump();
+        view.ManagerWindow?.Close(); Pump();
+        Check(FromPopup<ButtonBase>("QuickLauncherUndoClear")?.IsVisible != true, "Undo notice was dismissed.");
         var vacancy = Find<ButtonBase>(view, "QuickLauncherEmpty-13");
         Check(vacancy.Focus() && GeuttunDeckInspectorChecks.SendKey(vacancy, Key.Z, ModifierKeys.Control) &&
             store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "Ctrl+Z restores even an intentionally empty group.");

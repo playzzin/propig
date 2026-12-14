@@ -22,16 +22,20 @@ internal static class XLStartScreenChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--xl-start-screen"]) { Run(); return true; }
-        if (args is ["--deck-edge" or "--deck-launcher-only"])
+        if (args is ["--deck-edge" or "--deck-launcher-only" or "--desktop-pet"])
         {
-            string scenario = args[0] == "--deck-edge" ? "edge" : "pair";
+            string scenario = args[0] switch { "--deck-edge" => "edge", "--desktop-pet" => "pet", _ => "pair" };
             var profile = Directory.CreateTempSubdirectory(Prefix);
             try
             {
                 var root = profile.FullName;
                 File.WriteAllText(Path.Combine(root, Marker), profile.Name);
                 File.WriteAllText(Path.Combine(root,"widget.json"), """{"DesktopShortcutCreated":true}""");
-                try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen {scenario} \"{root}\"",60_000); }
+                try
+                {
+                    DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen {scenario} \"{root}\"",60_000);
+                    if (scenario == "pet") DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen pet-resume \"{root}\"",60_000);
+                }
                 catch (Exception error) when (File.Exists(Path.Combine(root,".failure")))
                 { throw new InvalidOperationException(File.ReadAllText(Path.Combine(root,".failure")), error); }
             }
@@ -151,7 +155,7 @@ internal static partial class WidgetSessionChecks
         }
         if (phase == "pair") SeedDesktopPair(directory);
         var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
-        var automatic = phase is "auto" or "delayed-hot" or "pair";
+        var automatic = phase is "auto" or "delayed-hot" or "pair" or "pet" or "pet-resume";
         var args = phase switch { "explicit" => new[]{"propig-widgets:quick-launcher"}, "settings" => ["propig-widgets:settings/quick-launcher"],
             _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
         controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
@@ -363,6 +367,11 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             await WaitFor(()=>controller.SessionRestored,"Guest restore did not finish.");
+            if (phase is "pet" or "pet-resume")
+            {
+                await ExercisePet(app, controller, directory, phase == "pet-resume");
+                return;
+            }
             if (phase == "pair")
             {
                 await WaitFor(() => XL()?.CurrentDeck != null && Launcher(), "Restore deck and launcher together.");

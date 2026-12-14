@@ -31,7 +31,7 @@ internal sealed partial class ProPigWindow
     private bool HighContrast => ChromeAppearance.HighContrast || SystemParameters.HighContrast;
     private Color WidgetCanvasColor => HasMiraSkinFrame ? ChromeAppearance.DeviceCanvas :
         SystemParameters.HighContrast && !ChromeAppearance.HighContrast ? SystemColors.WindowColor : ChromeAppearance.Canvas;
-    private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
+    private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance, bool Glass)? appliedEffect;
     private bool pointerOverWidget, menuActive;
     public static readonly DependencyProperty IsWidgetIdleProperty = DependencyProperty.Register(nameof(IsWidgetIdle),
         typeof(bool),typeof(ProPigWindow),new PropertyMetadata(false));
@@ -107,7 +107,7 @@ internal sealed partial class ProPigWindow
             return;
         }
         var desiredStyle = (layered ? LayeredStyle : 0) | (clickThrough ? TransparentStyle : 0);
-        var effect = (opacity, options.Backdrop, clickThrough, highContrast, ChromeAppearance);
+        var effect = (opacity, options.Backdrop, clickThrough, highContrast, ChromeAppearance, UseGlass);
         if (appliedEffect == effect && (style & PointerStyleMask) == desiredStyle) return;
         SetWidgetPointerStyle(hwnd, style, desiredStyle);
         appliedEffect = !layered || SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Round(255 * opacity / 100d), 2) ? effect : null;
@@ -119,8 +119,12 @@ internal sealed partial class ProPigWindow
             DwmSetWindowAttribute(hwnd, DwmBorderColor, ref border, sizeof(int));
         }
 
-        var material = !highContrast && !layered && options.Backdrop is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
-        var backdrop = material ? options.Backdrop == WidgetBackdrop.Mica ? 2 : 3 : 1;
+        // Mica is the Windows 11 long-lived backdrop. Respect explicit material choices,
+        // opacity, click-through, contrast and the OS fallback when composition is unavailable.
+        var preferred = HasXlFrame && UseGlass && options.Backdrop == WidgetBackdrop.Solid
+            ? WidgetBackdrop.Mica : options.Backdrop;
+        var material = !highContrast && !layered && preferred is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
+        var backdrop = material ? preferred == WidgetBackdrop.Mica ? 2 : 3 : 1;
         var visible = false;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
@@ -132,8 +136,13 @@ internal sealed partial class ProPigWindow
         }
         var tint = WidgetCanvasColor;
         tint.A = HasMiraSkinFrame || ChromeAppearance.IsDark ? (byte)112 : (byte)219;
+        if (HasXlFrame && UseGlass && options.Backdrop == WidgetBackdrop.Solid)
+            tint.A = ChromeAppearance.IsDark ? (byte)188 : (byte)221;
         var backdropChanged = HasWidgetBackdrop != visible;
-        SetValue(WidgetBackdropBrushPropertyKey, visible ? new SolidColorBrush(tint) : null);
+        Brush? fill = visible ? new SolidColorBrush(tint) : null;
+        if (visible && HasXlFrame && UseGlass && TryFindResource("HabitMint") is Brush accent)
+            fill = WidgetGlass.Panel(fill!, accent, ChromeAppearance.IsDark, false, tint.A);
+        SetValue(WidgetBackdropBrushPropertyKey, fill);
         SetValue(HasWidgetBackdropPropertyKey, visible);
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
             target.BackgroundColor = visible ? Colors.Transparent : WidgetCanvasColor;

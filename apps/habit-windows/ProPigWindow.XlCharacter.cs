@@ -72,6 +72,11 @@ internal sealed partial class ProPigWindow
         var panel = new Grid();
         var surface = new Border { Margin = new Thickness(7) };
         surface.SetResourceReference(StyleProperty, "WidgetFlyoutSurface");
+        if (UseGlass)
+        {
+            surface.SetResourceReference(BackgroundProperty, "DeckGlassSurface");
+            surface.SetResourceReference(BorderBrushProperty, "WidgetGlassEdge");
+        }
         panel.Children.Add(surface);
         body.Margin = new Thickness(18);
         panel.Children.Add(body);
@@ -91,6 +96,14 @@ internal sealed partial class ProPigWindow
             var chip = new Button { Content = text, MinHeight = 32, Margin = new Thickness(2) };
             chip.SetResourceReference(StyleProperty, "XlChip");
             AutomationProperties.SetAutomationId(chip, id);
+            if (id is "DeckGlass" or "DeckDesktopPet")
+            {
+                bool selected = text.StartsWith('✓');
+                AutomationProperties.SetName(chip, text.TrimStart('✓', ' '));
+                AutomationProperties.SetItemStatus(chip, selected ? "켜짐" : "꺼짐");
+                if (selected) chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+                chip.ToolTip = id == "DeckGlass" ? "창의 유리 질감 켜기·끄기" : "바탕화면에서 그뚠이를 끌거나 클릭해 두 프로그램 열기";
+            }
             chip.Click += (_, _) =>
             {
                 if (!Current() || deck != CurrentDeck) return;
@@ -104,6 +117,9 @@ internal sealed partial class ProPigWindow
             if (!deck.InWidgetSettings) ActionChip("DeckQuickAdd", "＋ 키 추가", deck.AddFromFlyout);
             ActionChip("DeckQuickEdit", deck.IsEditing ? "편집 완료" : "키 편집", deck.QuickEdit);
         }
+        ActionChip("DeckGlass", UseGlass ? "✓ 유리 효과" : "유리 효과", ToggleGlass);
+        if (PetControl is { } pet)
+            ActionChip("DeckDesktopPet", pet.Visible() ? "✓ 바탕화면 그뚠이" : "바탕화면 그뚠이", pet.Toggle);
         var profiles = !IsWidgetCollapsed ? deck?.ProfilePicker(face, Current, () =>
         {
             popup.IsOpen = false;

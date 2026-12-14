@@ -74,6 +74,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             ReleaseWidgetPanel();
             widgetUndo.Clear();
             widgetRedo.Clear();
+            copiedBinding = null;
+            transfer = null;
             ResetKeySelection();
             CloseInspector();
             editing = false;
@@ -111,9 +113,9 @@ internal sealed partial class GeuttunDeckView : UserControl
                 else if (!CollapseKeySelection()) SetEditing(false);
                 e.Handled = true;
             }
-            else if (e.Key == Key.F2 && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
+            else if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
             {
-                EditSlot(slot, focusName: true);
+                if (!e.IsRepeat) EditSlot(slot, focusName: true);
                 e.Handled = true;
             }
         };

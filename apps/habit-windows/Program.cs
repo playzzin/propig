@@ -58,6 +58,10 @@ internal sealed class Choices : WidgetSelection
         get => StoredStartScreen is { ValueKind: JsonValueKind.String } id && id.GetString() == "main";
         set => StoredStartScreen = value ? JsonSerializer.SerializeToElement("main") : null;
     }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowDesktopPet { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetMonitorAnchor? PetPosition { get; set; }
     public bool DesktopShortcutCreated { get; set; }
     public Dictionary<DesktopSurface, DesktopWidgetPlacement> DesktopWidgets { get; set; } = new();
     public Dictionary<string, PcDeviceLink> PcDevices { get; set; } = new();
@@ -103,7 +107,8 @@ internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CompactRecords = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimWhenIdle = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XlCharacter = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeckAppearance? Deck = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeckAppearance? Deck = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FlatSurface = false);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
 

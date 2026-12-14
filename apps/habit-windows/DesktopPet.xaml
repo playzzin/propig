@@ -1,0 +1,73 @@
+<Window x:Class="ProPig.Habits.DesktopPet" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:ProPig.Habits"
+        Title="바탕화면 그뚠이" AutomationProperties.AutomationId="DesktopPet"
+        Background="Transparent" WindowStyle="None" AllowsTransparency="True"
+        ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        WindowStartupLocation="Manual" FontFamily="{DynamicResource GeuttunFontSans}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Grid KeyboardNavigation.TabNavigation="Cycle">
+        <Border x:Name="Palette" Background="{DynamicResource DeckGlassSurface}"
+                Margin="5,55,5,5" CornerRadius="21" BorderThickness="1"
+                BorderBrush="{DynamicResource WidgetGlassEdge}" Visibility="Collapsed">
+            <StackPanel Margin="10,35,10,8">
+                <UniformGrid Columns="2">
+                    <Button x:Name="Deck" Style="{DynamicResource XlAction}" Height="54" Margin="2"
+                            AutomationProperties.Name="그뚠뎃 열기" AutomationProperties.AcceleratorKey="1"
+                            AutomationProperties.AutomationId="DesktopPetDeck" ToolTip="그뚠뎃 열기 (1)">
+                        <StackPanel>
+                            <Path Data="M1,1 H9 V7 H1 Z M13,1 H21 V7 H13 Z M1,11 H9 V17 H1 Z M13,11 H21 V17 H13 Z"
+                                  HorizontalAlignment="Center" Stroke="{DynamicResource HabitMint}" StrokeThickness="1.6"/>
+                            <TextBlock Text="그뚠뎃" Margin="0,4,0,0" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="Launcher" Style="{DynamicResource XlChip}" Height="54" Margin="2"
+                            AutomationProperties.Name="그뚠런처 열기" AutomationProperties.AcceleratorKey="2"
+                            AutomationProperties.AutomationId="DesktopPetLauncher" ToolTip="그뚠런처 열기 (2)">
+                        <StackPanel>
+                            <Path Data="M1,1 H19 V17 H1 Z M7,1 V17 M11,6 H15 M11,11 H15"
+                                  HorizontalAlignment="Center" Stroke="{DynamicResource HabitText}" StrokeThickness="1.6"/>
+                            <TextBlock Text="그뚠런처" Margin="0,4,0,0" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
+                </UniformGrid>
+                <Button x:Name="VisibilityAction" Style="{DynamicResource XlNavigation}"
+                        AutomationProperties.AutomationId="DesktopPetWindows" Margin="2,3,2,0" MinHeight="28"/>
+            </StackPanel>
+        </Border>
+        <Button x:Name="Dismiss" Style="{DynamicResource XlNavigation}" HorizontalAlignment="Right"
+                VerticalAlignment="Top" Width="27" Height="27" Margin="0,62,12,0" Padding="0" Content="×"
+                Visibility="Collapsed" ToolTip="그뚠이 숨기기 · 트레이에서 다시 켤 수 있어요"
+                AutomationProperties.Name="바탕화면 그뚠이 숨기기" AutomationProperties.AutomationId="DesktopPetDismiss"/>
+        <local:WidgetCharacterButton x:Name="Face" VerticalAlignment="Top" HorizontalAlignment="Center"
+                Cursor="Hand" Padding="0" Background="Transparent" FocusVisualStyle="{x:Null}"
+                AutomationProperties.AutomationId="DesktopPetFace" AutomationProperties.Name="바탕화면 그뚠이"
+                AutomationProperties.HelpText="누르면 두 프로그램을 선택합니다. 끌거나 방향키로 이동합니다."
+                ToolTip="그뚠이 · 클릭해서 열기 · 끌어서 이동">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="Transparent">
+                        <ContentPresenter/>
+                        <Border x:Name="Ring" CornerRadius="28" BorderThickness="2" Visibility="Hidden"
+                                BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <Grid RenderTransformOrigin="0.5,0.94">
+                <Grid.RenderTransform><ScaleTransform x:Name="Zoom"/></Grid.RenderTransform>
+                <Image x:Name="Portrait" RenderOptions.BitmapScalingMode="HighQuality" Margin="4" Stretch="Uniform"/>
+                <Border x:Name="Mark" CornerRadius="10" Width="20" Height="20" Margin="0,0,4,4"
+                        Background="{DynamicResource HabitMint}" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                    <Path Data="M0,0 H4 V4 H0 Z M6,0 H10 V4 H6 Z M0,6 H4 V10 H0 Z M6,6 H10 V10 H6 Z"
+                          Fill="{DynamicResource HabitInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </Grid>
+        </local:WidgetCharacterButton>
+    </Grid>
+</Window>

@@ -101,6 +101,13 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         var scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
         if (compact) managerRoot.LayoutTransform = new ScaleTransform(scale, scale);
         else LayoutTransform = new ScaleTransform(scale, scale);
+        if (compact && flatSurface != placement.Window.FlatSurface)
+        {
+            flatSurface = placement.Window.FlatSurface;
+            PaintDock();
+            RenderDock();
+            ApplySheetPalette();
+        }
         bool previousHint = showDropHint;
         showDropHint = placement.IsVisible("drop-hint");
         dropHint.Visibility = showDropHint ? Visibility.Visible : Visibility.Collapsed;
@@ -231,6 +238,10 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             state = cleared == null ? RememberEdit(at, write, message) : write();
             if (cleared != null)
             {
+                // Closing the toast must not expire keyboard undo. Keep the
+                // original ID and slot so a deck reference resolves to the same group.
+                var saved = state;
+                lastEdit = new(saved.Revision, () => store.RestoreCleared(saved.Revision, saved.ActiveProfileId, cleared), message);
                 moveSource = null;
                 // Return to the dock for the same undo action from either editor or management list.
                 if (compact) standaloneForm = true;
@@ -398,7 +409,18 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Handled || busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (e.Handled || busy || !Live) return;
+        if (e.Key == Key.ImeProcessed && Keyboard.FocusedElement is not Button) return;
+        var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None && ManagerWindow != null &&
+            !formFrame.IsVisible && !showingConfiguration && sheetGroup != null &&
+            Keyboard.FocusedElement is Button focused && CardUnder(focused) == sheetGroup &&
+            Position() is { } editAt && state?.Groups.FirstOrDefault(g => g.Id == sheetGroup) is { } selected)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ShowRemove(editAt, selected, null);
+            return;
+        }
         if (compact && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control &&
             Keyboard.FocusedElement is not TextBox && (ManagerWindow == null || showingConfiguration))
         {
@@ -406,14 +428,15 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             if (!e.IsRepeat) FindProgram();
             return;
         }
-        if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
-            HandleTransferKey(e.Key, e.OriginalSource as DependencyObject, e.IsRepeat))
+        var edit = ButtonShortcuts.Transfer(key, Keyboard.Modifiers);
+        if (Keyboard.FocusedElement is not TextBox && edit != Key.None &&
+            HandleTransferKey(edit, e.OriginalSource as DependencyObject, e.IsRepeat))
         { e.Handled = true; return; }
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
-            ManagerWindow == null && undoClear is { } undo)
+        if (e.Key == Key.Escape && clip?.Button is { Move: true } && ManagerWindow == null && !formFrame.IsVisible)
         {
+            clip = null;
+            Say("이동을 취소했어요.");
             e.Handled = true;
-            if (!e.IsRepeat) undo();
             return;
         }
         if (compact && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.PageUp or Key.PageDown &&
@@ -436,6 +459,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         }
         if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control && Position() is { } at)
         {
+            if (e.IsRepeat) { e.Handled = true; return; }
             if(compact) OpenFirstEmpty(at); else ShowInput(at,null);
             e.Handled = true;
         }

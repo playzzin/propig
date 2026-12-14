@@ -14,7 +14,8 @@ internal sealed class WidgetTray : IDisposable
         Func<WidgetEntry, bool> isOpen, Func<WidgetEntry, bool> isHidden, Action<WidgetEntry> findOrOpen,
         Func<(string Label, bool Enabled)> groupFoldAction,
         Action toggleGroupFold, Func<(string Label, bool Enabled)> groupVisibilityAction, Action toggleVisibility,
-        Action editWidgets, Action exit, bool compact = false)
+        Action editWidgets, Action exit, bool compact = false,
+        (Func<bool> Visible, Action Toggle)? pet = null)
     {
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
@@ -25,12 +26,20 @@ internal sealed class WidgetTray : IDisposable
         var widgets = compact ? null : new Forms.ToolStripMenuItem("위젯");
         if (widgets != null) menu.Items.Add(widgets);
         var direct = new List<Forms.ToolStripMenuItem>();
+        Forms.ToolStripMenuItem? companion = null;
+        if (compact && pet is { } controls)
+        {
+            companion = new Forms.ToolStripMenuItem("바탕화면 그뚠이");
+            companion.Click += (_, _) => controls.Toggle();
+            menu.Items.Add(companion);
+        }
         var collapseAll = menu.Items.Add("열린 위젯 모두 접기", null, (_, _) => toggleGroupFold());
         var toggleAll = menu.Items.Add("열린 위젯 모두 숨기기", null, (_, _) => toggleVisibility());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("그뚠뎃 종료", null, (_, _) => exit());
         menu.Opening += (_, _) =>
         {
+            if (companion != null && pet is { } control) companion.Checked = control.Visible();
             (collapseAll.Text, collapseAll.Enabled) = groupFoldAction();
             (toggleAll.Text, toggleAll.Enabled) = groupVisibilityAction();
             while (widgets is { DropDownItems.Count: > 0 }) widgets.DropDownItems[0].Dispose();

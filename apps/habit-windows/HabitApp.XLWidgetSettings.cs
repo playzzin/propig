@@ -184,6 +184,7 @@ internal sealed partial class HabitApp
             DimOnHover = Restore(placement.Window.DimOnHover, expected.DimOnHover, restored.DimOnHover),
             DimWhenIdle = Restore(placement.Window.DimWhenIdle, expected.DimWhenIdle, restored.DimWhenIdle),
             ClearWhenActive = Restore(placement.Window.ClearWhenActive, expected.ClearWhenActive, restored.ClearWhenActive),
+            FlatSurface = Restore(placement.Window.FlatSurface, expected.FlatSurface, restored.FlatSurface),
             Deck = Restore(placement.Window.Deck, expected.Deck, restored.Deck),
             HideHeaderCharacter = Restore(placement.Window.HideHeaderCharacter, expected.HideHeaderCharacter, restored.HideHeaderCharacter)
         };

@@ -111,6 +111,8 @@ internal static partial class QuickLauncherChecks
 
             PressDock(Dock("Run-" + id), Key.F2);
             sheet = Manager(view, "QuickLauncherMoveButton");
+            var countLabel = Find<TextBlock>(sheet, "QuickLauncherItemCount");
+            Check(countLabel.Text == "2개" && countLabel.IsVisible && countLabel.ActualWidth >= 22, "The button count must remain legible beside both actions.");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-clipboard-button.png");
             Tap("CopyButton");
             Tap("Destination-" + work);
@@ -135,7 +137,24 @@ internal static partial class QuickLauncherChecks
             Click(FromPopup<ButtonBase>("QuickLauncherUndoEdit")!); Pump();
             Check(store.Read().ActiveProfileId == original && store.Read().Groups.Single().Slot == 1,
                 "One undo restores both profiles after a move.");
-            Shortcut(Key.C, Dock("Run-" + id));
+            PressDock(Dock("Run-" + id), Key.F2);
+            sheet = Manager(view, "QuickLauncherCopyToClipboard");
+            var rename = Find<TextBox>(sheet, "QuickLauncherGroupName-" + id);
+            Check(!view.HandleTransferKey(Key.X, rename), "Cut in a name field belongs to the text editor.");
+            var runButton = Control("Run-" + id);
+            Check(runButton.Focus() && GeuttunDeckInspectorChecks.SendKey(runButton, Key.Delete),
+                "Delete on a focused group must go through its confirmation.");
+            Check(Control("Confirm").IsVisible && store.Read().Groups.Count == 1, "No write before confirmation.");
+            Tap("Cancel");
+            view.ManagerWindow?.Close(); Pump();
+            PressDock(Dock("Run-" + id), Key.F2);
+            sheet = Manager(view, "QuickLauncherCopyToClipboard");
+            Tap("CopyToClipboard");
+            Check(view.ManagerWindow == null && data?.GetDataPresent(ProgramTransfer.LauncherFormat, false) == true,
+                "Copy directly from a group sheet.");
+            var unchanged = store.Read().Revision;
+            Check(view.HandleTransferKey(Key.V, Dock("Empty-4"), repeat: true) && store.Read().Revision == unchanged,
+                "Repeated paste cannot add a second button.");
             Shortcut(Key.V, Dock("Run-" + id));
             Check(store.Read().Groups.Count == 1, "Clipboard buttons never merge with occupied slots.");
             Shortcut(Key.V, Dock("Empty-4"));

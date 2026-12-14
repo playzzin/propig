@@ -796,6 +796,7 @@ try
         XLStartScreenChecks.Run();
         XLStartScreenChecks.TryRun(["--deck-edge"]);
         XLStartScreenChecks.TryRun(["--deck-launcher-only"]);
+        XLStartScreenChecks.TryRun(["--desktop-pet"]);
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();
