@@ -172,7 +172,7 @@ assert.match(studio, /options\.signal\?\.aborted/);
 assert.match(gifWorker, /event\.data\.type === 'start'/);
 assert.match(gifWorker, /event\.data\.type === 'frame'/);
 assert.match(gifWorker, /event\.data\.type === 'finish'/);
-assert.match(gifWorker, /\n\s*repeat,\n/);
+assert.match(gifWorker, /\r?\n\s*repeat,\r?\n/);
 assert.match(gifWorker, /GIFEncoder/);
 assert.match(gifWorker, /const ack: GifWorkerResponse = \{ type: 'frame-ack'/);
 assert.match(gifWorker, /const complete: GifWorkerResponse = \{ type: 'complete'/);

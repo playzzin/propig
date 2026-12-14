@@ -150,7 +150,7 @@
 .cuts {
   position: absolute;
   z-index: 5;
-  inset: auto 10px 9px 10px;
+  inset: auto 10px 0 10px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 5px;
@@ -158,18 +158,27 @@
 .cuts button {
   position: relative;
   overflow: hidden;
-  height: 6px;
+  height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 99px;
-  background: #ffffff8c;
-  box-shadow: 0 1px 4px #0005;
+  background: transparent;
   cursor: pointer;
 }
-.cuts button[data-done], .cuts button[aria-pressed='true'] { background: #ffffffd9; }
-.cuts button[data-done]::after { position: absolute; inset: 0; background: var(--ink); content: ''; }
-.cuts button i { position: absolute; inset: 0; background: var(--ink); transform-origin: left; animation: progress var(--d, 2000ms) linear both; }
-.cuts button:focus-visible { outline: 2px solid #0b1a2e; outline-offset: 2px; }
+.cuts button::before, .cuts button[data-done]::after, .cuts button i {
+  position: absolute;
+  inset: auto 0 9px;
+  height: 6px;
+  border-radius: 99px;
+  content: '';
+}
+.cuts button::before {
+  background: #ffffff8c;
+  box-shadow: 0 1px 4px #0005;
+}
+.cuts button[aria-pressed='true']::before { background: #fff; box-shadow: 0 0 0 2px var(--ink); }
+.cuts button[data-done]::after { background: var(--ink); }
+.cuts button i { background: var(--ink); transform-origin: left; animation: progress var(--d, 2000ms) linear both; }
+.cuts button:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
 
 @property --wipe-r {
   syntax: '<percentage>';
@@ -484,6 +493,7 @@
 .mail {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: 6px;
   color: #0b1a2e;
   font-size: 14px;
@@ -843,7 +853,9 @@
 
 @media (max-width: 620px) {
   .hero { padding: 18px 14px; border-radius: 20px; }
-  .chapters button { min-height: 40px; font-size: 13px; }
+  .chapters button { font-size: 13px; }
+  .play, .primary { justify-content: center; padding: 0 10px; }
+  .actions { gap: 4px 8px; }
   .adGrid, .sponsorGrid, .investRow { grid-template-columns: 1fr; }
   .donut svg { max-width: 170px; }
   .gauge svg { max-width: 160px; }

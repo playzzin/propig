@@ -1,4 +1,4 @@
-import { Armchair } from 'lucide-react';
+import { Armchair, ArrowDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { RollingNumber, useQuietMotion, useScene } from '../motion/Motion';
@@ -48,6 +48,9 @@ export function Hero() {
         <p className={styles.heroLead}>
           사람 직원은 그뚠이 한 명. 나머지는 그뚠이 얼굴을 한 AI 분신 팀장 100명입니다. 회의도, 점심도, 결재도 같이 하는데… 대화 상대는 늘 자기 자신입니다.
         </p>
+        <a href="#staff-directory" className={styles.directoryLink} aria-controls="staff-directory">
+          부서별 직원 찾기 <ArrowDown size={18} aria-hidden="true" />
+        </a>
         <dl className={styles.counters}>
           <div><dt>사람 직원</dt><dd><RollingNumber value={1} /></dd></div>
           <div><dt>AI 분신 팀장</dt><dd><RollingNumber value={100 + extra} /></dd></div>
@@ -56,8 +59,8 @@ export function Hero() {
         </dl>
       </div>
       <div className={styles.heroStage}>
-        <div className={styles.heroFrame}>
-          <img src={img('staff-clone')} alt="빨간 버튼을 누르자 복제 캡슐에서 그뚠이 분신들이 걸어 나오는 장면" />
+        <div className={styles.heroFrame} data-motion-scene>
+          <img src={img('staff-clone')} fetchPriority="high" alt="빨간 버튼을 누르자 복제 캡슐에서 그뚠이 분신들이 걸어 나오는 장면" />
           <i className={styles.scan} aria-hidden="true" />
           <span className={styles.heroBadge} role="status">{overheated ? '복제기 과열! 사람은 여전히 1명' : '복제 진행 중…'}</span>
           {extra > 0 && !quiet && <span key={extra} className={styles.steam} aria-hidden="true"><i /><i /><i /></span>}
@@ -89,7 +92,7 @@ export function CloneParade() {
   return (
     <section className={styles.parade} aria-label="그뚠이 분신 행렬">
       {[MARQUEE_A, MARQUEE_B].map((row, r) => (
-        <div key={r} className={styles.paradeRow} data-dir={r === 0 ? 'left' : 'right'}>
+        <div key={r} className={styles.paradeRow} data-motion-scene data-dir={r === 0 ? 'left' : 'right'}>
           <div className={styles.paradeTrack}>
             {[...row, ...row].map((person, i) => (
               <span key={`${person.id}-${i}`} className={styles.paradeItem} aria-hidden={i >= row.length || undefined}>

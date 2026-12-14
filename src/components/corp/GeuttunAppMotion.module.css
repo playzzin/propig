@@ -84,20 +84,20 @@
 .digital > b { color: #fff; font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; font-size: 28px; font-weight: 900; line-height: 1; letter-spacing: 0.02em; text-shadow: 0 0 16px #6edfff66; }
 .digital > b i { font-style: normal; animation: blink 1s steps(2) infinite; }
 .digital > small { color: var(--muted); font-size: 11px; font-weight: 800; }
-.world { display: flex; gap: 10px; margin: 2px 0 0; padding: 0; list-style: none; font-size: 10.5px; font-weight: 800; }
+.world { display: flex; gap: 10px; margin: 2px 0 0; padding: 0; list-style: none; font-size: 11.5px; font-weight: 800; }
 .world li { display: grid; color: var(--muted); }
 .world b { color: #dfe7ff; font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; }
-.leave { color: var(--muted); font-size: 10.5px; font-weight: 800; }
+.leave { color: var(--muted); font-size: 11.5px; font-weight: 800; }
 .leave b { color: var(--yellow); }
 
 /* 달력 */
 .calBody { display: grid; gap: 8px; }
 .calHead { display: flex; align-items: baseline; justify-content: space-between; }
 .calHead b { color: #fff; font-size: 15px; font-weight: 950; }
-.calHead span { padding: 1px 8px; border-radius: 999px; background: #ff8fb826; color: #ffb4cf; font-size: 10.5px; font-weight: 900; }
+.calHead span { padding: 1px 8px; border-radius: 999px; background: #ff8fb826; color: #ffb4cf; font-size: 11.5px; font-weight: 900; }
 .calGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
-.calDow { color: #7d8bb0; font-size: 9.5px; font-weight: 900; }
-.calDay { position: relative; display: grid; place-items: center; aspect-ratio: 1.15; border-radius: 6px; color: #c7d2ef; font-size: 10.5px; font-weight: 800; }
+.calDow { color: #7d8bb0; font-size: 11px; font-weight: 900; }
+.calDay { position: relative; display: grid; place-items: center; aspect-ratio: 1.15; border-radius: 6px; color: #c7d2ef; font-size: 11.5px; font-weight: 800; }
 .calDay[data-sun] { color: #ff8fa3; }
 .calDay[data-dot]::after { position: absolute; bottom: 2px; width: 4px; height: 4px; border-radius: 50%; background: #ff8fb8; content: ''; }
 .calDay[data-today] { background: #ff8fb8; color: #1a0b14; font-weight: 950; box-shadow: 0 0 14px #ff8fb899; animation: todayPulse 2s ease-in-out infinite; }
@@ -118,9 +118,9 @@
 .gaugeTrack { stroke: #ffffff12; }
 .gaugeFill { stroke: var(--c); stroke-linecap: round; transition: stroke-dasharray 900ms cubic-bezier(0.3, 1.2, 0.5, 1); filter: drop-shadow(0 0 3px var(--c)); }
 .gauge > b { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 1px; aspect-ratio: 1; max-width: 58px; margin: 0 auto; color: #fff; font-size: 12px; font-weight: 900; font-variant-numeric: tabular-nums; }
-.gauge > b small { font-size: 8px; }
-.gauge > span { color: var(--muted); font-size: 9.5px; font-weight: 900; letter-spacing: 0.06em; }
-.net { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #ffffff08; color: var(--muted); font-size: 10.5px; font-weight: 800; }
+.gauge > b small { font-size: 10px; }
+.gauge > span { color: var(--muted); font-size: 11px; font-weight: 900; letter-spacing: 0.06em; }
+.net { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #ffffff08; color: var(--muted); font-size: 11.5px; font-weight: 800; }
 .net > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
 .net svg { width: 100%; height: 26px; }
 .net > span:first-child svg { width: 12px; height: 12px; }
@@ -156,7 +156,7 @@
 .iotBody { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .iotBtn { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 9px 10px; border: 1px solid #ffffff14; border-radius: 12px; background: var(--panel2); color: #dfe7ff; font: inherit; text-align: left; cursor: pointer; transition: border-color 300ms ease, background-color 300ms ease, box-shadow 300ms ease; }
 .iotBtn b { font-size: 12px; font-weight: 900; }
-.iotBtn small { grid-column: 2; overflow: hidden; color: var(--muted); font-size: 10px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.iotBtn small { grid-column: 2; overflow: hidden; color: var(--muted); font-size: 11px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 .iotIcon { grid-row: span 2; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: #ffffff0d; color: #7d8bb0; transition: background-color 300ms ease, color 300ms ease, box-shadow 300ms ease; }
 .iotIcon svg { width: 17px; height: 17px; stroke-width: 2.2; }
 .switch { position: absolute; top: 8px; right: 8px; width: 22px; height: 12px; border-radius: 999px; background: #ffffff1f; transition: background-color 300ms ease; }
@@ -202,14 +202,6 @@
 .captionText { display: grid; gap: 2px; min-width: 0; animation: captionIn 480ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 .captionText strong { color: #fff; font-size: 17px; font-weight: 900; word-break: keep-all; }
 .captionText span { color: #aab8d4; font-size: 13px; word-break: keep-all; }
-.controls { display: flex; flex: none; align-items: center; gap: 10px; }
-.dots { display: flex; gap: 6px; }
-.dots button { position: relative; overflow: hidden; width: 22px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: #ffffff33; cursor: pointer; }
-.dots button[aria-pressed='true'] { background: #ffffff66; }
-.dots button i { position: absolute; inset: 0; background: var(--yellow); transform-origin: left; animation: progress var(--d) linear both; }
-.play { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid #ffffff33; border-radius: 50%; background: transparent; color: #fff; cursor: pointer; }
-.play svg { width: 15px; height: 15px; }
-.dots button:focus-visible, .play:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 
 /* ───────── 기능 카드 ───────── */
 .features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 16px; list-style: none; background: #0b1530; }
@@ -252,7 +244,6 @@
 @keyframes wave { from { height: 18%; } to { height: 100%; } }
 @keyframes calloutIn { from { opacity: 0; transform: translateY(-10px) scale(0.9); } to { opacity: 1; transform: none; } }
 @keyframes captionIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 /* ───────── 반응형 (컨테이너 기준) ───────── */
 @container (max-width: 860px) {

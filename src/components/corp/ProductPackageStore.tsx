@@ -107,6 +107,10 @@ const SPARKS = [
  * 그뚠이는 숨 쉬고 담배 연기를 뿜고, 제품은 둥둥 떠다니다 롤오버 때 켜지듯 떠오른다.
  */
 function LayeredScene({ layers, alt, wide = false }: { layers: PackageLayers; alt: string; wide?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span className={styles.sceneFallback}><Package aria-hidden="true" />{alt}<small>그림을 불러오지 못했어요. 아래에서 구성을 확인하세요.</small></span>;
+  }
   return (
     <span
       className={styles.scene}
@@ -120,10 +124,10 @@ function LayeredScene({ layers, alt, wide = false }: { layers: PackageLayers; al
         '--by': `${layers.box?.y ?? 60}%`,
       } as Style}
     >
-      <img className={styles.lBg} src={layers.bg} alt="" loading="lazy" decoding="async" />
+      <img className={styles.lBg} src={layers.bg} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       {layers.items ? (
         <span className={styles.lItemsWrap}>
-          <span className={styles.lItemsBox}><img className={styles.lItems} src={layers.items} alt="" loading="lazy" decoding="async" /></span>
+          <span className={styles.lItemsBox}><img className={styles.lItems} src={layers.items} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} /></span>
         </span>
       ) : null}
       {layers.items ? (
@@ -135,7 +139,7 @@ function LayeredScene({ layers, alt, wide = false }: { layers: PackageLayers; al
       ) : null}
       <span className={styles.lCharWrap}>
         <span className={styles.lChar}>
-          <img src={layers.char} alt="" loading="lazy" decoding="async" />
+          <img src={layers.char} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
           <span className={styles.ember} aria-hidden="true" />
           <span className={styles.smoke} data-package-smoke aria-hidden="true"><i /><i /><i /><i /><b /></span>
         </span>
@@ -191,6 +195,7 @@ function quoteMailto(pkg: ProductPackage, picked: ReadonlySet<string>) {
     '안녕하세요. 제품구매 페이지에서 아래 패키지 견적을 요청합니다.',
     '',
     `패키지: ${pkg.name} (${priceLabel(pkg)}부터, VAT 별도)`,
+    `제품 ID: ${pkg.id}`,
     `진행 기간: ${pkg.period}`,
     `선택 옵션: ${chosen.length ? chosen.map((o) => `${o.label} +${formatManwon(o.price)}${o.monthly || pkg.monthly ? '/월' : ''}`).join(', ') : '없음'}`,
     `예상 금액: ${once ? `일시 ${formatManwon(once)}` : ''}${once && monthly ? ' + ' : ''}${monthly ? `월 ${formatManwon(monthly)}` : ''} (VAT 별도, 상담 후 확정)`,
@@ -318,18 +323,19 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
   return (
     <dialog ref={dialog} className={styles.drawerRoot} aria-labelledby="package-drawer-title"
       onCancel={event => { event.preventDefault(); onClose(); }}>
-      <button type="button" className={styles.backdrop} aria-label="패키지 상세 닫기" onClick={onClose} />
-      <div className={styles.drawer} style={{ '--c': pkg.accent } as Style}>
-        <button ref={closeRef} type="button" className={styles.close} onClick={onClose} aria-label="닫기"><X aria-hidden="true" /></button>
-
+      <button type="button" tabIndex={-1} className={styles.backdrop} aria-label="패키지 상세 닫기" onClick={onClose} />
+      <div className={styles.drawerPanel} style={{ '--c': pkg.accent } as Style}>
+        <header className={styles.drawerBar}>
+          <h2 id="package-drawer-title">{pkg.name}</h2>
+          <button ref={closeRef} type="button" className={styles.close} onClick={onClose} aria-label="닫기"><X aria-hidden="true" /></button>
+        </header>
+        <div className={styles.drawer} role="region" aria-label="패키지 상세" tabIndex={0}>
         <header className={styles.dHero}>
           <figure className={styles.dFigure}>
             <LayeredScene layers={pkg.layers} alt={`${pkg.name} 패키지 구성 이미지`} />
-            {pkg.badge ? <span className={styles.ribbon}>{pkg.badge}</span> : null}
           </figure>
           <div className={styles.dTitle}>
-            <span className={styles.dCat}><CategoryIcon aria-hidden="true" />{category?.label}</span>
-            <h2 id="package-drawer-title">{pkg.name}</h2>
+            <span className={styles.dCat}><CategoryIcon aria-hidden="true" />{category?.label}{pkg.badge && ` · ${pkg.badge}`}</span>
             <p>{pkg.tagline}</p>
             <dl className={styles.dMeta}>
               <div><dt><Target aria-hidden="true" />추천</dt><dd>{pkg.target}</dd></div>
@@ -370,11 +376,12 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
         </ul>
 
         <h3 className={styles.dHeading}>구매 후 진행</h3>
-        <ol className={styles.miniSteps}>
+        <ol className={styles.miniSteps} aria-label="이 패키지 구매 후 진행 순서">
             {PACKAGE_STEPS.map(({ Icon, title }, i) => (
               <li key={title} style={{ '--i': i } as Style}><span><Icon aria-hidden="true" /></span><b>{title}</b></li>
             ))}
         </ol>
+        </div>
 
         <footer className={styles.checkout} data-wrapping={wrapping || undefined}>
           <div className={styles.parcel} aria-hidden="true">
@@ -433,7 +440,7 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
 
   const close = useCallback(() => {
     setOpenId(null);
-    window.requestAnimationFrame(() => lastTrigger.current?.focus());
+    window.requestAnimationFrame(() => lastTrigger.current?.focus({ preventScroll: true }));
   }, []);
 
   const filters: { id: PackageFilter; label: string; Icon: LucideIcon; count: number }[] = [
@@ -447,16 +454,11 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
         <div className={styles.heroCopy}>
           <span className={styles.kicker}><ShoppingCart aria-hidden="true" />PACKAGE STORE</span>
           <h1 id="product-catalog-title">제품구매</h1>
-          <p>바로 고를 수 있는 패키지 {PRODUCT_PACKAGES.length}종. 구성 · 기간 · 시작가를 보고, 옵션을 담아 견적을 받아 보세요.</p>
+          <p>바로 고를 수 있는 패키지 {PRODUCT_PACKAGES.length}종. 시작가는 VAT 별도이며, 옵션을 고르고 상담한 뒤 견적을 확정합니다.</p>
           <ul className={styles.stats}>
             <li><b>{PRODUCT_PACKAGES.length}</b><span>판매 패키지</span></li>
             <li><b>{formatManwon(MIN_PRICE)}</b><span>시작가부터</span></li>
             <li><b>{MONTHLY_COUNT}</b><span>월 구독형</span></li>
-          </ul>
-          <ul className={styles.trust}>
-            <li><Check aria-hidden="true" />가격은 VAT 별도 시작가</li>
-            <li><Check aria-hidden="true" />옵션은 필요한 것만</li>
-            <li><Check aria-hidden="true" />상담 후 최종 견적 확정</li>
           </ul>
         </div>
         <Shopkeeper />
@@ -472,7 +474,7 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
         ))}
       </div>
 
-      <p className={styles.hoverHint}><MousePointer2 aria-hidden="true" />카드에 마우스를 올리면 자동화가 돌아갑니다 (휴대폰은 화면에 보이면 자동 재생)</p>
+      <p className={styles.hoverHint} role="status"><MousePointer2 aria-hidden="true" />{visible.length}개 패키지 · 카드를 열어 옵션을 고르고 견적이나 상담을 요청하세요.</p>
 
       <ul ref={gridRef} className={styles.grid}>
         {visible.map((pkg, i) => {
@@ -491,13 +493,16 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
               >
                 <span className={styles.cardArt}>
                   <LayeredScene layers={pkg.layers} alt={`${pkg.name} 패키지 장면`} />
-                  {pkg.badge ? <span className={styles.ribbon}>{pkg.badge}</span> : null}
-                  <span className={styles.period}><Clock3 aria-hidden="true" />{pkg.period}</span>
                   <AutoFx fx={pkg.fx} accent={pkg.accent} />
                 </span>
                 <span className={styles.cardBody}>
-                  <span className={styles.cardCat}>{category?.label}</span>
+                  <span className={styles.cardCat}>
+                    {category?.label}
+                    {pkg.badge && <span className={styles.ribbon}>{pkg.badge}</span>}
+                    <span className={styles.period}><Clock3 aria-hidden="true" />{pkg.period}</span>
+                  </span>
                   <span className={styles.cardName}>{pkg.name}</span>
+                  <span className={styles.cardLine}><b>추천 대상</b> {pkg.target}</span>
                   <span className={styles.cardLine}>{pkg.tagline}</span>
                   <span className={styles.cardIncludes}>
                     {pkg.includes.slice(0, 3).map(({ Icon, title }) => (

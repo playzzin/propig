@@ -41,12 +41,12 @@
 .bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 2px solid var(--ink); background: #fff; }
 .tabs { display: flex; flex: 1; gap: 6px; min-width: 0; padding: 4px 2px 5px; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-.tab { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; overflow: hidden; padding: 7px 13px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; font-weight: 900; cursor: pointer; transition: translate 160ms ease, box-shadow 160ms ease, background-color 200ms ease; }
+.tab { min-height: 44px; position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; overflow: hidden; padding: 7px 13px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; font-weight: 900; cursor: pointer; transition: translate 160ms ease, box-shadow 160ms ease, background-color 200ms ease; }
 .tab svg { width: 15px; height: 15px; }
 .tab:hover { box-shadow: 0 3px 0 var(--ink); translate: 0 -2px; }
 .tab[aria-pressed='true'] { background: var(--c); box-shadow: 0 3px 0 var(--ink); translate: 0 -2px; }
 .tab > i { position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: var(--ink); opacity: 0.5; transform-origin: left; animation: progress var(--d) linear both; }
-.play { display: grid; flex: none; place-items: center; width: 34px; height: 34px; padding: 0; border: 2px solid var(--ink); border-radius: 50%; background: #fff; color: var(--ink); cursor: pointer; }
+.play { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 2px solid var(--ink); border-radius: 50%; background: #fff; color: var(--ink); cursor: pointer; }
 .play svg { width: 15px; height: 15px; }
 .tab:focus-visible, .play:focus-visible, .pick:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
 
@@ -66,7 +66,7 @@
 /* ───────── 1. 캐릭터 ───────── */
 .profile { position: relative; z-index: 1; width: min(100%, 330px); padding: 16px 18px 18px; border: 2px solid var(--ink); border-radius: 16px; background: #fff; box-shadow: 5px 5px 0 var(--ink); rotate: -1.5deg; animation: cardIn 560ms var(--pop) both; }
 .profileHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 2px dashed var(--ink); }
-.profileHead small { font-size: 10px; font-weight: 900; letter-spacing: 0.12em; }
+.profileHead small { font-size: 11.5px; font-weight: 900; letter-spacing: 0.12em; }
 .profileHead b { font-size: 24px; font-weight: 950; }
 .profile dl { display: grid; gap: 7px; margin: 12px 0 0; }
 .profile dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: baseline; gap: 8px; animation: rowIn 420ms calc(320ms + var(--i) * 140ms) var(--settle) both; }
@@ -85,7 +85,7 @@
 .phone { position: relative; z-index: 1; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(100%, 300px); height: 384px; overflow: hidden; border: 3px solid var(--ink); border-radius: 26px; background: #d5e6f5; box-shadow: 6px 6px 0 var(--ink); animation: cardIn 560ms var(--pop) both; }
 .phoneTop { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 8px; border-bottom: 2px solid var(--ink); background: #fff; }
 .phoneTop b { font-size: 14px; font-weight: 950; }
-.phoneTop small { font-size: 10.5px; font-weight: 800; }
+.phoneTop small { font-size: 11.5px; font-weight: 800; }
 .chat { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; min-height: 0; margin: 0; padding: 10px 12px 14px; overflow: hidden; list-style: none; }
 .chat > li { display: flex; flex: none; margin: 0; animation: msgIn 360ms var(--pop) both; }
 .chat > li[data-from='me'] { justify-content: flex-end; padding-bottom: 12px; }
@@ -167,7 +167,7 @@
 .photoArt { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 2px solid var(--ink); background: var(--c); }
 .photoArt .emo { width: 92%; }
 .photo b { display: block; margin-top: 7px; font-size: 13px; font-weight: 950; line-height: 1.3; word-break: keep-all; }
-.photo small { font-size: 10.5px; font-weight: 800; }
+.photo small { font-size: 11.5px; font-weight: 800; }
 
 /* ───────── 6. 영상 (쇼츠) ───────── */
 .shorts { display: flex; align-items: flex-end; justify-content: center; gap: 18px; width: 100%; }
@@ -191,7 +191,7 @@
 .twinkles > i:nth-child(4) { top: 13%; left: 55%; width: 10px; height: 10px; }
 .videoText { position: absolute; right: 44px; bottom: 16px; left: 10px; display: grid; gap: 3px; }
 .videoText b { color: #fff; font-size: 13px; font-weight: 950; line-height: 1.3; word-break: keep-all; }
-.videoText span { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; line-height: 1.3; opacity: 0.88; }
+.videoText span { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700; line-height: 1.3; opacity: 0.88; }
 .videoText svg { flex: none; width: 12px; height: 12px; }
 .seek { position: absolute; right: 0; bottom: 0; left: 0; height: 5px; background: #ffffff38; }
 .seek i { display: block; height: 100%; background: var(--pink); transform-origin: left; animation: progress var(--d) linear both; }
@@ -205,6 +205,7 @@
 /* ───────── 자막 ───────── */
 .caption { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 2px solid var(--ink); background: var(--ink); }
 .captionIcon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--c); color: var(--ink); transition: background-color 400ms ease; }
+.captionText small { margin-right: 5px; color: var(--c); font-size: 14px; font-variant-numeric: tabular-nums; }
 .captionIcon svg { width: 18px; height: 18px; }
 .captionText { display: grid; gap: 2px; min-width: 0; animation: captionIn 480ms var(--pop) both; }
 .root .captionText strong { color: #fff; font-size: 17px; font-weight: 900; word-break: keep-all; }
@@ -374,8 +375,8 @@
   .panel { aspect-ratio: 1 / 1.04; }
   .panel > .emo { bottom: -3%; width: 68%; }
   .panel[data-say] > .emo { left: 40%; }
-  .note { top: 4px; left: 4px; padding: 1px 5px; font-size: 10px; }
-  .say { top: 5px; right: 4px; max-width: 62%; padding: 3px 7px; font-size: 10.5px; }
+  .note { top: 4px; left: 4px; padding: 1px 5px; font-size: 11px; }
+  .say { top: 5px; right: 4px; max-width: 62%; padding: 3px 7px; font-size: 11.5px; }
   .note + .say { top: 27px; }
   .sfx { bottom: 4px; left: 5px; font-size: 15px; }
 }

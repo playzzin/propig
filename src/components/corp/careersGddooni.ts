@@ -1,4 +1,28 @@
+import type { CareerTrackId } from '@/constants/careersExperience';
+
 export type GddooniJobId = 'rookie' | 'career' | 'tech' | 'girlfriend';
+
+export type BoardReturn = { job: GddooniJobId; photo: number; top: number; road: boolean };
+
+// After reloading the application page the router can replace history.state
+// before the board mounts. Keep just the Back event's board details until then.
+let returningToBoard: BoardReturn | undefined;
+export function rememberBoardReturn(event: PopStateEvent) {
+  returningToBoard = event.state?.careerSheet;
+}
+
+export function takeBoardReturn(): BoardReturn | undefined {
+  const saved = window.history.state?.careerSheet ?? returningToBoard;
+  returningToBoard = undefined;
+  return saved;
+}
+
+export const JOB_TO_TRACK: Record<GddooniJobId, CareerTrackId> = {
+  rookie: 'operations',
+  career: 'creative',
+  tech: 'product',
+  girlfriend: 'open',
+};
 
 export interface GddooniFrame {
   src: string;

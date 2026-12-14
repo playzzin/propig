@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useSystem } from '@/contexts/SystemContext';
+import { useCorpHydrated } from './motion/Motion';
 import CompanyGlobalAmbient from './CompanyGlobalAmbient';
 import CompanyMaedungIntro from './CompanyMaedungIntro';
 import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryActionArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
@@ -276,6 +277,7 @@ function pauseView(current: IntroView, startedAt: number | null): IntroView {
 }
 
 export default function CompanyGlobalIntroduction() {
+  const interactive = useCorpHydrated();
   const [view, setView] = useState<IntroView>(startingView);
   const beganAt = useRef<number | null>(null);
   const heroRef = useRef<HTMLElement>(null);
@@ -442,7 +444,14 @@ export default function CompanyGlobalIntroduction() {
   function selectChapter(index: number) {
     autoStarted.current = true;
     autoPaused.current = false;
-    setView(current => ({ ...startingView, index, revision: current.revision + 1 }));
+    const ending = introChapters[index]?.id === 'wake';
+    const quiet = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setView(current => ({
+      ...startingView,
+      index,
+      status: ending ? (quiet ? 'complete' : 'playing') : 'ready',
+      revision: current.revision + 1,
+    }));
   }
 
   function toggleTour() {
@@ -465,6 +474,7 @@ export default function CompanyGlobalIntroduction() {
       id="company-introduction-hero"
       className={styles.hero}
       aria-labelledby="company-introduction-title"
+      aria-busy={!interactive}
       data-intro-chapter={chapter?.id}
       data-paused={isPaused}
       data-tour-state={view.kind === 'chapter' ? view.status : 'explore'}
@@ -481,7 +491,7 @@ export default function CompanyGlobalIntroduction() {
               <PaperPlane />
             </span>
           </h1>
-          <p className={styles.instructions}>서울의 작은 방에서 전국으로. 꿈이 어디까지 커지는지 그뚠이를 따라가 보세요.</p>
+          <p className={styles.instructions}>서울의 작은 방에서 시작한 그뚠상사. 네 브랜드가 건설 현장의 ERP와 협업 도구, 일상 위젯과 캐릭터 이야기를 만듭니다.</p>
         </div>
         <div id="company-global-stage" className={styles.art} onPointerMove={tiltStage} onPointerLeave={resetTilt}>
           <div className={styles.tilt}>
@@ -496,7 +506,7 @@ export default function CompanyGlobalIntroduction() {
               return (
                 <button
                   key={item.id}
-                  type="button"
+                  type="button" disabled={!interactive}
                   data-chapter-select={item.id}
                   data-done={done || undefined}
                   style={{ '--i': index } as CSSProperties}
@@ -513,11 +523,14 @@ export default function CompanyGlobalIntroduction() {
             })}
           </div>
           <div className={styles.actions}>
-            <button id="company-global-tour" type="button" className={styles.tourButton} onClick={toggleTour} aria-controls="company-global-stage">
+            <button id="company-global-tour" type="button" disabled={!interactive} className={styles.tourButton} onClick={toggleTour} aria-controls="company-global-stage">
               <span className={isPlaying ? styles.pause : styles.play} aria-hidden="true" />
               {isPlaying ? '일시정지' : isPaused ? '계속 재생' : view.kind === 'chapter' && view.status === 'complete' ? '다시 재생' : '인트로 재생'}
             </button>
-            <a href="#company-brands" className={styles.brandsLink}>브랜드 보기 <span aria-hidden="true">↓</span></a>
+            <div className={styles.jumpLinks}>
+              <a href="#company-brands" className={styles.brandsLink}>네 브랜드 <span aria-hidden="true">↓</span></a>
+              <a href="#dashboard2-operating" className={styles.brandsLink}>일하는 방식 <span aria-hidden="true">↓</span></a>
+            </div>
           </div>
         </div>
       </div>
@@ -526,8 +539,8 @@ export default function CompanyGlobalIntroduction() {
         <div className={styles.mapToolbar}>
           <p>{showCompanyReel ? '그뚠 · Maedung Entertainer' : caption}</p>
           <div className={styles.mapChoices} role="group" aria-label="지도 범위 선택">
-            <button type="button" data-map-select="korea" aria-pressed={scope === 'korea'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.korea.origin, 'korea')}>전국 지도</button>
-            <button type="button" data-map-select="world" aria-pressed={scope === 'world'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.world.origin, 'world')}>세계 지도</button>
+            <button type="button" disabled={!interactive} data-map-select="korea" aria-pressed={scope === 'korea'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.korea.origin, 'korea')}>전국 지도</button>
+            <button type="button" disabled={!interactive} data-map-select="world" aria-pressed={scope === 'world'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.world.origin, 'world')}>세계 지도</button>
           </div>
         </div>
         <div id="company-global-map" className={styles.mapFrame} data-map-state={quietMap ? 'waiting' : 'active'} data-wake={isWake} data-company-reel={showCompanyReel || undefined}>
@@ -658,7 +671,7 @@ export default function CompanyGlobalIntroduction() {
             <button
               key={region.id}
               data-region-select={region.id}
-              type="button"
+              type="button" disabled={!interactive}
               aria-label={region.label}
               aria-pressed={region.id === selected.id}
               aria-controls="company-global-scene"

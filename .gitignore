@@ -111,6 +111,11 @@ tsconfig.tsbuildinfo
 .playwright-mcp/
 .tmp-*/
 
+# Local media sources, unused rollover renders and package layout notes
+/public/videos/corp/flow/
+/public/images/corp/products/packages/pkg-*-on.webp
+/public/images/corp/products/packages/layers/layers.json
+
 # Local verification artifacts
 /NUL
 /output/

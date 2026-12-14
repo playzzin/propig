@@ -8,7 +8,7 @@ import { ChevronDown, Cpu, Fuel, MapPin, MonitorSmartphone, Pause, Play, RotateC
 import styles from './CeoGreeting.module.css';
 import {
   CEO_ACTS, CEO_DAY, CEO_GIG_TOASTS, CEO_ORG, CEO_PARTNERS, CEO_PAY_DEDUCTIONS, CEO_PAY_GROSS, CEO_PAY_STEP_MS,
-  CEO_REVENUE, CEO_ROLE_MS, CEO_ROLES, CEO_SHOW_MEDIA, CEO_SHOW_PRELOAD, CEO_TUTOR_CHAT,
+  CEO_REVENUE, CEO_ROLE_MS, CEO_ROLES, CEO_SHOW_MEDIA, CEO_TUTOR_CHAT,
 } from './ceoShowScript';
 
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
@@ -23,14 +23,14 @@ const BOXES = Array.from({ length: 7 }, (_, index) => index);
 const won = (value: number) => `₩${value.toLocaleString('ko-KR')}`;
 
 type Playhead = { act: number; t: number };
-type PlayheadAction = { type: 'tick' } | { type: 'go'; act: number; reduced: boolean };
+type PlayheadAction = { type: 'tick' } | { type: 'go'; act: number };
 const LAST_ACT = CEO_ACTS.length - 1;
 const actMs = (act: number) => CEO_ACTS[act]?.ms ?? 0;
 
 function playheadReducer(state: Playhead, action: PlayheadAction): Playhead {
   if (action.type === 'go') {
     const act = Math.max(0, Math.min(LAST_ACT, action.act));
-    return { act, t: action.reduced ? actMs(act) : 0 };
+    return { act, t: 0 };
   }
   const t = state.t + TICK_MS;
   if (t < actMs(state.act)) return { act: state.act, t };
@@ -398,8 +398,8 @@ export default function CeoGreeting() {
   }, [running]);
 
   const goTo = useCallback((index: number) => {
-    dispatch({ type: 'go', act: index, reduced });
-  }, [reduced]);
+    dispatch({ type: 'go', act: index });
+  }, []);
 
   const replay = useCallback(() => {
     goTo(0);
@@ -408,6 +408,7 @@ export default function CeoGreeting() {
 
   const readLetter = useCallback(() => {
     setPlaying(false);
+    letterRef.current?.focus({ preventScroll: true });
     letterRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   }, [reduced]);
 
@@ -415,22 +416,34 @@ export default function CeoGreeting() {
     if (finished) replay();
     else setPlaying(value => !value);
   };
-  const showPlaying = running;
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'ArrowRight') { event.preventDefault(); goTo(act + 1); }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); goTo(act - 1); }
-    else if (event.key === ' ') { event.preventDefault(); togglePlay(); }
+    else if (event.key === ' ' && !reduced) { event.preventDefault(); togglePlay(); }
   };
 
-  // 움직임 줄이기 설정이면 각 막의 마지막 장면을 바로 보여 준다
-  const time = reduced ? current.ms : t;
+  // 정지 중에 다른 막을 골라도 빈 무대에서 대사를 기다리지 않도록 한다.
+  const still = reduced || (!playing && t === 0);
+  const time = still ? current.ms : t;
   const s = time / 1000;
+  // 의상 전환 직전에는 다음 한 장만 준비한다.
+  const nextCostume = current.id === 'opening' && t >= current.ms - 1500
+    ? CEO_ROLES[0].image
+    : current.id === 'roles' ? CEO_ROLES[Math.floor(t / CEO_ROLE_MS) + 1]?.image : null;
 
   return (
     <section className={styles.greeting} aria-label="대표인사말">
-      <div className={styles.preload} aria-hidden>
-        {CEO_SHOW_PRELOAD.map(src => <link key={src} rel="preload" as="image" href={src} />)}
+      <link rel="preload" as="image" href={CEO_SHOW_MEDIA.star} />
+      {running && nextCostume && <link rel="preload" as="image" href={nextCostume} />}
+
+      <div className={styles.controls}>
+        <button type="button" className={styles.toLetter} onClick={readLetter}>인사말 바로 읽기 <ChevronDown aria-hidden /></button>
+        <button type="button" className={styles.ctrl} onClick={() => goTo(act - 1)} disabled={act === 0} aria-label="이전 막"><SkipBack aria-hidden /></button>
+        {!reduced && <button type="button" className={styles.ctrl} data-main onClick={togglePlay} aria-label={finished ? '처음부터 다시 보기' : playing ? '일시정지' : '재생'}>
+          {finished ? <RotateCcw aria-hidden /> : playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+        </button>}
+        <button type="button" className={styles.ctrl} onClick={() => goTo(act + 1)} disabled={last} aria-label="다음 막"><SkipForward aria-hidden /></button>
       </div>
 
       <div className={styles.stageWrap}>
@@ -439,11 +452,12 @@ export default function CeoGreeting() {
         className={styles.stage}
         data-act={current.id}
         data-reduced={reduced}
-        data-playing={showPlaying}
+        data-playing={running}
+        data-still={still || undefined}
         tabIndex={0}
         role="region"
         aria-roledescription="애니메이션 무대"
-        aria-label={`그뚠이 원맨쇼 ${act + 1}막: ${current.label}. 좌우 화살표로 막 이동, 스페이스로 재생·정지`}
+        aria-label={`그뚠이 원맨쇼 ${act + 1}막: ${current.label}. 좌우 화살표로 막 이동${reduced ? '' : ', 스페이스로 재생·정지'}`}
         onKeyDown={onKeyDown}
       >
         <i className={styles.backdrop} aria-hidden />
@@ -459,18 +473,13 @@ export default function CeoGreeting() {
           {current.id === 'gig' ? <Gig s={s} /> : null}
           {current.id === 'tutor' ? <Tutor s={s} /> : null}
           {current.id === 'payslip' ? <Payslip s={s} t={time} /> : null}
-          {current.id === 'ending' ? <Ending s={s} onReplay={replay} onLetter={readLetter} /> : null}
+          {current.id === 'ending' ? <Ending s={s} onReplay={() => { replay(); stageRef.current?.focus(); }} onLetter={readLetter} /> : null}
         </div>
-        <p className={styles.badge}><span>LIVE</span>그뚠이 원맨쇼 · {act + 1}막</p>
+        <p className={styles.badge}><span>{reduced ? '수동' : finished ? '끝' : running ? 'LIVE' : '정지'}</span>그뚠이 원맨쇼 · {act + 1}/{CEO_ACTS.length}막</p>
       </div>
       </div>
 
       <div className={styles.controls}>
-        <button type="button" className={styles.ctrl} onClick={() => goTo(act - 1)} disabled={act === 0} aria-label="이전 막"><SkipBack aria-hidden /></button>
-        <button type="button" className={styles.ctrl} data-main onClick={togglePlay} aria-label={finished ? '처음부터 다시 보기' : showPlaying ? '일시정지' : '재생'}>
-          {finished ? <RotateCcw aria-hidden /> : showPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
-        </button>
-        <button type="button" className={styles.ctrl} onClick={() => goTo(act + 1)} disabled={last} aria-label="다음 막"><SkipForward aria-hidden /></button>
         <ol className={styles.chapters}>
           {CEO_ACTS.map((item, index) => (
             <li key={item.id}>
@@ -478,7 +487,10 @@ export default function CeoGreeting() {
                 type="button"
                 aria-current={index === act ? 'step' : undefined}
                 data-done={index < act || undefined}
-                onClick={() => goTo(index)}
+                onClick={() => {
+                  goTo(index);
+                  stageRef.current?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'nearest' });
+                }}
                 style={{ '--p': index === act ? Math.min(1, time / item.ms) : index < act ? 1 : 0 } as Vars}
               >
                 <small>{index + 1}막</small>{item.label}
@@ -488,7 +500,7 @@ export default function CeoGreeting() {
         </ol>
       </div>
 
-      <article ref={letterRef} className={styles.letter} aria-labelledby="ceo-greeting-title">
+      <article ref={letterRef} tabIndex={-1} className={styles.letter} aria-labelledby="ceo-greeting-title">
         <p className={styles.letterEyebrow}>MESSAGE FROM THE CEO · 무대 밖에서</p>
         <h2 id="ceo-greeting-title">더 물러설 곳이 없어서,<br />오늘도 그냥 열심히 합니다.</h2>
         <p className={styles.salutation}>안녕하세요. 그냥돼지 대표 그뚠이입니다.</p>

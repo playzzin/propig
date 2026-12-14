@@ -65,6 +65,34 @@
 .glitch::before { color: var(--neon); animation: glitchA 2.6s steps(1) infinite; }
 .glitch::after { color: var(--yellow); animation: glitchB 2.6s steps(1) infinite; }
 .heroLead { max-width: 34rem; margin: 0; color: #c7d2ef; font-size: 16px; font-weight: 650; line-height: 1.65; word-break: keep-all; animation: riseIn 600ms 300ms ease-out both; }
+.directoryLink {
+  justify-self: start; display: inline-flex; align-items: center; gap: 12px;
+  padding: 10px 20px; min-height: 48px; border: 2px solid var(--black); border-radius: 14px;
+  color: var(--ink); background-color: var(--yellow); font-size: 16px; font-weight: 950;
+  box-shadow: 0 4px var(--black); text-decoration: none;
+}
+.directoryLink:hover { background-color: #ffed9a; }
+.directoryLink:active { translate: 0 3px; box-shadow: 0 1px var(--black); }
+.directory { margin-top: 24px; scroll-margin-top: 26px; }
+.directory h3 { margin: 0 0 12px; font-size: 22px; font-weight: 950; }
+.page [aria-labelledby="staff-roll-title"] button { min-height: 44px; min-width: 44px; }
+.page [aria-labelledby="staff-roll-title"] dialog { overscroll-behavior: contain; }
+.directoryCount { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 14px 0 0; font-size: 13px; color: #bac8e8; word-break: keep-all; }
+.directoryCount strong { color: var(--yellow); font-size: 16px; }
+.page .profiles[data-filtered] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)); }
+.page .profiles[data-filtered] button { min-height: 110px; height: 100%; padding: 8px 4px; }
+.page .profiles[data-filtered] button:is(:hover, :focus-visible) { transform: translateY(-2px); }
+.page .profiles[data-filtered] [data-staff-sprite] { max-width: 80px; }
+.page .profiles[data-filtered] b { font-size: 12px; }
+.profiles small { color: #ccd7f1; font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
+.profiles button { scroll-margin-block: 20px; }
+.backToDirectory { display: flex; align-items: center; justify-content: center; min-height: 44px; width: fit-content; margin: 14px auto 0; color: var(--neon); font-size: 14px; font-weight: 800; }
+@media (max-width: 720px) {
+  .page .profiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .page .profiles[data-filtered] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page .profiles button { height: 68px; }
+  .page .profiles b { display: block; font-size: 10px; }
+}
 .counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 6px 0 0; }
 .counters div { padding: 10px 12px; border: 2px solid #ffffff2e; border-radius: 14px; background-color: #0b1326; animation: riseIn 520ms calc(400ms + var(--n, 0) * 90ms) ease-out both; }
 .counters div:nth-child(2) { --n: 1; } .counters div:nth-child(3) { --n: 2; } .counters div:nth-child(4) { --n: 3; }

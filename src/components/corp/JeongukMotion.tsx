@@ -3,6 +3,7 @@
 import { Building2, Code, Forklift, HardHat } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useScene } from './motion/Motion';
+import BrandSceneControls from './BrandSceneControls';
 import styles from './JeongukMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -579,22 +580,19 @@ export default function JeongukMotion() {
       </div>
 
       <div className={styles.caption}>
-        <div key={step} className={styles.captionText} aria-live="polite">
+        <div key={step} className={styles.captionText} aria-live={playing && !reduced ? 'off' : 'polite'}>
           <strong>{scene.title}</strong>
           <span>{scene.sub}</span>
         </div>
-        <div className={styles.controls}>
-          <div className={styles.dots} role="group" aria-label="장면 선택">
-            {SCENES.map((item, index) => (
-              <button key={item.id} type="button" aria-label={`${index + 1}번 장면: ${item.title}`} aria-pressed={index === step} onClick={() => setStep(index)}>
-                {index === step && playing && !reduced ? <i key={`p-${step}`} style={{ '--d': `${item.ms}ms` } as Style} /> : null}
-              </button>
-            ))}
-          </div>
-          <button type="button" className={styles.play} onClick={() => setPlaying((value) => !value)} aria-label={playing ? '모션 일시정지' : '모션 재생'}>
-            {playing ? 'Ⅱ' : '▶'}
-          </button>
-        </div>
+        <BrandSceneControls
+          scenes={SCENES}
+          step={step}
+          playing={playing}
+          visible={inView}
+          reduced={reduced}
+          onSelect={setStep}
+          onPlay={setPlaying}
+        />
       </div>
     </div>
   );
