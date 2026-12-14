@@ -45,7 +45,7 @@ internal sealed partial class ProPigWindow
     internal bool TracksHover => presentation?.Window is { DimOnHover:true } or { DimWhenIdle:true } && IsVisible &&
         WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast && !ClearForInteraction;
     private bool ClearForInteraction => (IsActive || menuActive) && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
-    internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
+    internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout && !SummonTopmost;
     internal event Action<ProPigWindow>? HoverTrackingChanged;
 
     internal void SetHoverDim(bool value)

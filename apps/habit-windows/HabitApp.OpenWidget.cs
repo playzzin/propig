@@ -252,6 +252,7 @@ internal sealed partial class HabitApp
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
                 var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
+                ConnectDeckEdge(window, deck, uid);
                 // Flush the active field before the user closes the XL.
                 window.Closing += (_, e) =>
                 {

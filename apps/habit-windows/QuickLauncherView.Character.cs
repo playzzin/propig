@@ -39,26 +39,7 @@ internal sealed partial class QuickLauncherView
             bool selected = appearance.Mascot == id;
             var pick = option(label, key, id == "none" ? "캐릭터 숨기기" : label + " 캐릭터 선택",
                 () => { if (!selected) SetAppearance(appearance with { Mascot = id }, key); }, selected);
-            var face = new StackPanel();
-            var portrait = QuickLauncherCompanion.Portrait(id);
-            if (portrait != null)
-            {
-                var image = new Image { Source = portrait, Width = 55, Height = 46, Stretch = Stretch.Uniform };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-                face.Children.Add(image);
-            }
-            else
-            {
-                var glyph = GlyphLabel(id == "none" ? "\uED1A" : "\uE77B", 22);
-                glyph.Height = 46;
-                glyph.Foreground = Colors.SheetDim;
-                face.Children.Add(glyph);
-            }
-            var caption = Label((selected ? "✓ " : "") + label, 11);
-            caption.HorizontalAlignment = HorizontalAlignment.Center;
-            caption.Margin = new(0, 3, 0, 1);
-            face.Children.Add(caption);
-            pick.Content = face;
+            pick.Content = QuickLauncherCompanion.PoseChoice(id, Label((selected ? "✓ " : "") + label, 11), Colors.SheetDim);
             poses.Children.Add(pick);
         }
 

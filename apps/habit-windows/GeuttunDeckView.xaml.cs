@@ -38,6 +38,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         ConfigureXLNavigation();
         ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
+        DeckTools.Click += (_, _) => host?.OpenDeckTools(DeckTools);
+        ParkDeck.Click += (_, _) => Park();
         PageMenu.Click += (_, _) => ShowPageMenu();
         GroupParent.Click += (_, _) => LeaveCurrentGroup();
         GroupExit.Click += (_, _) => LeaveCurrentGroup();
@@ -58,10 +60,12 @@ internal sealed partial class GeuttunDeckView : UserControl
             QuickLauncherStore.GroupsChanged += LauncherGroupsChanged;
             GeuttunDeckStore.RoutingChanged += RoutingChanged;
             LoadXL();
+            AttachEdges();
             LoadState();
         };
         Unloaded += (_, _) =>
         {
+            DetachEdges();
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
             GeuttunDeckStore.RoutingChanged -= RoutingChanged;
@@ -127,6 +131,10 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {
+        var wasEnabled = appearance.Enabled;
+        appearance = placement.Window.Deck ?? new();
+        if (wasEnabled && !appearance.Enabled && host is { IsVisible: true, WindowState: WindowState.Minimized })
+            host.WindowState = WindowState.Normal;
         showLabels = placement.IsVisible("key-labels");
         showPageName = placement.IsVisible("page-name");
         scale = Math.Clamp(placement.ScalePercent, 85, 125) / 100d;
@@ -394,6 +402,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             catch (Exception e) when (ExpectedError(e)) { linkedChoices.Clear(); }
         }
         FitKeyGrid();
+        ArrangeRunKeys();
         SyncSelectionPage();
         var page = Page;
         var visible = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
@@ -470,6 +479,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         RefreshDragSource();
         RefreshInspector();
         PaintSequenceProgress();
+        RefreshEdges();
     }
 
     private void Step(int delta)
