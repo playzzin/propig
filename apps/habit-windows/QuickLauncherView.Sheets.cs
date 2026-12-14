@@ -219,6 +219,8 @@ internal sealed partial class QuickLauncherView
         {
             var row=LauncherTools.Row(LauncherTools.Action(group.Workspace==null?"현재 창 배치 추가":"작업 환경 · 화면 변경",
                 ()=>_ = SaveWorkspace(at,group)));
+            if (group.Items.Count>0)
+                row.Children.Add(LauncherTools.Action("그뚠뎃에 연결",()=>ConnectDeck(at,group),true));
             if (LauncherWorkspaceSession.Find(store,state!,group)!=null)
                 row.Children.Add(LauncherTools.Action("작업 결과",()=>WorkspaceDetails(at,group)));
             list.Children.Add(row);

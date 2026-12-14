@@ -3,11 +3,11 @@ using System.IO;
 
 namespace ProPig.Habits;
 
-internal sealed record LauncherGroupChoice(string Target, string Profile, string Name, int Count, string[] Titles)
+internal sealed record LauncherGroupChoice(string Target, string Profile, string Name, int Count, string[] Titles, string? Symbol=null, string? Image=null, string? Icon=null)
 {
     internal const string ReuseHint = "열린 앱 재사용은 인자 없는 일반 앱에만 적용돼요. 문서·폴더·웹은 새로 엽니다.";
-    internal string Face => $"{Name} · {Count}개";
-    internal string Details => string.Join("\n", Titles.Select(t => "• " + t)) + "\n" + ReuseHint;
+    internal string Face => Symbol!=null ? Name : $"{Name} · {Count}개";
+    internal string Details => string.Join("\n", Titles.Select(t => "• " + t)) + "\n" + (Symbol==null ? ReuseHint : "작업 환경 · 확인된 창은 저장한 위치로 이동합니다.");
     internal string Caption => $"{Profile}  ›  {Name}  ·  {Count}개";
     internal static bool Valid(string target) => target.Split('/') is [var profile, var group] &&
         (profile == QuickLauncherStore.DefaultProfileId || Guid.TryParseExact(profile,"N",out _)) &&

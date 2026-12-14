@@ -53,6 +53,10 @@ internal static partial class LauncherFeatureChecks
             var state=store.SaveWorkspace(0,null,0,"fixture",[chosen.Item],
                 new(LauncherWorkspace.Here,"★",[new(LauncherWorkspace.Key(chosen.Item),chosen.Identity,frame,"main")],-1,null,true));
             var group=state.Groups.Single();
+            var page=store.LinkedDeck.LinkPages().First(p=>p.Vacant.Length>0);
+            store.LinkToDeck(state.Revision,state.ActiveProfileId,group.Id,page,page.Vacant[0],false);
+            state=store.SaveWorkspace(state.Revision,group.Id,null,"청연 개발",group.Items,group.Workspace! with { Icon="✦" });
+            group=state.Groups.Single();
             int starts=0;
             var first=store.RunLinkAsync("default/"+group.Id,()=>true,_=>starts++,confirm:_=>GroupApproval.Once,fixture:ops);
             var again=await QuickLauncherRunner.RunAsync(store,state,group.Id,null,()=>true,_=>starts++,fixture:ops);
@@ -76,7 +80,10 @@ internal static partial class LauncherFeatureChecks
             child=Process.Start(config);
             if(child==null || !ready.WaitOne(10000)) throw new InvalidOperationException();
             var reopened=new QuickLauncherStore(root.FullName,null);
-            var next=await reopened.RunLinkAsync("default/"+group.Id,()=>true,_=>starts++,confirm:_=>GroupApproval.Once,fixture:ops);
+            var keyTarget=reopened.LinkedDeck.Read().Pages.Single(p=>p.Id==page.Page).Keys[page.Vacant[0]].Target;
+            Pass(reopened.GroupChoices().Single() is {Name:"청연 개발", Symbol:"✦"} && keyTarget=="default/"+group.Id,
+                "linked key and dynamic face after reopening both stores");
+            var next=await reopened.RunLinkAsync(keyTarget,()=>true,_=>starts++,confirm:_=>GroupApproval.Once,fixture:ops);
             var newScan=await ops.Scan(default);
             var newProject=newScan.Windows.Single(w=>w.Pid==child.Id && w.Caption.StartsWith("청연"));
             Pass(starts==0 && next.Failed==0 && WorkspaceFrame.Near(newProject.Frame.Fit(screen),frame.Fit(screen)),

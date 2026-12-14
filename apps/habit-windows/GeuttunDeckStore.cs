@@ -129,7 +129,7 @@ internal sealed partial class GeuttunDeckStore
             void Inspect(GeuttunDeckState state)
             {
                 ValidateProfiles(state);
-                ProjectInstalledKeys(state, change == null ? null : reserved);
+                ProjectInstalledKeys(state, change == null ? historyKeys : reserved);
             }
             void Update(GeuttunDeckState state)
             {

@@ -53,22 +53,47 @@ internal static partial class QuickLauncherChecks
             var screen=new WindowsLaunchMonitor.Display("a".PadLeft(32,'0'),"test","왼쪽",1,true,
                 new(0,0,2560,1440),new(0,0,2560,1400));
             var item=store.Read().Groups[0].Items[0];
-            var scan=new WorkspaceScan([screen],[new(1,1,DateTime.UnixEpoch,item,LauncherWorkspace.Digest("fixture"),
-                "청연 ERP",new(screen.Id,.1,.1,.8,.7,1))],true);
+            var scan=new WorkspaceScan([screen],new[]{"편집기","청연 ERP","Codex"}.Select((title,i)=>
+                new WorkspaceWindow(i+1,1,DateTime.UnixEpoch,item with {Title=title},LauncherWorkspace.Digest(title),
+                    title,new(screen.Id,.1,.1,.8,.7,3))).ToList(),true);
             Dispatcher.CurrentDispatcher.InvokeAsync(()=>
             {
                 var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 작업 환경 저장");
-                var select=Descendants(picker).OfType<CheckBox>().First(b=>b.Content?.ToString()=="");
-                select.IsChecked=true;
-                select.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                foreach(var select in Descendants(picker).OfType<CheckBox>().Where(b=>b.Content?.ToString()=="").ToArray())
+                {
+                    select.IsChecked=true;
+                    select.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                Descendants(picker).OfType<TextBox>().First(b=>b.Text=="내 작업 환경").Text="청연 개발";
+                Descendants(picker).OfType<ComboBox>().Single(b=>b.ToolTip?.ToString()=="창 배치").SelectedIndex=2;
                 picker.UpdateLayout();
                 GeuttunDeckEditorFlowChecks.Capture(picker,"workspace-picker.png");
                 Click(Descendants(picker).OfType<Button>().Single(b=>b.Content?.ToString()=="저장"));
             },DispatcherPriority.ApplicationIdle);
             var selected=WorkspacePicker.Show(host,store,store.Read(),null,scan);
-            Check(selected?.Plan.Seats.Single()?.Frame.Display==screen.Id && store.Read().Groups.Count==1 && sent.Count==1,
+            Check(selected?.Plan.Seats.Select(x=>x!.Frame.Width).SequenceEqual([.25,.5,.25])==true && selected.Plan.Seats.All(x=>x!.Frame.Show==1) && store.Read().Groups.Count==1 && sent.Count==1,
                 "review before persistence");
             Console.WriteLine("PASS workspace picker visible, no side effects until confirmed");
+            var work=store.SaveWorkspace(store.Read().Revision,null,2,selected!.Name,selected.Items,selected.Plan);
+            var workId=work.Groups.Single(g=>g.Slot==2).Id;
+            dock.RefreshWorkspaceProfile();
+            Until(()=>Locate<ButtonBase>(dock,"QuickLauncherRun-"+workId)?.IsVisible==true);
+            ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
+            Click(Find<ButtonBase>(dock,"QuickLauncherEdit-"+workId));
+            var editor=Manager(dock,"QuickLauncherGroupName-"+workId);
+            var link=Descendants(editor).OfType<Button>().Single(b=>b.Content?.ToString()=="그뚠뎃에 연결");
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="그뚠뎃에 연결");
+                var tile=Descendants(prompt).OfType<Button>().First(b=>b.IsEnabled && b.ToolTip?.ToString()=="빈 키");
+                Click(tile);
+                prompt.UpdateLayout();
+                GeuttunDeckEditorFlowChecks.Capture(prompt,"workspace-link.png");
+                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="연결"));
+            },DispatcherPriority.ApplicationIdle);
+            Click(link);
+            Check(store.LinkedDeck.UsesLauncherGroup(work.ActiveProfileId+"/"+workId) && sent.Count==1,"key linked from editor");
+            Console.WriteLine("PASS WPF picker to deck preview and actual registration without running a key");
         }
         finally {host.Close();app.Shutdown();root.Delete(true);}
     }

@@ -25,8 +25,12 @@ internal sealed partial class QuickLauncherView
             if (!Valid(at)) return;
             var definition=WorkspacePicker.Show(Window.GetWindow(this),store,state!,group,scan);
             if (definition==null || !Valid(at)) return;
+            var original=state!;
             Save(at,()=>store.SaveWorkspace(at.Revision,group?.Id,slot,definition.Name,definition.Items,definition.Plan),
                 "작업 환경을 저장했습니다.",group?.Id,showCreated:group==null);
+            if(definition.Connect && Position() is {} saved && saved.Revision==at.Revision+1 &&
+                state!.Groups.FirstOrDefault(g=>group==null?original.Groups.All(o=>o.Id!=g.Id):g.Id==group.Id) is {} added)
+                ConnectDeck(saved,added);
         }
         catch (OperationCanceledException) { Say("창 확인 시간이 초과됐습니다. 다시 시도하세요.",true); }
         catch (Exception e) when (WorkspaceRestore.Recoverable(e)) { Report(at,e); }

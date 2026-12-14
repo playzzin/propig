@@ -19,8 +19,10 @@ internal sealed record WorkspaceFrame(string Display, double X, double Y, double
     internal Rectangle Fit(Screen d)
     {
         var w = d.Work;
-        int width = Math.Clamp((int)Math.Round(Width*w.Width), 1, w.Width);
-        int height = Math.Clamp((int)Math.Round(Height*w.Height), 1, w.Height);
+        int Span(double start,double length,int size) => Math.Clamp(
+            (int)Math.Round((start+length)*size)-(int)Math.Round(start*size),1,size);
+        int width=Span(X,Width,w.Width);
+        int height=Span(Y,Height,w.Height);
         return new(Math.Clamp(w.X+(int)Math.Round(X*w.Width), w.Left, w.Right-width),
             Math.Clamp(w.Y+(int)Math.Round(Y*w.Height), w.Top, w.Bottom-height), width, height);
     }

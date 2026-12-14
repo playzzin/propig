@@ -496,11 +496,13 @@ internal sealed partial class GeuttunDeckView
         }
         else
         {
-            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image);
+            var linked=key.Action=="launcher-group" ? linkedChoices.GetValueOrDefault(key.Target) : null;
+            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image??linked?.Image);
             var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
-            FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
+            FrameworkElement symbol = custom?.Create(66) ??
+                (linked?.Symbol is {} symbolText ? LauncherTools.Text(symbolText,false,34) : null) ?? AutomaticGroupImage(key, ink) ?? brand ??
                 (GeuttunDeckMedia.Face(key) is { } glyph ? GeuttunDeckEditor.Glyph(glyph, 36, ink) : null) ??
-                GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
+                GeuttunDeckEditor.Graphic(linked?.Icon??key.Icon, 36, ink, key.Action == "previous-page");
             double size = (custom == null && brand == null ? 34 : 64) * scale;
             if (launcherFace && custom == null && brand == null)
             {

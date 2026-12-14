@@ -7,7 +7,8 @@ internal static partial class LauncherFeatureChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if (args is ["--launcher-workspaces"]) Workspaces();
+        if (args is ["--launcher-link"]) Link();
+        else if (args is ["--launcher-workspaces"]) Workspaces();
         else if (args is ["--workspace-save" or "--workspace-restore",var key] && Guid.TryParseExact(key,"N",out _))
         {
             if (!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
@@ -38,6 +39,7 @@ internal static partial class LauncherFeatureChecks
     internal static void All()
     {
         Workspaces();
+        Link();
         TryRun(["--launcher-search"]);
         TryRun(["--launcher-first-use"]);
         TryRun(["--launcher-native"]);
@@ -53,6 +55,19 @@ internal static partial class LauncherFeatureChecks
     }
     private static void Workspaces()
     {
+        var basis=new WorkspaceFrame(Screens[1].Id,.1,.15,.4,.5,3,true);
+        Pass(new WorkspaceZones(0,25,75,50).At(0,basis)==basis,"current layout retains maximization and bounds");
+        foreach(var d in new[]{Display(4,-3840,0,3840,2160),Display(5,0,0,2560,720),Display(6,-1707,-961,1707,961)})
+        foreach(int mode in new[]{1,2,3})
+        {
+            var layout=new WorkspaceZones(mode,28,78,63);
+            var frames=Enumerable.Range(0,layout.Capacity).Select(i=>layout.At(i,basis)).ToArray();
+            var boxes=frames.Select(f=>f.Fit(d)).ToArray();
+            if(frames.Any(f=>f.Show!=1 || f.RestoreMax) || boxes.Any(b=>!d.Work.Contains(b)) ||
+               boxes.Sum(b=>b.Width*b.Height)!=d.Work.Width*d.Work.Height ||
+               boxes.Any(b=>boxes.Count(b.IntersectsWith)>1)) throw new InvalidOperationException("zone overlap");
+        }
+        Pass(true,"two, three and four custom zones including odd pixels and taskbar offset");
         var key=Guid.NewGuid().ToString("N");
         var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"propig-workspaces-"+key));
         try

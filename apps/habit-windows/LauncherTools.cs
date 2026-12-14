@@ -26,7 +26,13 @@ internal static class LauncherTools
     internal static ProPigWindow Dialog(string title,double width,double height,Window? owner=null)
     {
         owner ??= Application.Current?.Windows.OfType<ProPigWindow>().FirstOrDefault(w=>w.IsVisible && w.IsActive);
-        return new ProPigWindow(title,width,height,title) { Owner=owner, ShowInTaskbar=owner==null,
+        var area=SystemParameters.WorkArea;
+        if(owner is { IsLoaded:true } && PresentationSource.FromVisual(owner)?.CompositionTarget is {} target)
+        {
+            var screen=System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(owner).Handle);
+            area=Rect.Transform(new Rect(0,0,screen.WorkingArea.Width,screen.WorkingArea.Height),target.TransformFromDevice);
+        }
+        return new ProPigWindow(title,Math.Min(width,area.Width),Math.Min(height,area.Height),title) { Owner=owner, ShowInTaskbar=owner==null,
             WindowStartupLocation=owner==null?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner };
     }
 

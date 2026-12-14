@@ -152,10 +152,11 @@ internal sealed partial class GeuttunDeckStore
         return new(HistoryChanged);
     }
 
-    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null)
+    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null,
+        List<ReservedDeckKey>? protectedSlots = null)
     {
         GeuttunDeckHistory.Layout? before = null;
-        List<ReservedDeckKey> reserved = [];
+        List<ReservedDeckKey> reserved = protectedSlots ?? [];
         string? label = null;
         bool changed = false;
         return displayed = Load(state =>

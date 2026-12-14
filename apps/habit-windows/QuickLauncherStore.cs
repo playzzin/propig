@@ -126,7 +126,7 @@ internal sealed partial class QuickLauncherStore
     private static ArgumentException InvalidTarget() =>
         new("이 PC의 앱·폴더·문서 또는 로그인 정보가 없는 HTTP(S) 주소를 선택해 주세요.");
 
-    private static string ShortName(string text, string suffix = "")
+    internal static string ShortName(string text, string suffix = "")
     {
         var name = new StringBuilder();
         var elements = StringInfo.GetTextElementEnumerator(text);

@@ -297,7 +297,7 @@ internal sealed partial class QuickLauncherView
         AttachSlotKeys(run,absoluteSlot);
         run.ToolTip = $"{absoluteSlot + 1}번 칸 · {group.Name}" + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
             $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
-            "\n" + LauncherGroupChoice.ReuseHint);
+            "\n" + (group.Workspace==null?LauncherGroupChoice.ReuseHint:"작업 환경 · 일치하는 창을 찾아 배치합니다."));
         AutomationProperties.SetHelpText(run, "Enter로 열기, 우클릭 또는 F2로 편집, Delete로 비우기, Ctrl+K로 찾기, Ctrl+C로 복사, Ctrl+X로 이동, 빈칸에서 Ctrl+V 또는 Ctrl+끌기로 복사, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {

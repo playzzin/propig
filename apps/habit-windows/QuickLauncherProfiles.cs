@@ -134,7 +134,8 @@ internal sealed partial class QuickLauncherStore
                 foreach (var profile in saved.Profiles!)
                     foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
                         collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count,
-                            group.Items.Select(item => item.Title).ToArray()));
+                            group.Items.Select(item => item.Title).ToArray(),group.Workspace?.Icon,
+                            group.Items[0].ValidImage?.Text,group.Items[0].Icon));
             var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
