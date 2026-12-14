@@ -47,6 +47,7 @@ internal sealed partial class QuickLauncherView
         actions.Items.Add(new Separator());
         Add("통합 검색   Ctrl+K",FindProgram);
         Add("전역 검색 단축키…",()=>LauncherWorkspaceSession.Host?.ConfigureSearch(store,Window.GetWindow(this)));
+        Add("AI 단톡방…",()=>AiRoom(at));
         options.Items.Add(actions);
     }
 

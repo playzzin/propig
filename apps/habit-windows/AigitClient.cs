@@ -1,0 +1,136 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace ProPig.Habits;
+
+// Use only the installed AIGIT stdio entry point. Authentication and local server lifecycle
+// remain with that application. No owner keys, invite codes or subscriptions are read or created.
+internal sealed class AigitClient
+{
+    internal static readonly string Module=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".agenttalk","app","mcp.mjs");
+    internal static string? Node()
+    {
+        string program=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
+        if(File.Exists(program)) return program;
+        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs");
+        return Directory.Exists(root)?Directory.EnumerateDirectories(root,"node-v*-win-x64")
+            .OrderDescending().Select(dir=>Path.Combine(dir,"node.exe")).FirstOrDefault(File.Exists):null;
+    }
+    private static async Task<string> Line(Stream source,CancellationToken token)
+    {
+        var output=new MemoryStream();
+        var buffer=new byte[4096];
+        while(output.Length<512*1024)
+        {
+            int count=await source.ReadAsync(buffer,token);
+            if(count==0) break;
+            int end=Array.IndexOf(buffer,(byte)10,0,count);
+            output.Write(buffer,0,end<0?count:end);
+            if(end>=0) return Encoding.UTF8.GetString(output.ToArray());
+        }
+        throw new InvalidDataException("에이지트 응답 크기 또는 형식을 확인해 주세요.");
+    }
+
+    internal static async Task<string> Call(string tool,object input,CancellationToken stop)
+    {
+        if(tool is not ("aigit_rooms" or "aigit_read" or "aigit_say") || !File.Exists(Module) || Node() is not {} node)
+            throw new InvalidOperationException("에이지트 연결 모듈과 Node.js 설치를 확인하세요.");
+        var config=new ProcessStartInfo(node) { UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardInputEncoding=new UTF8Encoding(false),WorkingDirectory=Path.GetDirectoryName(Module)! };
+        config.ArgumentList.Add(Module);
+        config.Environment.Remove("NODE_OPTIONS");
+        config.Environment.Remove("NODE_PATH");
+        config.Environment["AIGIT_CLIENT"]="Geuttun";
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        var token=limit.Token;
+        token.ThrowIfCancellationRequested();
+        using var client=Process.Start(config)??throw new InvalidOperationException("에이지트를 시작하지 못했습니다.");
+        try
+        {
+            client.ErrorDataReceived+=(_,_)=>{};
+            client.BeginErrorReadLine();
+            async Task<JsonElement> Request(int id,string method,object args)
+            {
+                string json=JsonSerializer.Serialize(new {jsonrpc="2.0",id,method,@params=args});
+                await client.StandardInput.WriteLineAsync(json.AsMemory(),token);
+                using var message=JsonDocument.Parse(await Line(client.StandardOutput.BaseStream,token));
+                var root=message.RootElement;
+                if(!root.TryGetProperty("id",out var seq)||seq.GetInt32()!=id||!root.TryGetProperty("result",out var response)||
+                    response.TryGetProperty("isError",out var error) && error.GetBoolean())
+                    throw new InvalidDataException("에이지트 설정에서 연결 상태와 방 권한을 확인하세요.");
+                return response.Clone();
+            }
+            var hello=await Request(1,"initialize",new {protocolVersion="2025-06-18",capabilities=new {},clientInfo=new {name="Geuttun",version="1"}});
+            if(hello.GetProperty("serverInfo").GetProperty("name").GetString()!="aigit") throw new InvalidDataException();
+            await client.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+            var answer=await Request(2,"tools/call",new {name=tool,arguments=input});
+            return answer.GetProperty("content")[0].GetProperty("text").GetString()??"";
+        }
+        finally
+        {
+            try { if(!client.HasExited) client.Kill(); }
+            catch(Exception e) when(WorkspaceRestore.Recoverable(e)) { }
+        }
+    }
+}
+
+internal sealed record AigitRoom(string Id,string Title)
+{
+    public override string ToString()=>Title;
+    internal static AigitRoom[] Parse(string text) => text.Split('\n').Select(line=>
+        Regex.Match(line.Trim(),@"^(?:📌 )?([a-zA-Z0-9_-]{1,80})  (.+?)  · [0-9]+명 · "))
+        .Where(m=>m.Success).Select(m=>new AigitRoom(m.Groups[1].Value,m.Groups[2].Value)).DistinctBy(r=>r.Id).Take(200).ToArray();
+}
+internal sealed record AigitPost(int Number,string From,string Text)
+{
+    internal bool Owner=>From=="방 주인" || From.StartsWith("방 주인(",StringComparison.Ordinal);
+}
+internal sealed record AigitFeed(string[] Participants,List<AigitPost> Messages)
+{
+    internal static AigitFeed Parse(string room,string text)
+    {
+        var lines=text.Replace("\r","").Split('\n');
+        string delimiter=" "+room+" · 참가자 ";
+        int offset=lines[0].LastIndexOf(delimiter,StringComparison.Ordinal);
+        if(offset<0) throw new InvalidDataException("방을 다시 선택해 주세요.");
+        var participants=lines[0][(offset+delimiter.Length)..].Split(", ",StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)
+            .Where(n=>n.Length<=64 && n.All(c=>!char.IsControl(c)&&c!='@')).Distinct().Take(100).ToArray();
+        var messages=new List<AigitPost>();
+        foreach(var line in lines.Skip(1))
+        {
+            var m=Regex.Match(line,@"^#([0-9]+) \[([^\]]{1,90})\] (.*)$");
+            if(m.Success && int.TryParse(m.Groups[1].Value,out int n))
+                messages.Add(new(n,m.Groups[2].Value,m.Groups[3].Value));
+            else if(messages.Count>0 && line.Length>0)
+                messages[^1]=messages[^1] with { Text=messages[^1].Text+"\n"+line };
+        }
+        return new(participants,messages);
+    }
+}
+internal sealed record AigitRequest(string Id,string Room,string Peer,string Fingerprint,DateTimeOffset Sent)
+{
+    internal static AigitRequest New(string room,string peer,string draft) =>
+        new(Guid.NewGuid().ToString("N"),room,peer,LauncherWorkspace.Digest(room+"\n"+peer+"\n"+draft.Trim()),DateTimeOffset.UtcNow);
+    internal string Message(string draft) => $"@{Peer} [요청 {Id}] 답변에 같은 요청 번호를 넣어 주세요.\n{draft.Trim()}";
+    internal AigitPost? Reply(AigitFeed feed) => feed.Messages.LastOrDefault(m=>m.From==Peer && !m.Owner && m.Text.Contains(Id,StringComparison.Ordinal));
+    internal bool Expired(DateTimeOffset now)=>now-Sent>=TimeSpan.FromMinutes(10);
+}
+
+internal sealed partial class LauncherPreferences
+{
+    public string? RoomLink { get; set; }
+    public string? AiDraft { get; set; }
+    public List<AigitRequest>? Requests { get; set; }
+
+    internal static void RememberRequest(QuickLauncherStore store,AigitRequest request) => For(store,p=>
+    {
+        if(p.Requests?.Any(r=>r.Fingerprint==request.Fingerprint && !r.Expired(request.Sent))==true)
+            throw new InvalidOperationException("같은 요청이 이미 있습니다. 응답을 확인하세요.");
+        p.Requests=[..(p.Requests??[]).TakeLast(19),request];
+    });
+}
