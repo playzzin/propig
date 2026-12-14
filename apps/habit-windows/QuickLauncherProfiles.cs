@@ -134,7 +134,8 @@ internal sealed partial class QuickLauncherStore
                 foreach (var profile in saved.Profiles!)
                     foreach (var group in profile.Groups.Where(g => g.Items.Count != 0))
                         collect(new(profile.Id + "/" + group.Id, profile.Name, group.Name, group.Items.Count,
-                            group.Items.Select(item => item.Title).ToArray()));
+                            group.Items.Select(item => item.Title).ToArray(),group.Workspace?.Icon,
+                            group.Items[0].ValidImage?.Text,group.Items[0].Icon));
             var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
@@ -151,7 +152,7 @@ internal sealed partial class QuickLauncherStore
     // 12 × 24 × 8 bounded items (including the worst UTF-8 JSON escaping for a path and a
     // label) occupy less than the file limit. Avoid a second serialization in normal edits.
     private static bool HasExtensions(ProfilesFile data) => data.Extra is { Count: > 0 } || data.Profiles!.Any(p =>
-        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Extra is { Count: > 0 } ||
+        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Workspace != null || g.Extra is { Count: > 0 } ||
             g.Items.Any(i => i.DeckImage != null || i.Extra is { Count: > 0 })));
 
     private static string ProfileName(string value) => GeuttunDeckTargets.ValidLabel(value) ? value.Trim() :

@@ -71,6 +71,7 @@ internal sealed partial class QuickLauncherView
         options.Items.Add(Entry("QuickLauncherLayoutEdit", editingLayout ? "배치 편집 완료" : "배치 편집",
             () => SetLayoutEditing(!editingLayout), editingLayout ? "\uE73E" : "\uE70F"));
         options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager, "\uE8FD"));
+        if (ticket is {} location) WorkspaceActions(options,location);
         options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
         {
             if (Position() is { } at) _ = ImportWindows(at);
@@ -97,9 +98,9 @@ internal sealed partial class QuickLauncherView
             window.Items.Add(startup);
             _ = WidgetStartup.RefreshAsync(startup, true);
         }
-        if (window.HasItems) options.Items.Add(window);
+        window.Items.Add(Entry("QuickLauncherClose", "런처 닫기", () => closeHost?.Invoke(), "\uE711"));
+        options.Items.Add(window);
         options.Items.Add(Entry("QuickLauncherMenuFold", "런처 접기", () => RequestFold(true), "\uE70E"));
-        options.Items.Add(Entry("QuickLauncherClose", "런처 닫기", () => closeHost?.Invoke(), "\uE711"));
         options.Opened += (_, _) => menu = options;
         options.Closed += (_, _) => { if (ReferenceEquals(menu, options)) menu = null; };
         DecorateLauncherMenu(options);

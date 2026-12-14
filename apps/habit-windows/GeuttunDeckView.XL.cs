@@ -165,7 +165,12 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintXLLiveFaces()
     {
-        foreach (var face in liveFaces.Values) face.Update(liveSampler?.ReadingFor(face.Target));
+        foreach (var (slot,face) in liveFaces)
+        {
+            if (state!=null && Page is {} page && page.Keys.GetValueOrDefault(slot) is { Action:"timer" or "stopwatch" } key)
+                face.Update(store.TimeKeys.Read(store.ActiveProfile(state),page.Id,slot,key,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            else face.Update(liveSampler?.ReadingFor(face.Target));
+        }
     }
 
     private void ScreensChanged(object? sender, EventArgs args)
@@ -496,11 +501,13 @@ internal sealed partial class GeuttunDeckView
         }
         else
         {
-            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image);
+            var linked=key.Action=="launcher-group" ? linkedChoices.GetValueOrDefault(key.Target) : null;
+            var custom = GeuttunDeckArtwork.LoadKeyImage(key.Image??linked?.Image);
             var brand = GeuttunDeckBrandFace.Create(key, buttons[slot]);
-            FrameworkElement symbol = custom?.Create(66) ?? AutomaticGroupImage(key, ink) ?? brand ??
+            FrameworkElement symbol = custom?.Create(66) ??
+                (linked?.Symbol is {} symbolText ? LauncherTools.Text(symbolText,false,34) : null) ?? AutomaticGroupImage(key, ink) ?? brand ??
                 (GeuttunDeckMedia.Face(key) is { } glyph ? GeuttunDeckEditor.Glyph(glyph, 36, ink) : null) ??
-                GeuttunDeckEditor.Graphic(key.Icon, 36, ink, key.Action == "previous-page");
+                GeuttunDeckEditor.Graphic(linked?.Icon??key.Icon, 36, ink, key.Action == "previous-page");
             double size = (custom == null && brand == null ? 34 : 64) * scale;
             if (launcherFace && custom == null && brand == null)
             {
@@ -539,7 +546,7 @@ internal sealed partial class GeuttunDeckView
                     label = single.Name;
                 var caption = new TextBlock { Text = label, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : launcherFace ? 12 : 11.5) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = small || launcherFace ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 32) * scale,
+                    TextWrapping = small || launcherFace && Layout.LayoutTransform.Value.M11<=1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 34) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
                 if (ink != null && !launcherFace) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
                 Grid.SetRow(caption, 1); grid.Children.Add(caption);
@@ -577,6 +584,9 @@ internal sealed partial class GeuttunDeckView
             Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
             grid.Children.Add(mark);
         }
+        if(!editing && key is { Action:"app" or "launcher-group" })
+            LauncherActivity.Badge(grid,buttons[slot],store.LinkedLauncher,key.Action=="app"?key.Target:null,
+                key.Action=="launcher-group"?key.Target.Split('/').Last():null,disconnected);
         // Both Display and the size-band update build the slots in order.
         if (slot == buttons.Count - 1) UpdateXLLiveActivity();
         return grid;

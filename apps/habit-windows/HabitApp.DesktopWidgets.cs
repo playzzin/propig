@@ -113,6 +113,7 @@ internal sealed partial class HabitApp
             }
         }, "연결을 확인하지 못했습니다.");
         if (exiting) return;
+        StartWorkspaces(startup);
         refresh.Start();
         if (catalog.Includes(WidgetEntry.ById("system"))) _ = pcWidgets.Refresh();
         await createShortcut;
@@ -301,6 +302,7 @@ internal sealed partial class HabitApp
     {
         var uid = firebase.Uid;
         accountViewsOwner = uid;
+        RestoreSearch();
         accountViewsReset = firebase.ResetGeneration(uid);
         if (ActiveCleanupPending()) return;
         RestoreWindowsControlScope();
@@ -336,6 +338,9 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        ReleaseSearch();
+        LauncherWorkspaceSession.Reset();
+        placedDeck=null;
         EndXLSummon(restore: true);
         _ = StopAccountMemos();
         _ = StopAccountTodos();

@@ -53,6 +53,7 @@ internal sealed partial class QuickLauncherView
         ClearKnobSelection();
     }
 
+    internal void ResetPendingDial() => ClearKnobSelection();
     private void ClearKnobSelection()
     {
         knobExpiry?.Stop();

@@ -105,6 +105,12 @@ internal sealed partial class GeuttunDeckView
     private void FitXL()
     {
         FitStatusText();
+        // Large horizontal touch panels need larger navigation targets, without changing the key numbers.
+        var touch=!editing && !CompactVisit && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
+        double zoom=touch ? Math.Min(1.48,Math.Min(ActualHeight/480,ActualWidth/1450)) : 1;
+        if(Math.Abs(Layout.LayoutTransform.Value.M11-zoom)>.01)
+            Layout.LayoutTransform=zoom==1 ? System.Windows.Media.Transform.Identity : new System.Windows.Media.ScaleTransform(zoom,zoom);
+        MonitorRow.MaxWidth=touch?670:double.PositiveInfinity;
         if (Gathered && !CompactVisit) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
         ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;

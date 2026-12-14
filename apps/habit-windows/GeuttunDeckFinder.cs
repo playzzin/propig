@@ -1,6 +1,6 @@
 namespace ProPig.Habits;
 
-// The index lives only while the finder is open. Never index paths, URLs, arguments or other profiles.
+// The index lives only while the finder is open. Other profiles are loaded only on request. No paths, URLs or arguments in the search text.
 internal sealed partial class DeckMatch
 {
     internal required string PageId { get; init; }
@@ -8,9 +8,9 @@ internal sealed partial class DeckMatch
     internal string? ParentId { get; init; }
     internal int? Slot { get; init; }
     internal GeuttunDeckKey? Key { get; init; }
-    internal required string SearchText { get; init; }
+    internal required string SearchText { get; set; }
     public required string Title { get; init; }
-    public required string Detail { get; init; }
+    public required string Detail { get; set; }
     public string? Warning { get; init; }
     public bool Hidden { get; init; }
     public bool CanEdit => Key != null && !Hidden;
@@ -24,7 +24,7 @@ internal sealed partial class DeckMatch
     };
     public string Location => Slot is int slot ? $"{slot + 1:00}" : "페이지";
     public string Accessible => $"{Title} · {Detail}" + (Slot is int ? $" · {Location}번 키" : "") +
-        (Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "");
+        (Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "") + (Destination.Length>0?" · "+Destination:"");
 
     private const string Consonants = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
     private static string Initials(string value) => string.Create(value.Length, value, (chars, text) =>

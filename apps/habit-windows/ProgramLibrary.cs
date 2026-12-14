@@ -49,19 +49,32 @@ internal sealed class ProgramLibrary(QuickLauncherStore owner)
         foreach (var group in state.Groups.OrderBy(g => QuickLauncherStore.SlotOf(state, g.Id)))
         {
             int slot = QuickLauncherStore.SlotOf(state, group.Id);
-            foreach (var item in group.Items)
+            var digest=LauncherWorkspace.Signature(group);
+            if (group.Items.Count>1 || group.Workspace!=null)
             {
+                string type=group.Workspace==null?"실행 그룹":"작업 환경";
+                var key=new GeuttunDeckKey(group.Name,GeuttunDeckActions.LauncherGroup,
+                    state.ActiveProfileId+"/"+group.Id,"#143234",GeuttunDeckStore.IconIds.First());
+                entries.Add(new() { PageId=group.Id,PageName=group.Name,Slot=slot,Key=key,Title=group.Name,
+                    Detail=type+" · "+group.Items.Count+"개",SearchText=group.Name+" "+type,
+                    LauncherRevision=state.Revision,GroupSignature=digest });
+            }
+            for (int i=0;i<group.Items.Count;i++)
+            {
+                var item=group.Items[i];
                 var action = GeuttunDeckActions.Find(item.Action)?.Name ?? "바로가기";
                 var key = ProgramTransfer.ItemKey(item.Title, item);
                 entries.Add(new()
                 {
                     PageId = group.Id, PageName = group.Name, Slot = slot, Key = key,
-                    Title = group.Items.Count == 1 ? group.Name : item.Title,
+                    LauncherRevision=state.Revision, Member=i, GroupSignature=digest,
+                    Title = group.Items.Count == 1 && group.Workspace==null ? group.Name : item.Title,
                     Detail = group.Name == item.Title ? action : $"{group.Name}  ·  {action}",
                     SearchText = $"{group.Name} {item.Title} {action}"
                 });
             }
         }
+        DeckMatch.Annotate(entries,state.ActiveProfileId,state.Profiles.FirstOrDefault(p=>p.Id==state.ActiveProfileId)?.Name??"기본");
         return entries;
     }
 

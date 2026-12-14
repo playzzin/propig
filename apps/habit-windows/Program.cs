@@ -183,6 +183,11 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if(args is [GeuttunPackageCheck.Argument])
+        {
+            Environment.ExitCode=GeuttunPackageCheck.Run();
+            return;
+        }
         if (QuickLauncherEntry.IsEntry(Environment.ProcessPath))
         {
             if (args.Length != 0) return;
@@ -427,6 +432,7 @@ internal sealed partial class HabitApp
 
     private void Stop()
     {
+        StopWorkspaces();
         _ = PrepareToExit();
         refresh.Stop();
         workspaceRefresh.Stop();

@@ -271,6 +271,8 @@ internal sealed partial class HabitApp
                 bool Current() => SameWindow() && !window.IsWidgetCollapsed;
                 var launcherStore = currentLauncher!;
                 var native = new QuickLauncherView(launcherStore, Current);
+                searchLauncher=native;
+                window.Closed+=(_,_)=> { if(searchLauncher==native) searchLauncher=null; };
                 renderer = native;
                 body.Content = native;
                 native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },

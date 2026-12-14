@@ -8,7 +8,7 @@ internal sealed partial class QuickLauncherView
 {
     internal Popup? ProgramFinder { get; private set; }
 
-    private void FindProgram()
+    internal void FindProgram()
     {
         if (!compact || dockFolded || Position() is not { } at || ProgramFinder?.IsOpen == true) return;
         if (ManagerWindow != null && !showingConfiguration) return;
@@ -40,16 +40,8 @@ internal sealed partial class QuickLauncherView
                 popup.IsOpen = false;
                 if (!valid || state == null) return;
                 if (match == null) { CharacterButton?.Focus(); return; }
-                try
-                {
-                    var group = state.Groups.FirstOrDefault(g => g.Id == match.PageId);
-                    if (group == null || store.Read().Revision != at.Revision)
-                        throw new InvalidOperationException("목록이 바뀌었어요. 다시 찾아 주세요.");
-                    RevealDockGroup(group.Id);
-                    if (edit) EditGroup(at, group);
-                    else FocusGroup(group.Id);
-                }
-                catch (Exception error) when (Expected(error)) { Report(at, error); }
+                if(match.Launcher) FromFinder(match,edit);
+                else LauncherWorkspaceSession.Host?.RouteResult(match,edit,store);
             }
         }, DispatcherPriority.Input);
     }

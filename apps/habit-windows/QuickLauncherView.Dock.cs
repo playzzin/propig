@@ -83,6 +83,7 @@ internal sealed partial class QuickLauncherView
         dockRoot = Identify(new Grid { HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent }, "QuickLauncherDock", "그뚠 런처 도크");
         expandedDock = new Grid { Background = Brushes.Transparent };
+        LauncherActivity.Face(expandedDock,store,ShowSignal);
         foldedDock = new Grid { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
         dockRoot.Children.Add(expandedDock);
         dockRoot.Children.Add(foldedDock);
@@ -96,7 +97,7 @@ internal sealed partial class QuickLauncherView
 
         dockMascot = DockButton("QuickLauncherMascot", "그뚠이 · 바로가기 추가 및 런처 관리", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
-        dockMascot.Click += (_, _) => ShowLauncherConfiguration(LauncherTab.Character);
+        dockMascot.Click += (_, _) => { if(!LauncherActivity.Open(store.FilePath)) ShowLauncherConfiguration(LauncherTab.Character); };
         WireDrop(dockMascot, null);
         // A slot owns its right click. The character and the remaining surface share one menu.
         expandedDock.MouseUp += (_, e) =>
@@ -132,6 +133,8 @@ internal sealed partial class QuickLauncherView
             "QuickLauncherStatus", "런처 상태");
         AutomationProperties.SetLiveSetting(dockStatus, AutomationLiveSetting.Polite);
         dockRoot.Children.Add(dockStatus);
+        Panel.SetZIndex(signalMark,50);
+        expandedDock.Children.Add(signalMark);
         PaintDock();
         Loaded += DockLoaded;
         Unloaded += DockUnloaded;
@@ -285,6 +288,8 @@ internal sealed partial class QuickLauncherView
         art.Children.Add(new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
             HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
         if(editingLayout) { surface.Stroke=moveSource==group.Id?Accent:Colors.Edge; AddMoveMark(art,moveSource==group.Id); }
+        if (!editingLayout) LauncherActivity.Badge(art,run,store,group.Items is [{ Action:"app" } only]?only.Target:null,
+            group.Id,group.Workspace is {} work && work.Machine!=LauncherWorkspace.Here);
         AddFaceFocus(run,art,cell);
         run.Content = art;
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
@@ -292,7 +297,7 @@ internal sealed partial class QuickLauncherView
         AttachSlotKeys(run,absoluteSlot);
         run.ToolTip = $"{absoluteSlot + 1}번 칸 · {group.Name}" + (group.Items.Count == 0 ? " · 빈 실행 그룹" :
             $" · {group.Items.Count}개 열기\n" + string.Join("\n", group.Items.Select(item => "• " + item.Title)) +
-            "\n" + LauncherGroupChoice.ReuseHint);
+            "\n" + (group.Workspace==null?LauncherGroupChoice.ReuseHint:"작업 환경 · 일치하는 창을 찾아 배치합니다."));
         AutomationProperties.SetHelpText(run, "Enter로 열기, 우클릭 또는 F2로 편집, Delete로 비우기, Ctrl+K로 찾기, Ctrl+C로 복사, Ctrl+X로 이동, 빈칸에서 Ctrl+V 또는 Ctrl+끌기로 복사, Ctrl+방향키로 순서를 변경합니다. Page Up·Down으로 더 많은 칸을 봅니다.");
         if(editingLayout)
         {
@@ -368,6 +373,9 @@ internal sealed partial class QuickLauncherView
 
     private FrameworkElement GroupPicture(LauncherGroup group)
     {
+        if (group.Workspace is {} workspace)
+            return new TextBlock { Text=workspace.Icon, FontSize=24, Foreground=DockInk, ToolTip="작업 환경",
+                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
         if (group.Items.Count == 0)
         {
             var folder = GlyphLabel("\uE8B7", 21);

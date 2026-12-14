@@ -55,7 +55,7 @@ internal sealed class ProgramTransfer
     internal static GeuttunDeckKey AsKey(string profile, LauncherGroup group)
     {
         if (group.Items.Count == 0) throw new ArgumentException("빈 실행 그룹은 붙여넣을 수 없어요.");
-        if (group.Items.Count > 1)
+        if (group.Items.Count > 1 || group.Workspace!=null)
             return new(group.Name, GeuttunDeckActions.LauncherGroup, $"{profile}/{group.Id}", "#27554F", "grid");
         var item = group.Items[0];
         return ItemKey(group.Name, item with { DeckImage = item.ValidImage });

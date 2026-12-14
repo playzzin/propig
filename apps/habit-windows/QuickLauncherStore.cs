@@ -25,6 +25,7 @@ internal sealed record LauncherItem(string Title, string Action, string Target)
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Slot { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LauncherWorkspace? Workspace { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
 }
 internal sealed record LauncherState(int Version, long Revision, List<LauncherGroup> Groups)
@@ -78,7 +79,7 @@ internal sealed partial class QuickLauncherStore
         {
             if (group == null || !Guid.TryParseExact(group.Id, "N", out _) || !ids.Add(group.Id) ||
                 !GeuttunDeckTargets.ValidLabel(group.Name) || group.Items is not { Count: <= MaxItems } ||
-                group.Items.Any(item => !ValidShape(item)) ||
+                group.Items.Any(item => !ValidShape(item)) || group.Workspace is { Valid:false } ||
                 (requireSlots && (group.Slot is not int slot || (uint)slot >= MaxGroups || !slots.Add(slot))))
                 throw new InvalidDataException("빠른 실행 그룹이나 항목의 형식을 확인해 주세요.");
         }
@@ -125,7 +126,7 @@ internal sealed partial class QuickLauncherStore
     private static ArgumentException InvalidTarget() =>
         new("이 PC의 앱·폴더·문서 또는 로그인 정보가 없는 HTTP(S) 주소를 선택해 주세요.");
 
-    private static string ShortName(string text, string suffix = "")
+    internal static string ShortName(string text, string suffix = "")
     {
         var name = new StringBuilder();
         var elements = StringInfo.GetTextElementEnumerator(text);

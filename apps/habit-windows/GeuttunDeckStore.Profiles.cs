@@ -57,7 +57,8 @@ internal sealed partial class GeuttunDeckStore
     internal const int LinkedGroupVersion = 9;
     internal const int ProfileAndMediaVersion = 10;
 
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion;
+    internal const int TimeVersion = 11;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion or TimeVersion;
 
     private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
         (key.Action, key.Target) == ("widget", "quick-launcher") ||
@@ -121,6 +122,24 @@ internal sealed partial class GeuttunDeckStore
         profiles[index] = next with {ActivePageId = null, Pages = null};
         state.ActiveProfileId = next.Id;
         state.AutoProfileReturnId = null;
+    }
+
+    internal GeuttunDeckState SelectWorkspacePage(WorkspaceDeck target)
+    {
+        bool changed=false;
+        return displayed=Load(state=>
+        {
+            if(ActiveProfile(state)!=target.Profile)
+            {
+                if(state.AutoProfilesLocked) throw new InvalidOperationException("프로필 잠금을 먼저 풀어 주세요.");
+                PrepareProfiles(state);
+                Activate(state,ProfileIndex(state,target.Profile));
+                changed=true;
+            }
+            if(!state.Pages.Any(p=>p.Id==target.Page && !p.IsGroup)) throw new InvalidOperationException(Changed);
+            changed|=state.ActivePageId!=target.Page;
+            state.ActivePageId=target.Page;
+        },()=>changed,snapshotWhileEditing:false);
     }
 
     internal GeuttunDeckState SelectProfile(string id)

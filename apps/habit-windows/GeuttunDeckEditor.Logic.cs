@@ -238,7 +238,7 @@ internal static partial class GeuttunDeckEditor
                 updating = true;
                 address.Text = addresses.GetValueOrDefault(lastAction) ?? "";
                 updating = wasUpdating;
-                if (lastAction != "web") targetPanel.Children.Add(browse);
+                if (lastAction is not ("web" or "timer")) targetPanel.Children.Add(browse);
             }
             if (lastAction == "launcher-group" && linkedGroup != null)
             {

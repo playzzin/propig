@@ -57,6 +57,34 @@ internal sealed partial class DeckFinder : UserControl
         foreach (var row in index) row.ProgramId = ProgramLibrary.Identity(row.Key);
         foreach (var group in index.Where(r => r.ProgramId != null).GroupBy(r => r.ProgramId).Where(g => g.Count() > 1))
             foreach (var row in group) row.Duplicate = true;
+        var initial=index.ToList();
+        bool expanded=false;
+        Scope.Click+=async (_,_) =>
+        {
+            if(!current() || !Scope.IsEnabled) return;
+            Scope.IsEnabled=false;
+            try
+            {
+                var rows=expanded ? initial : await Task.Run(()=>owner.UnifiedIndex(stop.Token));
+                if (!current() || stop.IsCancellationRequested) return;
+                expanded=!expanded;
+                index.Clear(); index.AddRange(rows);
+                foreach(var row in index) { row.ProgramId=ProgramLibrary.Identity(row.Key); row.Duplicate=false; }
+                foreach(var g in index.Where(x=>x.CanStar).GroupBy(x=>x.ProgramId).Where(g=>g.Count()>1))
+                    foreach(var row in g) row.Duplicate=true;
+                Scope.Content=expanded?"현재 프로필":"전체 프로필";
+                Context.Text=expanded?"전체 프로필":profile;
+                PageFilter.Visibility=expanded || !launcher?Visibility.Visible:Visibility.Collapsed;
+                filter=Everything;
+                starChanged=false;
+                Refresh();
+                LoadIndicators(this,new RoutedEventArgs());
+                Query.Focus();
+            }
+            catch (Exception ex) when (WorkspaceRestore.Recoverable(ex) || ex is OperationCanceledException)
+            { Context.Text="프로필을 다시 확인하세요."; }
+            finally { Scope.IsEnabled=true; }
+        };
         filter = Everything;
         Loaded += LoadIndicators;
         Unloaded += (_, _) => stop.Cancel();
@@ -107,7 +135,8 @@ internal sealed partial class DeckFinder : UserControl
         }
         catch (Exception error) when (ProgramLibrary.StorageError(error)) { StarError(); }
         if (stop.IsCancellationRequested || !current()) return;
-        var missing = await Task.Run(() => ProgramLibrary.CheckPaths(index, stop.Token));
+        var snapshot=index.ToArray();
+        var missing = await Task.Run(() => ProgramLibrary.CheckPaths(snapshot, stop.Token));
         if (stop.IsCancellationRequested || !current() || missing.Count == 0) return;
         foreach (var row in index) row.Missing = row.ProgramId is { } id && missing.Contains(id);
         Refresh(Results.SelectedItem as DeckMatch);
@@ -176,6 +205,8 @@ internal sealed partial class DeckFinder : UserControl
         var match = Results.SelectedItem as DeckMatch;
         Change.Visibility = match?.CanEdit == true ? Visibility.Visible : Visibility.Collapsed;
         Locate.IsEnabled = match != null;
+        Locate.ToolTip=match?.CanEdit==true ? "Enter · 위치 보기    Ctrl+Enter · 선택 항목 실행" : null;
+        Context.ToolTip=match?.Accessible;
         Locate.Content = match?.Hidden == true ? "배열 보기  ↵" : match?.Key == null ? "페이지 이동  ↵" : "위치 보기  ↵";
         if (match != null) Results.ScrollIntoView(match);
     }
@@ -192,6 +223,13 @@ internal sealed partial class DeckFinder : UserControl
         {
             e.Handled = true;
             if (!e.IsRepeat) ToggleStar(match);
+            return;
+        }
+        if (e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.Control)
+        {
+            e.Handled=true;
+            if (!e.IsRepeat && current() && Results.SelectedItem is DeckMatch { CanEdit:true } picked)
+            { picked.Execute=true;accept(picked,false); }
             return;
         }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
