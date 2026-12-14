@@ -38,7 +38,10 @@ internal sealed partial class QuickLauncherStore
         }
         if (new FileInfo(AppearancePath) is { Exists: true, Length: > 8192 }) throw new InvalidDataException();
         if (file.ReadOrUpdate(() => new(), inspect: Check).ConfirmedGroups?.Contains(signature) == true) return true;
+        LauncherActivity.Report(FilePath,LauncherSignal.Review,group.Id,()=>Application.Current?.Windows.OfType<Window>()
+            .FirstOrDefault(w=>w.Title=="실행 그룹 확인")?.Activate());
         var choice = ask(group);
+        LauncherActivity.Report(FilePath,LauncherSignal.Busy,group.Id);
         if (choice == GroupApproval.Cancel || !current()) return false;
         if (choice == GroupApproval.Remember)
             file.ReadOrUpdate(() => new(), s =>

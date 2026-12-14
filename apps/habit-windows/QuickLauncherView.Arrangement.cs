@@ -47,8 +47,11 @@ internal sealed partial class QuickLauncherView
         profileNext=DockButton("QuickLauncherProfileNext","다음 프로필 (Alt+→)",22,24);
         profilePrev.Click+=(_,_)=>StepProfileFromDock(-1);
         profileNext.Click+=(_,_)=>StepProfileFromDock(1);
-        profileName.Click += (_, _) => ShowLauncherConfiguration(
-            QuickLauncherArrangement.IsStrip(arrangement.Layout) ? LauncherTab.Character : LauncherTab.Profiles);
+        profileName.Click += (_, _) =>
+        {
+            bool portrait=QuickLauncherArrangement.IsStrip(arrangement.Layout);
+            if(!portrait || !LauncherActivity.Open(store.FilePath)) ShowLauncherConfiguration(portrait?LauncherTab.Character:LauncherTab.Profiles);
+        };
         WireMove(profileName,()=>QuickLauncherArrangement.IsStrip(arrangement.Layout));
         Add(header,profilePrev,0); Add(header,profileName,1); Add(header,profileNext,2);
         WireDrop(profileName,null);

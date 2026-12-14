@@ -45,6 +45,7 @@ internal sealed partial class QuickLauncherView
             poses.Children.Add(pick);
         }
 
+        Row(1).Children.Add(option("상태 표시 · 자동 표정", "LauncherIndicators","앱 상태와 그뚠이 반응 설정", ShowActivitySettings,false));
         heading("테마");
         var themes = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Themes)

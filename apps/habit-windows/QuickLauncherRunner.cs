@@ -159,8 +159,10 @@ internal static class QuickLauncherRunner
         return Observe();
         async Task<LauncherRunResult> Observe()
         {
+            LauncherRunResult? outcome=null;
             try
             {
+                if(!child) LauncherActivity.Report(store.FilePath,LauncherSignal.Busy,group.Id);
                 if ((selected.Length > 1 && retry == null || group.Workspace!=null && itemIndex==null) && confirm != null &&
                     !store.ConfirmRun(displayed.ActiveProfileId, group, () => Current() && Matches(), confirm))
                     return new(0, 0, true, "실행 그룹을 열지 않았습니다.");
@@ -168,14 +170,27 @@ internal static class QuickLauncherRunner
                 {
                     // Re-enter for exactly one validated launch. A different operation key prevents
                     // recursion while the parent keeps exclusive ownership of the whole workspace.
-                    return await LauncherWorkspaceSession.Run(store,displayed,group,()=>Current() && Matches(),
+                    return outcome=await LauncherWorkspaceSession.Run(store,displayed,group,()=>Current() && Matches(),
                         async i=>(await RunAsync(store,displayed,groupId,i,current,start,activate,linked,child:true)).Requested==1,
                         retry!=null,fixture);
                 }
                 worker.Start();
-                return await result.Task.ConfigureAwait(false);
+                return outcome=await result.Task;
             }
-            finally { Running.TryRemove(operation,out _); }
+            finally
+            {
+                Running.TryRemove(operation,out _);
+                if(!child)
+                {
+                    var signal=outcome==null || outcome.Canceled ? LauncherSignal.Normal :
+                        outcome.Failed>0 ? LauncherSignal.Attention : LauncherSignal.Done;
+                    LauncherActivity.Report(store.FilePath,signal,group.Id,signal==LauncherSignal.Attention ? ()=>
+                    {
+                        if(LauncherWorkspaceSession.Find(store,displayed,group) is {} details) LauncherWorkspaceSession.Details(details,store);
+                        else MessageBox.Show(outcome!.Message,"실행 결과");
+                    }:null);
+                }
+            }
         }
     }
 

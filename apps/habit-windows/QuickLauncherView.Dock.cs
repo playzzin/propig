@@ -83,6 +83,7 @@ internal sealed partial class QuickLauncherView
         dockRoot = Identify(new Grid { HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent }, "QuickLauncherDock", "그뚠 런처 도크");
         expandedDock = new Grid { Background = Brushes.Transparent };
+        LauncherActivity.Face(expandedDock,store,ShowSignal);
         foldedDock = new Grid { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
         dockRoot.Children.Add(expandedDock);
         dockRoot.Children.Add(foldedDock);
@@ -96,7 +97,7 @@ internal sealed partial class QuickLauncherView
 
         dockMascot = DockButton("QuickLauncherMascot", "그뚠이 · 바로가기 추가 및 런처 관리", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
-        dockMascot.Click += (_, _) => ShowLauncherConfiguration(LauncherTab.Character);
+        dockMascot.Click += (_, _) => { if(!LauncherActivity.Open(store.FilePath)) ShowLauncherConfiguration(LauncherTab.Character); };
         WireDrop(dockMascot, null);
         // A slot owns its right click. The character and the remaining surface share one menu.
         expandedDock.MouseUp += (_, e) =>
@@ -132,6 +133,8 @@ internal sealed partial class QuickLauncherView
             "QuickLauncherStatus", "런처 상태");
         AutomationProperties.SetLiveSetting(dockStatus, AutomationLiveSetting.Polite);
         dockRoot.Children.Add(dockStatus);
+        Panel.SetZIndex(signalMark,50);
+        expandedDock.Children.Add(signalMark);
         PaintDock();
         Loaded += DockLoaded;
         Unloaded += DockUnloaded;
@@ -285,6 +288,8 @@ internal sealed partial class QuickLauncherView
         art.Children.Add(new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
             HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
         if(editingLayout) { surface.Stroke=moveSource==group.Id?Accent:Colors.Edge; AddMoveMark(art,moveSource==group.Id); }
+        if (!editingLayout) LauncherActivity.Badge(art,run,store,group.Items is [{ Action:"app" } only]?only.Target:null,
+            group.Id,group.Workspace is {} work && work.Machine!=LauncherWorkspace.Here);
         AddFaceFocus(run,art,cell);
         run.Content = art;
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;

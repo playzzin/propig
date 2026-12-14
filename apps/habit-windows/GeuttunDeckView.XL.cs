@@ -577,6 +577,9 @@ internal sealed partial class GeuttunDeckView
             Grid.SetRowSpan(mark, grid.RowDefinitions.Count);
             grid.Children.Add(mark);
         }
+        if(!editing && key is { Action:"app" or "launcher-group" })
+            LauncherActivity.Badge(grid,buttons[slot],store.LinkedLauncher,key.Action=="app"?key.Target:null,
+                key.Action=="launcher-group"?key.Target.Split('/').Last():null,disconnected);
         // Both Display and the size-band update build the slots in order.
         if (slot == buttons.Count - 1) UpdateXLLiveActivity();
         return grid;
