@@ -27,7 +27,7 @@ internal sealed partial class QuickLauncherView
     private Canvas? dockList;
     private Action<Size,Size>? extentHost;
     private Button? dockMascot, foldedMascot;
-    private Button? CharacterButton => stripActive ? profileName : dockMascot;
+    private Button? CharacterButton => stripActive ? stripMascot : dockMascot;
     private TextBlock? dockStatus;
     private Popup? notification;
     private DispatcherTimer? noticeTimer;
@@ -89,7 +89,7 @@ internal sealed partial class QuickLauncherView
         dockShell = Shell();
         expandedDock.Children.Add(dockShell);
         dockBody = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        dockBody.RowDefinitions.Add(new() { Height = new(QuickLauncherArrangement.HeaderHeight) });
+        dockBody.RowDefinitions.Add(new() { Height = new(0) });
         dockBody.RowDefinitions.Add(new() { Height = GridLength.Auto });
         dockBody.RowDefinitions.Add(new() { Height = new(0) });
         expandedDock.Children.Add(dockBody);
@@ -264,7 +264,7 @@ internal sealed partial class QuickLauncherView
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Background = DockTile, BorderBrush = DockLine, BorderThickness = new Thickness(1), Child = Mark("up", Colors.Dim) };
         panelFoldHandle = handle; foldedMascot!.Content = handle;
-        TintArrangementChrome();
+        pageLabel!.Foreground = Colors.Dim;
         ArrangeDockArt();
         shapeHost?.Invoke(appearance.Mascot);
     }

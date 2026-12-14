@@ -56,7 +56,7 @@ internal sealed partial class QuickLauncherView
     private void WireDrop(FrameworkElement target, string? groupId, GroupCard? dockSlot = null, bool? fixedEdge = null, QuickLauncherArrangement.Cell? cell = null, int? emptySlot = null, At? observed = null)
     {
         target.AllowDrop = true;
-        bool firstVacancy = ReferenceEquals(target,dockMascot) || ReferenceEquals(target,profileName);
+        bool firstVacancy = ReferenceEquals(target,dockMascot) || ReferenceEquals(target,stripMascot);
         bool StaleCell() => firstVacancy && (dockFolded || !ReferenceEquals(target, CharacterButton)) ||
             observed is {} before && (!Valid(before) || dockFolded || dockList?.IsAncestorOf(target)!=true);
         bool? Edge(DragEventArgs e)

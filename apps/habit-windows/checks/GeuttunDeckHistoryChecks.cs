@@ -521,8 +521,8 @@ internal static class GeuttunDeckHistoryChecks
     private static void CheckRestoreMenu(Window host, GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckKey added)
     {
         void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        var profileButton = (Button)view.FindName("ProfileMenu");
-        profileButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, profileButton));
+        var profileButton = (Button)view.FindName("DeckTools");
+        view.ShowProfileMenu(profileButton);
         Pump();
         var menu = PresentationSource.CurrentSources.OfType<PresentationSource>()
             .Where(source => source.RootVisual != null)

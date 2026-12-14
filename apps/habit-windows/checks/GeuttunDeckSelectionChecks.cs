@@ -66,7 +66,6 @@ internal static class GeuttunDeckSelectionChecks
         var feedback = Find<TextBlock>("Feedback");
         var notice = Find<DockPanel>("LayoutNotice");
         var noticeText = Find<TextBlock>("LayoutNoticeText");
-        var profiles = Find<ComboBox>("XlProfiles");
 
         Button Slot(int index) => (Button)grid.Children[index];
         void Pick(int index, ModifierKeys modifiers = ModifierKeys.None) => ClickKey(Slot(index), modifiers);
@@ -76,7 +75,7 @@ internal static class GeuttunDeckSelectionChecks
             .Single(button => AutomationProperties.GetAutomationId(button) == "GeuttunXLPage-" + id));
         void SelectProfile(string id)
         {
-            profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, id));
+            view.SelectProfileFromCharacter(id);
             Pump();
         }
         Dictionary<int, GeuttunDeckKey> Saved(string page) => store.Read().Pages.Single(p => p.Id == page).Keys;

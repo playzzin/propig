@@ -560,15 +560,12 @@ internal static class GeuttunDeckPressLogicChecks
             openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Click(Slot(7));
             Calls("web");
-            foreach (var name in new[] { "Pages", "XlProfiles", "MonitorChoices" })
-            {
-                var choice = (ComboBox)view.FindName(name);
-                choice.IsDropDownOpen = true;
-                Check(choice.IsDropDownOpen, $"Open the {name} dropdown before Esc.");
-                Down(choice, Key.Escape);
-                Check(!choice.IsDropDownOpen && status.Text.Contains("1/2", StringComparison.Ordinal),
-                    $"Esc closes {name} without cancelling the in-flight sequence.");
-            }
+            var choice = (ComboBox)view.FindName("Pages");
+            choice.IsDropDownOpen = true;
+            Check(choice.IsDropDownOpen, "Open the page dropdown before Esc.");
+            Down(choice, Key.Escape);
+            Check(!choice.IsDropDownOpen && status.Text.Contains("1/2", StringComparison.Ordinal),
+                "Esc closes the page list without cancelling the in-flight sequence.");
 
             Check(Down(Slot(7), Key.Escape) && status.Text.Contains("중단", StringComparison.Ordinal),
                 "목록이 닫힌 상태에서 Esc를 누르면 연속 동작을 중단합니다.");

@@ -510,7 +510,7 @@ internal sealed partial class HabitApp
                 {
                     var p=store.Read();
                     var natural = QuickLauncherArrangement.Desired(p.Layout, p.ButtonCount, p.ProfileMascot ?? store.ReadAppearance().Mascot,
-                        false, p.Profiles.Count > 1, QuickLauncherArrangement.HasOverflow(p));
+                        overflow: QuickLauncherArrangement.HasOverflow(p));
                     double factor = ProPigWindow.LauncherPresetScale(requested);
                     size=ProPigWindow.FitLauncherRectangle(new(natural.Width*factor,natural.Height*factor),work.Size);
                 }

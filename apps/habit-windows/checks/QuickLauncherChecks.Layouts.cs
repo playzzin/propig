@@ -347,7 +347,7 @@ internal static partial class QuickLauncherChecks
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCopyStart"));
             Find<TextBox>(sheet,"QuickLauncherProfileNameInput").Text = "디자인";
-            Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
+            Click(CharacterHandle(view));
             Check(store.Read().ActiveProfileId == original && Find<TextBox>(sheet, "QuickLauncherProfileNameInput").Text == "디자인",
                 "Manual profile navigation keeps the name being drafted.");
             Foreground("editor.exe");
@@ -540,15 +540,16 @@ internal static partial class QuickLauncherChecks
             Click(oldButton);
             Pump();
             Check(dispatched.IsEmpty, "A stale rendered button from the former profile no longer dispatches its saved URL.");
-            Click(Find<ButtonBase>(view, "QuickLauncherProfilePrevious"));
+            SwitchFromCharacter(view, original);
             Until(() => store.Read().ActiveProfileId == original);
             Check(store.Read().Layout == "square" && Find<ButtonBase>(view, "QuickLauncherRun-" + group).IsVisible &&
                 Find<FrameworkElement>(view, "QuickLauncherSkinFront-geuttun-basic").IsVisible,
                 "The compact profile selector restores the original layout and mascot, without sharing the other profile's choice.");
-            Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
+            SwitchFromCharacter(view, second);
             Until(() => store.Read().ActiveProfileId == second && store.Read().ProfileMascot == "geuttun-wave" &&
                 Locate<Image>(view, "QuickLauncherHub-geuttun-wave")?.IsVisible == true);
-            Click(Find<ButtonBase>(view,"QuickLauncherProfileName"));
+            Click(CharacterHandle(view));
+            SwitchTab(Manager(view,"QuickLauncherTab-Profiles"),"Profiles");
             sheet=Manager(view,"QuickLauncherConfigManagement");
             Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
             var secondary = Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second).ContextMenu!;

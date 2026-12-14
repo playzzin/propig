@@ -109,13 +109,13 @@ internal static class QuickLauncherFrameChecks
         Require(compact.Width is >= 40 and <= 48 && compact.Height > 4 * compact.Width, "The four-button strip stays slim.");
 
         void CheckCase(string label, string layout, double? w, double? h, double zoom, int scale = 100,
-            bool legacy = false, bool multiple = false, bool overflow = false)
+            bool legacy = false, bool overflow = false)
         {
-            var natural = QuickLauncherArrangement.Desired(layout, 4, pet, false, multiple, overflow);
+            var natural = QuickLauncherArrangement.Desired(layout, 4, pet, false, overflow);
             var window = new ProPigWindow(label, natural.Width, natural.Height, "그뚠 런처");
             try
             {
-                window.UseLauncherDock(pet, layout, 4, multiple, overflow);
+                window.UseLauncherDock(pet, layout, 4, overflow);
                 window.RestoreLauncherZoom(w, scale, legacy, h, 4);
                 window.SetLauncherScale(scale); // Actual open applies presentation after restoring placement.
                 var size = window.LauncherExpandedFor(room);
@@ -134,7 +134,7 @@ internal static class QuickLauncherFrameChecks
         CheckCase("Prior vertical without character", "vertical", 154, 286, 1);
         CheckCase("Prior 125% horizontal", "horizontal", 234 * 1.25, 186 * 1.25, 1.25);
         CheckCase("Previous toolbar vertical", "vertical", 44 * 1.25, 212 * 1.25, 1.25);
-        CheckCase("Previous toolbar horizontal", "horizontal", 218 * .85, 44 * .85, .85, multiple: true);
+        CheckCase("Previous toolbar horizontal", "horizontal", 218 * .85, 44 * .85, .85);
         CheckCase("Previous square footer", "square", 154 * 1.5, 211 * 1.5, 1.5);
         CheckCase("Prior horizontal without character", "horizontal", 234, 130, 1);
         CheckCase("Original dock with a character", "vertical", 76 * 1.2, 350 * 1.2, 1.2, legacy: true);
@@ -142,7 +142,16 @@ internal static class QuickLauncherFrameChecks
         CheckCase("Current size rounded at 150% DPI", "vertical", Math.Round(compact.Width * .85 * 1.5) / 1.5,
             Math.Round(compact.Height * .85 * 1.5) / 1.5, .85, legacy: true);
         CheckCase("Profile and page controls added", "vertical", compact.Width * 1.3, compact.Height * 1.3,
-            1.3, multiple: true, overflow: true);
+            1.3, overflow: true);
+        CheckCase("Previous multi-profile strip", "horizontal", 193 * 1.3, 44 * 1.3, 1.3);
+        foreach (var shape in new[] { "square", "radial", "honeycomb" })
+        foreach (bool overflow in new[] { false, true })
+        {
+            var compactPanel = QuickLauncherArrangement.Desired(shape, 4, pet, overflow: overflow);
+            var oldHeight = compactPanel.Height + (shape == "square" ? 27 : 35);
+            CheckCase($"Previous profile heading {shape}/{overflow}", shape,
+                compactPanel.Width * 1.25, oldHeight * 1.25, 1.25, overflow: overflow);
+        }
         CheckCase("Former manager", "vertical", 440, 510, 1.25, 125, true);
         CheckCase("Matching width with wrong height", "horizontal", 234, 510, .85, 85);
         CheckCase("Folded handle", "vertical", 44, 44, 1.25, 125, true);

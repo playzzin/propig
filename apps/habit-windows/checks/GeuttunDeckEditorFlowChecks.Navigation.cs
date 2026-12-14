@@ -35,7 +35,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 host.ApplyPresentation(placement);
             });
         host.ApplyPresentation(placement);
-        Button Profile(string id) => Id<Button>(view, "GeuttunXLProfile-" + id);
+        Button Profile(string id) => Id<Button>(host.XlCharacterPicker!.Child, "GeuttunXLProfile-" + id);
         void Visible(FrameworkElement control)
         {
             var bounds = control.TransformToAncestor(host).TransformBounds(new Rect(control.RenderSize));
@@ -45,13 +45,34 @@ internal static partial class GeuttunDeckEditorFlowChecks
         try
         {
             host.Show(); host.Activate(); Pump();
-            var list = (ComboBox)view.FindName("XlProfiles");
             var footer = (DockPanel)view.FindName("Footer");
-            Check(!footer.IsVisible && !list.IsVisible, "No resting instructions or duplicate list.");
-            Visible(Profile(first)); Visible(Profile(work)); Visible(Profile(meeting));
+            var face = (WidgetCharacterButton)host.Template.FindName("SettingsButton",host);
+            var image = (Image)face.Template.FindName("Character",face);
+            var gear = (FrameworkElement)face.Template.FindName("Gear",face);
+            FrameworkElement Open()
+            {
+                ((RoutedCommand)face.Command).Execute(face.CommandParameter, face);
+                Pump();
+                Check(host.XlCharacterPicker is { IsOpen: true }, "The XL title character opens its picker.");
+                return (FrameworkElement)host.XlCharacterPicker!.Child;
+            }
+            Check(!footer.IsVisible && view.FindName("ProfileRail") == null && view.FindName("XlProfiles") == null &&
+                ((Grid)view.FindName("XlPager")).Margin.Left < 5, "Only pages and actions occupy the resting header.");
+            var beforePicker = File.ReadAllBytes(store.FilePath);
+            Open();
+            var oldProfile = Profile(meeting);
+            Check(new[]{first,work,meeting}.All(id => Profile(id).IsVisible && Profile(id).ActualWidth >= 90) &&
+                AutomationProperties.GetItemStatus(Profile(first)) == "선택됨", "All three profiles fit in the character menu.");
+            Press(Profile(first)); Pump();
+            Check(host.XlCharacterPicker?.IsOpen == true && beforePicker.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+                "Clicking the active profile neither rewrites nor dismisses the picker.");
             Press(Profile(work)); Pump();
-            Check(store.ActiveProfile(store.Read()) == work &&
-                AutomationProperties.GetItemStatus(Profile(work)) == "선택됨", "A profile button switches and marks the selection.");
+            Check(host.XlCharacterPicker == null && store.ActiveProfile(store.Read()) == work &&
+                AutomationProperties.GetName(face).Contains("업무"), "Choosing work updates the character hint and closes the picker.");
+            Press(oldProfile); Pump();
+            Check(store.ActiveProfile(store.Read()) == work, "A detached picker cannot switch profiles.");
+            Open();
+            Check(AutomationProperties.GetItemStatus(Profile(work)) == "선택됨", "Reopening marks the current profile.");
             Press(Profile(first)); Pump();
             var monitor = Id<Button>(view, "GeuttunXLMonitor-" + displays[1].Id);
             Visible(monitor);
@@ -67,8 +88,8 @@ internal static partial class GeuttunDeckEditorFlowChecks
             if (!SystemParameters.HighContrast)
             {
                 Check(host.HasXlFrame && Clear(frame.BorderBrush) && Clear(title.Background) && Clear(view.Background) &&
-                    Clear(Profile(first).BorderBrush) && Clear(key.BorderBrush) && view.FindName("Chassis") == null,
-                    "The XL title, deck, active profile and keys share a borderless surface.");
+                    Clear(((Button)view.FindName("FindKey")).BorderBrush) && Clear(key.BorderBrush) && view.FindName("Chassis") == null,
+                    "The XL title, deck, find button and keys share a borderless surface.");
                 host.IsEditingLayout = true; Pump();
                 Check(!Clear(frame.BorderBrush), "Layout editing still has a visible active outline.");
                 host.IsEditingLayout = false; Pump();
@@ -96,26 +117,17 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 "Right opens the transparency submenu and the saved selection stays visible.");
             transparency.IsSubmenuOpen = false;
             windowMenu.IsOpen = false; Pump();
-            var profileMenu = (Button)view.FindName("ProfileMenu");
-            Press(profileMenu); Pump();
-            InspectMenu(profileMenu.ContextMenu!, "xl-profile-menu.png");
-            profileMenu.ContextMenu!.IsOpen = false; Pump();
+            Press(Id<Button>(Open(), "GeuttunXLProfileManage")); Pump();
+            var profileMenu = view.ProfileActions;
+            Check(host.XlCharacterPicker == null && profileMenu is { IsOpen:true }, "Management replaces the picker.");
+            InspectMenu(profileMenu!, "xl-profile-menu.png");
+            profileMenu!.IsOpen = false; Pump();
             key.ContextMenu!.PlacementTarget = key;
             InspectMenu(key.ContextMenu, "xl-key-menu.png");
             Check(key.ContextMenu.Items.OfType<MenuItem>().Any(i => i.InputGestureText == "F2" && i.IsVisible),
                 "The dynamically rebuilt key menu keeps its edit gesture.");
             key.ContextMenu.IsOpen = false; Pump();
             host.Activate(); Pump();
-            var face = (WidgetCharacterButton)host.Template.FindName("SettingsButton",host);
-            var image = (Image)face.Template.FindName("Character",face);
-            var gear = (FrameworkElement)face.Template.FindName("Gear",face);
-            FrameworkElement Open()
-            {
-                ((RoutedCommand)face.Command).Execute(face.CommandParameter, face);
-                Pump();
-                Check(host.XlCharacterPicker is { IsOpen: true }, "The XL title character opens its picker.");
-                return (FrameworkElement)host.XlCharacterPicker!.Child;
-            }
             var menu = Open();
             Capture(menu, "xl-character.png");
             var stale = Id<Button>(menu, "XLCharacter-geuttun-rest");
@@ -127,7 +139,9 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Capture(host, "xl-navigation-wave.png");
             Press(Id<Button>(Open(), "XLCharacter-none")); Pump();
             Check(gear.IsVisible && !image.IsVisible, "A hidden character keeps an accessible gear.");
-            Press(Id<Button>(Open(),"XLCharacter-geuttun-basic")); Pump();
+            var gearMenu = Open();
+            Check(Profile(work).IsVisible, "Hiding the character keeps profiles reachable from the gear.");
+            Press(Id<Button>(gearMenu,"XLCharacter-geuttun-basic")); Pump();
             Check(!gear.IsVisible && image.IsVisible && placement.Window.XlCharacter == null,
                 "The gear restores the default artwork without saving a redundant value.");
             Press(Id<Button>(Open(),"XLCharacterSettings")); Pump();
@@ -135,26 +149,78 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 unchanged.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Widget settings are still reachable and poses do not write xl.json.");
 
             host.Width = 364; host.Height = 349; Pump();
-            Visible(Profile(first)); Visible(list); Visible((Button)view.FindName("Edit"));
-            list.SelectedItem = list.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, meeting));
-            Pump();
-            Visible(Profile(meeting));
-            Check(store.ActiveProfile(store.Read()) == meeting, "The overflow list reveals its selected profile.");
+            Visible(face); Visible((Button)view.FindName("Edit"));
+            Check(Grid.GetRow((Grid)view.FindName("XlPager")) == 0, "Narrow decks reclaim the old profile row.");
+            Visible((Button)view.FindName("FindKey"));
+            Open();
+            Press(Profile(meeting)); Pump();
+            Check(store.ActiveProfile(store.Read()) == meeting && host.XlCharacterPicker == null,
+                "A narrow deck switches directly from the character without an overflow button.");
+            Button DisplayChoice(string id) => Id<Button>(view, "GeuttunXLMonitor-" + id);
+            var connected = displays;
+            Check(view.FindName("MonitorChoices") == null, "No dropdown replaces monitor buttons.");
+            foreach (var target in connected)
+            {
+                var chip = DisplayChoice(target.Id);
+                Visible(chip);
+                Check(chip.IsTabStop && chip.ActualWidth >= 32 && chip.ToolTip!.ToString()!.Contains(target.Label),
+                    "Every compact screen button fits, exposes the full position and is keyboard reachable.");
+            }
+            Visible(DisplayChoice("auto"));
+            var previous = DisplayChoice(connected[0].Id);
+            var selectedId = connected[4].Id;
+            Press(DisplayChoice(selectedId)); Pump();
+            Check(store.Read().SelectedMonitorId == selectedId && AutomationProperties.GetItemStatus(DisplayChoice(selectedId)) == "선택됨",
+                "A compact button selects exactly its own display.");
             Capture(host, "xl-navigation-compact.png");
-            list.IsDropDownOpen = true; Pump();
-            var popup = (Popup)list.Template.FindName("PART_Popup", list);
-            Check(popup.IsOpen && list.Items.OfType<ComboBoxItem>().All(i => i.IsVisible && i.ActualWidth >= 140),
-                "Narrow navigation opens a list wide enough for the profile names.");
-            list.IsDropDownOpen = false; Pump();
+            var beforeDetach = File.ReadAllBytes(store.FilePath);
+            displays = connected[..4];
+            view.RefreshScreens(); Pump();
+            Press(previous); Pump();
+            var notice = (TextBlock)view.FindName("ScreenNotice");
+            Check(notice.IsVisible && !DisplayChoice(selectedId).IsEnabled &&
+                beforeDetach.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Disconnect and stale clicks leave the saved screen intact.");
+            Capture(host, "xl-monitor-offline.png");
+            displays = connected.Reverse().ToArray();
+            view.RefreshScreens(); Pump();
+            Check(!notice.IsVisible && DisplayChoice(selectedId).IsEnabled &&
+                AutomationProperties.GetItemStatus(DisplayChoice(selectedId)) == "선택됨" &&
+                beforeDetach.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Reordered screens reconnect by ID without saving.");
+            Press(DisplayChoice("auto")); Pump();
+            Check(store.Read().SelectedMonitorId == null && AutomationProperties.GetItemStatus(DisplayChoice("auto")) == "선택됨",
+                "The automatic button clears the explicit target.");
+            displays = Enumerable.Range(1, 18).Select(i => new WindowsLaunchMonitor.Display(
+                i.ToString("X32"), "monitor" + i, i + " · 화면", i, i == 1)).ToArray();
+            view.RefreshScreens(); Pump();
+            var viewport = (ScrollViewer)view.FindName("MonitorViewport");
+            Check(viewport.ScrollableHeight > 0 && viewport.ActualHeight <= 65, "Large topologies keep the deck usable.");
+            var lastDisplay = DisplayChoice(displays[^1].Id);
+            lastDisplay.Focus(); Pump();
+            Visible(lastDisplay);
+            Press(lastDisplay); Pump();
+            Check(store.Read().SelectedMonitorId == displays[^1].Id, "Last wrapped monitor is reachable by keyboard.");
+            displays = connected;
+            view.RefreshScreens(); Pump();
+            Press(DisplayChoice("auto")); Pump();
+            Console.WriteLine("PASS XL compact monitor buttons: five displays, exact selection, detached target, stale click, reordering and automatic.");
+
+            Open();
+            var selection = Profile(meeting);
+            Check(selection.ActualWidth >= 90 && AutomationProperties.GetName(selection).Contains("회의와 화면 공유"),
+                "Names stay accessible at the smallest window width.");
+            selection.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(selection)!, 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Pump();
+            Check(host.XlCharacterPicker == null && store.ActiveProfile(store.Read()) == meeting, "Esc closes without switching.");
             themes.Apply(WidgetTheme.Paper); Pump();
             Capture(host, "xl-paper.png");
             themes.UpdateSystemColors(new WidgetSystemColors(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black));
             Pump();
-            Check(!Clear(frame.BorderBrush) && !Clear(Profile(meeting).BorderBrush) && !Clear(key.BorderBrush),
+            Check(!Clear(frame.BorderBrush) && !Clear(((Button)view.FindName("FindKey")).BorderBrush) && !Clear(key.BorderBrush),
                 "High contrast restores visible controls without replacing the window.");
             themes.Apply(WidgetTheme.NeonGlass); Pump();
             Console.WriteLine("PASS XL flat frame, editing and high contrast edges, launcher-style flyouts, keyboard submenu and compact list.");
-            Console.WriteLine("PASS XL profile buttons and overflow, selected monitor, idle footer, title poses, hidden gear, settings and stale guard.");
+            Console.WriteLine("PASS XL character profiles, stale choices, Esc, selected monitor, idle footer, title poses, hidden gear, settings and stale guard.");
         }
         finally { host.Close(); Pump(); }
     }

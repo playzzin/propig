@@ -37,13 +37,26 @@ internal sealed partial class ProPigWindow
     {
         if (!IsXlCharacterEnabled) return;
         face.CommandParameter = face;
-        face.ToolTip = "그뚠이 변경 · 위젯 설정";
-        AutomationProperties.SetName(face, "그뚠이 변경 및 위젯 설정");
-        AutomationProperties.SetHelpText(face, "클릭하면 표정을 고르고, 끌면 위젯을 이동합니다.");
+        SetCharacterHint(face);
         face.ApplyTemplate();
         if (face.Template?.FindName("Character", face) is Image image &&
             QuickLauncherCompanion.Portrait(XlPose) is { } portrait)
             image.Source = portrait;
+    }
+
+    internal void RefreshDeckProfile()
+    {
+        if (!IsXlCharacterEnabled || CurrentDeck == null) return;
+        if (Template?.FindName("SettingsButton", this) is WidgetCharacterButton face) SetCharacterHint(face);
+    }
+
+    private void SetCharacterHint(WidgetCharacterButton face)
+    {
+        var profile = CurrentDeck?.ActiveProfileName;
+        var name = (profile == null ? "" : profile + " · ") + "프로필 전환 · 그뚠이 · 위젯 설정";
+        face.ToolTip = name;
+        AutomationProperties.SetName(face, name);
+        AutomationProperties.SetHelpText(face, "클릭하면 프로필과 표정을 고르고, 끌면 위젯을 이동합니다.");
     }
 
     private void ShowXlCharacterPicker(FrameworkElement face, Action settings)
@@ -52,10 +65,10 @@ internal sealed partial class ProPigWindow
         if (!IsLoaded || !face.IsVisible || Window.GetWindow(face) != this) return;
         var form = new StackPanel { Width = 274 };
         var actions = new UniformGrid { Columns = 2, Margin = new Thickness(0,0,0,8) };
-        form.Children.Add(actions);
         var body = new ScrollViewer { Content = form, MaxHeight = Math.Min(602,
             Math.Max(160, MonitorWorkArea().Height * .68)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        body.SetResourceReference(StyleProperty, "HabitScrollViewer");
         var panel = new Grid();
         var surface = new Border { Margin = new Thickness(7) };
         surface.SetResourceReference(StyleProperty, "WidgetFlyoutSurface");
@@ -64,9 +77,7 @@ internal sealed partial class ProPigWindow
         panel.Children.Add(body);
         var title = new TextBlock { Text = "제목줄 그뚠이", FontWeight = FontWeights.SemiBold, Margin = new Thickness(4,0,0,7) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-        form.Children.Add(title);
         var choices = new UniformGrid { Columns = 3 };
-        form.Children.Add(choices);
         var popup = new Popup
         {
             Placement = PlacementMode.Bottom, PlacementTarget = face, VerticalOffset = 4,
@@ -93,6 +104,15 @@ internal sealed partial class ProPigWindow
             if (!deck.InWidgetSettings) ActionChip("DeckQuickAdd", "＋ 키 추가", deck.AddFromFlyout);
             ActionChip("DeckQuickEdit", deck.IsEditing ? "편집 완료" : "키 편집", deck.QuickEdit);
         }
+        var profiles = !IsWidgetCollapsed ? deck?.ProfilePicker(face, Current, () =>
+        {
+            popup.IsOpen = false;
+            face.Focus();
+        }) : null;
+        if (profiles != null) form.Children.Add(profiles);
+        if (actions.Children.Count > 0) form.Children.Add(actions);
+        form.Children.Add(title);
+        form.Children.Add(choices);
         Button? focus = null;
         var active = ShowHeaderCharacter ? XlPose : "none";
         foreach (var (id, label) in QuickLauncherSkins.Mascots)
@@ -138,7 +158,7 @@ internal sealed partial class ProPigWindow
             settings();
         };
         form.Children.Add(configure);
-        bool Current() => XlCharacterPicker == popup && popup.IsOpen && face.IsVisible && IsLoaded;
+        bool Current() => XlCharacterPicker == popup && popup.IsOpen && face.IsVisible && IsLoaded && deck == CurrentDeck;
         void ClosePicker(object? sender, EventArgs e) => popup.IsOpen = false;
         panel.PreviewKeyDown += (_, e) =>
         {
@@ -147,7 +167,11 @@ internal sealed partial class ProPigWindow
             popup.IsOpen = false;
             face.Focus();
         };
-        popup.Opened += (_, _) => focus?.Focus();
+        popup.Opened += (_, _) =>
+        {
+            if (profiles != null) profiles.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            else focus?.Focus();
+        };
         popup.Closed += (_, _) =>
         {
             LocationChanged -= ClosePicker;

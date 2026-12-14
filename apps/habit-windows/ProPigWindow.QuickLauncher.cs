@@ -92,16 +92,18 @@ internal sealed partial class ProPigWindow
     }
 
     internal void UseLauncherDock(string mascot = QuickLauncherSkins.DefaultMascot, string layout = "vertical", int buttonCount = 4,
-        bool multipleProfiles = false, bool overflow = false)
+        bool overflow = false)
     {
         HasLauncherDock = true;
         launcherStartedVertical = layout == "vertical";
-        launcherOpen = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, multipleProfiles, overflow);
-        launcherFold = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, true, multipleProfiles, overflow);
-        // A profile selector or a page control can appear while the dock is closed. Preserve an
-        // intentional zoom across these known expanded shapes without guessing from width alone.
-        launcherKnownOpenSizes = (from profile in new[] { false, true } from more in new[] { false, true }
-            select QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, profile, more))
+        launcherOpen = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, false, overflow);
+        launcherFold = QuickLauncherArrangement.Desired(layout, buttonCount, mascot, true, overflow);
+        // Match both the old profile header and the new compact dock with or without page controls.
+        launcherKnownOpenSizes = new[] { false, true }.SelectMany(more => new[]
+            {
+                QuickLauncherArrangement.Desired(layout, buttonCount, mascot, overflow: more),
+                QuickLauncherArrangement.PreviousProfileSize(layout, buttonCount, mascot, more)
+            })
             .Concat(new[] { false, true }.Select(profile =>
                 QuickLauncherArrangement.PreviousToolbarSize(layout, buttonCount, mascot, profile)))
             .Where(size => size != launcherOpen).Concat(PreviousLauncherStripSizes(layout, buttonCount, mascot)).Distinct().ToArray();
