@@ -24,6 +24,7 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-activity"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-activity-child",65000);
         else if(args is ["--launcher-activity-child"]) DesktopLayerChecks.RunSta(Activity);
         else if(args is ["--launcher-aigit"]) Rooms();
+        else if(args is ["--launcher-share"]) Share();
         else return false;
         return true;
     }
@@ -33,6 +34,7 @@ internal static partial class LauncherFeatureChecks
         TryRun(["--launcher-search"]);
         TryRun(["--launcher-activity"]);
         Rooms();
+        Share();
     }
     private static void Pass(bool condition,string text)
     {

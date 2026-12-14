@@ -595,6 +595,8 @@ internal sealed partial class QuickLauncherView
                     var restore = Option("가져오기…","QuickLauncherProfileImport","새 프로필로 가져오기",()=>_ = TransferProfile(at,false));
                     restore.IsEnabled = state.Profiles.Count < QuickLauncherStore.MaxProfiles;
                     backup.Children.Add(restore);
+                    backup.Children.Add(Option("공유 파일 만들기…","LauncherShareExport","경로와 화면 정보를 제외해 공유",()=>LauncherTools.Safe(()=>ExportSelection(at))));
+                    backup.Children.Add(Option("공유 파일 열기…","LauncherShareImport","미리보기와 이 PC의 실행 대상 연결",()=>_ = ImportSelection(at)));
                     var named = Option("이름 지정 복제…", "QuickLauncherProfileCopyStart", "새 이름을 지정해 현재 프로필 복제", StartNamedCopy);
                     named.IsEnabled = start.IsEnabled;
                     backup.Children.Add(named);
