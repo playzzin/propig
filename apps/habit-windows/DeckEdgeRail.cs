@@ -10,7 +10,7 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed record DeckTab(string ProfileId, string Id, string Name, bool Active);
+internal sealed record DeckTab(string ProfileId, string Id, string Name, bool Active, int Count);
 
 // A separate, non-activating HWND keeps the edge reachable when the deck is minimized.
 // Only the thin strip occupies desktop input space until the pointer enters it.
@@ -104,7 +104,7 @@ internal sealed class DeckEdgeRail : Window
         foreach (var tab in tabs)
         {
             var n = strip.Children.Count + 1;
-            var line = new Border { CornerRadius = radius, Width = expanded ? 5 : double.NaN,
+            var line = new Border { CornerRadius = radius, Width = expanded ? 3 : double.NaN,
                 Opacity = expanded || tab.Active || SystemParameters.HighContrast ? 1 : .50 };
             line.SetResourceReference(Border.BackgroundProperty, tab.Active ? "GeuttunBrushAccent" : "HabitMuted");
             var card = new Border { Margin = new Thickness(0,1,0,1), CornerRadius = radius, Child = line,
@@ -119,6 +119,14 @@ internal sealed class DeckEdgeRail : Window
                     Width = 22, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10,0,3,0) };
                 index.SetResourceReference(TextBlock.ForegroundProperty, tab.Active ? "GeuttunBrushAccent" : "HabitMuted");
                 row.Children.Add(index);
+                var amount = new TextBlock { Text = tab.Count.ToString(), FontSize = 11, FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Segoe UI"), TextAlignment = TextAlignment.Center };
+                amount.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+                var badge = new Border { Child = amount, CornerRadius = new(8), Padding = new(6,1,6,2), MinWidth = 24,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new(3,0,9,0) };
+                badge.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken");
+                DockPanel.SetDock(badge, Dock.Right);
+                row.Children.Add(badge);
                 var name = new TextBlock { Text = tab.Name, FontWeight = FontWeights.SemiBold, FontSize = 13,
                     VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0,0,8,0) };
                 name.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
@@ -129,10 +137,11 @@ internal sealed class DeckEdgeRail : Window
                 card.MouseEnter += (_, _) => Shade(true);
                 card.MouseLeave += (_, _) => Shade(false);
             }
-            var button = new Button { Content = card, ToolTip = expanded ? tab.Name : null,
+            var button = new Button { Content = card, ToolTip = expanded ? $"{tab.Name} · 키 {tab.Count}개" : null,
                 Focusable = false, Cursor = Cursors.Hand, Template = TabTemplate };
             AutomationProperties.SetAutomationId(button, "DeckTab-" + tab.Id);
             AutomationProperties.SetName(button, tab.Name + " 페이지 열기");
+            AutomationProperties.SetHelpText(button, $"이 페이지에서 보이는 키 {tab.Count}개");
             AutomationProperties.SetItemStatus(button, tab.Active ? "선택됨" : "");
             button.Click += (_, _) =>
             {

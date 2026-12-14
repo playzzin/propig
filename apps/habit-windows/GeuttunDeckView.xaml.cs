@@ -33,6 +33,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        ConfigureFinder();
         ConfigureInspector();
         ConfigureWidgetTab();
         ConfigureXLNavigation();
@@ -126,6 +127,8 @@ internal sealed partial class GeuttunDeckView : UserControl
     }
 
     private static string SlotName(int slot) => $"{slot + 1}번 키";
+    private string EmptyCaption(int slot) => editing && Page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가"
+        : slot == addSlot ? " · 빈 자리 · 키 추가" : " · 빈 자리";
     internal void OpenEditor() => SetEditing(true);
     internal bool IsEditing => editing;
 
@@ -343,6 +346,8 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
+        successTimer.Stop();
+        if (!warning && !editing && message.StartsWith('✓')) successTimer.Start();
         if (message.Length == 0) message = RestingStatus();
         feedbackWarning = warning;
         Feedback.Text = message;
@@ -357,6 +362,11 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private bool linksLoaded;
     private Dictionary<string, LauncherGroupChoice> linkedChoices = [];
+    private void ReadLinkedChoices()
+    {
+        try { linkedChoices = store.LinkedLauncher.GroupChoices().ToDictionary(c => c.Target); linksLoaded = true; }
+        catch (Exception e) when (ExpectedError(e)) { linkedChoices.Clear(); linksLoaded = false; }
+    }
     private string LinkedCaption(GeuttunDeckKey key, string fallback) => key.Action == "launcher-group"
         ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : MissingProfile(key) ? "연결 끊김" : fallback;
 
@@ -383,6 +393,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             if (!IsLoaded || !current()) return;
             linksLoaded = false;
+            CloseFinder();
             if (Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true) Display();
         });
     }
@@ -396,11 +407,9 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void Display()
     {
+        CloseFinder();
         if (!linksLoaded && Page?.Keys.Values.Any(k => k.Action == "launcher-group") == true)
-        {
-            try { linkedChoices = store.LinkedLauncher.GroupChoices().ToDictionary(c => c.Target); linksLoaded = true; }
-            catch (Exception e) when (ExpectedError(e)) { linkedChoices.Clear(); }
-        }
+            ReadLinkedChoices();
         FitKeyGrid();
         ArrangeRunKeys();
         SyncSelectionPage();
@@ -441,8 +450,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             var button = buttons[i];
             button.IsEnabled = page != null;
             var back = IsBackSlot(i);
-            var empty = editing && page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가" : " · 빈 자리";
-            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? empty : " · " + LinkedCaption(key, key.Title));
+            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? EmptyCaption(i) : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
             if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);

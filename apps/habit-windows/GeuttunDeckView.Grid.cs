@@ -15,13 +15,14 @@ internal sealed partial class GeuttunDeckView
         {
             if (GridPicker.IsOpen && state != null) PopulateGridPicker();
         };
-        GridChoices.PreviewKeyDown += (_,e) =>
+        GridPanel.PreviewKeyDown += (_,e) =>
         {
             if (e.Key != Key.Escape) return;
             GridPicker.IsOpen = false;
             ModelPitch.Focus();
             e.Handled = true;
         };
+        GridPicker.Closed += (_,_) => { if (!GridPicker.IsOpen) GridStyleChoices.Content = null; };
         Unloaded += (_,_) => GridPicker.IsOpen = false;
         FirstFreeKey.Click += (_,_) => AddToFirstFree();
         FirstFreeLauncher.Click += (_,_) => AddToFirstFree("launcher-group");
@@ -64,6 +65,19 @@ internal sealed partial class GeuttunDeckView
     {
         if (state == null || !current() || InWidgetSettings || RegistrationInProgress || editorDialogOpen) return;
         if (GridPicker.IsOpen) { GridPicker.IsOpen = false; return; }
+        var openedAt = revision;
+        DeckPreferences? styles = null;
+        if (!editing && Page?.Background == null)
+            styles = host?.CreateDeckStylePicker(this, () =>
+            {
+                if (!GridPicker.IsOpen || GridStyleChoices.Content != styles || !current() || editing ||
+                    openedAt != revision || RegistrationInProgress) return false;
+                GridPicker.IsOpen = false;
+                ModelPitch.Focus();
+                return true;
+            });
+        GridStyleChoices.Content = styles;
+        GridStyleChoices.Margin = styles == null ? default : new Thickness(0,0,0,14);
         GridPinNext.IsChecked = GeuttunDeckGrid.Pinned(state);
         PopulateGridPicker();
     }
@@ -141,8 +155,9 @@ internal sealed partial class GeuttunDeckView
     {
         var grid = state == null ? GeuttunDeckGrid.Default : GeuttunDeckGrid.For(state);
         ModelPitch.IsEnabled = state != null;
-        GridLabel.Text = grid.Label;
-        AutomationProperties.SetName(ModelPitch,$"키 배열 {grid.Label} 변경");
+        GridLabel.Text = Gathered ? "모아 보기" : grid.Label;
+        AutomationProperties.SetName(ModelPitch, Gathered ? $"모아 보기 · 키 배열 {grid.Label} 변경" : $"키 배열 {grid.Label} 변경");
+        ModelPitch.ToolTip = editing ? "현재 프로필의 키 배열 변경" : "실행 화면 구성 · 키 배열 변경";
         if (grid == boundGrid) return;
         boundGrid = grid;
         GridPicker.IsOpen = false;

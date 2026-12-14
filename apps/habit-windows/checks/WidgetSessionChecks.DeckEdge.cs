@@ -152,6 +152,7 @@ internal static partial class WidgetSessionChecks
         await Idle();
         Press(Control("Edit"));
         await Idle();
+        await ExerciseDeckFinder(window, store, layout, shopping, apps);
         window.Close();
         await Idle();
         Check(Rails().Length == 0, "No orphaned topmost window after close.");

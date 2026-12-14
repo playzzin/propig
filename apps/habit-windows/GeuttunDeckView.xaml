@@ -137,6 +137,21 @@
                         AutomationProperties.Name="그뚠뎃 프로필 관리" ToolTip="프로필 관리 · 앱 연결과 백업"/>
             </DockPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="FindKey" Style="{DynamicResource XlNavigation}" MinHeight="30" MinWidth="31"
+                        Margin="3,0,0,0" Padding="7,2" ToolTip="키·페이지 찾기 및 연결 점검 (Ctrl+K)"
+                        AutomationProperties.Name="키·페이지 찾기" AutomationProperties.AcceleratorKey="Ctrl+K">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.6"
+                              Stroke="{DynamicResource HabitText}" Data="M7,1 A6,6 0 1 0 7.01,1 M11,11 L16,16"/>
+                        <TextBlock x:Name="FindLabel" Text="찾기" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        <Border x:Name="FindHotkey" CornerRadius="4" Padding="4,1" Margin="7,0,0,0"
+                                Background="{DynamicResource GeuttunBrushSurfaceSunken}">
+                            <TextBlock Text="Ctrl K" FontFamily="Segoe UI" Foreground="{DynamicResource HabitMuted}" FontSize="11"/>
+                        </Border>
+                    </StackPanel>
+                </Button>
+                <Popup x:Name="FinderPopup" PlacementTarget="{Binding ElementName=FindKey}" Placement="Bottom"
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"/>
                 <Button x:Name="ModelPitch" Style="{DynamicResource XlChip}" Margin="6,0,5,0" Padding="7,3" MinHeight="28"
                         AutomationProperties.AutomationId="XLGridPicker" ToolTip="현재 프로필의 키 배열 변경">
                     <StackPanel Orientation="Horizontal">
@@ -150,7 +165,8 @@
                        AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
                     <Grid TextElement.Foreground="{DynamicResource HabitText}">
                         <Border Margin="7" Style="{DynamicResource WidgetFlyoutSurface}"/>
-                        <StackPanel Margin="20" Width="236" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
+                        <StackPanel x:Name="GridPanel" Margin="20" Width="250" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
+                            <ContentControl x:Name="GridStyleChoices" Focusable="False" HorizontalContentAlignment="Stretch"/>
                             <TextBlock Text="이 프로필의 키 배열" FontWeight="SemiBold" FontSize="14" Margin="3,0,0,7"/>
                             <UniformGrid x:Name="GridChoices" Columns="2" Rows="2"/>
                             <CheckBox x:Name="GridPinNext" Content="우하단 ‘다음 페이지’ 위치 유지"

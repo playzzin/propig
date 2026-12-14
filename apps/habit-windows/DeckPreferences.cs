@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -6,7 +7,8 @@ using System.Windows.Controls.Primitives;
 namespace ProPig.Habits;
 
 // Presentation lives with this window, never in an exported profile or a hardware key.
-internal sealed record DeckAppearance(string Side = "off", bool Invisible = false, string Align = "center", bool Classic = false)
+internal sealed record DeckAppearance(string Side = "off", bool Invisible = false, string Align = "center", bool Classic = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Gather = false)
 {
     internal bool Enabled => Side is "left" or "right" or "both";
     internal bool Includes(bool right) => Side == "both" || Side == (right ? "right" : "left");
@@ -19,11 +21,13 @@ internal sealed class DeckPreferences : StackPanel
     private readonly StackPanel details = new();
     private readonly TextBlock hint = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4,4,4,6) };
 
-    internal DeckPreferences(Action<Func<WidgetWindowOptions, WidgetWindowOptions>> save)
+    internal DeckPreferences(Action<Func<WidgetWindowOptions, WidgetWindowOptions>> save, bool styleOnly = false)
     {
         AutomationProperties.SetAutomationId(this, "DeckPreferences");
-        Group(this, "실행 화면 구성", "Style", a => a.Classic ? "classic" : "icons",
-            (a, v) => a with { Classic = v == "classic" }, ("icons", "런처형"), ("classic", "기존 키패드"));
+        Group(this, "실행 화면 구성", "Style", a => a.Classic ? "classic" : a.Gather ? "gather" : "icons",
+            (a, v) => a with { Classic = v == "classic", Gather = v == "gather" },
+            ("icons", "런처형"), ("gather", "모아 보기"), ("classic", "기존 키패드"));
+        if (styleOnly) return;
         Group(this, "화면 가장자리 탭", "Side", a => a.Enabled ? a.Side : "off", (a, v) => a with { Side = v },
             ("off", "끄기"), ("left", "왼쪽"), ("right", "오른쪽"), ("both", "양쪽"));
         Children.Add(details);
@@ -49,6 +53,13 @@ internal sealed class DeckPreferences : StackPanel
                 chip.SetResourceReference(StyleProperty, "XlChip");
                 AutomationProperties.SetAutomationId(chip, "Deck" + id + "-" + code);
                 AutomationProperties.SetName(chip, caption + " " + label);
+                if (id == "Style")
+                    chip.ToolTip = code switch
+                    {
+                        "gather" => "등록한 키만 창 너비에 맞춰 모아요. 편집할 때는 원래 배치로 돌아가요.",
+                        "classic" => "모든 키를 색상이 있는 키패드로 표시해요.",
+                        _ => "빈자리와 키 번호를 그대로 두고 아이콘으로 표시해요."
+                    };
                 refresh.Add(a =>
                 {
                     var selected = read(a) == code;
