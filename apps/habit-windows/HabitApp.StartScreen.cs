@@ -91,7 +91,7 @@ internal sealed partial class HabitApp
             ToolTip = "그뚠뎃을 직접 실행할 때 열 화면입니다. Windows 로그인 시 저장된 위젯 복원에는 영향을 주지 않습니다." };
         label.SetResourceReference(Control.ForegroundProperty, "HabitMuted");
         selector.SetResourceReference(FrameworkElement.StyleProperty, "WidgetWeatherCities");
-        selector.Items.Add("그뚠XL");
+        selector.Items.Add("그뚠뎃");
         selector.Items.Add("위젯 관리");
         selector.SelectedIndex = choices.StartInManager ? 1 : 0;
         label.Target = selector;
@@ -124,7 +124,7 @@ internal sealed partial class HabitApp
         var summon = new TextBlock { Text = XLSummonDescription, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 3, 0, 0) };
         summon.SetResourceReference(TextBlock.ForegroundProperty,
             xlSummonHotkey?.RegistrationError == null ? "HabitMuted" : "GeuttunBrushStatusAttention");
-        AutomationProperties.SetName(summon, "그뚠XL 호출 단축키: " + XLSummonDescription);
+        AutomationProperties.SetName(summon, "그뚠뎃 호출 단축키: " + XLSummonDescription);
         return new StackPanel { Margin = new Thickness(0, 2, 0, 3), Children =
         {
             new WrapPanel { Children = { label, selector } }, error, summon

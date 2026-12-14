@@ -114,7 +114,7 @@ internal static class GeuttunDeckGroupChecks
         Check(Group(pruned).Keys[2] is { Action: "none", Target: "" }, "페이지 삭제가 묶음 안 링크까지 정리합니다.");
         store.RemovePage(home);
         Check(store.Read().Pages.All(page => !page.IsGroup), "부모 페이지 삭제와 함께 묶음을 정리합니다.");
-        Console.WriteLine("PASS XL 키 묶음 저장, 버전 2·3·4 바이트 복원과 5, 깊이 및 뒤로 칸 제한, 복제·내보내기·가져오기·스냅샷과 페이지 정리");
+        Console.WriteLine("PASS 그뚠뎃 키 묶음 저장, 버전 2·3·4 바이트 복원과 5, 깊이 및 뒤로 칸 제한, 복제·내보내기·가져오기·스냅샷과 페이지 정리");
 
         void VerifyRemap(GeuttunDeckState copy)
         {
@@ -282,7 +282,7 @@ internal static class GeuttunDeckGroupChecks
                 PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/back"]) == "geuttun-xl/group/back" &&
                 PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/50"]) != null &&
                 PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/51"]) == null, "장치 명령을 검증합니다.");
-            Console.WriteLine("PASS XL 키 묶음 600ms 드래그·빠른 교환·들어가 놓기, 자동 이름과 미리보기, 선택·복사·삭제·실행 취소, 검색 초점 및 실행·장치 돌아오기");
+            Console.WriteLine("PASS 그뚠뎃 키 묶음 600ms 드래그·빠른 교환·들어가 놓기, 자동 이름과 미리보기, 선택·복사·삭제·실행 취소, 검색 초점 및 실행·장치 돌아오기");
         }
         finally { host.Close(); }
     }

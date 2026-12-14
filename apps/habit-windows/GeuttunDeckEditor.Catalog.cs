@@ -11,27 +11,7 @@ namespace ProPig.Habits;
 
 internal static partial class GeuttunDeckEditor
 {
-    private sealed record ActionKind(string Id, string Name, string Group, string Keywords, string Example);
-    private static readonly ActionKind[] Catalog =
-    [
-        new("widget","그뚠뎃 위젯 열기","그뚠뎃","시계 날씨 메모 할 일 달력 시스템","아래에서 열 위젯을 선택하세요."),
-        new("launcher-group","실행 그룹 연결","그뚠뎃","그뚠런처 그룹 바로가기 한 번에 실행","런처에서 그룹을 편집하면 이 키에도 반영됩니다."),
-        new("layouts","저장한 위젯 배치 열기","그뚠뎃","레이아웃 작업 환경","저장한 위젯 배치 목록을 엽니다."),
-        new("web","웹 열기","파일·앱·웹","주소 링크 브라우저 사이트 URL HTTP HTTPS","https://로 시작하는 웹 주소를 입력하세요."),
-        new("app","앱 열기","파일·앱·웹","Windows 프로그램 실행 바로가기 exe lnk","이 PC의 앱 또는 Windows 바로가기를 선택하세요."),
-        new("file","파일 열기","파일·앱·웹","문서 이미지 사진 자료","연결된 프로그램으로 열 파일을 선택하세요."),
-        new("folder","폴더 열기","파일·앱·웹","디렉터리 탐색기","파일 탐색기에서 열 폴더를 선택하세요."),
-        new("reveal","파일 위치 열기","파일·앱·웹","디렉터리 탐색기 경로","위치를 볼 파일을 선택하세요."),
-        new("hotkey","단축키","키보드","기록 키 조합 Windows 브라우저 OBS Ctrl Alt Shift Win","키보드로 조합을 입력하거나 목록에서 고르세요."),
-        new("group","키 폴더","페이지","묶기 모음 페이지","누르면 안쪽 키 화면을 엽니다."),
-        new("page","지정한 페이지로 이동","페이지","특정 페이지 전환 이동","이 프로필에서 이동할 페이지를 선택하세요."),
-        new("next-page","다음 페이지","페이지","다음으로 넘기기 전환","이 프로필의 다음 페이지로 이동합니다."),
-        new("previous-page","이전 페이지","페이지","뒤로 이동 전환","이 프로필의 이전 페이지로 이동합니다."),
-        new("audio","음소거 전환","기타","오디오 스피커 마이크 소리 음량 음성 mute","스피커 또는 마이크를 선택하세요."),
-        new("sequence","연속 동작","기타","순서 단계 대기 여러 동작","실행할 동작과 대기 시간을 순서대로 정하세요."),
-        new("none","동작 없음","기타","미지정 비우기 빈 키","키 이름과 모양을 표시합니다.")
-    ];
-    private static ActionKind Kind(string id) => Catalog.FirstOrDefault(k=>k.Id==id) ?? Catalog[^1];
+    private static GeuttunDeckAction Kind(string id) => GeuttunDeckActions.Known(id);
     private static readonly (string Id, string Name)[] AudioTargets =
     [
         ("speaker", "스피커 음소거 전환"), ("mic", "마이크 음소거 전환")
@@ -48,7 +28,10 @@ internal static partial class GeuttunDeckEditor
             "launcher-group" => "실행 그룹",
             "page" => pages.FirstOrDefault(page => page.Id == step.Target)?.Name,
             "audio" => AudioTargets.FirstOrDefault(choice => choice.Id == step.Target).Name,
-            "app" or "file" or "folder" or "reveal" => Path.GetFileName(step.Target.TrimEnd('\\', '/')),
+            GeuttunDeckActions.Media => GeuttunDeckMedia.Find(step.Target)?.Name,
+            // Only its id is known here. The editor and the key show the profile's name.
+            GeuttunDeckActions.Profile => null,
+            _ when Kind(step.Action).LocalPath => Path.GetFileName(step.Target.TrimEnd('\\', '/')),
             _ => step.Target
         };
         return string.IsNullOrEmpty(target) ? Kind(step.Action).Name : target;
@@ -65,16 +48,18 @@ internal static partial class GeuttunDeckEditor
 
     internal static CatalogPlacement? FindCatalogPlacement(GeuttunDeckCatalogDrag.ActionId id, IReadOnlyList<GeuttunDeckPage> pages)
     {
-        var kind = Catalog.FirstOrDefault(action => action.Id == id.Action);
+        var kind = GeuttunDeckActions.Find(id.Action);
         if (kind == null) return null;
         GeuttunDeckKey DefaultKey(string title, string target) =>
             new(title, kind.Id, target, Swatches[0].Color, Symbols[0].Id);
 
         if (id.Target is not { } target)
         {
-            var key = kind.Id is "layouts" or "next-page" or "previous-page" or "none" ? DefaultKey(kind.Name, "") : null;
-            return new(key);
+            // Actions that need a target, or steps, open the editor instead of filling the key.
+            return new(kind.Accepts("") ? DefaultKey(kind.Name, "") : null);
         }
+
+        if (kind.Id == GeuttunDeckActions.Media) return GeuttunDeckMedia.Find(target) is { } media ? new(media.ToKey()) : null;
 
         if (kind.Id == "audio")
         {
@@ -95,7 +80,7 @@ internal static partial class GeuttunDeckEditor
 
     private static ComboBox ActionChoices(string name, string selected, bool step)
     {
-        var values = Catalog.Where(kind => (kind.Id != "group" || selected == "group") &&
+        var values = GeuttunDeckActions.All.Where(kind => (kind.Id != "group" || selected == "group") &&
             (!step || kind.Id == "none" || GeuttunDeckKeyLogic.StepAction(kind.Id)))
             .Select(kind => (kind.Id, kind.Name));
         var combo = Choices(name, values, selected);
@@ -123,12 +108,14 @@ internal static partial class GeuttunDeckEditor
     private static TextBox AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip,
         bool includeGroups, Func<string> currentAction, out Action refreshTiles)
     {
-        var actions = Catalog.Where(kind => kind.Id != "group" || includeGroups).Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
+        var actions = GeuttunDeckActions.All.Where(kind => kind.Id != "group" || includeGroups).Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
             kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
         var audio = AudioTargets.Select(target => new Pick("audio", target.Id, target.Name, "오디오",
             target.Name + " 오디오 소리 mute")).ToArray();
-        var browseRows = actions.Concat(widgets).Concat(audio).ToArray();
+        var media = GeuttunDeckMedia.All.Select(target => new Pick(GeuttunDeckActions.Media, target.Id, target.Name, "재생 · 음량",
+            target.Name + " " + Kind(GeuttunDeckActions.Media).Keywords)).ToArray();
+        var browseRows = actions.Concat(widgets).Concat(media).Concat(audio).ToArray();
         var index = browseRows
             .Concat(pages.Where(page => !page.IsGroup).Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckShortcutField.Presets.Select(preset =>

@@ -523,7 +523,7 @@ internal sealed partial class QuickLauncherView
             $"‘{group.Items[index!.Value].Title}’ 항목을 그룹에서 제거할까요?", group.Id);
         if (all || last)
         {
-            var hint = Label("칸을 비우면 실행 그룹과 XL 연결이 사라져요.\n원본 파일은 그대로 남아요.", 11, "HabitMuted");
+            var hint = Label("칸을 비우면 실행 그룹과 그뚠뎃 연결이 사라져요.\n원본 파일은 그대로 남아요.", 11, "HabitMuted");
             hint.TextWrapping = TextWrapping.Wrap;
             hint.TextTrimming = TextTrimming.None;
             form.Children.Add(hint);

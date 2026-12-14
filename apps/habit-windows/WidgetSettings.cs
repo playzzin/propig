@@ -21,7 +21,7 @@ internal sealed class WidgetSettings
 
     internal WidgetSettings(WidgetEntry entry, WidgetSettingsActions actions)
     {
-        Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
+        Window = new ProPigWindow(entry.WindowName + " · 위젯 설정", 400, 550, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
         panel = new WidgetSettingsPanel(entry, actions, close: Window.Close);
         Window.Content = panel;

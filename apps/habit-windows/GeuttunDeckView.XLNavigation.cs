@@ -265,7 +265,7 @@ internal sealed partial class GeuttunDeckView
         ScreenNotice.Text = notice;
         var help = screenReadFailed ? "연결된 화면을 확인할 수 없습니다. Windows 디스플레이 설정을 확인하세요."
             : missing ? "저장한 화면이 연결되지 않았습니다. 화면을 다시 연결하거나 자동 또는 다른 화면을 선택하세요."
-            : "자동은 앱·폴더·웹을 XL 화면에서 엽니다. 그뚠뎃 위젯은 기존 배치를 유지합니다.";
+            : "자동은 앱·폴더·웹을 그뚠뎃이 있는 화면에서 엽니다. 위젯은 기존 배치를 유지합니다.";
         ScreenNotice.ToolTip = help;
         AutomationProperties.SetName(ScreenNotice, notice.Length > 0 ? help : "");
         ScreenNotice.Visibility = notice.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -403,7 +403,7 @@ internal sealed partial class GeuttunDeckView
         { partners.Items.Add(new MenuItem { Header = "런처 프로필을 읽을 수 없습니다.", IsEnabled = false }); }
         menu.Items.Add(partners);
         var pin = new MenuItem { Header = "지금 프로필 잠그기", Icon = WidgetFlyout.Icon("\uE72E"), IsCheckable = true, IsChecked = snapshot.AutoProfilesLocked,
-            ToolTip = "XL과 런처의 자동 전환을 함께 잠급니다. 직접 선택은 가능합니다." };
+            ToolTip = "그뚠뎃과 런처의 자동 전환을 함께 잠급니다. 직접 선택은 가능합니다." };
         AutomationProperties.SetAutomationId(pin, "XLProfileLock");
         pin.Click += (_, _) =>
         {
@@ -412,7 +412,7 @@ internal sealed partial class GeuttunDeckView
             {
                 state = store.SetAutoProfilesLocked(pin.IsChecked);
                 autoProfiles?.Refresh(state);
-                Say(pin.IsChecked ? "XL과 런처 프로필을 잠갔습니다." : "프로필 잠금을 풀었습니다.");
+                Say(pin.IsChecked ? "그뚠뎃과 런처 프로필을 잠갔습니다." : "프로필 잠금을 풀었습니다.");
             });
         };
         menu.Items.Add(pin);
@@ -518,7 +518,7 @@ internal sealed partial class GeuttunDeckView
             if (!Available()) return;
             if (snapshots.Count == 0)
             {
-                Say("복원할 이전 XL 배치가 없습니다.");
+                Say("복원할 이전 그뚠뎃 배치가 없습니다.");
                 return;
             }
 

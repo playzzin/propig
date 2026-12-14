@@ -597,7 +597,7 @@ internal static class GeuttunDeckPressLogicChecks
             Check(view.IsEditing && ((GroupBox)view.FindName("InspectorHost")).IsVisible &&
                 !host.OwnedWindows.OfType<ProPigWindow>().Any(window => window.IsVisible) &&
                 status.Text == "! 연속 동작: 중단했습니다.",
-                "연속 동작을 중단하고 기존 XL 창에 편집 패널과 결과를 표시합니다.");
+                "연속 동작을 중단하고 기존 그뚠뎃 창에 편집 패널과 결과를 표시합니다.");
             Click((Button)view.FindName("Edit"));
             Advance(1000);
             Calls("memo-workspace");

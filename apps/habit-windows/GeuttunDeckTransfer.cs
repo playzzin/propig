@@ -14,7 +14,7 @@ internal static class GeuttunDeckTransfer
     private const int Limit = 40 * 1024 * 1024;
     // Both older branches exported version 4. Combining groups and GIFs needs its own portable version.
     private const int GroupOrAnimationVersion = 4, GroupsAndAnimationVersion = 5;
-    private const int GridVersion = 6;
+    private const int GridVersion = 6, MediaVersion = 7;
     private sealed record Portable(string Format, int Version, string Name, string ActivePageId, List<GeuttunDeckPage> Pages,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckGrid? Grid = null);
 
@@ -26,10 +26,10 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: >= 1 and <= GridVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
+        if (transfer is not { Format: Format, Version: >= 1 and <= MediaVersion, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxStoredPages } ||
             transfer.Pages.Any(page => page?.Keys == null || page.Keys.Values.Any(key => key == null || !key.HasValidArtwork)))
-            throw new InvalidDataException("그뚠XL 프로필과 키 그림의 형식을 확인해 주세요.");
-        DisconnectGroups(transfer.Pages);
+            throw new InvalidDataException("그뚠뎃 프로필과 키 그림의 형식을 확인해 주세요.");
+        DisconnectLocalLinks(transfer.Pages);
         GeuttunDeckGrid.Validate(transfer.Grid);
         if (transfer.Version < GridVersion && GeuttunDeckGrid.Expanded(transfer.Pages) ||
             transfer.Pages.Any(page => page.Keys.Keys.Any(k => k is < 0 or >= GeuttunDeckGrid.Maximum)))
@@ -38,19 +38,22 @@ internal static class GeuttunDeckTransfer
         var animation = GeuttunDeckStore.HasAnimatedIcons(transfer.Pages);
         if (transfer.Version < GroupOrAnimationVersion && (groups || animation || transfer.Pages.Count > GeuttunDeckStore.MaxPages) ||
             transfer.Version < GroupsAndAnimationVersion && groups && animation)
-            throw new InvalidDataException("가져올 그뚠XL 프로필의 버전을 확인해 주세요.");
+            throw new InvalidDataException("가져올 그뚠뎃 프로필의 버전을 확인해 주세요.");
         return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")), transfer.Grid);
     }
 
-    // A portable profile must never select an existing local group, even if its IDs are known.
-    private static void DisconnectGroups(List<GeuttunDeckPage> pages)
+    private static bool UsesMedia(IEnumerable<GeuttunDeckPage> pages) =>
+        pages.Any(page => page.Keys.Values.Any(key => key.Actions().Any(step => step.Action == GeuttunDeckActions.Media)));
+
+    // A portable profile must never select an existing local group or profile, even if its IDs are known.
+    private static void DisconnectLocalLinks(List<GeuttunDeckPage> pages)
     {
         for (int i = 0; i < pages.Count; i++)
         {
             var page = pages[i];
-            if (!page.Keys.Values.Any(k => k.Action == "launcher-group")) continue;
+            if (!page.Keys.Values.Any(k => GeuttunDeckActions.IsLocalLink(k.Action))) continue;
             pages[i] = page with { Keys = page.Keys.ToDictionary(p => p.Key, p =>
-                p.Value.Action == "launcher-group" ? p.Value with { Action="none",Target="" } : p.Value) };
+                GeuttunDeckActions.IsLocalLink(p.Value.Action) ? p.Value with { Action="none",Target="" } : p.Value) };
         }
     }
 
@@ -62,7 +65,7 @@ internal static class GeuttunDeckTransfer
         var snapshot = store.Read();
         var profile = store.Profiles(snapshot).Single(p => p.Id == store.ActiveProfile(snapshot));
         var pages = GeuttunDeckStore.TransferPages(snapshot.Pages, out var omitted);
-        DisconnectGroups(pages);
+        DisconnectLocalLinks(pages);
         var groups = pages.Any(page => page.IsGroup);
         var animation = GeuttunDeckStore.HasAnimatedIcons(pages);
         var version = groups && animation ? GroupsAndAnimationVersion : groups || animation ? GroupOrAnimationVersion :
@@ -70,6 +73,7 @@ internal static class GeuttunDeckTransfer
             pages.Any(page => page.Background != null) ? 2 : 1;
         var grid = GeuttunDeckGrid.For(snapshot);
         if (GeuttunDeckGrid.Expanded(pages)) version = GridVersion;
+        if (UsesMedia(pages)) version = MediaVersion;
         var transfer = new Portable(Format, version, profile.Name, snapshot.ActivePageId, pages, grid == GeuttunDeckGrid.Default ? null : grid);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
@@ -127,15 +131,15 @@ internal static class GeuttunDeckTransfer
             try
             {
                 var initial = store.ActiveProfile(store.Read());
-                var dialog = new SaveFileDialog { Title = "현재 XL 프로필 내보내기", FileName = "그뚠XL" + Extension,
-                    DefaultExt = Extension, Filter = "그뚠XL 프로필|*" + Extension, OverwritePrompt = true };
+                var dialog = new SaveFileDialog { Title = "현재 그뚠뎃 프로필 내보내기", FileName = "그뚠뎃" + Extension,
+                    DefaultExt = Extension, Filter = "그뚠뎃 프로필|*" + Extension, OverwritePrompt = true };
                 bool SameProfile() => current() && store.ActiveProfile(store.Read()) == initial;
                 if (dialog.ShowDialog(owner) != true || !SameProfile()) return;
-                var hasLinks = store.Read().Pages.Any(p => p.Keys.Values.Any(k => k.Action == "launcher-group"));
+                var hasLinks = store.Read().Pages.Any(p => p.Keys.Values.Any(k => GeuttunDeckActions.IsLocalLink(k.Action)));
                 var omitted = Write(dialog.FileName, store, SameProfile);
                 view.ShowProfileStatus((omitted == 0 ? "✓ 현재 프로필의 키와 아이콘을 파일에 저장했습니다." :
                     $"✓ 프로필을 내보냈습니다. 읽을 수 없는 그림 {omitted}개는 복사본에서 기본 아이콘으로 표시됩니다.") +
-                    (hasLinks ? " 실행 그룹은 가져온 PC에서 다시 연결하세요." : ""));
+                    (hasLinks ? " 실행 그룹과 프로필 전환 키는 가져온 PC에서 다시 연결하세요." : ""));
             }
             catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }
             finally { busy = false; }
@@ -148,8 +152,8 @@ internal static class GeuttunDeckTransfer
             {
                 var initial = store.ActiveProfile(store.Read());
                 bool SameProfile() => current() && store.ActiveProfile(store.Read()) == initial;
-                var dialog = new OpenFileDialog { Title = "XL 프로필 또는 이전 .sdProfile 폴더의 manifest.json 선택",
-                    Filter = "그뚠XL · 이전 XL 프로필|*.geuttun-xl.json;manifest.json|그뚠XL 프로필|*.geuttun-xl.json|이전 XL 프로필|manifest.json",
+                var dialog = new OpenFileDialog { Title = "그뚠뎃 프로필 또는 이전 .sdProfile 폴더의 manifest.json 선택",
+                    Filter = "그뚠뎃 · Stream Dock XL 프로필|*.geuttun-xl.json;manifest.json|그뚠뎃 프로필|*.geuttun-xl.json|Stream Dock XL 프로필|manifest.json",
                     CheckFileExists = true, DereferenceLinks = false };
                 if (dialog.ShowDialog(owner) != true || !SameProfile()) return;
                 view.ShowProfileStatus("… 프로필을 읽는 중입니다.");
@@ -158,8 +162,8 @@ internal static class GeuttunDeckTransfer
                 store.InspectImport(transfer);
                 var count = transfer.Pages.Sum(p => p.Keys.Count);
                 string pending = transfer.Unassigned == 0 ? "" : $"\n동작을 다시 지정할 키 {transfer.Unassigned}개는 이름과 자리를 유지합니다.";
-                if (MessageBox.Show(owner, $"‘{transfer.Name}’ · 페이지 {transfer.Pages.Count}개 · 키 {count}개{pending}\n\n새 XL 프로필에 복사할까요? 기존 배치와 원본 파일은 유지됩니다.",
-                        "그뚠XL 프로필 가져오기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                if (MessageBox.Show(owner, $"‘{transfer.Name}’ · 페이지 {transfer.Pages.Count}개 · 키 {count}개{pending}\n\n새 그뚠뎃 프로필에 복사할까요? 기존 배치와 원본 파일은 유지됩니다.",
+                        "그뚠뎃 프로필 가져오기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
                     view.ShowProfileStatus("가져오기를 취소했습니다.");
                     return;

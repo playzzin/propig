@@ -32,6 +32,9 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
         HabitViews.Where(match).Select(view => HabitTracker with { HabitView = view.View }).FirstOrDefault();
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
+    // The name inside window titles. Stream Dock workspace restore finds windows by title, so the main deck
+    // keeps 그뚠xl there although people see 그뚠뎃 everywhere else.
+    internal string WindowName => Id == "geuttun-xl" ? "그뚠xl" : Label;
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal string OpenActionLabel(bool open, bool hidden) =>
         Label + (hidden ? " · 숨김 · 다시 표시" : open ? " · 창 찾기" : " · 열기");
@@ -73,7 +76,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
             "clock" => ["시계날씨", "월간달력", "날씨예보"],
             "quick-launcher" => ["빠른실행", "그룹실행", "앱런처", "launcher"],
-            "geuttun-xl" => ["그뚠엑스엘", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
+            "geuttun-xl" => ["그뚠XL", "그뚠엑스엘", "스트림독", "스트림덱", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
             "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []

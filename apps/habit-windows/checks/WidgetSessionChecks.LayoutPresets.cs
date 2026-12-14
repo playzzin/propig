@@ -68,7 +68,7 @@ internal static partial class WidgetSessionChecks
         Expander? Starter() => Visuals<Expander>(main).SingleOrDefault(item => item.IsVisible && Equals(item.Header, "예시 배치로 시작하기"));
         bool StarterVisible() => Starter() != null;
         IEnumerable<ProPigWindow> Widgets() => app.Windows.OfType<ProPigWindow>().Where(window => window.IsDesktopWidget);
-        ProPigWindow? Find(string id) => Widgets().SingleOrDefault(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+        ProPigWindow? Find(string id) => Widgets().SingleOrDefault(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.WindowName} 위젯");
         ProPigWindow Open(string id)
         {
             controller.ActivatePanel(id);

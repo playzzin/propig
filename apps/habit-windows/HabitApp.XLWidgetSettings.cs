@@ -135,7 +135,7 @@ internal sealed partial class HabitApp
         if (before == after) return;
         var wasThrough = ReadPlacement(before).Window.ClickThrough;
         if (!wasThrough && ReadPlacement(after).Window.ClickThrough)
-            message = "XL 위젯 탭에서 언제든 끌 수 있어요";
+            message = "그뚠뎃 위젯 탭에서 언제든 끌 수 있어요";
         remember(new(message, () => Replay(after, before), () => Replay(before, after)));
 
         bool Replay(string expected, string replacement)

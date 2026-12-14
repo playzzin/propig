@@ -63,7 +63,7 @@ internal static class GeuttunDeckLegacyProfile
         using var document = Manifest(root, budget);
         var profile = document.RootElement;
         if (!string.Equals(Text(profile, "DeviceUUID"), "XL", StringComparison.OrdinalIgnoreCase))
-            throw Bad("그뚠XL용 프로필만 가져올 수 있습니다.");
+            throw Bad("Stream Dock XL용 프로필만 가져올 수 있습니다.");
         var originalIds = new List<string>();
         var selection = Field(profile, "Pages");
         string active;

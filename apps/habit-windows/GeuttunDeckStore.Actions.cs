@@ -57,7 +57,19 @@ internal sealed partial class GeuttunDeckStore
         try
         {
             if (GeuttunDeckKeyLogic.TargetHint(key.Action, key.Target) is { } hint) return "! " + hint;
-            if (key.Action is "group" or "page" or "next-page" or "previous-page")
+            if (key.Action == GeuttunDeckActions.Profile)
+            {
+                if (displayed == null || Profiles(displayed).FirstOrDefault(p => p.Id == key.Target) is not { Id: not null } target)
+                    return "! 연결한 프로필이 없습니다. 키를 편집해 다시 선택해 주세요.";
+                if (target.Id == profile) return $"✓ 이미 ‘{target.Name}’ 프로필입니다.";
+                displayed = Load(state =>
+                {
+                    if (!current() || !Matches(state)) throw new InvalidOperationException(Changed);
+                    Activate(state, ProfileIndex(state, target.Id));
+                }, snapshotWhileEditing: false);
+                return $"✓ ‘{target.Name}’ 프로필로 바꿨습니다.";
+            }
+            if (GeuttunDeckActions.Find(key.Action)?.TurnsPage == true)
             {
                 displayed = Load(state =>
                 {
@@ -74,8 +86,8 @@ internal sealed partial class GeuttunDeckStore
             if (!Current()) return "! " + Changed;
             switch (key.Action)
             {
-                case "launcher-group":
-                    if (launcher == null) return "! 실행 그룹은 열린 XL 창에서 실행하세요.";
+                case GeuttunDeckActions.LauncherGroup:
+                    if (launcher == null) return "! 실행 그룹은 열린 그뚠뎃 창에서 실행하세요.";
                     var result = await LinkedLauncher.RunLinkAsync(key.Target,Current);
                     return (result.Canceled || result.Failed > 0 ? "! " : "✓ ") + result.Message;
                 case "none": return "! 이 키의 동작을 지정해 주세요. F2로 편집할 수 있습니다.";
@@ -96,9 +108,11 @@ internal sealed partial class GeuttunDeckStore
                     return SendHotkey(shortcut, Current);
                 case "audio" when ToggleAudio != null:
                     return ToggleAudio(key.Target, Current);
+                case GeuttunDeckActions.Media when ControlMedia != null:
+                    return ControlMedia(key.Target, Current);
                 case "app" or "web" or "folder" or "file" or "reveal":
                     if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current);
-                    if (key.Action is "file" or "reveal") return "! 파일 키는 열린 XL 창에서 실행해 주세요.";
+                    if (key.Action is "file" or "reveal") return "! 파일 키는 열린 그뚠뎃 창에서 실행해 주세요.";
                     var note = GeuttunDeckTargets.Launch(key.Action, key.Target, Current);
                     return (note == "Windows에 요청했습니다." ? "✓ " : "! ") + note;
                 default: return "! 이 창에서 사용할 수 없는 동작입니다.";

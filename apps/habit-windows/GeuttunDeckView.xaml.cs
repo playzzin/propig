@@ -350,7 +350,10 @@ internal sealed partial class GeuttunDeckView : UserControl
     private bool linksLoaded;
     private Dictionary<string, LauncherGroupChoice> linkedChoices = [];
     private string LinkedCaption(GeuttunDeckKey key, string fallback) => key.Action == "launcher-group"
-        ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : fallback;
+        ? linkedChoices.GetValueOrDefault(key.Target)?.Face ?? "연결 끊김" : MissingProfile(key) ? "연결 끊김" : fallback;
+
+    private bool MissingProfile(GeuttunDeckKey? key) => key?.Action == GeuttunDeckActions.Profile && state != null &&
+        store.Profiles(state).All(profile => profile.Id != key.Target);
 
     private void RoutingChanged(string path, GeuttunDeckState routing, bool switched, bool automatic)
     {

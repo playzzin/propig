@@ -21,7 +21,7 @@ internal sealed partial class QuickLauncherView
         catch (Exception error) when (Expected(error))
         {
             routing = null;
-            Say("XL 설정을 읽을 수 없어 자동 전환을 멈췄습니다.", true);
+            Say("그뚠뎃 설정을 읽을 수 없어 자동 전환을 멈췄습니다.", true);
         }
     }
 

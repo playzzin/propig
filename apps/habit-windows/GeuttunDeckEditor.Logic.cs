@@ -21,7 +21,7 @@ internal static partial class GeuttunDeckEditor
 
     private sealed class ActionPicker
     {
-        private readonly ComboBox widget, page, audio;
+        private readonly ComboBox widget, page, audio, media, profile;
         private ComboBox? linkedGroup;
         private readonly Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices;
         private IReadOnlyList<LauncherGroupChoice> availableGroups = [];
@@ -45,8 +45,9 @@ internal static partial class GeuttunDeckEditor
         {
             "launcher-group" when linkedGroup != null => Selection(linkedGroup),
             "widget" => Selection(widget), "page" => Selection(page), "audio" => Selection(audio),
-            "hotkey" => shortcut.Value, "group" => initial.Target, "app" or "folder" or "file" or "web" or "reveal" => address.Text.Trim(),
-            _ => ""
+            GeuttunDeckActions.Media => Selection(media), GeuttunDeckActions.Profile => Selection(profile),
+            "hotkey" => shortcut.Value, "group" => initial.Target,
+            _ => Kind(KindId).TypedTarget ? address.Text.Trim() : ""
         };
         internal string Target => KindId == initial.Action &&
             (KindId == "widget" && WidgetEntry.CurrentId(initial.Target) == SelectedTarget ||
@@ -56,6 +57,7 @@ internal static partial class GeuttunDeckEditor
         {
             "launcher-group" => availableGroups.FirstOrDefault(g => g.Target == Target)?.Name ?? "",
             "widget" => SelectedName(widget), "page" => SelectedName(page), "audio" => SelectedName(audio),
+            GeuttunDeckActions.Media => SelectedName(media), GeuttunDeckActions.Profile => SelectedName(profile),
             _ => Target
         };
 
@@ -67,7 +69,8 @@ internal static partial class GeuttunDeckEditor
 
         internal ActionPicker(Window owner, Panel panel, IReadOnlyList<GeuttunDeckPage> pages,
             string label, GeuttunDeckStep initial, TextBlock error, Style chip, bool step = false, string? targetContext = null,
-            Func<string, string?>? shortcutReferences = null, Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null)
+            Func<string, string?>? shortcutReferences = null, Func<IReadOnlyList<LauncherGroupChoice>>? launcherChoices = null,
+            IReadOnlyList<(string Id, string Name)>? profiles = null)
         {
             this.initial = initial;
             this.launcherChoices = launcherChoices;
@@ -84,9 +87,15 @@ internal static partial class GeuttunDeckEditor
             widget = Targets("열 위젯", GeuttunDeckStore.WidgetTargets.Select(pair => (pair.Key, pair.Value)), WidgetEntry.CurrentId(initial.Target));
             page = Targets("이동할 페이지", pages.Select(p => (p.Id, p.Name)));
             audio = Targets("음소거 전환 대상", AudioTargets);
+            media = Targets("재생·음량 항목", GeuttunDeckMedia.All.Select(item => (item.Id, item.Name)));
+            var destinations = (profiles ?? []).ToList();
+            // Keep a link to a deleted profile visible: saving another field must not erase it silently.
+            if (initial is { Action: GeuttunDeckActions.Profile, Target.Length: > 0 } && destinations.All(p => p.Id != initial.Target))
+                destinations.Insert(0, (initial.Target, "연결 끊김 · 다른 프로필을 선택하세요"));
+            profile = Targets("전환할 프로필", destinations);
             shortcut = Shortcut(initial.Action == "hotkey" ? initial.Target : null);
             if (targetContext == null)
-                foreach (var control in new FrameworkElement[] { widget, page, audio, address })
+                foreach (var control in new FrameworkElement[] { widget, page, audio, media, profile, address })
                     AutomationProperties.SetLabeledBy(control, targetLabel);
             addresses[initial.Action] = initial.Target;
 
@@ -140,6 +149,8 @@ internal static partial class GeuttunDeckEditor
             widget.SelectionChanged += (_, _) => NotifyChanged();
             page.SelectionChanged += (_, _) => NotifyChanged();
             audio.SelectionChanged += (_, _) => NotifyChanged();
+            media.SelectionChanged += (_, _) => NotifyChanged();
+            profile.SelectionChanged += (_, _) => NotifyChanged();
             address.TextChanged += (_, _) => NotifyChanged(address);
         }
 
@@ -206,20 +217,19 @@ internal static partial class GeuttunDeckEditor
 
         private void ShowTarget()
         {
-            if (lastAction is "app" or "folder" or "web" or "file" or "reveal") addresses[lastAction] = address.Text;
+            if (Kind(lastAction).TypedTarget) addresses[lastAction] = address.Text;
             lastAction = KindId;
             targetPanel.Children.Clear();
-            var hidden = lastAction is "next-page" or "previous-page" or "none" or "layouts" or "sequence" or "group";
-            targetPanel.Visibility = targetLabel.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
-            if (hidden) return;
+            var caption = Kind(lastAction).TargetCaption;
+            targetPanel.Visibility = targetLabel.Visibility = caption == null ? Visibility.Collapsed : Visibility.Visible;
+            if (caption == null) return;
 
-            var (caption, control) = lastAction switch
+            FrameworkElement control = lastAction switch
             {
-                "widget" => ("위젯", (FrameworkElement)widget), "page" => ("페이지", page),
-                "launcher-group" => ("런처 프로필 · 실행 그룹", LinkedGroups()),
-                "audio" => ("음소거 대상", audio), "hotkey" => ("단축키", shortcut),
-                "web" => ("웹 주소", address), "app" => ("실행 파일 또는 바로가기", address),
-                "file" => ("열 파일", address), "reveal" => ("위치를 열 파일", address), _ => ("폴더", address)
+                "widget" => widget, "page" => page, "audio" => audio, "hotkey" => shortcut,
+                GeuttunDeckActions.Media => media, GeuttunDeckActions.Profile => profile,
+                GeuttunDeckActions.LauncherGroup => LinkedGroups(),
+                _ => address
             };
             targetLabel.Text = caption;
             if (control == address)
@@ -268,8 +278,10 @@ internal static partial class GeuttunDeckEditor
                     if (pick.Action == "widget") Choose(widget, pick.Target);
                     else if (pick.Action == "page") Choose(page, pick.Target);
                     else if (pick.Action == "audio") Choose(audio, pick.Target);
+                    else if (pick.Action == GeuttunDeckActions.Media) Choose(media, pick.Target);
                     else if (pick.Action == "hotkey") shortcut = Shortcut(pick.Target);
-                    SuggestTitle?.Invoke(pick.Action == "audio" ? AudioKey(pick.Target).Title : pick.Name);
+                    SuggestTitle?.Invoke(pick.Action == "audio" ? AudioKey(pick.Target).Title :
+                        pick.Action == GeuttunDeckActions.Media ? GeuttunDeckMedia.Find(pick.Target)?.Title ?? pick.Name : pick.Name);
                 }
                 if (KindId == pick.Action) ShowTarget();
                 else Choose(Choice, pick.Action);

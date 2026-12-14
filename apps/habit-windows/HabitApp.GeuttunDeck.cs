@@ -24,9 +24,10 @@ internal sealed partial class HabitApp
                 if (WidgetWindow(entry) is not ProPigWindow target || !target.IsVisible) return "! 위젯 창을 찾을 수 없습니다.";
                 return PlaceDeckWidget(target, selected, host);
             },
-            SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠XL을 다시 열어 주세요.",
+            SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠뎃을 다시 열어 주세요.",
             OpenSavedLayouts = () => { if (current()) deck?.ShowSavedWidgetLayouts(); },
             ToggleAudio = deckAudio.Toggle,
+            ControlMedia = GeuttunDeckMedia.Run,
             LiveData = DeckLiveData(directory, uid, current)
         };
         var view = deck = new GeuttunDeckView(store, current, Open);

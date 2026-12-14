@@ -30,7 +30,7 @@ internal sealed partial class HabitApp
 
     private void StartXLSummonHotkey() => xlSummonHotkey ??= new GeuttunXLSummonHotkey(ToggleXLSummon);
 
-    internal string XLSummonDescription => xlSummonHotkey?.Describe() ?? $"{GeuttunXLSummonHotkey.Shortcut} · 커서 옆에 그뚠XL 부르기";
+    internal string XLSummonDescription => xlSummonHotkey?.Describe() ?? $"{GeuttunXLSummonHotkey.Shortcut} · 커서 옆에 그뚠뎃 부르기";
 
     private bool IsSummoned(ProPigWindow window) => xlSummon is { Ending: false } summon && summon.Window == window;
 

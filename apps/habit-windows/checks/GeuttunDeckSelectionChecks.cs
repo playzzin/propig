@@ -258,7 +258,7 @@ internal static class GeuttunDeckSelectionChecks
             before = Bytes();
             Paste(12);
             Check(Bytes().SequenceEqual(before) && !Saved(second).ContainsKey(12), "외부에서 대상이 바뀌면 붙여넣기 전체를 취소합니다.");
-            Console.WriteLine("PASS XL 키 묶음 복사와 붙여넣기, 경계 검사 및 외부 변경 보호");
+            Console.WriteLine("PASS 그뚠뎃 키 묶음 복사와 붙여넣기, 경계 검사 및 외부 변경 보호");
 
             Paste(12);
             Check(notice.IsVisible, "다시 붙여넣은 뒤 알림이 표시됩니다.");

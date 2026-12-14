@@ -23,9 +23,9 @@ internal sealed class GeuttunXLSummonHotkey : IDisposable
 
     internal string Describe() => RegistrationError switch
     {
-        null => $"{Shortcut} · 커서 옆에 그뚠XL 부르기",
-        1409 => $"다른 앱이 {Shortcut}을 사용 중이라 그뚠XL 호출 단축키를 등록하지 못했습니다.",
-        _ => "그뚠XL 호출 단축키를 등록하지 못했습니다. 트레이나 위젯 관리에서 XL을 열 수 있습니다."
+        null => $"{Shortcut} · 커서 옆에 그뚠뎃 부르기",
+        1409 => $"다른 앱이 {Shortcut}을 사용 중이라 그뚠뎃 호출 단축키를 등록하지 못했습니다.",
+        _ => "그뚠뎃 호출 단축키를 등록하지 못했습니다. 트레이나 위젯 관리에서 그뚠뎃을 열 수 있습니다."
     };
 
     private nint HandleMessage(nint hwnd, int message, nint id, nint keys, ref bool handled)

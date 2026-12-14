@@ -41,7 +41,7 @@ internal readonly record struct GeuttunDeckGrid(int Columns, int Rows)
         pages.Any(p => p?.Keys?.Keys.Any(k => k >= Default.Capacity) == true);
     internal static void Validate(GeuttunDeckGrid? grid)
     {
-        if (grid.HasValue && !Options.Contains(grid.Value)) throw new InvalidDataException("지원하지 않는 그뚠XL 키 배열입니다.");
+        if (grid.HasValue && !Options.Contains(grid.Value)) throw new InvalidDataException("지원하지 않는 그뚠뎃 키 배열입니다.");
     }
 }
 
