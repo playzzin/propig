@@ -12,7 +12,7 @@ internal sealed partial class GeuttunDeckView
         "KeyDragSource", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
     public static bool GetKeyDragSource(DependencyObject element) => (bool)element.GetValue(KeyDragSourceProperty);
 
-    private sealed record DragTarget(RegisterAt At, GeuttunDeckKey? Key, bool MakeGroup);
+    private sealed record DragTarget(RegisterAt At, GeuttunDeckKey? Key, bool MakeGroup, bool Copy);
     private sealed record KeyDrag(Move Origin, Guid Token)
     {
         internal string? Group { get; set; }
@@ -35,7 +35,8 @@ internal sealed partial class GeuttunDeckView
         RefreshDragSource();
         try
         {
-            if (drag(data) == DragDropEffects.Move && session.Drop is { } drop)
+            var effect = drag(data);
+            if (session.Drop is { } drop && effect == (drop.Copy ? DragDropEffects.Copy : DragDropEffects.Move))
                 _ = Dispatcher.InvokeAsync(() => ApplyKeyDrop(session, drop), DispatcherPriority.Background);
         }
         catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
@@ -124,7 +125,13 @@ internal sealed partial class GeuttunDeckView
         if (!store.SourceKeyMatches(state, from.Profile, from.PageId, from.Slot, from.Key) ||
             Page.Keys.GetValueOrDefault(target.At.Slot) != target.Key) return;
 
-        if (Page.Id == session.Group)
+        if (target.Copy)
+        {
+            if (target.Key == null && from.Key.Action != "group" &&
+                OfferRegistration(target.At, [new(target.At.Slot, null, from.Key)], existingBinding: true, label: "키 복사"))
+                FollowPlacedKey(target.At.Slot);
+        }
+        else if (Page.Id == session.Group)
         {
             WithFeedback(() =>
             {

@@ -31,6 +31,8 @@ internal sealed partial class QuickLauncherView
         manage = option("런처 관리  ▾", "QuickLauncherCharacterMenu", "배치 편집, 바로가기와 창 관리",
             () => ShowDockMenu(opener: manage), false);
         actions.Children.Add(manage);
+        Row(1).Children.Add(option("프로그램 찾기    Ctrl+K", "QuickLauncherFind",
+            "이 프로필에서 검색 · 즐겨찾기 · 중복과 경로 점검", FindProgram, false));
         heading("이 프로필의 그뚠이");
         var poses = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Mascots)
