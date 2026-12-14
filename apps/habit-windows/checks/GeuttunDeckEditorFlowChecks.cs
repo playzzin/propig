@@ -80,32 +80,32 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Pump();
             Check(GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter) && Key(7) == null,
                 "결과가 없을 때 Enter를 눌러도 빈 키는 바뀌지 않습니다.");
-            finder.Text = "시계";
+            finder.Text = "그뚠 런처";
             Pump();
-            var composition = new TextComposition(InputManager.Current, finder, "시");
+            var composition = new TextComposition(InputManager.Current, finder, "그");
             finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
             GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter);
-            Check(finder.Text == "시계" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
+            Check(finder.Text == "그뚠 런처" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
             finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.TextInputEvent });
-            finder.Text = "시계";
+            finder.Text = "그뚠 런처";
             Pump();
             GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Down);
-            var firstMatch = Id<Button>(panel, "XLActionResult-widget-clock");
+            var firstMatch = Id<Button>(panel, "XLActionResult-widget-quick-launcher");
             Check(firstMatch.IsKeyboardFocused, "아래 방향키로 검색 결과에 초점을 옮깁니다.");
             Capture(view, "xl-editor-search.png");
             Press(firstMatch);
             Pump();
-            Check(Key(7) is { Action: "widget", Target: "clock" } && runs == 0,
+            Check(Key(7) is { Action: "widget", Target: "quick-launcher" } && runs == 0,
                 "대상이 포함된 검색 결과는 실행 없이 키에 바로 반영합니다.");
             var name = Name<TextBox>(panel, "키 이름");
-            name.Text = "집중 시계";
+            name.Text = "집중 런처";
             Press(Name<Button>(panel, "하늘"));
             Choose(Name<ComboBox>(panel, "기본 아이콘"), "star");
             Pump();
-            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 시계" &&
-                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["clock"] &&
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 런처" &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["quick-launcher"] &&
                 (Id<Border>(panel, "XLKeyPreviewFace").Background as SolidColorBrush)?.Color.ToString() == "#FF75BCFF" &&
                 Visuals<TextBlock>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Any(t => t.Text == "\uE734"),
                 "미리보기에 이름, 대상, 색상과 아이콘이 반영됩니다.");
@@ -114,7 +114,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Name<TextBox>(panel, "키 색상 코드").Text = "오류";
             Press(Name<Button>(panel, "다음 키 ›"));
             Pump();
-            Check(Key(7) is { Title: "집중 시계", Target: "clock", Icon: "star", Color: "#75BCFF" } &&
+            Check(Key(7) is { Title: "집중 런처", Target: "quick-launcher", Icon: "star", Color: "#75BCFF" } &&
                 GeuttunDeckView.GetInspectorSelected(Slot(8)) && Name<TextBox>(panel, "키 이름").Text == "내 사진",
                 "다음 키로 이동하면 유효한 값이 유지되고 다음 키의 이름이 표시됩니다.");
             var image = Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source;
@@ -163,7 +163,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             view.ReloadProfiles();
             Pump();
             Edit(10);
-            var external = new GeuttunDeckKey("다른 창의 키", "widget", "clock", "#415455", "clock");
+            var external = new GeuttunDeckKey("다른 창의 키", "widget", "quick-launcher", "#415455", "clock");
             store.SetKey(page, 10, external);
             Name<TextBox>(panel, "키 이름").Text = "내 이름";
             Press(Name<Button>(panel, "다음 키 ›"));
@@ -218,7 +218,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             host.Show(); Pump();
             Check(keys.Children.Count==32,"Old profiles default to 8×4.");
             ChooseGrid(8,5); ChooseGrid(10,4); ChooseGrid(10,5);
-            var key=new GeuttunDeckKey("회의 도구","widget","clock","#415455","clock");
+            var key=new GeuttunDeckKey("회의 도구","widget","quick-launcher","#415455","clock");
             store.SetKey(page,49,key);
             view.ReloadProfiles();Pump();
             Capture(view,"xl-grid-50.png");

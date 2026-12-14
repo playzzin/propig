@@ -40,9 +40,9 @@ internal static partial class WidgetSessionChecks
             Check(legacy.Window.HideFromTaskbar && legacy.ScalePercent == 115 && legacy.ClockOptions == null &&
                 !JsonSerializer.Serialize(legacy).Contains("\"ClockOptions\"", StringComparison.Ordinal),
                 "기존 위젯 설정과 기본 시계 표시를 읽고 새 기본 필드는 쓰지 않습니다.");
-            Check(GeuttunDeckStore.WidgetTargets.ContainsKey("sticky-notes") &&
-                GeuttunDeckRoutes.CurrentId("sticky-notes") == "sticky-notes", "스티커 메모는 기존 ID로 키에서 열 수 있습니다.");
-            var unlocked = new GeuttunDeckStore(root, "xl-sticky-fixture", GeuttunDeckKind.XL);
+            Check(GeuttunDeckStore.KnownWidgetTargets.ContainsKey("sticky-notes") &&
+                GeuttunDeckRoutes.CurrentId("sticky-notes") == "sticky-notes", "이전 스티커 메모의 저장 ID를 읽을 수 있습니다.");
+            var unlocked = new GeuttunDeckStore(root, "xl-sticky-fixture", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var sticky = new GeuttunDeckKey("스티커 메모", "widget", "sticky-notes", "#355267", "note");
             unlocked.SetKey("home", 17, sticky);
             string? opened = null;
@@ -51,7 +51,7 @@ internal static partial class WidgetSessionChecks
 
             var layoutStore = new WidgetLayoutStore(root, null);
             layoutStore.ReadOrUpdate(layout => layout.GuestWidgets.UnionWith(["clock", "system"]));
-            var store = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
+            var store = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var clockKey = new GeuttunDeckKey("시계 검사", "widget", "clock", "#355267", "clock");
             store.SetKey("home", 16, clockKey);
             var layoutKey = new GeuttunDeckKey("저장한 배치", "layouts", "", "#355267", "grid");
@@ -65,7 +65,7 @@ internal static partial class WidgetSessionChecks
             {
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
-            var controller = new HabitApp(root, (_, _) => throw new InvalidOperationException("검사에서 로그인 세션을 요청했습니다."));
+            var controller = new HabitApp(root, (_, _) => throw new InvalidOperationException("검사에서 로그인 세션을 요청했습니다."), widgetCatalog: LegacyWidgetFixtures.Catalog);
             controller.QueueStartupPanel("geuttun-xl");
             controller.Attach(app, startup: true);
             Exception? failure = null;

@@ -32,7 +32,7 @@ internal static class GeuttunDeckInspectorChecks
         var root = Directory.CreateTempSubdirectory("xl-inspector-");
         var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
         var page = store.AddPage("작업 배치").ActivePageId;
-        var original = new GeuttunDeckKey("기존 메모", "widget", "memo", "#40586A", "note", Hold: new("folder", root.FullName));
+        var original = new GeuttunDeckKey("기존 메모", "widget", "quick-launcher", "#40586A", "note", Hold: new("folder", root.FullName));
         var noAction = new GeuttunDeckKey("라벨", "none", "", "#42566A", "star");
         store.SetKey(page, 7, original);
         store.SetKey(page, 10, noAction);
@@ -133,7 +133,7 @@ internal static class GeuttunDeckInspectorChecks
 
             Press(Command("▶ 실행해 보기"));
             CheckPanel(7);
-            Check(runs.SequenceEqual(["memo"]) && SavedKey(7) != null, "시험 실행은 기본 동작을 한 번 실행하고 편집 모드를 유지합니다.");
+            Check(runs.SequenceEqual(["quick-launcher"]) && SavedKey(7) != null, "시험 실행은 기본 동작을 한 번 실행하고 편집 모드를 유지합니다.");
             Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete) && SavedKey(7) == null &&
                 notice.IsVisible && noticeText.Text == "비웠어요 ·" && Equals(undoNotice.Content, "실행 취소"),
                 "선택한 키 하나도 Delete로 바로 비우고 실행 취소를 표시합니다.");

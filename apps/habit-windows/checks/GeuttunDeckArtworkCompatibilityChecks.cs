@@ -87,7 +87,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
 
     private static GeuttunDeckStore Seed(string root, string owner, JsonObject fixture)
     {
-        var store = new GeuttunDeckStore(root, owner, GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(root, owner, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
         File.WriteAllText(store.FilePath, fixture.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         return store;
@@ -141,7 +141,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
 
     private static void CheckGroupFormats(string root)
     {
-        var onlyGroups = new GeuttunDeckStore(root, "old-group", GeuttunDeckKind.XL);
+        var onlyGroups = new GeuttunDeckStore(root, "old-group", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         var original = onlyGroups.Read();
         var groupOnly = onlyGroups.CreateGroup(onlyGroups.ActiveProfile(original), original.ActivePageId,
             new Dictionary<int, GeuttunDeckKey?> { [15] = null });
@@ -174,7 +174,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
         Check(JsonNode.Parse(File.ReadAllBytes(path))!["Version"]!.GetValue<int>() == expectedPortableVersion,
             $"Wrong portable version for {name}.");
         var portable = GeuttunDeckTransfer.Read(path);
-        var target = new GeuttunDeckStore(root, "target-" + name, GeuttunDeckKind.XL);
+        var target = new GeuttunDeckStore(root, "target-" + name, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         target.AddImportedProfile(portable.Name, portable.Pages, portable.ActivePageId);
         return target.Read();
     }

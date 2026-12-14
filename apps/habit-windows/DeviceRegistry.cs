@@ -153,8 +153,8 @@ internal sealed class DeviceRegistry
 
     // ---- Local layout -> widget copies -------------------------------------------------------
 
-    internal static IReadOnlyList<DeviceWidgetCopy> ReadWidgets(DesktopLayout layout, string uid) =>
-        WidgetEntry.ToRestore(layout, uid)
+    internal static IReadOnlyList<DeviceWidgetCopy> ReadWidgets(DesktopLayout layout, string uid, DesktopWidgetCatalog? catalog = null) =>
+        (catalog ?? DesktopWidgetCatalog.Windows).ToRestore(layout, uid)
             .Select(entry => (Entry: entry, Placement: layout.FindPlacement(uid, entry.Id)))
             .Where(row => row.Placement is { Width: > 0, Height: > 0 } && ValidId(row.Entry.Id))
             .Select(row => Copy(row.Entry.Id, row.Placement!))
@@ -226,8 +226,9 @@ internal static class DeviceCommit
     internal static bool SyncsWidgets(DeviceUpload job, bool deviceExists) => job.WidgetsChanged || !deviceExists;
 
     internal static JsonObject Build(string databasePath, DeviceUpload job, bool deviceExists,
-        IReadOnlyDictionary<string, RemoteWidget>? remoteWidgets)
+        IReadOnlyDictionary<string, RemoteWidget>? remoteWidgets, DesktopWidgetCatalog? catalog = null)
     {
+        catalog ??= DesktopWidgetCatalog.Windows;
         var syncWidgets = SyncsWidgets(job, deviceExists);
         var devicePath = $"{databasePath}/documents/users/{job.Account}/devices/{job.DeviceId}";
         var fields = new JsonObject
@@ -270,7 +271,7 @@ internal static class DeviceCommit
                     ["updateTransforms"] = new JsonArray { ServerTime("updatedAt") },
                 });
             }
-            foreach (var stale in remote.Keys.Except(job.Widgets.Select(widget => widget.Id)).Order(StringComparer.Ordinal))
+            foreach (var stale in remote.Keys.Where(catalog.OwnsCopy).Except(job.Widgets.Select(widget => widget.Id)).Order(StringComparer.Ordinal))
                 writes.Add(new JsonObject { ["delete"] = $"{devicePath}/widgets/{stale}" });
         }
         return new JsonObject { ["writes"] = writes };

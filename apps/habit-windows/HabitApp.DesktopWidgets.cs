@@ -71,7 +71,8 @@ internal sealed partial class HabitApp
         StartXLSummonHotkey();
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
-            GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
+            GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp,
+            compact: catalog.Compact);
         // A direct launcher activation should present the small dock without opening the dashboard.
         if (!startup && !pendingStartScreen && pendingPanel != WidgetEntry.QuickLauncher.Id) ShowMain();
         if (pendingStartScreen && choices.StartInManager) { pendingStartScreen = false; ShowManager(); }
@@ -86,7 +87,7 @@ internal sealed partial class HabitApp
                     if (exiting) return;
                     restoring = firebase.Uid;
                     RestoreWindowsControlScope();
-                    foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
+                    foreach (var entry in catalog.ToRestore(savedLayout, restoring)
                         .Where(entry => entry.Surface is DesktopSurface.Market or DesktopSurface.Usage ||
                             LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
@@ -113,7 +114,7 @@ internal sealed partial class HabitApp
         }, "연결을 확인하지 못했습니다.");
         if (exiting) return;
         refresh.Start();
-        _ = pcWidgets.Refresh();
+        if (catalog.Includes(WidgetEntry.ById("system"))) _ = pcWidgets.Refresh();
         await createShortcut;
     }
 
@@ -122,7 +123,7 @@ internal sealed partial class HabitApp
 
     internal void QueueStartupPanel(string? id)
     {
-        if (id == null || PcWidgetWindows.IsRetiredTarget(id)) return;
+        if (id == null || !catalog.Accepts(id) || PcWidgetWindows.IsRetiredTarget(id)) return;
         if (id == PcWidgetWindows.StartScreen)
         {
             if (pendingPanel == null && pendingDecks.Count == 0) pendingStartScreen = true;
@@ -138,6 +139,7 @@ internal sealed partial class HabitApp
 
     internal async void ActivatePanel(string id)
     {
+        if (!catalog.Accepts(id)) return;
         if (id == PcWidgetWindows.StartScreen) { ShowStartScreen(); return; }
         if (id == "main")
         {
@@ -218,7 +220,7 @@ internal sealed partial class HabitApp
         Math.Clamp(saved is double size && double.IsFinite(size) ? size : defaultSize, minimum, Math.Max(minimum, available));
 
     private IEnumerable<WidgetEntry> AvailableWidgets() =>
-        WidgetEntry.Listed.Where(entry => SessionRestored && entry.CanOpen(firebase.Uid));
+        catalog.Listed.Where(entry => SessionRestored && entry.CanOpen(firebase.Uid));
 
     private Window? WidgetWindow(WidgetEntry entry) =>
         entry.IsMemoInstance ? managedNotes.GetValueOrDefault(entry)?.DetachedWindow :
@@ -248,7 +250,7 @@ internal sealed partial class HabitApp
         (target.Memo == null ? WidgetWindow(target.Entry) : memoWindows.GetValueOrDefault(target.Memo.Id)) as ProPigWindow;
 
     private bool CanConfigure(WidgetSettingsTarget target) =>
-        !exiting && !target.Entry.IsMemoInstance && target.Entry.CanOpen(firebase.Uid) &&
+        !exiting && !target.Entry.IsMemoInstance && catalog.CanOpen(target.Entry, firebase.Uid) &&
         (target.Memo == null || target.Account == firebase.Uid && WidgetWindow(target) == target.DetachedWindow);
 
     private bool IsWidgetOpen(WidgetEntry entry) => WidgetWindow(entry) != null;
@@ -270,7 +272,7 @@ internal sealed partial class HabitApp
 
     private void OpenManagedWidget(WidgetEntry entry, bool restore = false, bool activate = false)
     {
-        if (exiting || !SessionRestored || !entry.CanOpen(firebase.Uid)) return;
+        if (exiting || !SessionRestored || !catalog.CanOpen(entry, firebase.Uid)) return;
         // 대시보드·상점·안내는 메인 창 화면이다. 예전 배치와 프리셋은 건너뛰고, 사용자가 직접 열면 메인 창을 보여 준다.
         if (entry.OpensInMainWindow)
         {
@@ -302,24 +304,28 @@ internal sealed partial class HabitApp
         accountViewsReset = firebase.ResetGeneration(uid);
         if (ActiveCleanupPending()) return;
         RestoreWindowsControlScope();
-        if (uid != null)
+        if (uid != null && catalog.HasRecords)
         {
             AccountMemos(uid).Start();
             AccountTodos(uid).Start();
         }
-        var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
-        try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        if (catalog.Includes(WidgetEntry.HabitTracker))
         {
-            PaintLocalHabits(uid, new(), days);
-            status = "이 PC의 습관 기록을 확인할 수 없습니다.";
+            var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
+            try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                PaintLocalHabits(uid, new(), days);
+                status = "이 PC의 습관 기록을 확인할 수 없습니다.";
+            }
         }
-        foreach (var entry in WidgetEntry.ToRestore(savedLayout, firebase.Uid).ToArray())
+        foreach (var entry in catalog.ToRestore(savedLayout, firebase.Uid).ToArray())
             OpenManagedWidget(entry, restore: true);
         foreach (var open in desktopWidgets.Values)
             if (open.Content is ContentControl { Content: LocalPcWidgetView native }) native.UpdateCommands();
-        foreach (var memo in savedLayout.MemosToRestore(firebase.Uid).ToArray())
-            OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
+        if (catalog.HasRecords)
+            foreach (var memo in savedLayout.MemosToRestore(firebase.Uid).ToArray())
+                OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
         manager.Refresh();
         if (pendingStartScreen) ShowStartScreen();
         var requested = pendingPanel;
@@ -354,7 +360,7 @@ internal sealed partial class HabitApp
     private void NavigateMain(bool dashboard)
     {
         if (exiting) return;
-        showDashboard = dashboard && firebase.Uid != null;
+        showDashboard = dashboard && catalog.Includes(WidgetEntry.ById("dashboard")) && firebase.Uid != null;
         if (main.IsVisible) PaintMain();
         ShowMain();
     }
@@ -550,7 +556,7 @@ internal sealed partial class HabitApp
             item.Click += (_, _) => action();
             widgets.Items.Add(item);
         }
-        AddAction("위젯 관리…", ShowManager);
+        if (!catalog.Compact) AddAction("위젯 관리…", ShowManager);
         var collapse = MenuOption("열린 위젯 모두 접기");
         collapse.Click += (_, _) => ToggleGroupFold();
         widgets.Items.Add(collapse);

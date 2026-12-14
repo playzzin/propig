@@ -155,7 +155,7 @@ internal static partial class WidgetSessionChecks
                 var ready = new Dictionary<string, ResidentWindow>();
                 var browsers = new Dictionary<uint, CoreWebView2Environment>();
                 var expected = entries.Select(entry => entry.Id).Concat(noteIds).ToHashSet();
-                var controller = new HabitApp(directory, account ? (_, _) => Task.FromResult("fixture-resident-session") : null);
+                var controller = new HabitApp(directory, account ? (_, _) => Task.FromResult("fixture-resident-session") : null, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {

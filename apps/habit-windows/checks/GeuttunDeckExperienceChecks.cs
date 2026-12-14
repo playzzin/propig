@@ -20,7 +20,7 @@ internal static class GeuttunDeckExperienceChecks
             };
             var root = store.Read(); string page = root.ActivePageId;
             var launcher = new GeuttunDeckLauncher();
-            var key = new GeuttunDeckKey("시계", "widget", "clock", "#336699", "clock");
+            var key = new GeuttunDeckKey("그뚠 런처", "widget", "quick-launcher", "#336699", "clock");
             string Click(int slot, GeuttunDeckKey item, bool active = true) =>
                 store.RunAsync(page, slot, () => active, _ => throw new InvalidOperationException(), item, launcher, 0).GetAwaiter().GetResult();
             var brand = key with {Action = "web", Icon = "globe", Target = "https://www.youtube.com/watch?v=fixture"};

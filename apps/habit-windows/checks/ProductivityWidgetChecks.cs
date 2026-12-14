@@ -256,7 +256,7 @@ internal static class ProductivityWidgetChecks
     {
         var store=new GeuttunDeckStore(root,null,GeuttunDeckKind.XL);
         var page=store.Read().ActivePageId;
-        var key=new GeuttunDeckKey("검사 키","widget","clock","#507782","clock");
+        var key=new GeuttunDeckKey("검사 키","widget","quick-launcher","#507782","clock");
         store.SetKey(page,0,key);
         var baseline=File.ReadAllBytes(store.FilePath);
         var runs=0;

@@ -21,7 +21,7 @@ internal static class GeuttunXLStarter
             [10] = Hot("음성 입력", "Win+H", Input, "music"),
             [12] = Hot("검색", "Win+S", Window, "app"), [13] = Hot("빠른 설정", "Win+A", Window, "grid"),
             [14] = Hot("실행 창", "Win+R", Window, "app"), [15] = Hot("PC 잠금", "PC 잠금 (Win+L)", Lock, "app"),
-            [21] = new("시스템 정보", "widget", "system", Local, "chart")
+            [21] = new(WidgetEntry.QuickLauncher.Label, "widget", WidgetEntry.QuickLauncher.Id, Local, "app")
         });
         // Do not assume optional Windows components exist. Never start an app while creating the profile.
         foreach (var (slot, exe, title, icon) in new[] { (16, "notepad.exe", "메모장", "note"),

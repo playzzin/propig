@@ -68,6 +68,8 @@ internal sealed partial class GeuttunDeckStore
     internal static IReadOnlyList<string> IconIds { get; } =
         Array.AsReadOnly<string>(["grid", "clock", "star", "folder", "globe", "app", "music", "note", "arrow", "chart"]);
     internal static IReadOnlyDictionary<string, string> WidgetTargets { get; } = WidgetEntry.Listed
+        .Where(entry => entry == WidgetEntry.QuickLauncher).ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
+    internal static IReadOnlyDictionary<string, string> KnownWidgetTargets { get; } = WidgetEntry.All
         .Where(entry => entry.Id is "system" or "clock" or "usage" or "calculator" or "memo-workspace" or
             "todo-planner" or "market" or "habit-daily" or "bookmarks" or "sticky-notes" or "quick-launcher")
         .ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
@@ -78,12 +80,16 @@ internal sealed partial class GeuttunDeckStore
     private readonly string? account;
     private GeuttunDeckState? displayed;
 
-    internal GeuttunDeckStore(string directory, string? account, GeuttunDeckKind kind, TimeProvider? snapshotTime = null)
+    private readonly DesktopWidgetCatalog catalog;
+    internal bool CompactCatalog => catalog.Compact;
+    internal GeuttunDeckStore(string directory, string? account, GeuttunDeckKind kind, TimeProvider? snapshotTime = null,
+        DesktopWidgetCatalog? widgetCatalog = null)
     {
+        catalog = widgetCatalog ?? DesktopWidgetCatalog.Windows;
         this.account = account;
         LinkedLauncher = new(directory,account);
         legacyPause = new(ReadLegacyPause);
-        Model = GeuttunDeckModel.For(kind);
+        Model = catalog.Deck;
         FilePath = PathFor(directory, account, kind);
         file = new(FilePath);
         history = GeuttunDeckHistory.For(FilePath);
@@ -118,6 +124,12 @@ internal sealed partial class GeuttunDeckStore
                 throw new InvalidDataException("덱 설정 파일이 너무 큽니다.");
             var beforeRead = change != null && history.Profile != null ? ReadHistoryRevision() : null;
             string? profile = null;
+            var reserved = new List<(Dictionary<int, GeuttunDeckKey> Keys, int Slot, GeuttunDeckKey Original, GeuttunDeckKey? Visible)>();
+            void Inspect(GeuttunDeckState state)
+            {
+                ValidateProfiles(state);
+                ProjectInstalledKeys(state, change == null ? null : reserved);
+            }
             void Update(GeuttunDeckState state)
             {
                 profile = ActiveProfile(state);
@@ -148,6 +160,10 @@ internal sealed partial class GeuttunDeckStore
                         if (key.StoredImage is {} art && !prior.Contains(art) && !key.HasValidArtwork &&
                             !(byValue ??= prior.ToHashSet()).Contains(art)) throw InvalidKeyArtwork();
                 }
+                // Keep an old binding for older builds on a page switch, rename or unrelated edit.
+                // If the owner populated that slot, the new key takes its place.
+                foreach (var (keys, slot, original, visible) in reserved)
+                    if (keys.GetValueOrDefault(slot) == visible) keys[slot] = original;
                 MarkExtensions(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
@@ -164,6 +180,7 @@ internal sealed partial class GeuttunDeckStore
             }
             void Written(GeuttunDeckState state)
             {
+                ProjectInstalledKeys(state, null);
                 if (!keepProfileHistory && ActiveProfile(state) != profile) history.Clear();
                 afterWrite?.Invoke(state);
                 if (history.Profile == null) return;
@@ -173,7 +190,8 @@ internal sealed partial class GeuttunDeckStore
                 else (history.Revision, history.Fingerprint) = (revision, fingerprint);
             }
             var result = file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
-                inspect: ValidateProfiles, afterWrite: Written, shouldWrite: shouldWrite);
+                inspect: Inspect, afterWrite: Written, shouldWrite: shouldWrite);
+            if (reserved.Count > 0) ProjectInstalledKeys(result, null);
             if (result.AutoProfilesPaused == null && legacyPause.Value) result.AutoProfilesPaused = true;
             if (profile != null && (notifyRouting || ActiveProfile(result) != profile))
                 RoutingChanged?.Invoke(FilePath, RoutingOnly(result), ActiveProfile(result) != profile, keepProfileHistory);
@@ -200,10 +218,11 @@ internal sealed partial class GeuttunDeckStore
         return key.Steps == null && ValidActionForStorage(key.Action, key.Target, stored);
     }
 
-    private static bool ValidActionForStorage(string action, string target, bool stored) =>
-        ValidAction(action, target) || stored && action == "hotkey" && GeuttunDeckHotkey.WasLockShortcut(target);
+    private bool ValidActionForStorage(string action, string target, bool stored) =>
+        (stored || action != "widget" || catalog.Includes(WidgetEntry.ById(target))) &&
+        (ValidAction(action, target) || stored && action == "hotkey" && GeuttunDeckHotkey.WasLockShortcut(target));
 
-    private static bool ValidStep(GeuttunDeckStep? step, bool delay, bool stored) => step is { Action: not null, Target: not null } &&
+    private bool ValidStep(GeuttunDeckStep? step, bool delay, bool stored) => step is { Action: not null, Target: not null } &&
         GeuttunDeckKeyLogic.StepAction(step.Action) && ValidActionForStorage(step.Action, step.Target, stored) &&
         (delay ? step.Delay is >= 0 and <= GeuttunDeckSteps.MaxDelay : step.Delay == 0);
 

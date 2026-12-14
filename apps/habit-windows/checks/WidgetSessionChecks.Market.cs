@@ -164,7 +164,7 @@ internal static partial class WidgetSessionChecks
             Check(Displays(expected) && Displays("오래된 시세") && !Displays(other) && !window.IsActive &&
                 (!account || Displays("000660")),
                 "A new offline process must show only the owner's stale quote without taking focus.");
-            Check(WidgetEntry.ToRestore(new WidgetLayoutStore(directory, null).ReadOrUpdate(), uid)
+            Check(LegacyWidgetFixtures.Catalog.ToRestore(new WidgetLayoutStore(directory, null).ReadOrUpdate(), uid)
                 .Any(entry => entry.Id == "market"), "The original market ID remains in the owner's layout.");
             Console.WriteLine($"PASS offline market cold restore ({(account ? "account" : "guest")}), quote, layout, focus and no WebView2.");
             return;

@@ -40,7 +40,7 @@ internal static class WidgetChromePolishChecks
             Check(entry.OpensCompactRecords(saved, "fixture"), "Explicit compact view survives a larger window.");
         }
         int settingsCalls = 0;
-        foreach (var entry in WidgetEntry.Listed.Append(WidgetEntry.DetachedMemo))
+        foreach (var entry in LegacyWidgetFixtures.Catalog.Listed.Append(WidgetEntry.DetachedMemo))
         {
             var options = WidgetDisplayMode.For(entry.Id);
             foreach (var mode in options)

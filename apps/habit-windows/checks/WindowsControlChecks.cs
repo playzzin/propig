@@ -76,7 +76,7 @@ internal static class WindowsControlChecks
                 .Select(screen => replacement == DeviceRegistry.MonitorId(screen.Device)
                     ? screen with { StableId = "fixture-replacement-monitor" } : screen).ToArray(),
             // The script triggers each flush, so timer callbacks must not mix in additional reads.
-            deviceRegistryClock: new DeviceRegistryChecks.ManualClock());
+            deviceRegistryClock: new DeviceRegistryChecks.ManualClock(), widgetCatalog: LegacyWidgetFixtures.Catalog);
         var firebase = Get<FirebaseHabits>(controller, "firebase");
         var store = Get<WidgetLayoutStore>(controller, "layoutStore");
         var first = !File.Exists(Path.Combine(profile, "widget-state.json"));
@@ -152,7 +152,7 @@ internal static class WindowsControlChecks
 
         void OpenSavedWindows()
         {
-            foreach (var entry in WidgetEntry.ToRestore(store.ReadOrUpdate(), uid).ToArray())
+            foreach (var entry in LegacyWidgetFixtures.Catalog.ToRestore(store.ReadOrUpdate(), uid).ToArray())
                 Invoke(controller, "OpenManagedWidget", entry, true, false);
         }
 
@@ -223,7 +223,7 @@ internal static class WindowsControlChecks
             WindowsControlPlanning.Build(new("id", "", "", new()
             {
                 ["target"] = "widget", ["widgetId"] = "clock", ["baseVersion"] = 1, ["changes"] = changes,
-            }), device, copies, layout, owner, screenSet, false, true);
+            }), device, copies, layout, owner, screenSet, false, true, catalog: LegacyWidgetFixtures.Catalog);
         var moved = Build(new() { ["monitor"] = "DISPLAY2", ["x"] = 140, ["y"] = 80, ["opacity"] = 25 }, displays);
         var bounds = moved.Placements["clock"];
         Check(bounds.Left == -1364 && bounds.Top == 80 && bounds.Width == 360 && bounds.Window.OpacityPercent == 25,
@@ -240,14 +240,22 @@ internal static class WindowsControlChecks
             ["type"] = type, ["monitorSlot"] = 0, ["options"] = new JsonObject(),
             ["rect"] = new JsonObject { ["x"] = x, ["y"] = 0.1, ["width"] = 0.3, ["height"] = 0.4 },
         });
-        WindowsControlPlan ApplyPreset(params ControlDocument[] rows) =>
+        WindowsControlPlan ApplyPreset(params ControlDocument[] rows) => BuildPreset(LegacyWidgetFixtures.Catalog, rows);
+        WindowsControlPlan BuildPreset(DesktopWidgetCatalog catalog, params ControlDocument[] rows) =>
             WindowsControlPlanning.Build(new("preset", "", "", new()
             {
                 ["target"] = "device", ["baseVersion"] = 0, ["changes"] = new JsonObject
                 {
                     ["presetId"] = "preset-1", ["presetGeneration"] = "generation-0001", ["presetVersion"] = 1,
                 },
-            }), device, copies, layout, owner, displays, false, true, rows);
+            }), device, copies, layout, owner, displays, false, true, rows, catalog);
+        var currentCatalog = DesktopWidgetCatalog.Windows;
+        Reject(() => BuildPreset(currentCatalog, Row("clock", 0.1)), "unsupported");
+        var two = BuildPreset(currentCatalog, Row("clock", 0.1), Row("quick-launcher", 0.3), Row("geuttun-xl", 0.5));
+        Check(two.Placements.Count == 2 && two.Open!.Order().SequenceEqual(["geuttun-xl", "quick-launcher"]) &&
+            !two.Versions.ContainsKey("clock") &&
+            two.Placements["quick-launcher"].Width == ProPigWindow.LauncherBaseSize().Width,
+            "A mixed preset only touches the two installed windows and fits the native launcher.");
         var today = Row("habit", 0.1);
         today.Fields["options"] = new JsonObject { ["items"] = new JsonArray("progress", "habit-completed"),
             ["locked"] = true, ["opacity"] = 75 };
@@ -269,10 +277,11 @@ internal static class WindowsControlChecks
         layout.SetRemotePlacement(owner, "habit-daily", habitPlacement);
         foreach (var id in new[] { "habit", "habit-daily" })
             copies[id] = new(id, "", "", WindowsControlPlanning.CopyFields(DeviceRegistry.Copy(id, habitPlacement), 1));
-        WindowsControlPlan WidgetPlan(string id) => WindowsControlPlanning.Build(new("id", "", "", new()
+        WindowsControlPlan WidgetPlan(string id, DesktopWidgetCatalog? catalog = null) => WindowsControlPlanning.Build(new("id", "", "", new()
         {
             ["target"] = "widget", ["widgetId"] = id, ["baseVersion"] = 1, ["changes"] = new JsonObject { ["opacity"] = 75 },
-        }), device, copies, layout, owner, displays, false, true);
+        }), device, copies, layout, owner, displays, false, true, catalog: catalog ?? LegacyWidgetFixtures.Catalog);
+        Reject(() => WidgetPlan("clock", currentCatalog), "unsupported");
         Reject(() => WidgetPlan("habit"), "conflict");
         Reject(() => WidgetPlan("bucket"), "unsupported");
         Check(WidgetPlan("habit-daily").Placements["habit-daily"].Window.OpacityPercent == 75 &&

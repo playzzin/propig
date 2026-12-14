@@ -591,7 +591,7 @@ internal static class GeuttunDeckHistoryChecks
     }
 
     private static GeuttunDeckStore Store(string root, string account, TimeProvider? clock = null) =>
-        new(root, account, GeuttunDeckKind.XL, clock);
+        new(root, account, GeuttunDeckKind.XL, clock, widgetCatalog: LegacyWidgetFixtures.Catalog);
 
     private static GeuttunDeckState Seed(GeuttunDeckStore store) =>
         new WidgetSettingsFile<GeuttunDeckState>(store.FilePath).ReadOrUpdate(store.Model.Defaults, persistNew: true);

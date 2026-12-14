@@ -196,7 +196,7 @@ internal static partial class WidgetSessionChecks
                 using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(4) };
                 var controller = new HabitApp(profile, openMemoFirestore: (uid, guard) => new(client,
                     fixture.Origin ?? "http://127.0.0.1:1", $"projects/{fixture.Project ?? "demo-offline"}/databases/pppp", uid,
-                    _ => Task.FromResult(fixture.Token ?? "offline"), guard, transport.NewWatchHandler));
+                    _ => Task.FromResult(fixture.Token ?? "offline"), guard, transport.NewWatchHandler), widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: true);
                 app.Startup += async (_, _) =>
                 {

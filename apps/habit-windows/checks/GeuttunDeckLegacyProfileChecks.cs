@@ -92,7 +92,7 @@ internal static class GeuttunDeckLegacyProfileChecks
             ["4,0"] = Key(type + "system.hotkey", new {Coalesce = true, hotkeyRadioButtonIndex = 0,
                 Hotkeys = new[] {new {VKeyCode = 69, VKeyCodes = new[] {69}, KeyCmd = true}}}),
             ["5,0"] = Key(type + "system.open", new {path = @"C:\Windows\System32\cmd.exe", arguments = "/c test"}),
-            ["6,0"] = Key(type + "system.website", new {path = "propig-widgets:system", openInBrowser = true}),
+            ["6,0"] = Key(type + "system.website", new {path = "propig-widgets:quick-launcher", openInBrowser = true}),
             ["7,0"] = Key(type + "profile.switchpage", new {ProfileUUID = "demo.sdProfile", PageUUID = "two"}),
             ["0,1"] = Key(type + "profile.nextpage", new {DeviceUUID = "XL"}),
             ["1,1"] = Key(type + "profile.previouspage", new {}),
@@ -115,7 +115,7 @@ internal static class GeuttunDeckLegacyProfileChecks
         var keys = result.Pages[0].Keys;
         Require(keys[0] is {Action: "web", Title: "example.test"} && keys[1] is {Action: "app", Title: "Paint"} &&
             keys[2].Action == "folder" && keys[3] is {Action: "app", Title: "Notes"} && keys[3].Target.EndsWith(".lnk") &&
-            keys[4] is {Action: "hotkey", Target: "Win+E"} && keys[6] is {Action: "widget", Target: "system"}, "Plain app, folder, shortcut, web, widget and supported hotkey bindings.");
+            keys[4] is {Action: "hotkey", Target: "Win+E"} && keys[6] is {Action: "widget", Target: "quick-launcher"}, "Plain app, folder, shortcut, web, widget and supported hotkey bindings.");
         Require(keys[7].Action == "page" && keys[7].Target == result.Pages[1].Id && keys[8].Action == "next-page" &&
             keys[9].Action == "previous-page", "Page navigation remains within the chosen profile.");
         Require(new[] {5, 10, 11, 12, 13, 14, 15}.All(i => keys[i] is {Action: "none", Target: ""}) && result.Unassigned == 8,

@@ -68,12 +68,12 @@ internal static class GeuttunDeckPressLogicChecks
 
     private static void CheckSummonedSequences(Application app, string directory)
     {
-        var controller = new HabitApp(directory, (_, _) => throw new InvalidOperationException("No web sessions in the summon fixture."));
+        var controller = new HabitApp(directory, (_, _) => throw new InvalidOperationException("No web sessions in the summon fixture."), widgetCatalog: LegacyWidgetFixtures.Catalog);
         controller.Attach(app, startup: true);
         // Only the restored guest scope is needed. The fixture does not run startup or register global hotkeys.
         typeof(HabitApp).GetProperty(nameof(HabitApp.SessionRestored), BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(controller, true);
-        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         var home = store.AddPage("소환 시작").ActivePageId;
         var destination = store.AddPage("소환 완료").ActivePageId;
         store.SetKey(home, 0, new GeuttunDeckKey("소환 연속 동작", "sequence", "", "#42566A", "note")
@@ -102,7 +102,7 @@ internal static class GeuttunDeckPressLogicChecks
             Check(AutomationProperties.GetName(key).Contains("소환 연속 동작", StringComparison.Ordinal),
                 "The visit displays the sequence on its starting page.");
             Click(key);
-            var calendar = FindWindow(GeuttunDeckStore.WidgetTargets["clock"])
+            var calendar = FindWindow(GeuttunDeckStore.KnownWidgetTargets["clock"])
                 ?? throw new InvalidOperationException("The first step did not open the clock.");
             SetActiveWindow(new WindowInteropHelper(calendar).Handle);
             Pump();
@@ -156,7 +156,7 @@ internal static class GeuttunDeckPressLogicChecks
                 (_, _, _) => { Record("web"); return openWeb?.Task ?? Task.FromResult(true); },
                 activation: () => (0, null));
             var launcher = new GeuttunDeckLauncher(monitor, start: _ => OrdinaryStarts++);
-            store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL)
+            store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog)
             {
                 OpenWidgetOnMonitor = (target, _, _) =>
                 {
@@ -484,7 +484,7 @@ internal static class GeuttunDeckPressLogicChecks
             failTodo = true;
             Click(Slot(5));
             Calls("memo-workspace", "todo-planner");
-            Check(status.Text.Contains($"2/3단계 ‘{GeuttunDeckStore.WidgetTargets["todo-planner"]}’에서 멈췄습니다", StringComparison.Ordinal) &&
+            Check(status.Text.Contains($"2/3단계 ‘{GeuttunDeckStore.KnownWidgetTargets["todo-planner"]}’에서 멈췄습니다", StringComparison.Ordinal) &&
                 status.Text.Contains(Failure, StringComparison.Ordinal) && GeuttunDeckView.GetKeyFeedback(Slot(5)) == "warning",
                 $"Failure stops the sequence at the failing step with its reason: '{status.Text}'.");
             failTodo = false;
@@ -642,7 +642,6 @@ internal static class GeuttunDeckPressLogicChecks
             Choose(Field<ComboBox>("길게 누르면 · 음소거 대상"), "mic");
             Choose(twice, "previous-page");
             Choose(Field<ComboBox>("단계 동작"), "widget");
-            Choose(Field<ComboBox>("1단계 · 위젯"), "todo-planner");
             Field<Slider>("실행 전 대기 시간(초)").Value = .3;
             Click(Field<Button>("단계 추가"));
             Choose(Field<ComboBox>("단계 동작"), "page");
@@ -650,7 +649,7 @@ internal static class GeuttunDeckPressLogicChecks
             Field<Slider>("실행 전 대기 시간(초)").Value = 1.2;
             Click(Field<Button>("선택한 단계를 위로 이동"));
             Check(review.SelectedIndex == 0 && AutomationProperties.GetName((ListBoxItem)review.Items[0]).Contains("작업 페이지", StringComparison.Ordinal) &&
-                AutomationProperties.GetName((ListBoxItem)review.Items[1]).Contains("할 일", StringComparison.Ordinal),
+                AutomationProperties.GetName((ListBoxItem)review.Items[1]).Contains("런처", StringComparison.Ordinal),
                 "The review list reflects the reordered actions, targets and delays.");
             Check(VisibleAutomationName(Field<ComboBox>("1단계 · 페이지")) == "1단계 · 페이지",
                 "Reordering a step updates the effective target name.");
@@ -666,7 +665,7 @@ internal static class GeuttunDeckPressLogicChecks
             var saved = KeyAt(12);
             Check(saved is { Action: "sequence" } && saved.Hold == new GeuttunDeckStep("audio", "mic") &&
                 saved.Double == new GeuttunDeckStep("previous-page", "") && saved.Steps == new GeuttunDeckSteps(
-                    [new("page", next, 1200), new("widget", "todo-planner", 300)]) &&
+                    [new("page", next, 1200), new("widget", "quick-launcher", 300)]) &&
                 store.HistoryLabel(store.Read()) == "‘연속 동작’ 연속 동작 편집", "단계 제거와 순서, 대기 시간, 누르는 방법이 자동 저장됩니다.");
             var afterUndo = store.ApplyHistory(redo: false, store.Read())?.State ?? throw new InvalidOperationException("Missing sequence edit history.");
             Check(afterUndo.Pages.Single(page => page.Id == home).Keys.GetValueOrDefault(12) != saved,

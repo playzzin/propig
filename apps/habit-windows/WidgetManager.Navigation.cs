@@ -89,7 +89,7 @@ internal sealed partial class WidgetManager
         var modifiers = Keyboard.Modifiers;
         var inSearch = Ancestor<TextBox>(source) == search;
         if (IsTextEntry(source) && !inSearch) return;
-        if (modifiers == ModifierKeys.Control && key == Key.F)
+        if (!compact && modifiers == ModifierKeys.Control && key == Key.F)
         {
             searchAcrossGroups = true;
             RefreshResults(selectFirst: true);

@@ -87,7 +87,7 @@ internal static partial class WidgetSessionChecks
                 { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 var sessionRequests = 0;
                 var controller = new HabitApp(directory, (_, _) =>
-                { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); });
+                { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); }, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 if (!restore)
                 {
                     // An older shortcut can arrive while startup is still restoring the valid XL window.
@@ -135,7 +135,7 @@ internal static partial class WidgetSessionChecks
         }
         Button Slot(GeuttunDeckView view) => Visuals<Button>(view).Single(b => AutomationProperties.GetAutomationId(b) == $"GeuttunDeckSlot{slot}");
         string? Selected(GeuttunDeckView view) => (((ComboBox)view.FindName("Pages")).SelectedItem as ComboBoxItem)?.Content as string;
-        var xs = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var xs = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         void CheckEdited(GeuttunDeckView view)
         {
             var saved = xs.Read();

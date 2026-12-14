@@ -95,6 +95,7 @@ internal sealed partial class HabitApp
 
     private void ApplyWidgetPreset(bool monitoring)
     {
+        if (catalog.Compact) return;
         if (editingLayout || !SessionRestored || exiting) return;
         if (groupHiddenWidgets.Count != 0)
         {

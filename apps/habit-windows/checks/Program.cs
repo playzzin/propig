@@ -768,9 +768,9 @@ Check(PcSystemResources.Rate(null, next) == null &&
     PcSystemResources.Rate(counters, next with { AtMilliseconds = 300000 }) == null,
     "Do not compare counters across adapters, counter resets or sleep.");
 Check(PcWidgetWindows.PanelId(DesktopSurface.Market) == "market" &&
-    PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == "market" &&
+    PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == null &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market/other"]) == null,
-    "The stock widget must open only through its registered desktop target.");
+    "The historical stock identifier is readable but can no longer activate a window.");
 var marketProfile = PublicWidgetView.AccountProfileName("member");
 Check(marketProfile == PublicWidgetView.AccountProfileName("member") && marketProfile.Length == 32
     && marketProfile.All(char.IsAsciiHexDigitLower)
@@ -795,6 +795,7 @@ try
         GeuttunDeckEditorFlowChecks.Run(false);
         XLStartScreenChecks.Run();
         XLStartScreenChecks.TryRun(["--deck-edge"]);
+        XLStartScreenChecks.TryRun(["--deck-launcher-only"]);
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();

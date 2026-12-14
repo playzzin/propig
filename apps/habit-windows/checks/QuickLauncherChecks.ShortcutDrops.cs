@@ -100,7 +100,7 @@ internal static partial class QuickLauncherChecks
         var store = new GeuttunDeckStore(root, "desktop-xl", GeuttunDeckKind.XL);
         var page = store.AddPage("Desktop");
         store.SetGrid(store.ActiveProfile(page), new(10,5));
-        var neighbor = new GeuttunDeckKey("시계", "widget", "clock", "#244533", "clock");
+        var neighbor = new GeuttunDeckKey("그뚠 런처", "widget", "quick-launcher", "#244533", "clock");
         store.SetKey(page.ActivePageId, 34, neighbor);
         var view = new GeuttunDeckView(store, () => true, _ => throw new Exception("Unexpected panel."),
             new GeuttunDeckLauncher(start:_ => throw new Exception("Unexpected launch.")));

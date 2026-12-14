@@ -82,7 +82,7 @@ internal static partial class WidgetSessionChecks
             "Further edits must update My Settings, and resetting the display must preserve it and the window toolbar.");
 
         var choices = JsonSerializer.Deserialize<Choices>("""{"Width":348,"DesktopWidgets":{"Memo":{"Left":32}}}""")!;
-        Check(!WidgetEntry.ToRestore(choices, "first").Any(), "Existing settings must migrate with no active widgets.");
+        Check(!LegacyWidgetFixtures.Catalog.ToRestore(choices, "first").Any(), "Existing settings must migrate with no active widgets.");
         var clock = WidgetEntry.ForSurface(DesktopSurface.Clock);
         var memo = WidgetEntry.ForSurface(DesktopSurface.Memo);
         clock.SetOpen(choices, null, true);
@@ -92,8 +92,8 @@ internal static partial class WidgetSessionChecks
         choices.GuestWidgets.Add("press/device/1/1");
         choices.GuestWidgets.Add("memo");
         choices = JsonSerializer.Deserialize<Choices>(JsonSerializer.Serialize(choices))!;
-        Check(WidgetEntry.ToRestore(choices, null).ToHashSet().SetEquals([memo, clock]), "A guest may restore quick memo and clock, but not an unregistered action.");
-        Check(WidgetEntry.ToRestore(choices, "first").SequenceEqual([memo]) && !WidgetEntry.ToRestore(choices, "second").Any(),
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(choices, null).ToHashSet().SetEquals([memo, clock]), "A guest may restore quick memo and clock, but not an unregistered action.");
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(choices, "first").SequenceEqual([memo]) && !LegacyWidgetFixtures.Catalog.ToRestore(choices, "second").Any(),
             "Remember each account independently without duplicate windows.");
         var legacyLayout = DesktopLayout.FromLegacy(choices);
         var oldNote = new MemoWindowTarget("old-note", false);
@@ -102,7 +102,7 @@ internal static partial class WidgetSessionChecks
         legacyLayout.SetOpen(oldNote.RestoreKey, "first", true);
         legacyLayout.SetOpen("memo-note/invalid/path", "first", true);
         Check(legacyLayout.MemosToRestore("first").SequenceEqual([oldNote]) &&
-            !legacyLayout.MemosToRestore("second").Any() && WidgetEntry.ToRestore(legacyLayout, "first").SequenceEqual([memo]),
+            !legacyLayout.MemosToRestore("second").Any() && LegacyWidgetFixtures.Catalog.ToRestore(legacyLayout, "first").SequenceEqual([memo]),
             "Only valid note keys for the current account may restore as detached windows.");
         legacyLayout.SetOpen((oldNote with { Creation = true }).RestoreKey, "first", true);
         legacyLayout.OpenMemos[PublicWidgetView.AccountProfileName("first")] = new() { [oldNote.Id] = true };
@@ -116,8 +116,8 @@ internal static partial class WidgetSessionChecks
         legacyLayout.ChangeMemo(null, guestDraft.Id, MemoWindowChange.OpenNew);
         Check(legacyLayout.MemosToRestore(null).SequenceEqual([guestDraft]) && !legacyLayout.MemosToRestore("first").Any(),
             "Only committed guest note selection may reopen, without interpreting old raw guest keys or leaking to an account.");
-        Check(!WidgetEntry.ToRestore(choices, "first").Any() && choices.DesktopWidgets[DesktopSurface.Memo].Left == 32 &&
-            choices.Width == 348 && WidgetEntry.ToRestore(choices, null).ToHashSet().SetEquals([memo, clock]), "Closing one widget must keep other sessions and placements.");
+        Check(!LegacyWidgetFixtures.Catalog.ToRestore(choices, "first").Any() && choices.DesktopWidgets[DesktopSurface.Memo].Left == 32 &&
+            choices.Width == 348 && LegacyWidgetFixtures.Catalog.ToRestore(choices, null).ToHashSet().SetEquals([memo, clock]), "Closing one widget must keep other sessions and placements.");
 
         var directory = Directory.CreateTempSubdirectory("propig-layout-");
         try
@@ -152,17 +152,17 @@ internal static partial class WidgetSessionChecks
             var byId = WidgetEntry.ById(id);
             Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) && !byId.CanOpen(null) &&
                 WidgetEntry.ForMenu(path) == byId && WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + path + "/") == byId &&
-                PcWidgetWindows.FromCommandLine(["propig-widgets:" + id]) == id,
+                PcWidgetWindows.ParseTarget(["propig-widgets:" + id]) == id,
                 "A former habit window ID or path opens the habit tracker on its view: " + id);
         }
         Check(WidgetEntry.ById("habit") is { HabitView: "daily" } today && today.Canonical == habit && today.CanOpen(null) &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:habit"]) == "habit",
+            PcWidgetWindows.ParseTarget(["propig-widgets:habit"]) == "habit",
             "An old Today Habit link still opens the tracker.");
         Check(WidgetEntry.ById(habit.Id) == habit && habit.HabitView == null && WidgetEntry.IsHabitView("daily") &&
             !WidgetEntry.IsHabitView("habit-stats") && !WidgetEntry.IsHabitView(null), "Only the four habit views are accepted.");
         var oldAccountViewInGuestLayout = new WidgetSelection { GuestWidgets = ["habit-stats"] };
         oldAccountViewInGuestLayout.MergeLegacyHabitWindows();
-        Check(!WidgetEntry.ToRestore(oldAccountViewInGuestLayout, null).Any(),
+        Check(!LegacyWidgetFixtures.Catalog.ToRestore(oldAccountViewInGuestLayout, null).Any(),
             "An old account-only view cannot reopen as a guest window.");
 
         var legacy = new DesktopLayout
@@ -180,7 +180,7 @@ internal static partial class WidgetSessionChecks
         legacy.MergeLegacyHabitLayout();
         var merged = legacy.Placement(habit.Id);
         Check(legacy.OpenWidgets[FixtureUid].SetEquals(["habit-daily", "memo"]) && legacy.GuestWidgets.SetEquals(["habit-daily"]) &&
-            WidgetEntry.ToRestore(legacy, FixtureUid).Count(entry => entry == habit) == 1 &&
+            LegacyWidgetFixtures.Catalog.ToRestore(legacy, FixtureUid).Count(entry => entry == habit) == 1 &&
             merged is { Left: 10, Top: 20, Width: 700, Height: 500, ScalePercent: 85,
                 Window: { AlwaysOnTop: true, LockPosition: true } } && !merged.IsVisible("habit-completed") &&
             !ReferenceEquals(merged, legacy.Placements["habit"]) && legacy.Placements.ContainsKey("habit-manage"),
@@ -320,7 +320,7 @@ internal static partial class WidgetSessionChecks
             var parts = WidgetPresentation.Parts(entry.Id);
             Check(parts.Length > 0 && parts.DistinctBy(part => part.Key).Count() == parts.Length,
                 "A widget needs its own unambiguous display options: " + entry.Id);
-            Check(PcWidgetWindows.FromCommandLine(["propig-widgets:" + entry.Id]) == entry.Id, "Protocol rejected " + entry.Id);
+            Check(PcWidgetWindows.ParseTarget(["propig-widgets:" + entry.Id]) == entry.Id, "Protocol rejected " + entry.Id);
             entry.SetOpen(signedIn, FixtureUid, true);
             entry.SetOpen(signedIn, null, true);
             if (entry.MenuPath != null)
@@ -330,21 +330,21 @@ internal static partial class WidgetSessionChecks
                 Check(DesktopWorkspace.EntryPath(entry.Surface!.Value) == "/propig/desktop/menu?widget=" + entry.Id,
                     "Wrong authenticated document for " + entry.Id);
         }
-        Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(WidgetEntry.Listed) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(signedIn, FixtureUid).SequenceEqual(LegacyWidgetFixtures.Catalog.Listed) && !LegacyWidgetFixtures.Catalog.ToRestore(signedIn, "other").Any(),
             "New menu windows must restore only for the same account.");
         Check(WidgetEntry.MainWindowScreenIds.All(id => WidgetEntry.ById(id) is { OpensInMainWindow: true }) &&
-            !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
+            !LegacyWidgetFixtures.Catalog.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
-        Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
             .SetEquals(["clock", "market", "system", "geuttun-xl", "quick-launcher", "memo-workspace", "todo-planner", "habit-daily", "calculator"]),
             "Guests restore the offline calculator while private web pages including bookmarks and sticky notes stay out.");
         Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/dock-controls"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/chrome"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/mira-controls"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/ai-panel"]) == "dock/ai-panel" &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:dock"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:dock/dock-controls"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:dock/chrome"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:dock/mira-controls"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:dock/ai-panel"]) == "dock/ai-panel" &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=dock") == null,
             "Calendar links must reach the single combined widget and shortcut dock links must be retired.");
         foreach (var panel in PcWidgetWindows.Panels)
@@ -352,7 +352,7 @@ internal static partial class WidgetSessionChecks
             Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=" + panel.Id)?.Surface == panel.Surface,
                 "Current PC tab should open its own window: " + panel.Id);
             var target = "settings/" + panel.Id;
-            Check(PcWidgetWindows.FromCommandLine(["propig-widgets:" + target]) == target &&
+            Check(PcWidgetWindows.ParseTarget(["propig-widgets:" + target]) == target &&
                 PcWidgetWindows.SettingsEntry(target)?.Surface == panel.Surface, "PC tab should resolve its own settings: " + panel.Id);
         }
         Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
@@ -363,15 +363,15 @@ internal static partial class WidgetSessionChecks
             "Old entry points reuse the full windows and the quick widgets are not listed.");
         CheckHabitTrackerWindow();
         Check(WidgetEntry.ById("bucket") == null && WidgetEntry.ForMenu("/bucket-list") == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:bucket"]) == null,
+            PcWidgetWindows.ParseTarget(["propig-widgets:bucket"]) == null,
             "The retired PC bucket widget has no catalog, protocol or detach target.");
         Check(WidgetEntry.ForMenu("/propig/pc-widgets", "dock/restart")?.Id == "system" &&
             WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&
             WidgetEntry.ForMenu("//example.com/propig") == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:calculator/anything"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/memo"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/clock/extra"]) == null,
+            PcWidgetWindows.ParseTarget(["propig-widgets:calculator/anything"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:settings/memo"]) == null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:settings/clock/extra"]) == null,
             "Only registered menus on this dashboard can be detached.");
         var memoStorage = DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, FixtureUid);
         Check(memoStorage.Profile != null && memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, "other") &&
@@ -404,7 +404,7 @@ internal static partial class WidgetSessionChecks
             MemoWindowTarget.Parse("memo-note/note_2/new")?.Query == "?note=note_2&new=1" &&
             MemoWindowTarget.Parse("memo-note/new")?.Query == "?note=new" &&
             new[] { "memo-note//new", "memo-note/../new", "memo-note/1&new=1", "memo-note/a%2Fb", "memo-note/" + new string('1', 129) }
-                .All(target => MemoWindowTarget.Parse(target) == null && PcWidgetWindows.FromCommandLine(["propig-widgets:" + target]) == null),
+                .All(target => MemoWindowTarget.Parse(target) == null && PcWidgetWindows.ParseTarget(["propig-widgets:" + target]) == null),
             "Only canonical memo identifiers from a trusted memo workspace can become a native note URL.");
     }
 
@@ -420,8 +420,8 @@ internal static partial class WidgetSessionChecks
         var memo = WidgetEntry.ForSurface(DesktopSurface.Memo);
         var store = new WidgetLayoutStore(directory, "test-family!Habits");
         var saved = store.ReadOrUpdate();
-        Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
-            !WidgetEntry.ToRestore(saved, "second").Any() && saved.Placement("calendar").Left == 123 &&
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
+            !LegacyWidgetFixtures.Catalog.ToRestore(saved, "second").Any() && saved.Placement("calendar").Left == 123 &&
             saved.Placement("clock").Left == 123 && saved.Placement("habit-daily").Width == 348,
             "Migrate active widgets and use the calendar geometry when the clock has none.");
 
@@ -465,9 +465,9 @@ internal static partial class WidgetSessionChecks
             () => Save(otherWriter, layout => layout.SetOpen("calendar", "second", true)));
         new WidgetLayoutStore(directory, null).ReadOrUpdate(layout => clock.SetOpen(layout, null, false));
         saved = store.ReadOrUpdate();
-        Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
-            WidgetEntry.ToRestore(saved, "second").SequenceEqual([clock]) &&
-            WidgetEntry.ToRestore(saved, null).ToHashSet().SetEquals([memo, clock]) && saved.Placement("system").Left == 222 &&
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
+            LegacyWidgetFixtures.Catalog.ToRestore(saved, "second").SequenceEqual([clock]) &&
+            LegacyWidgetFixtures.Catalog.ToRestore(saved, null).ToHashSet().SetEquals([memo, clock]) && saved.Placement("system").Left == 222 &&
             saved.Placement("clock").Width == 444, "Concurrent moves, older settings and an unpackaged build must preserve the Store layout.");
 
         foreach (var invalid in new[] { "{", "null", """{"OpenWidgets":null,"DesktopWidgets":null}""" })
@@ -476,7 +476,7 @@ internal static partial class WidgetSessionChecks
             var old = Path.Combine(cold, "widget.json");
             File.WriteAllText(old, invalid);
             new WidgetLayoutStore(cold, null).ReadOrUpdate(layout => system.SetOpen(layout, "first", true));
-            Check(WidgetEntry.ToRestore(new WidgetLayoutStore(cold, null).ReadOrUpdate(), "first").SequenceEqual([system]) &&
+            Check(LegacyWidgetFixtures.Catalog.ToRestore(new WidgetLayoutStore(cold, null).ReadOrUpdate(), "first").SequenceEqual([system]) &&
                 File.ReadAllText(old) == invalid, "An unreadable legacy layout must allow new choices and preserve the original file.");
         }
     }
@@ -603,7 +603,7 @@ internal static partial class WidgetSessionChecks
                 string? copiedMemoText = null;
                 var marketPages = marketFixture ? new MarketFixturePages(directory, account) : null;
                 var controller = new HabitApp(directory, memoFixture || marketFixture ? (_, _) => Task.FromResult("fixture-session") : null,
-                    copyMemoText: recoveryListFixture ? text => copiedMemoText = text : null);
+                    copyMemoText: recoveryListFixture ? text => copiedMemoText = text : null, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 var usageData = usageFixture ? new UsageFixture(controller) : null;
                 var calendarRevocation = phase == "calendar-revoked" ? HoldCalendarRefresh(controller) : null;
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
@@ -1023,8 +1023,8 @@ internal static partial class WidgetSessionChecks
                 await WaitFor(() => !File.Exists(Path.Combine(directory, "session.bin")) && app.Windows.OfType<ProPigWindow>()
                     .Count(window => window.IsDesktopWidget) == 1, "Logout must close account windows and restore the separate guest clock.");
                 Check(Find(WidgetEntry.ById("clock")!).Content != clock.Content &&
-                    WidgetEntry.ToRestore(store.ReadOrUpdate(), FixtureUid).ToHashSet().SetEquals(entries) &&
-                    WidgetEntry.ToRestore(store.ReadOrUpdate(), "replacement-account").Count() == 0 &&
+                    LegacyWidgetFixtures.Catalog.ToRestore(store.ReadOrUpdate(), FixtureUid).ToHashSet().SetEquals(entries) &&
+                    LegacyWidgetFixtures.Catalog.ToRestore(store.ReadOrUpdate(), "replacement-account").Count() == 0 &&
                     prefs.Read().ActivePageId == "tools" && new GeuttunDeckStore(directory, "replacement-account", GeuttunDeckKind.XL).Read().ActivePageId == "home",
                     "Guest and replacement accounts cannot inherit the last account's open windows or device preferences.");
             }
@@ -1265,7 +1265,7 @@ internal static partial class WidgetSessionChecks
             var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
             var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.WindowName} 위젯");
-            Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
+            Check(LegacyWidgetFixtures.Catalog.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
             window.Width = window.MinWidth;
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             CheckHit(NamedButton(window, "닫기"));
@@ -1273,7 +1273,7 @@ internal static partial class WidgetSessionChecks
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             CloseCaption(window);
             await WaitFor(() => !window.IsVisible, "Caption close must dismiss " + id);
-            Check(!WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "A user-closed widget must not be restored: " + id);
+            Check(!LegacyWidgetFixtures.Catalog.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "A user-closed widget must not be restored: " + id);
         }
         Console.WriteLine("PASS caption close and removal from restart layout for memo list, to-do, habit, system and clock.");
     }
@@ -2011,7 +2011,7 @@ internal static partial class WidgetSessionChecks
             Check(webEntries.Length > 0 && webEntries.All(entry => entry.IsFullScreenTool),
                 "Web tools are listed independently.");
             var listed = desktopEntries.Concat(webEntries).ToArray();
-            Check(listed.Length == WidgetEntry.Listed.Count() && listed.ToHashSet().SetEquals(WidgetEntry.Listed) &&
+            Check(listed.Length == LegacyWidgetFixtures.Catalog.Listed.Count() && listed.ToHashSet().SetEquals(LegacyWidgetFixtures.Catalog.Listed) &&
                 listed.All(entry => !entry.OpensInMainWindow),
                 "Every widget is in one of the two catalogs; main-window screens (대시보드·상점·안내) are not listed.");
             search.Text = "RAM";

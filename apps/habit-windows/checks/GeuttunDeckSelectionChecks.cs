@@ -35,7 +35,7 @@ internal static class GeuttunDeckSelectionChecks
         var root = Directory.CreateTempSubdirectory("xl-selection-");
         var runs = 0;
         var current = true;
-        var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL) { SendHotkey = (_, _) => { runs++; return "✓"; } };
+        var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog) { SendHotkey = (_, _) => { runs++; return "✓"; } };
         var first = store.AddPage("복사 원본").ActivePageId;
         var second = store.AddPage("붙여넣기 대상").ActivePageId;
         var originalProfile = store.ActiveProfile(store.Read());
