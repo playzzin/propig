@@ -12,6 +12,8 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--jarvis"]) Commands().GetAwaiter().GetResult();
         else if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
         else if(args is ["--geuttun-package-child"]) Package();
+        else if(args is ["--launcher-devices"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-devices-child",90000);
+        else if(args is ["--launcher-devices-child"]) DesktopLayerChecks.RunSta(Devices);
         else if(args is ["--deck-display"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-display-child",90000);
         else if(args is ["--deck-display-child"]) DesktopLayerChecks.RunSta(DeckDisplay);
         else if (args is ["--deck-time"]) TimeKeys();
@@ -69,6 +71,15 @@ internal static partial class LauncherFeatureChecks
     }
     private static void Workspaces()
     {
+        var display = Screens[0];
+        var anchored = new Rectangle(display.Work.X + 20, display.Work.Y + 30, 900, 600);
+        var reduced = new Rectangle(anchored.X, anchored.Y, 600, 400);
+        Pass(WorkspaceFrame.Capture(display, reduced).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced with { X = reduced.X + 12 }).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced with { Height = 375 }).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced, 3).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced).DpiResize(display, anchored, 96, 96),
+            "DPI retry excludes moved, manually resized, maximized and same-scale windows");
         var burst=new WorkspaceReconnect();
         burst.Signal();
         int stale=burst.Generation;

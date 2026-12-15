@@ -26,6 +26,18 @@ internal sealed record WorkspaceFrame(string Display, double X, double Y, double
         return new(Math.Clamp(w.X+(int)Math.Round(X*w.Width), w.Left, w.Right-width),
             Math.Clamp(w.Y+(int)Math.Round(Y*w.Height), w.Top, w.Bottom-height), width, height);
     }
+    // Match the un-clamped rectangle, so dragging a window partly offscreen cannot look like
+    // a DPI correction. Only an anchored, exactly scale-proportional resize can be retried.
+    internal bool DpiResize(Screen d, Rectangle expected, uint from, uint to)
+    {
+        if (Show != 1 || Display != d.Id || from == 0 || to == 0 || to == from) return false;
+        var work = d.Work;
+        return Math.Abs(work.Left + X * work.Width - expected.Left) <= 2 &&
+            Math.Abs(work.Top + Y * work.Height - expected.Top) <= 2 &&
+            Math.Abs(Width * work.Width - expected.Width * (double)to / from) <= 2 &&
+            Math.Abs(Height * work.Height - expected.Height * (double)to / from) <= 2;
+    }
+
     internal static bool Near(Rectangle a, Rectangle b) => Math.Abs(a.X-b.X)<=3 && Math.Abs(a.Y-b.Y)<=3 &&
         Math.Abs(a.Width-b.Width)<=3 && Math.Abs(a.Height-b.Height)<=3;
 }

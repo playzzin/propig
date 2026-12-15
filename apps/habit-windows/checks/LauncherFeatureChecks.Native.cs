@@ -10,6 +10,7 @@ internal static partial class LauncherFeatureChecks
     private static void NativeHost(string key)
     {
         if(!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+        HabitApp.EnablePerMonitorDpi();
         var app=new Application();
         using var ready=EventWaitHandle.OpenExisting("Local\\WorkspaceReady"+key);
         using var stop=EventWaitHandle.OpenExisting("Local\\WorkspaceStop"+key);
@@ -72,6 +73,28 @@ internal static partial class LauncherFeatureChecks
             var original=scan.Screens.Single(s=>s.Id==chosen.Frame.Display);
             Pass(WorkspaceFrame.Near(chosen.Frame.Fit(original),restored.Windows.Single(w=>w.Handle==chosen.Handle).Frame.Fit(original)),
                 "native placement undo");
+            var edge = scan.Screens.FirstOrDefault(s => s.Bounds.Width == 2560 && s.Bounds.Height == 720 && s.Id != original.Id);
+            if (edge != null)
+            {
+                var desired = new WorkspaceFrame(edge.Id, .07, .08, .74, .81, 1);
+                var window = restored.Windows.Single(w => w.Handle == chosen.Handle);
+                Pass(await ops.Move(window, edge, desired, default), "mixed DPI across processes to wide display");
+                await Task.Delay(240); // Observe again after the other process redraws.
+                var moved = await ops.Scan(default);
+                var observed = moved.Windows.Single(w => w.Handle == chosen.Handle).Frame;
+                Console.WriteLine($"INFO foreign desired={desired.Fit(edge)} settled={observed.Fit(edge)}");
+                Pass(observed.Display == edge.Id && WorkspaceFrame.Near(observed.Fit(edge), desired.Fit(edge)),
+                    "external display geometry holds after the DPI change");
+                Pass(await ops.Move(moved.Windows.Single(w => w.Handle == chosen.Handle), original, chosen.Frame, default),
+                    "mixed DPI across processes back to original display");
+                await Task.Delay(240);
+                var settled = await ops.Scan(default);
+                observed = settled.Windows.Single(w => w.Handle == chosen.Handle).Frame;
+                Pass(observed.Display == original.Id && WorkspaceFrame.Near(observed.Fit(original), chosen.Frame.Fit(original)),
+                    "external window returned to its original size after the DPI change");
+                Pass(settled.Windows.Single(w => w.Handle == other.Handle).Frame == other.Frame,
+                    "second project untouched by DPI correction");
+            }
             stop.Set();
             if(!child.WaitForExit(7000)) throw new InvalidOperationException();
             var config=child.StartInfo;

@@ -70,14 +70,14 @@ internal sealed partial class QuickLauncherView
         }
     }
 
-    private void ShowLauncherConfiguration(LauncherTab tab = LauncherTab.Buttons)
+    private void ShowLauncherConfiguration(LauncherTab tab = LauncherTab.Buttons, bool showDial = false)
     {
         if (busy || dockFolded || Position() == null) return;
         if (KeepProfileDraft()) return;
         launcherTab = tab;
-        showingKnob=false;
+        showingKnob=showDial;
         creatingProfile=managingProfile=copyingProfile=linkingApps=false;
-        DrawConfiguration("",null,null);
+        DrawConfiguration("", null, showDial ? "QuickLauncherKnob" : null);
     }
 
     private void DrawConfiguration(string draft, string? message, string? focusId, bool confirmDelete = false, string? profileAction = null)
@@ -176,6 +176,7 @@ internal sealed partial class QuickLauncherView
         }
 
         knobProbe = null;
+        updateDialStatus = null;
         if (launcherTab == LauncherTab.Character)
         {
             DrawCharacterChoices(Option, title => Heading(title));
@@ -245,8 +246,16 @@ internal sealed partial class QuickLauncherView
             Hint("인자 없는 일반 앱만 적용돼요. 문서·폴더·웹은 새로 엽니다.");
 
             const string knobKey="QuickLauncherKnob";
-            var dial=Section("노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐"),
+            string DialTitle() => "노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐");
+            var dial=Section(DialTitle(),
                 knobKey,showingKnob,on=>showingKnob=on);
+            var header = (Expander)ids[knobKey];
+            void UpdateTitle()
+            {
+                header.Header = DialTitle();
+                AutomationProperties.SetName(header, DialTitle());
+            }
+            Action refreshDial = UpdateTitle;
             if(showingKnob)
             {
                 void Line(string text,bool emphasis=false)
@@ -296,23 +305,20 @@ internal sealed partial class QuickLauncherView
                     field.SetAutomationContext(title);
                     AutomationProperties.SetAutomationId(field, $"QuickLauncherRecord{id}");
                     dial.Children.Add(field);
+                    refreshDial += () => Error(knob?.ErrorFor(id));
                     Error(knob?.ErrorFor(id));
                     dial.Children.Add(status);
                 }
                 if (appearance.KnobKeys != null)
                     dial.Children.Add(Option("기본 조합 복원", "KnobDefaults", "F7·F8·F9 기본 조합 복원",
                         () => SetAppearance(appearance with { KnobKeys = null }, knobKey)));
-                if(knob?.Error != null)
-                {
-                    dial.Children.Add(Option("다시 연결","QuickLauncherKnobReconnect","단축키 다시 등록",()=>
-                    {
-                        StopKnob();
-                        SyncKnob();
-                        DrawConfiguration(Draft(),null,knobKey);
-                    }));
-                }
                 if(appearance.KnobEnabled)
                 {
+                    var retry = Option("다시 연결", "QuickLauncherKnobReconnect", "실패한 단축키만 다시 등록", RetryDial);
+                    void ShowRetry() => retry.Visibility = knob?.Error != null ? Visibility.Visible : Visibility.Collapsed;
+                    refreshDial += ShowRetry;
+                    ShowRetry();
+                    dial.Children.Add(retry);
                     Line("여기서는 실행 없이 입력만 확인합니다.");
                     knobProbe=Identify(Label("",12,"HabitText"),"QuickLauncherKnobProbe","노브 입력 확인");
                     knobProbe.Margin=new(3,5,0,4);
@@ -325,6 +331,13 @@ internal sealed partial class QuickLauncherView
                 }
                 Line("설정을 닫고 돌려서 선택한 뒤 7초 안에 누르세요. 버튼 위에서 휠과 가운데 클릭도 쓸 수 있어요.");
             }
+            updateDialStatus = refreshDial;
+            header.Unloaded += (_, _) =>
+            {
+                if (updateDialStatus != refreshDial) return;
+                updateDialStatus = null;
+                knobProbe = null;
+            };
         }
         else
         {

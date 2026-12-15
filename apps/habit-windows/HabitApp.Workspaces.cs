@@ -9,6 +9,7 @@ namespace ProPig.Habits;
 // Only the latest burst can retry. A disconnected KVM must not leave a polling loop behind.
 internal sealed class WorkspaceReconnect
 {
+    internal static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
     internal int Generation { get; private set; }
     private int retries;
     internal void Signal() { Generation++; retries=2; }
@@ -22,7 +23,7 @@ internal sealed class WorkspaceReconnect
 
 internal sealed partial class HabitApp
 {
-    private readonly DispatcherTimer workspaceDebounce=new() { Interval=TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer workspaceDebounce=new() { Interval=WorkspaceReconnect.Settle };
     private readonly WorkspaceReconnect workspaceReconnect=new();
     private bool workspaceSuspended;
     private ProPigWindow? placedDeck;

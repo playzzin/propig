@@ -29,13 +29,36 @@ internal class WorkspaceOps
     internal virtual Task<bool> Move(WorkspaceWindow w, Screen screen, WorkspaceFrame frame, CancellationToken token) =>
         Task.Run(() =>
         {
+            bool changingDisplay = w.Frame.Display != screen.Id && frame.Show == 1;
+            uint before = changingDisplay ? WindowsLaunchMonitor.GetDpiForWindow(w.Handle) : 0;
+            var desired = frame.Fit(screen);
+            bool corrected = false;
+            int consecutive = 0;
+            WorkspaceFrame? previous = null;
             if (!WindowsLaunchMonitor.StillSame(w) || token.IsCancellationRequested ||
                 !WindowsLaunchMonitor.ApplyFrame(w.Handle,screen,frame)) return false;
             for (int i=0;i<18 && !token.IsCancellationRequested;i++)
             {
                 if (!WindowsLaunchMonitor.StillSame(w)) return false;
-                if (WindowsLaunchMonitor.Frame(w.Handle,[screen]) is {} observed && observed.Show==frame.Show &&
-                    WorkspaceFrame.Near(frame.Fit(screen),observed.Fit(screen))) return true;
+                var observed = WindowsLaunchMonitor.Frame(w.Handle, [screen]);
+                // SetWindowPlacement is asynchronous across processes. A first exact observation
+                // can precede the target's own WM_DPICHANGED handler.
+                consecutive = observed == previous ? consecutive + 1 : 1;
+                if (observed != null && observed.Show == frame.Show && (!changingDisplay || consecutive >= 2))
+                {
+                    // Require 200 ms of stable geometry on a different display. In particular,
+                    // WPF can still be completing its first layout after more than one sample.
+                    if (WorkspaceFrame.Near(desired, observed.Fit(screen)) &&
+                        (!changingDisplay || corrected || consecutive >= 5)) return true;
+                    if (!corrected && observed.DpiResize(screen, desired, before, WindowsLaunchMonitor.GetDpiForWindow(w.Handle)))
+                    {
+                        if (!WindowsLaunchMonitor.StillSame(w) || token.IsCancellationRequested ||
+                            WindowsLaunchMonitor.Frame(w.Handle, [screen]) != observed ||
+                            !WindowsLaunchMonitor.ApplyFrame(w.Handle, screen, frame)) return false;
+                        corrected = true;
+                    }
+                }
+                previous = observed;
                 if (token.WaitHandle.WaitOne(50)) break;
             }
             return false;

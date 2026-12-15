@@ -35,12 +35,25 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
         return null;
     }
 
+    private readonly int actionCount;
+
     internal QuickLauncherKnobHotkeys(Action<int> dispatch, LauncherKnobKeys? keys = null, bool single=false)
     {
         this.dispatch = dispatch;
         Keys = keys ?? new();
-        for (int id = 1; id <= (single?1:3); id++)
+        actionCount = single ? 1 : 3;
+        RetryMissing();
+        receiver.AddHook(Receive);
+    }
+
+    // Keep the working chords reserved. Refreshing one direction must not open a race for the others.
+    internal void RetryMissing()
+    {
+        if (receiver.IsDisposed) return;
+        for (int id = 1; id <= actionCount; id++)
         {
+            if (registered.ContainsKey(id)) continue;
+            errors.Remove(id);
             var chord = Keys.For(id);
             if (Invalid(chord) is { } reason) { errors[id] = reason; continue; }
             var key = GeuttunDeckHotkey.Named(chord)!;
@@ -59,7 +72,6 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
                     $"Windows 등록 실패 ({code}) · 다른 조합을 기록하세요.";
             }
         }
-        receiver.AddHook(Receive);
     }
 
     private nint Receive(nint window, int message, nint id, nint data, ref bool handled)

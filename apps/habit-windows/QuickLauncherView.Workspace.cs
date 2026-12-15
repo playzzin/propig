@@ -57,6 +57,14 @@ internal sealed partial class QuickLauncherView
         startup.ToolTip="그뚠뎃이 로그인 시 시작될 때만 동작합니다. 시작 프로그램 등록은 유지합니다.";
         startup.Click+=(_,_)=> { if (Valid(at)) LauncherTools.Safe(()=>LauncherPreferences.For(store,p=>p.Resume=startup.IsChecked)); };
         actions.Items.Add(startup);
+        var devices = Add("화면 · 장치 점검…", () =>
+        {
+            var dialog = LauncherDeviceCheck.Dialog(Window.GetWindow(this), () =>
+                !appearance.KnobEnabled ? "꺼짐" : knob == null ? "대기" :
+                $"{Enumerable.Range(1,3).Count(id => knob.ErrorFor(id) == null)} / 3개 등록");
+            if (dialog.ShowDialog() == true && Valid(at)) ShowLauncherConfiguration(showDial: true);
+        });
+        System.Windows.Automation.AutomationProperties.SetAutomationId(devices, "QuickLauncherDevices");
         actions.Items.Add(new Separator());
         Add("통합 검색   Ctrl+K",FindProgram);
         Add("전역 검색 단축키…",()=>LauncherWorkspaceSession.Host?.ConfigureSearch(store,Window.GetWindow(this)));

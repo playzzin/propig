@@ -36,13 +36,17 @@ internal sealed partial class QuickLauncherView
     // Listen on the visible top-level window. Neither device ownership nor raw HID input is needed.
     private nint DockSystemMessage(nint hwnd, int message, nint code, nint data, ref bool handled)
     {
-        const int DeviceChange = 0x0219, NodesChanged = 7, RemovalComplete = 0x8004;
+        const int DeviceChange = 0x0219, NodesChanged = 7, Arrival = 0x8000, RemovalComplete = 0x8004;
         const int PowerBroadcast = 0x0218, Suspend = 4, Resume = 7, AutomaticResume = 18;
-        bool deviceChanged = message == DeviceChange && code is NodesChanged or RemovalComplete;
+        const int DisplayChange = 0x007e;
+        bool deviceChanged = message == DisplayChange ||
+            message == DeviceChange && code is NodesChanged or Arrival or RemovalComplete;
         if (!deviceChanged && !(message == PowerBroadcast && code is Suspend or Resume or AutomaticResume)) return 0;
         if (message == PowerBroadcast) inputSuspended = code == Suspend;
         if (!IsVisible || !Live || dockFolded) return 0;
         resettingInput = true;
+        // A USB-only KVM can switch without raising DisplaySettingsChanged.
+        ResetPendingDial(WorkspaceReconnect.Settle);
         drag = null;
         ClearHighlight();
         StopNotice();
@@ -69,11 +73,13 @@ internal sealed partial class QuickLauncherView
         {
             Interlocked.CompareExchange(ref refreshQueued, 0, session);
             if (session != inputSession) return;
+            bool reconnected = resettingInput && !inputSuspended;
             resettingInput = false;
             if (!Live || !IsVisible) return;
             PaintDock();
             if (!dockFolded) RenderDock();
             if (inputSuspended) StopInputObservation();
+            else if (reconnected && !dockFolded) RetryDial();
         }, DispatcherPriority.Loaded);
     }
 
