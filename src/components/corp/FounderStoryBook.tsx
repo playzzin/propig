@@ -209,13 +209,11 @@ export default function FounderStoryBook({ ref, onPage }: { ref?: Ref<FounderBoo
   useImperativeHandle(ref, () => ({ goTo }), [goTo]);
 
   const step = (dir: 1 | -1) => {
-    if (riffle.current !== null) return;
-    setTouched(true);
-    turnTo(pageRef.current + dir, false);
+    goTo(pageRef.current + dir);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest('a, button')) return;
+    if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); step(1); }
     else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); step(-1); }
     else if (event.key === 'Home') { event.preventDefault(); goTo(0); }
@@ -231,7 +229,7 @@ export default function FounderStoryBook({ ref, onPage }: { ref?: Ref<FounderBoo
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const now = pageRef.current;
-    const rightSide = single ? x > rect.width * 0.36 : x > rect.width / 2;
+    const rightSide = single ? now === 0 || x > rect.width * 0.36 : x > rect.width / 2;
     if (!single && now === 0 && !rightSide) return;
     const dir: 1 | -1 = rightSide ? 1 : -1;
     if ((dir === 1 && now >= LAST) || (dir === -1 && now <= 0)) return;
@@ -301,7 +299,7 @@ export default function FounderStoryBook({ ref, onPage }: { ref?: Ref<FounderBoo
         className={styles.book}
         role="group"
         aria-roledescription="책"
-        aria-label="창업배경 웹툰 책. 좌우 화살표 키로 책장을 넘깁니다."
+        aria-label="창업배경 웹툰 책. 좌우 화살표로 책장을 넘기고 Home과 End로 표지와 맺음말로 이동합니다."
         tabIndex={0}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
@@ -333,7 +331,7 @@ export default function FounderStoryBook({ ref, onPage }: { ref?: Ref<FounderBoo
               <div className={`${styles.face} ${styles.front}`} inert={!frontShown}>
                 {i === 0 ? <Cover /> : null}
                 {i >= 1 && i <= SHEETS.length ? <SheetPage sheet={SHEETS[i - 1]} order={i} load={i <= reach} /> : null}
-                {i === LAST ? <EndPage onRestart={() => goTo(0)} /> : null}
+                {i === LAST ? <EndPage onRestart={() => { bookRef.current?.focus(); goTo(0); }} /> : null}
                 {i < LAST ? <span className={styles.corner} aria-hidden="true" /> : null}
               </div>
               <div className={`${styles.face} ${styles.back}`} inert={!backShown}>
@@ -366,20 +364,16 @@ export default function FounderStoryBook({ ref, onPage }: { ref?: Ref<FounderBoo
         </button>
         <div className={styles.progress}>
           <span className={styles.status} aria-live="polite">{status}</span>
-          <div className={styles.dots} role="group" aria-label="책장 바로 가기">
-            <button type="button" data-kind="cover" aria-pressed={page === 0} aria-label="표지로" onClick={() => goTo(0)} />
-            {SHEETS.map((sheet, i) => (
-              <button
-                key={sheet.file}
-                type="button"
-                data-kind={sheet.kind}
-                style={{ '--tab': TAB_COLORS[sheet.episode - 1] } as Style}
-                aria-pressed={page === i + 1}
-                aria-label={`${sheet.label}${sheet.kind === 'main' ? ' 본편' : ''} — ${sheet.title}`}
-                onClick={() => goTo(i + 1)}
-              />
-            ))}
-            <button type="button" data-kind="cover" aria-pressed={page === LAST} aria-label="맺음말로" onClick={() => goTo(LAST)} />
+          <div className={styles.jumps} role="group" aria-label="책장 바로 가기">
+            <button type="button" aria-pressed={page === 0} aria-label="표지로" onClick={() => goTo(0)}>표지</button>
+            <select aria-label="웹툰 쪽 선택" value={page} onChange={event => goTo(Number(event.currentTarget.value))}>
+              <option value={0}>표지</option>
+              {SHEETS.map((sheet, i) => (
+                <option key={sheet.file} value={i + 1}>{i + 1} / {SHEETS.length}쪽</option>
+              ))}
+              <option value={LAST}>맺음말</option>
+            </select>
+            <button type="button" aria-pressed={page === LAST} aria-label="맺음말로" onClick={() => goTo(LAST)}>맺음말</button>
           </div>
         </div>
         <button type="button" className={styles.arrow} onClick={() => step(1)} disabled={page === LAST} aria-label="다음 장">

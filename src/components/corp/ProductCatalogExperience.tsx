@@ -59,11 +59,11 @@ export default function ProductCatalogExperience() {
     signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
   };
 
-  const scrollToCatalog = () => {
-    const catalog = document.getElementById('product-catalog');
+  const scrollToCatalog = useCallback(() => {
+    const catalog = page.current?.querySelector<HTMLElement>('#product-catalog');
     catalog?.focus({ preventScroll: true });
     catalog?.scrollIntoView({ block: 'start', behavior: 'instant' });
-  };
+  }, [page]);
 
   const changeFilter = useCallback((next: PackageFilter) => {
     arrival.current?.abort();
@@ -83,6 +83,7 @@ export default function ProductCatalogExperience() {
       scrollToPackage(category.id);
       return;
     }
+    setFilter('all');
     if (window.location.hash !== hash) window.history.pushState({}, '', hash);
     scrollToCatalog();
   };
@@ -100,7 +101,8 @@ export default function ProductCatalogExperience() {
       const target = category || hash === 'company-introduction-execution' ? 'product-catalog'
         : ['product-catalog', 'product-business-panorama'].includes(hash) ? hash : null;
       if (target) frameId = window.requestAnimationFrame(() => {
-        document.getElementById(target)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        if (target === 'product-catalog') scrollToCatalog();
+        else document.getElementById(target)?.scrollIntoView({ block: 'start', behavior: 'instant' });
       });
     };
     syncFromHash();
@@ -109,7 +111,7 @@ export default function ProductCatalogExperience() {
       window.cancelAnimationFrame(frameId);
       window.removeEventListener('hashchange', syncFromHash);
     };
-  }, []);
+  }, [scrollToCatalog]);
 
   return (
     <CatalogPage ref={page} id="content-area" aria-labelledby="product-catalog-title">

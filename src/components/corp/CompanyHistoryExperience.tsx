@@ -227,8 +227,14 @@ export function CompanyHistoryExperience({
     activeIndexRef.current = index;
     setActiveIndex(index);
     target?.setAttribute('data-history-revealed', 'true');
-    if (moveFocus) target?.querySelector<HTMLButtonElement>('.history-milestone-button')?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
+    const button = target?.querySelector<HTMLButtonElement>('.history-milestone-button');
+    if (moveFocus) button?.focus({ preventScroll: true });
+    const root = scrollRootRef.current;
+    const available = root instanceof HTMLElement ? root.clientHeight : window.innerHeight;
+    // With a short viewport or zoom the bottom action can fall below a centered card.
+    const tall = target && target.offsetHeight > available - 24;
+    const anchor = tall && button ? button : target;
+    anchor?.scrollIntoView({ block: tall ? 'end' : 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
 
     if (releasePinTimerRef.current !== null) window.clearTimeout(releasePinTimerRef.current);
     releasePinTimerRef.current = window.setTimeout(() => {
@@ -487,10 +493,13 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   .history-card h3 { margin: 26px 0 14px; color: #f8fafc; font-size: 23px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
   .history-card-body { margin: 0; color: #bfccda; font-size: 15px; line-height: 1.95; word-break: keep-all; }
   .history-card-quote { position: relative; margin: 24px 0 20px; padding: 0 0 0 16px; border-left: 2px solid var(--history-accent); color: #e4edf7; font-size: 15px; font-weight: 650; line-height: 1.85; word-break: keep-all; }
+  @media (max-height: 540px) {
+    .history-card .history-card-quote { margin-block: 10px; }
+  }
   .history-card-quote > span { display: block; height: 24px; color: var(--history-accent); font-family: Georgia, serif; font-size: 38px; font-weight: 400; line-height: 1; }
   .history-points { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
   .history-points li { max-width: 100%; padding: 5px 9px; border: 1px solid #98aec41c; border-radius: 6px; color: #a6b8cd; background: #ffffff03; font-size: 11px; line-height: 1.65; word-break: keep-all; }
-  .history-milestone-button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #9fb2c91c; border-radius: 0; color: #9fb2c9; background: transparent; font-size: 12px; text-align: left; }
+  .history-milestone-button { scroll-margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #9fb2c91c; border-radius: 0; color: #9fb2c9; background: transparent; font-size: 12px; text-align: left; }
   .history-milestone-button:hover, .history-milestone-button[aria-pressed='true'] { color: var(--history-accent); }
   .history-milestone-button svg { transition: transform .2s; }
   .history-milestone-button:hover svg { transform: translate(2px, -2px); }

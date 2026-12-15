@@ -65,7 +65,7 @@
 .brandsStats div[data-tone='dev'] { background: #dbeafe; }
 .brandsStats div[data-tone='free'] { background: #fce7f3; }
 .brandsStats div[data-tone='solo'] { background: #fff6b8; }
-.brandsStats dt { color: #4e5663; font-size: 11px; font-weight: 800; }
+.brandsStats dt { color: #4e5663; font-size: 12.5px; font-weight: 800; }
 .brandsStats dd { margin: 0; font-size: 18px; white-space: nowrap; font-weight: 950; font-variant-numeric: tabular-nums; }
 .selfSticker {
   position: absolute;
@@ -77,14 +77,14 @@
   border-radius: 6px;
   background: #fff;
   color: #c0262d;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
   rotate: 8deg;
   transform-origin: right center;
   animation: stamp 480ms calc(var(--i, 0) * 110ms + 700ms) cubic-bezier(0.2, 1.6, 0.4, 1) both;
 }
 .brandChips { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; }
-.brandChips i { padding: 2px 7px; border-radius: 999px; background: #f1ece1; color: #6a5a3a; font-size: 11px; font-style: normal; font-weight: 850; }
+.brandChips i { padding: 2px 7px; border-radius: 999px; background: #f1ece1; color: #6a5a3a; font-size: 12px; font-style: normal; font-weight: 850; }
 .brandChips i:first-child { background: #ffe3e3; color: #b42318; }
 .brandChips[data-tone='live'] i:first-child { background: #dcfce7; color: #166534; }
 .brandChips[data-tone='dev'] i:first-child { background: #dbeafe; color: #1e40af; }
@@ -92,7 +92,7 @@
 .selfSticker[data-tone='live'] { border-color: #15803d; color: #15803d; }
 .selfSticker[data-tone='dev'] { border-color: #1d4ed8; color: #1d4ed8; }
 .selfSticker[data-tone='free'] { border-color: #db2777; color: #db2777; }
-.brandCard .selfSticker { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 900; }
+.brandCard .selfSticker { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 900; }
 .selfSticker[data-tone='solo'] { color: #a02d22; }
 .brandStory h3 { display: flex; align-items: center; gap: 10px; }
 .brandStory h3 img { position: relative; z-index: 3; border-radius: 8px; transform-origin: top left; }
@@ -209,7 +209,7 @@
 .pitchShares li[data-tone='req'] { --c: #b7791f; }
 .pitchShares li[data-tone='dev'] { --c: #c2337a; }
 .pitchShares li[data-open] { border-inline-style: dashed; border-block-end-style: dashed; background: #fffbe9; }
-.pitchShares span { width: fit-content; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, #fff); color: var(--c); font-size: 11.5px; font-weight: 900; }
+.pitchShares span { width: fit-content; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, #fff); color: var(--c); font-size: 12.5px; font-weight: 900; }
 .pitchShares li[data-open] span { background: #c0262d; color: #fff; animation: pitchBlink 1600ms 2600ms ease-in-out infinite; }
 .pitchShares strong { margin-top: 4px; font-size: 17px; font-weight: 950; letter-spacing: -0.03em; word-break: keep-all; }
 .pitchShares b { color: #17243b; font-size: clamp(18px, 2vw, 23px); font-weight: 950; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
@@ -248,4 +248,14 @@
   .pitchTimeline li:not(:last-child)::after { top: auto; right: 50%; bottom: -10px; rotate: 90deg; translate: 50% 50%; }
   .pitch .pitchTotal { flex-direction: column; gap: 0; }
   .pitchTotal span:first-child::after, .pitchTotal span:last-child::before { content: none; }
+}
+
+.brandDetail { scroll-margin-block-start: 12px; }
+.brandDetail:focus-visible, .brands:focus-visible, .work:focus-visible { outline: 3px solid #255bb6; outline-offset: 3px; }
+.detailHeader { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.detailHeader button { display: inline-flex; gap: 5px; align-items: center; min-height: 44px; padding: 0 12px; background-color: #fff; color: #273652; border: 1px solid #c6baa6; border-radius: 12px; cursor: pointer; font-size: 14px; font-weight: 750; white-space: nowrap; }
+.detailHeader button:hover { background-color: #f1ead7; }
+@media (max-width: 460px) {
+  .detailHeader h3 { font-size: 16px; gap: 6px; }
+  .detailHeader button { padding-inline: 8px; }
 }

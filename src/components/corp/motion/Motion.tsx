@@ -12,6 +12,13 @@ function subscribePreference(notify: () => void) {
   return () => query.removeEventListener('change', notify);
 }
 
+// Keep server-rendered action buttons inactive until React can handle the first click.
+const subscribeHydration = () => () => {};
+
+export function useCorpHydrated() {
+  return useSyncExternalStore(subscribeHydration, () => true, () => false);
+}
+
 export function useQuietMotion() {
   return useSyncExternalStore(subscribePreference, () => window.matchMedia(preference).matches, () => true);
 }

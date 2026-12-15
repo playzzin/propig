@@ -184,7 +184,7 @@ function Reel({ src, thumb, play, priority = false, frames = 4, ms = 780, seq = 
     <span ref={holder} aria-hidden="true" data-staff-sprite={src} data-playing={active && decoded || undefined}
       data-seq={seq} data-flip={flip || undefined} className={`${styles.sprite} ${className ?? ''}`}
       style={{ width: size, '--frames': frames, '--cycle': `${ms}ms` } as Style}>
-      <img className={styles.still} draggable={false} alt="" src={still} decoding="sync" />
+      <img className={styles.still} draggable={false} alt="" src={still} loading="lazy" decoding="async" />
       {active && <img key={src} ref={decodeStrip} className={styles.strip}
         draggable={false} alt="" fetchPriority="high" src={asset(src)} decoding="async" />}
     </span>

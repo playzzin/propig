@@ -131,6 +131,28 @@ try {
     assert.ok(!result.stdout.includes('synthetic-never-print'));
     unchanged(dir); clean(dir);
   });
+  checked('local-only files stay on disk but never reach the export workspace', () => {
+    const omitted = [
+      'public/videos/corp/flow/scene-1.mp4',
+      'public/images/corp/products/packages/pkg-cy-erp-on.webp',
+      'public/images/corp/products/packages/layers/layers.json',
+      'src/app/propig/live-data/page.tsx',
+    ];
+    const kept = [
+      'public/videos/corp/youtube-geuttun-armor-flow.mp4',
+      'public/images/corp/products/packages/pkg-cy-erp.webp',
+      'public/images/corp/products/packages/layers/pkg-cy-erp-char.webp',
+      'public/images/corp/story/items/question.webp',
+    ];
+    const dir = setup('local-media', success +
+      'for (const file of ' + JSON.stringify(omitted) + ') assert.ok(!fs.existsSync(file),file);' +
+      'for (const file of ' + JSON.stringify(kept) + ') assert.equal(fs.readFileSync(file,"utf8"),"fixture",file);');
+    for (const file of [...omitted, ...kept]) write(dir, file, 'fixture');
+    const result = run(dir);
+    assert.equal(result.status, 0, result.stderr);
+    for (const file of [...omitted, ...kept]) assert.equal(text(dir, file), 'fixture');
+    unchanged(dir); clean(dir);
+  });
   checked('Next custom distDir public root is preserved without extra nesting', () => {
     const dir = setup('direct-layout', `put('.next-static-export/index.html','direct-index');`);
     const result=run(dir);assert.equal(result.status,0,result.stderr);assert.equal(text(dir,'.next-static-export/index.html'),'direct-index');unchanged(dir);clean(dir);

@@ -20,6 +20,7 @@ const eslintConfig = defineConfig([
     "functions/lib/**",
     ".firebase/**",
     ".codex-review/**",
+    ".claude/worktrees/**",
     ".deploy*/**",
     ".agent/**",
     ".agents/**",

@@ -85,7 +85,7 @@ export const Page = styled.main`
 
   &, * { box-sizing: border-box; }
   button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-  button { font: inherit; }
+  button { font-family: inherit; }
 
   [data-reveal] {
     opacity: 1;

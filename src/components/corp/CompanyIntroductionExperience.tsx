@@ -1,6 +1,6 @@
 'use client';
 
-import { Coins, Heart, Lightbulb, Megaphone } from 'lucide-react';
+import { Coins, Heart, Lightbulb, Megaphone, X } from 'lucide-react';
 import { WorkRoute } from './motion/WorkRoute';
 import { PageTrail, RollingNumber, useMotionPage, useQuietMotion } from './motion/Motion';
 import Image from 'next/image';
@@ -207,6 +207,8 @@ const workSteps = [
 export default function CompanyIntroductionExperience() {
   const page = useMotionPage();
   const origin = useRef<DOMRect | null>(null);
+  const selectedCard = useRef<HTMLButtonElement | null>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const logo = useRef<HTMLImageElement>(null);
   const quiet = useQuietMotion();
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(brands[0] ?? null);
@@ -215,7 +217,14 @@ export default function CompanyIntroductionExperience() {
     const from = origin.current;
     const element = logo.current;
     origin.current = null;
-    if (!from || !element || quiet) return;
+    if (!from || !element) return;
+    const panel = detail.current;
+    if (panel && window.matchMedia('(max-width: 768px)').matches) {
+      panel.focus({ preventScroll: true });
+      panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+      return;
+    }
+    if (quiet) return;
     const to = element.getBoundingClientRect();
     const dx = from.left - to.left;
     const dy = from.top - to.top;
@@ -233,7 +242,7 @@ export default function CompanyIntroductionExperience() {
       <PageTrail />
       <CompanyGlobalIntroduction />
 
-      <section id="company-brands" aria-labelledby="company-brands-title" className={styles.brands}>
+      <section tabIndex={-1} id="company-brands" aria-labelledby="company-brands-title" className={styles.brands}>
         <div className={styles.brandsHead}>
           <div>
             <h2 id="company-brands-title">네 브랜드</h2>
@@ -261,6 +270,7 @@ export default function CompanyIntroductionExperience() {
                 aria-expanded={selectedBrand?.id === brand.id}
                 aria-controls="company-brand-detail"
                 onClick={event => {
+                  selectedCard.current = event.currentTarget;
                   origin.current = event.currentTarget.querySelector('img')?.getBoundingClientRect() ?? null;
                   setSelectedBrand(selectedBrand?.id === brand.id ? null : brand);
                 }}
@@ -278,10 +288,20 @@ export default function CompanyIntroductionExperience() {
             );
           })}
         </div>
-        <div data-motion-scene id="company-brand-detail" hidden={!selectedBrand} className={styles.brandDetail} aria-live="polite">
+        <div ref={detail} tabIndex={-1} role="region" aria-labelledby={selectedBrand ? 'brand-detail-title' : undefined} data-motion-scene id="company-brand-detail" hidden={!selectedBrand} className={styles.brandDetail}>
           {selectedBrand && (
             <div key={selectedBrand.id} className={styles.brandStory}>
-              <h3><Image ref={logo} src={selectedBrand.image} alt="" width={36} height={36} />{selectedBrand.name}</h3>
+              <div className={styles.detailHeader}>
+                <h3 id="brand-detail-title"><Image ref={logo} src={selectedBrand.image} alt="" width={36} height={36} />{selectedBrand.name}</h3>
+                <button type="button" onClick={() => {
+                  const card = selectedCard.current ?? page.current?.querySelector<HTMLButtonElement>('[aria-controls="company-brand-detail"][aria-expanded="true"]');
+                  setSelectedBrand(null);
+                  card?.focus({ preventScroll: true });
+                  card?.scrollIntoView({ block: 'center', behavior: quiet ? 'instant' : 'smooth' });
+                }}>
+                  <X size={16} aria-hidden="true" />닫기
+                </button>
+              </div>
               {selectedBrand.id === 'cyeng' ? <CyengMotion /> : null}
               {selectedBrand.id === 'jeonguk' ? <JeongukMotion /> : null}
               {selectedBrand.id === 'geuttun' ? <GeuttunAppMotion /> : null}
@@ -304,7 +324,7 @@ export default function CompanyIntroductionExperience() {
         </div>
       </section>
 
-      <section id="dashboard2-operating" aria-labelledby="company-work-title" className={styles.work}>
+      <section tabIndex={-1} id="dashboard2-operating" aria-labelledby="company-work-title" className={styles.work}>
         <h2 id="company-work-title">일하는 방식</h2>
         <WorkRoute steps={workSteps} />
       </section>

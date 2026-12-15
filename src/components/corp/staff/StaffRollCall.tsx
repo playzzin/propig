@@ -1,5 +1,5 @@
 import { Megaphone, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import { useQuietMotion, useScene } from '../motion/Motion';
 import { DIVISIONS, type Division, type Person } from '../staffDirectory';
 import common from '../StaffGddooniExperience.module.css';
@@ -80,9 +80,38 @@ export function StaffRollCall() {
   const { grid, columns } = useGridColumns();
   const reduced = useQuietMotion();
   const [filter, setFilter] = useState<string>('all');
+  const [cursor, setCursor] = useState(0);
   const [active, setActive] = useState<{ division: Division; person: Person } | null>(null);
   const dossierRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
+  const directoryRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // 주소를 직접 열면 공개 메뉴가 준비되는 동안 명단이 잠시 숨겨져 있을 수 있다.
+    const directory = directoryRef.current;
+    if (!directory) return;
+    const restore = () => {
+      if (window.location.hash !== '#staff-directory' || !directory.clientWidth) return;
+      observer.disconnect();
+      directory.focus({ preventScroll: true });
+      directory.scrollIntoView({ block: 'start', behavior: 'instant' });
+    };
+    const observer = new ResizeObserver(restore);
+    const onHashChange = (event: HashChangeEvent) => {
+      const previous = new URL(event.oldURL);
+      if (!location.hash && previous.hash === '#staff-directory' && previous.pathname === location.pathname) {
+        const page = directory.closest('main');
+        page?.querySelector<HTMLAnchorElement>('a[href="#staff-directory"]')?.focus({ preventScroll: true });
+        page?.scrollTo({ top: 0, behavior: 'instant' });
+      } else restore();
+    };
+    if (window.location.hash === '#staff-directory') observer.observe(directory);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, []);
 
   useEffect(() => {
     const dossier = dossierRef.current;
@@ -98,7 +127,7 @@ export function StaffRollCall() {
   const mobile = useStaffMobile();
   const [{ phase, tick }, setStep] = useState<{ phase: Phase; tick: number }>({ phase: 'enter', tick: 0 });
   const move = (phase: Phase, tick = 0) => setStep({ phase, tick });
-  const live = started && visible && !active;
+  const live = (started || phase !== 'enter') && visible && !active;
   const count = list.length;
   const idle = phase === 'ready' || phase === 'done';
   const speed = count > 20 ? 84 : 150;
@@ -121,16 +150,27 @@ export function StaffRollCall() {
   const filledSteps = Math.floor(tick / ticksPerColumn) * ticksPerColumn;
   const arrived = phase === 'enter' ? Math.min(filledSteps * 5, TEAM_PEOPLE.length) : TEAM_PEOPLE.length;
   const selectDivision = (next: string) => {
-    if (next === filter) return;
     setFilter(next);
-    if (phase !== 'enter') move('ready');
+    setCursor(0);
+    move('ready');
+  };
+  const navigate = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const destinations: Record<string, number> = {
+      ArrowUp: index - columns, ArrowDown: index + columns,
+      ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1,
+    };
+    const next = destinations[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    grid.current?.querySelectorAll('button')[Math.min(count - 1, Math.max(0, next))]?.focus();
   };
   return (
     <section ref={ref} aria-labelledby="staff-roll-title" className={styles.roll}>
       <header className={common.sectionHead}>
         <p>MORNING ROLL CALL</p>
         <h2 id="staff-roll-title">아침 점호 · AI 팀장 {TEAM_PEOPLE.length}명</h2>
-        <span>출근 도장은 자동입니다. 얼굴을 누르면 인사기록카드가 열립니다.</span>
+        <span>출근 도장은 자동입니다. 아래에서 부서를 고르면 그 부서만 점호합니다.</span>
       </header>
       <Hall hallRef={hallRef} started={started} walkers={mobile ? 4 : 7}
         phase={phase} play={live} arrived={arrived} name={list[tick]?.person.name} />
@@ -146,23 +186,32 @@ export function StaffRollCall() {
           phase === 'call' ? '이름을 부르면 손을 들어 주세요.' : phase === 'late' ? '사장님은 지금 출근 중입니다.' :
           phase === 'bow' ? '분신 일동, 차렷. 인사!' : 'AI 팀장의 지각 사유는 서버 점검뿐.'}</p>
         <button className={styles.replay} type="button" aria-label="출근 장면 다시 보기"
-          onClick={() => { setFilter('all'); move(reduced ? 'ready' : 'enter'); }} disabled={!idle}>
+          onClick={() => { selectDivision('all'); if (!reduced) move('enter'); }} disabled={!idle}>
           <RotateCcw size={16} aria-hidden="true" /> 출근 다시 보기
         </button>
       </div>
-      <div className={styles.chips} role="group" aria-label="부서 필터">
-        <button type="button" aria-pressed={filter === 'all'} onClick={() => selectDivision('all')}>전체</button>
-        {DIVISIONS.map((division) => (
-          <button key={division.id} type="button" aria-pressed={filter === division.id} style={{ '--accent': division.accent } as Style} onClick={() => selectDivision(division.id)}>
-            {division.label}
-          </button>
-        ))}
+      <div ref={directoryRef} id="staff-directory" className={common.directory} tabIndex={-1}
+        onFocus={() => { if (phase === 'enter') move('ready'); }}>
+        <h3>부서별 직원 찾기</h3>
+        <div className={styles.chips} role="group" aria-label="부서 필터">
+          <button type="button" aria-pressed={filter === 'all'} onClick={() => selectDivision('all')}>전체</button>
+          {DIVISIONS.map((division) => (
+            <button key={division.id} type="button" aria-pressed={filter === division.id} style={{ '--accent': division.accent } as Style} onClick={() => selectDivision(division.id)}>
+              {division.label}
+            </button>
+          ))}
+        </div>
+        <p className={common.directoryCount}>
+          <strong role="status">{DIVISIONS.find(division => division.id === filter)?.label ?? '전체 부서'} · {count}명</strong>
+          <span>얼굴을 누르면 인사기록카드가 열립니다. 방향키로도 이동할 수 있어요.</span>
+        </p>
       </div>
-      <ul ref={grid} onLoadCapture={revealPortrait} className={styles.grid} data-phase={phase}>
+      <ul ref={grid} onLoadCapture={revealPortrait} className={`${styles.grid} ${common.profiles}`} data-phase={phase}
+        aria-label="직원 명단" data-filtered={filter !== 'all' || undefined}>
         {list.map((item, i) => {
           const { person, division } = item;
           const group = byColumn ? (i % columns) * ticksPerColumn : Math.floor(i / 5);
-          const here = phase !== 'enter' || (count === TEAM_PEOPLE.length ? group < filledSteps : i < tick / 2);
+          const here = phase !== 'enter' || group < filledSteps;
           const answering = phase === 'call' && tick >= i && tick < i + width;
           const bowing = phase === 'bow' && tick >= group && tick < group + span;
           const called = phase === 'call' ? i <= tick : ['bow', 'late', 'done'].includes(phase);
@@ -170,20 +219,22 @@ export function StaffRollCall() {
             <li data-motion-scene key={person.id} style={{ '--accent': division.accent } as Style}
                 data-here={here || undefined} data-called={called || undefined}>
               <button type="button" aria-label={`${person.name} · ${person.role}`} title={person.name + ' · ' + person.role}
+                tabIndex={cursor === i ? 0 : -1} aria-haspopup="dialog"
+                onFocus={() => setCursor(i)} onKeyDown={event => navigate(event, i)}
                 onClick={event => { openerRef.current = event.currentTarget; setActive(item); }}>
-                {here && <>
-                  <Face className={styles.photo} photoIndex={person.photoIndex} name="" accent={division.accent} />
-                  {(answering || bowing) && <StaffSprite className={styles.reply} src={answering ? 'yes' : 'bow'}
-                    play={live} seq={answering ? 'hold3' : 'loop'} ms={answering ? width * speed : waveStep * span} size="100%" />}
-                  <b>{person.name}</b>
-                  {phase === 'enter' && <i className={styles.arrival} aria-hidden="true">출근</i>}
-                  {answering && <i className={styles.bubble} aria-hidden="true">네!</i>}
-                </>}
+                {here && <Face className={styles.photo} photoIndex={person.photoIndex} name="" accent={division.accent} />}
+                {(answering || bowing) && <StaffSprite className={styles.reply} src={answering ? 'yes' : 'bow'}
+                  play={live} seq={answering ? 'hold3' : 'loop'} ms={answering ? width * speed : waveStep * span} size="100%" />}
+                <b>{person.name}</b>
+                {filter !== 'all' && <small>{person.role}</small>}
+                {here && phase === 'enter' && <i className={styles.arrival} aria-hidden="true">출근</i>}
+                {answering && <i className={styles.bubble} aria-hidden="true">네!</i>}
               </button>
             </li>
           );
         })}
       </ul>
+      <a href="#staff-directory" className={common.backToDirectory}>부서 필터로 돌아가기 ↑</a>
       {active ? (
         <dialog
           ref={dossierRef}

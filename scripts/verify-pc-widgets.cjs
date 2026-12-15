@@ -2656,6 +2656,9 @@ async function checkResponsiveWidgets() {
     assert.deepEqual(await page.evaluate(() => window.memoReplies.findLast(message => message.type === 'workspace-memo-title')),
       { type: 'workspace-memo-title', version: 1, requestId: 'fixture-memo', title: '회의 준비' });
     await page.getByRole('button', { name: '색상 · 노랑' }).click();
+    const palette = page.getByRole('group', { name: '메모 색상' });
+    assert.equal(await palette.getByRole('button').count(), 6);
+    await palette.getByRole('button', { name: '보라', exact: true }).waitFor();
     // A memo's colour is its category: the palette follows names renamed on the memo screen.
     await page.evaluate(() => window.setMemoCategoryNames({ violet: '프로젝트' }));
     const renamed = page.getByRole('button', { name: '프로젝트', exact: true });
@@ -2701,6 +2704,7 @@ async function checkResponsiveWidgets() {
     await page.waitForFunction(() => window.memoWrites.at(-1).content === '닫기 직전의 마지막 입력');
 
     await render(page, 'memo-list');
+    await page.waitForFunction(() => window.setMemoCategoryNames === undefined);
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
     await render(page, 'memo-note');
     await editor.waitFor();

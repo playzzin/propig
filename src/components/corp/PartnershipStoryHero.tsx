@@ -72,20 +72,24 @@ function FrameEffect({ effect }: { effect: StoryFrameEffect }) {
 
 export function PartnershipStoryHero({
   initialChapter,
+  onChapterChange,
   onInquiry,
   mailHref,
+  partnerLabel,
   productName,
 }: {
   initialChapter: PartnershipStoryId;
+  onChapterChange: (id: PartnershipStoryId) => void;
   onInquiry: () => void;
   mailHref: string;
+  partnerLabel: string;
   productName?: string;
 }) {
   const firstIndex = Math.max(0, PARTNERSHIP_STORY.findIndex(chapter => chapter.id === initialChapter));
   const [story, setStory] = useState<StoryState>({ index: firstIndex, step: 0, status: 'ready', revision: 0 });
   const heroRef = useRef<HTMLElement>(null);
   const autoStarted = useRef(false);
-  const autoPaused = useRef(false);
+  const [offscreen, setOffscreen] = useState(false);
   const chapter = PARTNERSHIP_STORY[story.index] ?? PARTNERSHIP_STORY[0]!;
   const Board = boards[chapter.id];
   const frame = chapter.frames[story.step] ?? chapter.frames[0];
@@ -93,7 +97,7 @@ export function PartnershipStoryHero({
   const phase = story.step === LAST_STEP ? 'end' : 'start';
 
   useEffect(() => {
-    if (story.status !== 'playing' && story.status !== 'single') return;
+    if (offscreen || (story.status !== 'playing' && story.status !== 'single')) return;
     const timer = window.setTimeout(() => {
       setStory(current => {
         if (current !== story) return current;
@@ -104,53 +108,50 @@ export function PartnershipStoryHero({
       });
     }, PARTNERSHIP_FRAME_TIMING[story.step] ?? 2000);
     return () => window.clearTimeout(timer);
-  }, [story]);
+  }, [story, offscreen]);
 
   useEffect(() => {
     const hero = heroRef.current;
     if (!hero || !('IntersectionObserver' in window)) return;
-    if (!window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry) return;
-      if (entry.isIntersecting && entry.intersectionRatio >= 0.35) {
-        if (!autoStarted.current) {
-          autoStarted.current = true;
-          setStory(current => (current.status === 'ready' && current.step === 0
-            ? { ...current, status: 'playing', revision: current.revision + 1 }
-            : current));
-        } else if (autoPaused.current) {
-          autoPaused.current = false;
-          setStory(current => (current.status === 'paused' ? { ...current, status: 'playing' } : current));
-        }
-      } else if (entry.intersectionRatio < 0.12) {
-        setStory(current => {
-          if (current.status !== 'playing') return current;
-          autoPaused.current = true;
-          return { ...current, status: 'paused' };
-        });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let ratio = 0;
+    const update = () => {
+      setOffscreen(document.hidden || ratio < 0.12);
+      if (!document.hidden && ratio >= 0.35 && !reduced.matches && !autoStarted.current) {
+        autoStarted.current = true;
+        setStory(current => (current.status === 'ready' && current.step === 0
+          ? { ...current, status: 'playing', revision: current.revision + 1 }
+          : current));
       }
-    }, { threshold: [0, 0.12, 0.35, 0.6] });
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      ratio = entry?.intersectionRatio ?? 0;
+      update();
+    }, { threshold: [0, 0.12, 0.35] });
     observer.observe(hero);
-    return () => observer.disconnect();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', update);
+    };
   }, []);
 
   function selectChapter(index: number) {
     autoStarted.current = true;
-    autoPaused.current = false;
-    setStory(current => ({ index, step: 0, status: 'single', revision: current.revision + 1 }));
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setStory(current => ({ index, step: 0, status: reduced ? 'ready' : 'single', revision: current.revision + 1 }));
+    onChapterChange(PARTNERSHIP_STORY[index]!.id);
   }
 
   function selectStep(step: number) {
     autoStarted.current = true;
-    autoPaused.current = false;
-    setStory(current => ({ ...current, step, status: current.status === 'complete' ? 'ready' : current.status === 'playing' ? 'paused' : current.status }));
+    setStory(current => ({ ...current, step, status: current.status === 'playing' || current.status === 'paused' ? 'paused' : 'ready' }));
   }
 
   function togglePlay() {
     autoStarted.current = true;
-    autoPaused.current = false;
     setStory(current => {
-      if (current.status === 'playing') return { ...current, status: 'paused' };
+      if (current.status === 'playing' || current.status === 'single') return { ...current, status: 'paused' };
       if (current.status === 'paused') return { ...current, status: 'playing' };
       const from = current.status === 'complete' ? 0 : current.index;
       return { index: from, step: 0, status: 'playing', revision: current.revision + 1 };
@@ -158,8 +159,9 @@ export function PartnershipStoryHero({
   }
 
   const playing = story.status === 'playing';
-  const playLabel = playing ? '일시정지' : story.status === 'paused' ? '이어 보기' : complete ? '다시 보기' : '스토리 재생';
-  const PlayIcon = playing ? Pause : complete ? RotateCcw : Play;
+  const running = playing || story.status === 'single';
+  const playLabel = running ? '일시정지' : story.status === 'paused' ? '이어 보기' : complete ? '다시 보기' : '스토리 재생';
+  const PlayIcon = running ? Pause : complete ? RotateCcw : Play;
 
   return (
     <section
@@ -168,8 +170,8 @@ export function PartnershipStoryHero({
       aria-labelledby="partnership-hub-title"
       data-story-chapter={chapter.id}
       data-story-phase={phase}
-      data-story-status={story.status}
-      data-paused={story.status === 'paused' || undefined}
+      data-story-status={offscreen && running ? 'paused' : story.status}
+      data-paused={offscreen || story.status === 'paused' || undefined}
       style={{ '--accent': chapter.accent, '--ink': chapter.ink, '--scene-color': chapter.accent } as CSSProperties}
     >
       <CompanyGlobalAmbient accent={chapter.accent} time="day" />
@@ -212,7 +214,7 @@ export function PartnershipStoryHero({
                 data-done={story.step > index || undefined}
                 onClick={() => selectStep(index)}
               >
-                {(playing || story.status === 'single') && story.step === index && (
+                {running && story.step === index && (
                   <i key={`${story.revision}-${index}`} style={{ '--d': `${PARTNERSHIP_FRAME_TIMING[index]}ms` } as CSSProperties} aria-hidden="true" />
                 )}
               </button>
@@ -247,7 +249,7 @@ export function PartnershipStoryHero({
           <button type="button" className={styles.primary} onClick={onInquiry}>
             제휴 구함 게시판 보기 <ArrowDownRight size={17} aria-hidden="true" />
           </button>
-          <a className={styles.mail} href={mailHref}>{productName ? productName + ' 문의' : '일단 이야기부터'} <Mail size={16} aria-hidden="true" /></a>
+          <a className={styles.mail} href={mailHref}>{productName ? productName + ' 문의' : partnerLabel + ' 문의'} <Mail size={16} aria-hidden="true" /></a>
         </div>
       </div>
 
