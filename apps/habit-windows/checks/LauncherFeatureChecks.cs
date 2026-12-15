@@ -12,6 +12,8 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--jarvis"]) Commands().GetAwaiter().GetResult();
         else if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
         else if(args is ["--geuttun-package-child"]) Package();
+        else if(args is ["--launcher-upgrade"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-upgrade-child");
+        else if(args is ["--launcher-upgrade-child"]) DesktopLayerChecks.RunSta(LauncherUpgradeChecks.Run);
         else if(args is ["--launcher-devices"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-devices-child",90000);
         else if(args is ["--launcher-devices-child"]) DesktopLayerChecks.RunSta(Devices);
         else if(args is ["--deck-display"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-display-child",90000);
@@ -57,6 +59,7 @@ internal static partial class LauncherFeatureChecks
         Commands().GetAwaiter().GetResult();
         TryRun(["--geuttun-package"]);
         TryRun(["--deck-display"]);
+        TryRun(["--launcher-upgrade"]);
         TryRun(["--launcher-search"]);
         TryRun(["--launcher-first-use"]);
         TryRun(["--launcher-native"]);
