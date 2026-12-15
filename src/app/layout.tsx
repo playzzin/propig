@@ -52,14 +52,17 @@ const developmentCacheResetScript = `
 `;
 
 export const metadata: Metadata = {
-  title: 'propig',
-  description: '자기관리 대시보드와 목표 실행 워크스페이스',
+  title: '그뚠',
+  description: '방구석에서 세계로. 그뚠이의 회사 SIMPLYPIG를 소개합니다.',
+  applicationName: '그뚠',
   manifest: '/manifest.json',
+  appleWebApp: { title: '그뚠' },
 };
 
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
+  themeColor: '#0b1226',
 };
 
 export default function RootLayout({

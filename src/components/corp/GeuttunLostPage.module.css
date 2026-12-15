@@ -1,0 +1,545 @@
+/* 404 — 그뚠이가 길을 잃은 밤 거리 */
+.lost {
+  --ink: #f8f4e8;
+  --soft: #c6cde3;
+  --gold: #ffd36a;
+  --night: #0b1226;
+
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  grid-template-areas: 'copy scene';
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(16px, 4vw, 56px);
+  overflow: auto;
+  padding: clamp(24px, 5vw, 72px);
+  background:
+    radial-gradient(120% 80% at 80% 0%, #2a3a78 0%, transparent 60%),
+    radial-gradient(90% 60% at 0% 100%, #1d2b5c 0%, transparent 70%),
+    linear-gradient(180deg, #0b1226 0%, #111c3d 60%, #182552 100%);
+  color: var(--ink);
+  font-family: 'Pretendard Variable', Pretendard, system-ui, sans-serif;
+  word-break: keep-all;
+}
+
+.lost *,
+.lost *::before,
+.lost *::after {
+  box-sizing: border-box;
+}
+
+.lost::before {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: '';
+  background-image:
+    radial-gradient(circle, #ffffffcc 1px, transparent 1.6px),
+    radial-gradient(circle, #ffffff88 1px, transparent 1.4px);
+  background-position: 0 0, 37px 53px;
+  background-size: 110px 90px, 170px 130px;
+  mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 85%);
+  animation: twinkle 4s ease-in-out infinite alternate;
+}
+
+/* ───── 글 ───── */
+.copy {
+  position: relative;
+  z-index: 2;
+  grid-area: copy;
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  max-width: 520px;
+  margin: 0;
+}
+
+.code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.code strong {
+  color: var(--gold);
+  font-size: clamp(44px, 7vw, 76px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-shadow: 0 6px 0 #00000055;
+  animation: wobble 2.6s ease-in-out infinite;
+}
+
+.code em {
+  padding: 6px 12px;
+  border: 2px dashed #ffd36a99;
+  border-radius: 999px;
+  color: var(--gold);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 900;
+  transform: rotate(-4deg);
+}
+
+.title {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(30px, 4.6vw, 52px);
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  margin: 0;
+  color: var(--soft);
+  font-size: clamp(16px, 1.6vw, 19px);
+  line-height: 1.65;
+}
+
+.path {
+  display: grid;
+  gap: 4px;
+  max-width: 100%;
+  margin: 2px 0 0;
+  padding: 10px 14px;
+  border: 1px solid #ffffff22;
+  border-radius: 12px;
+  background: #ffffff0f;
+}
+
+.path small {
+  color: #9aa6c8;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.path code {
+  overflow-wrap: anywhere;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  text-decoration: line-through #ff8a8a 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0 20px;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.primary {
+  border: 0;
+  background: var(--gold);
+  box-shadow: 0 5px 0 #b8892a;
+  color: #2a1d05;
+}
+
+.secondary {
+  border: 2px solid #ffffff44;
+  background: transparent;
+  color: #fff;
+}
+
+.primary:hover,
+.secondary:hover {
+  transform: translateY(-2px);
+}
+
+.primary:active {
+  box-shadow: 0 2px 0 #b8892a;
+  transform: translateY(3px);
+}
+
+.primary:focus-visible,
+.secondary:focus-visible,
+.sign:focus-visible,
+.staff:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+.staff {
+  color: #9aa6c8;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ───── 장면 ───── */
+.scene {
+  position: relative;
+  z-index: 1;
+  grid-area: scene;
+  width: 100%;
+  height: min(70vh, 560px);
+  min-height: 320px;
+  margin: 0;
+}
+
+.moon {
+  position: absolute;
+  top: 2%;
+  right: 8%;
+  width: clamp(56px, 8vw, 96px);
+  aspect-ratio: 1;
+  margin: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff8dc 0%, #ffe8a3 55%, #e9c56a 100%);
+  box-shadow: 0 0 60px #ffe8a366;
+}
+
+.ground {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 16%;
+  margin: 0;
+  border-radius: 50% 50% 0 0 / 30% 30% 0 0;
+  background: linear-gradient(180deg, #263565 0%, #19244a 100%);
+}
+
+.hero {
+  position: absolute;
+  bottom: 6%;
+  left: -4%;
+  z-index: 2;
+  height: 82%;
+  margin: 0;
+  aspect-ratio: 1;
+  transform-origin: 50% 100%;
+  animation: lookAround 3.6s steps(1, end) infinite, bob 1.8s ease-in-out infinite;
+}
+
+.hero img {
+  display: block;
+  width: 100%;
+  max-width: none !important;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 20px #00000066);
+}
+
+.hero::after {
+  position: absolute;
+  bottom: -1%;
+  left: 31%;
+  z-index: -1;
+  width: 38%;
+  height: 6%;
+  border-radius: 50%;
+  background: #00000070;
+  filter: blur(5px);
+  content: '';
+}
+
+.question {
+  position: absolute;
+  top: 16%;
+  left: 22%;
+  z-index: 3;
+  margin: 0;
+  color: var(--gold);
+  font-size: clamp(30px, 4vw, 48px);
+  font-weight: 900;
+  text-shadow: 0 3px 0 #00000066;
+  opacity: 0;
+  animation: question 3s ease-out infinite;
+}
+
+.question[data-n='2'] {
+  left: 34%;
+  font-size: clamp(38px, 5vw, 60px);
+  animation-delay: 1s;
+}
+
+.question[data-n='3'] {
+  left: 10%;
+  font-size: clamp(24px, 3vw, 38px);
+  animation-delay: 2s;
+}
+
+.bubble {
+  position: absolute;
+  top: 20%;
+  left: 50%;
+  z-index: 3;
+  max-width: 44%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 16px 16px 16px 4px;
+  background: #fff;
+  color: #1b2340;
+  font-size: clamp(14px, 1.4vw, 17px);
+  font-weight: 800;
+  line-height: 1.35;
+  box-shadow: 0 6px 0 #00000033;
+  animation: pop 3.6s ease-in-out infinite;
+}
+
+/* ───── 이정표 ───── */
+.signpost {
+  position: relative;
+  z-index: 3;
+  grid-area: scene;
+  align-self: end;
+  justify-self: end;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(200px, 36%);
+  margin: 0 2% 9% 0;
+  padding-top: 6px;
+}
+
+.post {
+  position: absolute;
+  top: 0;
+  bottom: -30%;
+  left: 50%;
+  z-index: -1;
+  width: 14px;
+  margin: 0 0 0 -7px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #6b4423, #8a5a30 50%, #5a3818);
+  box-shadow: inset 0 0 0 2px #00000022;
+}
+
+.sign {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  color: #2b1806;
+  text-decoration: none;
+}
+
+.sign > span {
+  pointer-events: none;
+  --tilt: -3deg;
+  display: block;
+  width: 100%;
+  padding: 11px 12px;
+  border: 2px solid #5a3818;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #d9a35f 0%, #c08445 100%);
+  box-shadow: 0 4px 0 #5a3818;
+  color: #2b1806;
+  font-size: 16px;
+  font-weight: 900;
+  text-align: center;
+  text-decoration: none;
+  transform: rotate(var(--tilt));
+  transform-origin: 50% 0;
+  animation: swing 3.2s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.9s);
+  transition: background 160ms ease;
+}
+
+.sign[data-dir='left'] > span {
+  --tilt: 3deg;
+  clip-path: polygon(10% 0, 100% 0, 100% 100%, 10% 100%, 0 50%);
+  padding-left: 18px;
+}
+
+.sign[data-dir='right'] > span {
+  clip-path: polygon(0 0, 90% 0, 100% 50%, 90% 100%, 0 100%);
+  padding-right: 18px;
+}
+
+.sign:hover > span,
+.sign:focus-visible > span {
+  background: linear-gradient(180deg, #ffd36a 0%, #e9b24a 100%);
+}
+
+/* ───── 움직임 ───── */
+@keyframes lookAround {
+  0%,
+  100% {
+    scale: 1 1;
+  }
+  45% {
+    scale: -1 1;
+  }
+  70% {
+    scale: 1 1;
+  }
+  85% {
+    scale: -1 1;
+  }
+}
+
+@keyframes bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -1.5%;
+  }
+}
+
+@keyframes question {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.6) rotate(-10deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(6deg);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-50px) scale(1.1) rotate(-6deg);
+  }
+}
+
+@keyframes pop {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1deg);
+  }
+}
+
+@keyframes swing {
+  0%,
+  100% {
+    transform: rotate(var(--tilt));
+  }
+  50% {
+    transform: rotate(calc(var(--tilt) * -1));
+  }
+}
+
+@keyframes wobble {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes twinkle {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ───── 휴대폰 ───── */
+@media (max-width: 760px) {
+  .lost {
+    grid-template-areas: 'copy' 'scene';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(260px, 1fr);
+    gap: 8px;
+    padding: 28px 20px 24px;
+  }
+
+  .copy {
+    gap: 12px;
+  }
+
+  .scene {
+    align-self: stretch;
+    height: auto;
+    min-height: 260px;
+  }
+
+  .ground {
+    height: 22%;
+  }
+
+  .hero {
+    bottom: 12%;
+    left: -8%;
+    height: min(78%, 320px);
+  }
+
+  .question {
+    top: auto !important;
+    bottom: calc(12% + min(78%, 320px) * 0.82);
+  }
+
+  .question {
+    left: 22%;
+  }
+
+  .question[data-n='2'] {
+    left: 36%;
+  }
+
+  .question[data-n='3'] {
+    left: 8%;
+  }
+
+  .bubble {
+    display: none;
+  }
+
+  .signpost {
+    width: 42%;
+    margin: 0 0 15% 0;
+  }
+
+  .sign > span {
+    padding: 10px 8px;
+    font-size: 15px;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .primary,
+  .secondary {
+    flex: 1 1 140px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lost::before,
+  .code strong,
+  .hero,
+  .question,
+  .bubble,
+  .sign > span {
+    animation: none;
+  }
+
+  .question[data-n='2'] {
+    opacity: 1;
+  }
+}
