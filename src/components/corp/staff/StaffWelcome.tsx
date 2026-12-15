@@ -1,19 +1,20 @@
 import { Armchair, ArrowDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
+import { GddooniReaction } from '@/components/corp/CorpGuide';
 import { RollingNumber, useQuietMotion, useScene } from '../motion/Motion';
 import { DIVISIONS, GENERAL_MANAGER, SUPPORT_UNITS } from '../staffDirectory';
 import { C_SUITE, Face, TEAM_PEOPLE, img, type Style } from './StaffShared';
-import { StaffSprite, useStaffDelay, useStaffPreload } from './StaffSprite';
+import { StaffSprite, useStaffDelay } from './StaffSprite';
 import styles from '../StaffGddooniExperience.module.css';
 
 const MARQUEE_A = [GENERAL_MANAGER, ...C_SUITE, ...DIVISIONS.map((d) => d.head)];
 const MARQUEE_B = [...SUPPORT_UNITS.map((u) => u.lead), ...TEAM_PEOPLE.slice(0, 16).map((t) => t.person)];
 
 export function Hero() {
-  const { ref, seen: inView, visible } = useScene<HTMLElement>(0.1);
-  useStaffPreload(ref, 'commute');
+  const { ref, visible } = useScene<HTMLElement>(0.1);
   const [extra, setExtra] = useState(0);
+  const leads = TEAM_PEOPLE.length + extra;
   const [bursts, setBursts] = useState<number[]>([]);
   const [overheated, setOverheated] = useState(false);
   const presses = useRef<number[]>([]);
@@ -37,36 +38,35 @@ export function Hero() {
   };
 
   return (
-    <section ref={ref} data-hot={overheated || undefined} className={styles.hero} aria-labelledby="staff-hero-title" data-in={inView || undefined}>
-      <link rel="preload" as="image" href={img('motion/commute')} media="(prefers-reduced-motion: no-preference)" />
+    <section ref={ref} data-hot={overheated || undefined} className={styles.hero} id="staff-hero" tabIndex={-1} aria-labelledby="staff-hero-title">
       <div className={styles.heroCopy}>
-        <p className={styles.kicker}><span className={styles.blink} aria-hidden="true" />그뚠상사 인사팀 · 극비 문서 공개</p>
+        <p className={styles.kicker}><span className={styles.blink} aria-hidden="true" />그뚠상사 인사팀 · 직원소개</p>
         <h1 id="staff-hero-title" className={styles.heroTitle}>
-          <span>직원 {101 + extra}명을 공개합니다.</span>
+          <span>직원 {leads + 1}명을 공개합니다.</span>
           <span className={styles.glitch} data-text="(알고 보니 전원 그뚠이)">(알고 보니 전원 그뚠이)</span>
         </h1>
-        <p className={styles.heroLead}>
-          사람 직원은 그뚠이 한 명. 나머지는 그뚠이 얼굴을 한 AI 분신 팀장 100명입니다. 회의도, 점심도, 결재도 같이 하는데… 대화 상대는 늘 자기 자신입니다.
-        </p>
+        <div className={styles.heroLead}>
+          <GddooniReaction pose={overheated ? 'shock' : extra ? 'fighting' : 'hello'} item={extra ? 'bang' : 'star'} size={62} />
+          <p>AI 팀장들은 개발과 고객 응대를, 그뚠이는 현장과 결재를 맡습니다.</p>
+        </div>
+        <dl className={styles.counters}>
+          <div><dt>전체 직원</dt><dd>{extra ? <RollingNumber value={leads + 1} /> : leads + 1}<small>명</small></dd></div>
+          <div><dt>사람 · 그뚠이</dt><dd>1<small>명</small></dd></div>
+          <div><dt>AI 팀장</dt><dd>{extra ? <RollingNumber value={leads} /> : leads}<small>명</small></dd></div>
+        </dl>
         <a href="#staff-directory" className={styles.directoryLink} aria-controls="staff-directory">
           부서별 직원 찾기 <ArrowDown size={18} aria-hidden="true" />
         </a>
-        <dl className={styles.counters}>
-          <div><dt>사람 직원</dt><dd><RollingNumber value={1} /></dd></div>
-          <div><dt>AI 분신 팀장</dt><dd><RollingNumber value={100 + extra} /></dd></div>
-          <div><dt>전문 부서</dt><dd><RollingNumber value={10} /></dd></div>
-          <div data-hot><dt>오늘 퇴근한 사람</dt><dd><RollingNumber value={1} /></dd></div>
-        </dl>
       </div>
       <div className={styles.heroStage}>
         <div className={styles.heroFrame} data-motion-scene>
-          <img src={img('staff-clone')} fetchPriority="high" alt="빨간 버튼을 누르자 복제 캡슐에서 그뚠이 분신들이 걸어 나오는 장면" />
+          <img src={img('staff-clone')} width={1200} height={900} fetchPriority="high" loading="eager" alt="빨간 버튼을 누르자 복제 캡슐에서 그뚠이 분신들이 걸어 나오는 장면" />
           <i className={styles.scan} aria-hidden="true" />
-          <span className={styles.heroBadge} role="status">{overheated ? '복제기 과열! 사람은 여전히 1명' : '복제 진행 중…'}</span>
+          <span className={styles.heroBadge} role="status">{overheated ? '복제기 과열! 사람은 여전히 1명' : extra ? `복제 성공! AI 팀장 ${leads}명` : '그뚠이 복제실'}</span>
           {extra > 0 && !quiet && <span key={extra} className={styles.steam} aria-hidden="true"><i /><i /><i /></span>}
         </div>
         <button type="button" className={styles.cloneButton} onClick={press} aria-disabled={overheated}>
-          <span aria-hidden="true">●</span> 복제 버튼 누르기 <small>{extra > 0 ? `+${extra}명 추가 채용(?)` : '누르면 분신이 늘어납니다'}</small>
+          <span aria-hidden="true">●</span> 복제 버튼 누르기 <small>{extra > 0 ? `+${extra}명 추가 채용(?)` : 'AI 팀장 한 명 더!'}</small>
         </button>
         {bursts.map((id) => (
           <div key={id} className={styles.burst} aria-hidden="true">
@@ -109,16 +109,19 @@ export function CloneParade() {
 }
 export function SupportNotes() {
   return (
-    <section className={styles.support} aria-labelledby="staff-support-title">
-      <header className={styles.sectionHead}>
-        <p>STRATEGIC SUPPORT</p>
-        <h2 id="staff-support-title">전략 지원 조직 · 모니터 옆 포스트잇</h2>
+    <section className={styles.support} id="staff-support" tabIndex={-1} aria-labelledby="staff-support-title">
+      <header className={styles.supportHead}>
+        <div className={styles.sectionHead}>
+          <p>STRATEGIC SUPPORT</p>
+          <h2 id="staff-support-title">전략 지원 조직 · 모니터 옆 포스트잇</h2>
+        </div>
+        <GddooniReaction pose="think" item="note" size={58} />
       </header>
       <ul className={styles.notes}>
         {SUPPORT_UNITS.map((unit, i) => {
           const Icon = unit.icon;
           return (
-            <li key={unit.id} style={{ '--accent': unit.accent, '--rot': `${[-3, 2, -1.5, 3, -2][i % 5]}deg`, '--i': i } as Style}>
+            <li key={unit.id} data-motion-scene style={{ '--accent': unit.accent, '--rot': `${[-3, 2, -1.5, 3, -2][i % 5]}deg`, '--i': i } as Style}>
               <span className={styles.noteIcon}><Icon size={18} aria-hidden="true" /></span>
               <b>{unit.label}</b>
               <small>{unit.lead.name} · {unit.executive} 직속</small>
@@ -132,17 +135,20 @@ export function SupportNotes() {
 }
 export function Closing() {
   return (
-    <section className={styles.closing} aria-labelledby="staff-closing-title">
+    <section className={styles.closing} id="staff-closing" tabIndex={-1} aria-labelledby="staff-closing-title">
       <div aria-hidden="true" className={styles.spot}>
         {C_SUITE.slice(0, 4).map((person, i) => (
           <Face key={person.id} photoIndex={person.photoIndex} name="" size={48} className={styles.onlooker} accent={i < 2 ? '#6edfff' : '#ff6fae'} />
         ))}
         <div className={styles.vacancy}><Armchair size={62} strokeWidth={1.6} /><b>진짜 사람</b></div>
       </div>
-      <h2 id="staff-closing-title">그래도… 진짜 사람 동료는 구합니다.</h2>
+      <h2 id="staff-closing-title">진짜 사람 동료 구합니다.</h2>
       <p>AI 분신 100명과 일하는 건 편하지만, 같이 라면 먹을 사람이 없습니다. 사람 직원 2호를 모십니다.</p>
-      <Link href="/corp/careers/jobs" className={styles.closingCta}>구인 게시판 보러 가기 <span data-motion-arrow aria-hidden="true">→</span></Link>
-      <small>※ 이 페이지의 조직은 AI 에이전트 운영 구조를 그뚠이식으로 표현한 연출입니다. 실제 사람 직원 수와 다를 수 있습니다(1명).</small>
+      <div className={styles.closingActions}>
+        <Link href="/corp/careers/jobs" className={styles.closingCta}>채용정보 <span data-motion-arrow aria-hidden="true">→</span></Link>
+        <Link href="/corp/careers/apply" className={styles.closingCta}>지원하기 <span data-motion-arrow aria-hidden="true">→</span></Link>
+      </div>
+      <small>이 페이지는 그뚠이가 AI 에이전트와 일하는 방식을 회사 조직에 빗대어 소개합니다.</small>
     </section>
   );
 }

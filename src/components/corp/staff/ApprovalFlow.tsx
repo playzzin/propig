@@ -77,7 +77,7 @@ function Orbit() {
           <span key={impact} className={impact ? styles.flinch : undefined}>
             <Face photoIndex={CEO.photoIndex} name="" className={styles.portrait} accent={CEO.accent} />
           </span>
-          <b>{CEO.name}<small>HUMAN · CEO (진짜 사람)</small></b>
+          <b>{CEO.name}<small>CEO · 사람</small></b>
         </button>
         <div className={styles.wheel}>
           {C_SUITE.map((person, index) => (
@@ -176,9 +176,9 @@ function ApprovalLine() {
             <li key={person.id} style={{ '--step': index } as Style}>
               <span className={styles.station} aria-hidden="true">
                 {index === 0 && returned
-                  ? <StaffSprite src="cry" size="var(--desk)" play={visible && !quiet && !busy} ms={950} />
+                  ? <StaffSprite src="cry" size="var(--desk)" play={visible && !quiet && !busy} repeat ms={2250} />
                   : person === CEO
-                    ? <StaffSprite src="stamp" size="var(--desk)" play={visible && !quiet && phase === 'signing'} ms={780} />
+                    ? <StaffSprite src="stamp" size="var(--desk)" play={visible && !quiet && phase === 'signing'} ms={1980} />
                     : <Face photoIndex={person.photoIndex} name="" accent={person.accent} className={styles.portrait} />}
                 {person !== CEO && <ChevronRight className={styles.arrow} />}
                 {ticket > 0 && person !== CEO && <b className={styles.checked}>확인</b>}
@@ -193,7 +193,7 @@ function ApprovalLine() {
         </ol>
         {!decided && <span className={styles.packet} aria-hidden="true"><i className={styles.sheet} /></span>}
         {phase === 'returning' && <span className={styles.ball} aria-hidden="true">
-          <img src={itemSrc('paper')} alt="" width="45" height="45" />
+          <img loading="lazy" decoding="async" src={itemSrc('paper')} alt="" width="45" height="45" />
         </span>}
       </div>
       <footer className={styles.controls}>
@@ -211,10 +211,10 @@ function ApprovalLine() {
 
 export function ApprovalFlow() {
   return (
-    <section className={styles.approval} aria-labelledby="staff-orbit-title">
+    <section className={styles.approval} id="staff-orbit" tabIndex={-1} aria-labelledby="staff-orbit-title">
       <header className={common.sectionHead}>
         <p>ORG CHART · 모든 길은 그뚠이로</p>
-        <h2 id="staff-orbit-title">경영진은 {C_SUITE.length + 1}명, 도장은 그뚠이만 찍습니다</h2>
+        <h2 id="staff-orbit-title">경영진 역할은 {C_SUITE.length + 1}개, 도장은 그뚠이만 찍습니다</h2>
         <span>임원 얼굴을 누르면 명함이 열리고 그뚠이에게 결재 서류가 날아갑니다.</span>
       </header>
       <Orbit />

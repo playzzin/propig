@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { PageTrail, useMotionPage } from './motion/Motion';
 import styled from 'styled-components';
+import { ArrowDown, List } from 'lucide-react';
+import { CorpGuide, GddooniReaction } from '@/components/corp/CorpGuide';
+import styles from './ProductCatalogExperience.module.css';
 import ProductMotionShowcase from '@/components/corp/ProductMotionShowcase';
 import ProductPackageStore, { type PackageFilter } from './ProductPackageStore';
 import { findProductCategory } from './productCatalogData';
@@ -99,7 +102,7 @@ export default function ProductCatalogExperience() {
       else if (hash === 'product-catalog') setFilter('all');
       // 예전 '통합 실행 체계' 주소(#company-introduction-execution)도 제품구매 섹션으로 보낸다.
       const target = category || hash === 'company-introduction-execution' ? 'product-catalog'
-        : ['product-catalog', 'product-business-panorama'].includes(hash) ? hash : null;
+        : ['product-catalog', 'product-business-panorama', 'product-brief'].includes(hash) ? hash : null;
       if (target) frameId = window.requestAnimationFrame(() => {
         if (target === 'product-catalog') scrollToCatalog();
         else document.getElementById(target)?.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -114,11 +117,25 @@ export default function ProductCatalogExperience() {
   }, [scrollToCatalog]);
 
   return (
-    <CatalogPage ref={page} id="content-area" aria-labelledby="product-catalog-title">
+    <CatalogPage ref={page} id="content-area" aria-labelledby="product-title">
       <PageTrail />
       <SkipLink href="#product-catalog" onClick={followCatalogLink}>제품구매로 건너뛰기</SkipLink>
+      <header className={styles.intro} data-motion-scene>
+        <div className={styles.copy}>
+          <h1 id="product-title">그뚠 <span>제품소개</span></h1>
+          <p>가정용 IoT 설치부터 기업과 창작자를 위한 업무 자동화·웹앱 개발·영상 제작까지 맡습니다.</p>
+        </div>
+        <div className={styles.actions}>
+          <a href="#product-catalog" onClick={followCatalogLink}><List size={18} aria-hidden="true" />제품 목록</a>
+          <a href="#product-brief">맞춤 제품 찾기<ArrowDown size={16} aria-hidden="true" /></a>
+        </div>
+        <div className={styles.greeting}>
+          <GddooniReaction pose="hello" item="star" size={72} />
+        </div>
+      </header>
       <ProductMotionShowcase onCatalogLink={followCatalogLink} />
       <ProductPackageStore filter={filter} onFilter={changeFilter} />
+      <CorpGuide page="product" />
     </CatalogPage>
   );
 }

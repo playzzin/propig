@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { getCareerTrack } from '@/constants/careersExperience';
-import { usePrefersReducedMotion } from './CareersGames';
+import { useQuietMotion, useScene } from './motion/Motion';
+import { CareerFacts, CareersBrief } from './CareersBrief';
 import styles from './CareersGddooniBoard.module.css';
 import {
   GDDOONI_JOBS,
@@ -18,34 +19,22 @@ const TAB_COUNT = 5;
 const ROTATIONS = [-2.5, 2, -1.5, 2.5];
 const FX = ['zoom', 'slide', 'flip', 'drop'] as const;
 const POSTER_TICK = 1100;
-function useVisible<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, visible] as const;
-}
-
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
 export default function CareersGddooniBoard() {
   const [activeId, setActiveId] = useState<GddooniJobId>('rookie');
   const [ready, setReady] = useState(false);
   const [tick, setTick] = useState(0);
-  const reduced = usePrefersReducedMotion();
-  const [posterRef, postersVisible] = useVisible<HTMLUListElement>();
+  const reduced = useQuietMotion();
+  const { ref: posterRef, visible: postersVisible } = useScene<HTMLUListElement>();
+  const [postersPaused, setPostersPaused] = useState(false);
   useEffect(() => {
-    if (reduced || !postersVisible) return undefined;
+    if (reduced || !postersVisible || postersPaused) return undefined;
     const id = window.setInterval(() => {
       if (!document.hidden) setTick((value) => value + 1);
     }, POSTER_TICK);
     return () => window.clearInterval(id);
-  }, [reduced, postersVisible]);
+  }, [reduced, postersVisible, postersPaused]);
   const [torn, setTorn] = useState<Record<string, number[]>>({});
   const sheetRef = useRef<HTMLDivElement>(null);
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -63,7 +52,7 @@ export default function CareersGddooniBoard() {
         const main = sheetRef.current?.closest('main');
         if (main && saved?.job === job.id && Number.isFinite(saved.top)) {
           main.scrollTop = saved.top;
-          main.querySelector<HTMLElement>(saved.road ? '[data-apply-road]' : '[data-apply-sheet]')?.focus({ preventScroll: true });
+          main.querySelector<HTMLElement>(saved.brief ? '[data-apply-brief]' : saved.road ? '[data-apply-road]' : '[data-apply-sheet]')?.focus({ preventScroll: true });
         } else {
           sheetRef.current?.scrollIntoView({ block: 'start' });
           sheetRef.current?.querySelector('h2')?.focus({ preventScroll: true });
@@ -73,19 +62,20 @@ export default function CareersGddooniBoard() {
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  const rememberSheet = (road: boolean) => {
+  const rememberSheet = (source: 'road' | 'brief' | 'sheet') => {
     const top = sheetRef.current?.closest('main')?.scrollTop ?? 0;
-    const careerSheet: BoardReturn = { job: activeId, photo: photoIndex, top, road };
+    const careerSheet: BoardReturn = { job: activeId, photo: photoIndex, top, road: source === 'road', brief: source === 'brief' };
     window.history.replaceState({ ...window.history.state, careerSheet }, '');
   };
   const active = (GDDOONI_JOBS.find((job) => job.id === activeId) ?? GDDOONI_JOBS[0]) as GddooniJob;
 
-  const select = (id: GddooniJobId) => {
+  const select = (id: GddooniJobId, reveal = true) => {
     const url = new URL(window.location.href);
     url.searchParams.set('job', id);
     window.history.replaceState({ ...window.history.state, careerSheet: null }, '', url);
     if (id !== activeId) setPhotoIndex(0);
     setActiveId(id);
+    if (!reveal) return;
     window.requestAnimationFrame(() => {
       sheetRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
       sheetRef.current?.querySelector('h2')?.focus({ preventScroll: true });
@@ -102,29 +92,43 @@ export default function CareersGddooniBoard() {
 
   return (
     <section className={styles.board} aria-labelledby="careers-title" aria-busy={!ready}>
-      <header className={styles.head}>
+      <header className={styles.head} data-motion-scene>
         <div className={styles.headCopy}>
-          <p className={styles.kicker}>그뚠상사 · 패러디 공고 4종</p>
+          <p className={styles.kicker}>그뚠상사 · 채용정보</p>
           <h1 id="careers-title" className={styles.title}>
             <span>열정만 가져오세요.</span>
             <span className={styles.titleHot}>월급은… 같이 찾아봐요.</span>
           </h1>
           <p className={styles.lead}>
-            공고 속 급여·근무 조건과 숫자는 <b>그뚠이의 농담</b>이에요.
-            공고를 눌러 실제 분야를 확인하고 <b>인재풀 지원·협업 제안</b>을 이메일로 보내세요.
+            운영·콘텐츠·제품 분야의 <b>인재풀 지원과 협업 제안</b>을 받아요.
+            새로운 역할도 이메일로 제안해 주세요.
           </p>
         </div>
-        <dl className={styles.stats}>
-          <div><dt>오늘 지원자</dt><dd>0<small>명</small></dd></div>
-          <div><dt>오늘 퇴사자</dt><dd>2<small>명</small></dd></div>
-          <div><dt>사장</dt><dd>1<small>명 (겸 전 직원)</small></dd></div>
-          <div data-hot><dt>여자친구</dt><dd>0<small>명 · 급구</small></dd></div>
-        </dl>
+        <CareersBrief active={active} ready={ready}
+          onSelect={id => select(id, false)}
+          onDetails={() => select(active.id)}
+          onApply={() => rememberSheet('brief')} />
       </header>
 
       <div className={styles.cork}>
-        <p className={styles.corkLabel}>그뚠상사 구인 게시판 <span>쪽지는 마음껏 뜯어 가세요</span></p>
-        <ul ref={posterRef} className={styles.posters}>
+        <div className={styles.corkTop} data-motion-scene>
+          <div>
+            <h2 className={styles.corkLabel}>그뚠상사 구인 게시판</h2>
+            <p className={styles.corkNote}>급여·근무 조건과 숫자는 농담이에요. 쪽지는 마음껏 뜯어 가세요.</p>
+            {ready && !reduced && (
+              <button type="button" className={styles.galleryToggle} onClick={() => setPostersPaused(value => !value)}>
+                {postersPaused ? '포스터 재생' : '포스터 일시정지'}
+              </button>
+            )}
+          </div>
+          <dl className={styles.stats}>
+            <div><dt>오늘 지원자</dt><dd>0<small>명</small></dd></div>
+            <div><dt>오늘 퇴사자</dt><dd>2<small>명</small></dd></div>
+            <div><dt>사장</dt><dd>1<small>명 (겸 전 직원)</small></dd></div>
+            <div data-hot><dt>여자친구</dt><dd>0<small>명 · 급구</small></dd></div>
+          </dl>
+        </div>
+        <ul ref={posterRef} className={styles.posters} data-motion-scene>
           {GDDOONI_JOBS.map((job, index) => (
             <Poster
               key={job.id}
@@ -142,10 +146,10 @@ export default function CareersGddooniBoard() {
       </div>
 
       <div ref={sheetRef} className={styles.sheetAnchor}>
-        <JobSheet key={active.id} ready={ready} job={active} reduced={reduced} slide={photoIndex} onPhoto={setPhotoIndex} onApply={() => rememberSheet(false)} />
+        <JobSheet key={active.id} ready={ready} job={active} reduced={reduced} slide={photoIndex} onPhoto={setPhotoIndex} onApply={() => rememberSheet('sheet')} />
       </div>
 
-      <Link href={`/corp/careers/apply?job=${active.id}`} className={styles.applyRoad} data-apply-road onNavigate={() => rememberSheet(true)}>
+      <Link href={`/corp/careers/apply?job=${active.id}`} className={styles.applyRoad} data-motion-scene data-apply-road onNavigate={() => rememberSheet('road')}>
         <span className={styles.applyRoadKicker}>보고 있는 공고 · {active.title}</span>
         <strong>이 공고로 지원하러 가기 →</strong>
         <small className={styles.applyRoadNote}>지원서 작성 후 이메일 앱에서 직접 보내 주세요.</small>
@@ -181,7 +185,7 @@ function Poster({
   const left = TAB_COUNT - torn.length;
   const style: Style = { '--c': job.color, '--ink': job.ink, '--rot': `${ROTATIONS[index % ROTATIONS.length]}deg`, '--i': index };
   return (
-    <li className={styles.poster} style={style} data-active={active || undefined} data-special={job.id === 'girlfriend' || undefined}>
+    <li className={styles.poster} data-motion-scene style={style} data-active={active || undefined} data-special={job.id === 'girlfriend' || undefined}>
       <span className={styles.pin} aria-hidden="true" />
       <button type="button" id={`poster-${job.id}`} disabled={!ready} className={styles.posterHit} aria-label={`${job.title} 공고 자세히 보기`} aria-controls="job-sheet-title" aria-pressed={active} onClick={onSelect}>
         <span className={styles.posterImage}>
@@ -190,7 +194,8 @@ function Poster({
             src={job.frames[frame].src}
             alt=""
             decoding="async"
-            loading={index < 2 ? 'eager' : 'lazy'}
+            loading={index === 0 && frame === 0 ? 'eager' : 'lazy'}
+            fetchPriority={index === 0 && frame === 0 ? 'high' : 'auto'}
             data-visible
             data-fx={FX[frame % FX.length]}
             onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }}
@@ -245,7 +250,7 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
   const track = getCareerTrack(JOB_TO_TRACK[job.id]);
   const [real, setReal] = useState(false);
   const [paused, setPaused] = useState(slide !== 0);
-  const [galleryRef, visible] = useVisible<HTMLDivElement>();
+  const { ref: galleryRef, visible } = useScene<HTMLDivElement>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
   const [hold, setHold] = useState(false);
   const style: Style = { '--c': job.color, '--ink': job.ink };
@@ -272,7 +277,18 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
           poster?.scrollIntoView({ block: 'center', behavior: 'instant' });
         }}>↑ 공고 목록</button>
       </div>
-      <div ref={galleryRef} className={styles.sheetGallery}>
+      <div className={styles.sheetBody}>
+        <CareerFacts job={job} />
+        <p className={styles.requirements}>{track.summary} {track.mission}</p>
+        <Link href={`/corp/careers/apply?job=${job.id}`} className={styles.sheetApply} data-apply-sheet onNavigate={onApply}>
+          <span className={styles.sheetApplyStamp} aria-hidden="true">지원</span>
+          <span>
+            <strong>{job.title} 공고로 지원하기 →</strong>
+            <small>{track.label} · 인재풀 및 협업 제안</small>
+          </span>
+        </Link>
+      </div>
+      <div ref={galleryRef} className={styles.sheetGallery} data-motion-scene>
         <div className={styles.sheetImage} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
           {failedPhoto === current.src ? (
             <div className={styles.photoFallback}>
@@ -333,18 +349,6 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
         )}
       </div>
       <div className={styles.sheetBody}>
-        <dl className={styles.guide}>
-          <div><dt>모집 대상</dt><dd>{track.summary}</dd></div>
-          <div><dt>주요 내용</dt><dd>{track.mission}</dd></div>
-          <div><dt>지원 방법</dt><dd>지원 창구에서 경험과 지원 이유를 적고 이메일 앱에서 직접 보내 주세요.</dd></div>
-        </dl>
-        <Link href={`/corp/careers/apply?job=${job.id}`} className={styles.sheetApply} data-apply-sheet onNavigate={onApply}>
-          <span className={styles.sheetApplyStamp} aria-hidden="true">지원</span>
-          <span>
-            <strong>{job.title} 공고로 지원하기 →</strong>
-            <small>{track.label} · 인재풀 및 협업 제안</small>
-          </span>
-        </Link>
         <p className={styles.parody}>그뚠이의 패러디 공고 · 아래 내용은 모두 농담이에요.</p>
         <dl className={styles.sheetTable}>
           <div><dt>급여</dt><dd>{job.salary}</dd></div>

@@ -9,15 +9,15 @@ import styles from './StaffOfficeDay.module.css';
 
 const DAY = [
   {
-    id: 'meeting', time: '09:00', title: '전체 회의', tag: '출석률 100%', host: 'hello', ms: 1080,
+    id: 'meeting', time: '09:00', title: '전체 회의', tag: '출석률 100%', host: 'hello', ms: 2380,
     line: '참석자 101명, 발언자 1명. 노트북 100대가 전부 고개를 끄덕입니다.',
   },
   {
-    id: 'lunch', time: '12:00', title: '점심시간', tag: '식비 절감 99%', host: 'eat', ms: 860,
+    id: 'lunch', time: '12:00', title: '점심시간', tag: '식비 절감 99%', host: 'eat', ms: 2150,
     line: '구내식당 좌석 100석 예약 완료. 실제로 먹는 입은 하나, 메뉴는 컵라면.',
   },
   {
-    id: 'approve', time: '15:00', title: '결재 지옥', tag: '도장 분당 300회', host: 'stamp', ms: 200,
+    id: 'approve', time: '15:00', title: '결재 지옥', tag: '쉴 틈 없는 도장', host: 'stamp', ms: 2000,
     line: 'AI 팀장 100명이 올린 결재를 사람 한 명이 찍습니다. 팔이 여러 개로 보이면 정상입니다.',
   },
   {
@@ -68,7 +68,7 @@ function FrontDesk({ scene, play, gone }: { scene: (typeof DAY)[number]; play: b
       </div>
       <div className={styles.host}>
         {!gone && <div className={styles.actor}>
-          <StaffSprite src={scene.host} play={play} size="100%" ms={scene.ms} flip={scene.id === 'night'} />
+          <StaffSprite src={scene.host} repeat={scene.id !== 'night'} play={play} size="100%" ms={scene.ms} flip={scene.id === 'night'} />
         </div>}
         <span>{gone ? '퇴근 완료' : '사람 1명'}</span>
       </div>
@@ -91,7 +91,7 @@ const DeskColumn = memo(function DeskColumn({ scene, delay, active, returned, se
             {scene === 'lunch' && <i className={styles.battery} />}
             <StaffSprite src={crying ? 'cry' : sprite} play={play && (active || crying || sender === row)}
               size="var(--person)" ms={scene === 'meeting' ? 500 : 880 + row * 55} />
-            {scene === 'lunch' && <b className={styles.reserved}>예약석</b>}
+            {scene === 'lunch' && <b className={styles.reserved}>예약</b>}
             {crying && <b className={styles.redStamp}>반려</b>}
           </div>
         );
@@ -118,7 +118,7 @@ function Paperwork({ tick, columns }: { tick: number; columns: number }) {
             '--duration': `${FLIGHT * STEP_MS}ms`,
           } as CSSProperties}>
             <span>
-              <img src={itemSrc('paper')} width={42} height={42} alt="" />
+              <img loading="lazy" decoding="async" src={itemSrc('paper')} width={42} height={42} alt="" />
               {rejected && <b className={styles.redStamp}>반려</b>}
             </span>
           </span>
@@ -198,7 +198,7 @@ export function StaffOfficeDay() {
   };
   const pauseLabel = automatic ? '일시정지' : '자동 재생';
   return (
-    <section className={styles.day} aria-labelledby="staff-day-title">
+    <section className={styles.day} id="staff-day" tabIndex={-1} aria-labelledby="staff-day-title">
       <header className={common.sectionHead}>
         <p>A DAY AT 그뚠상사</p>
         <h2 id="staff-day-title">직원 101명의 하루 (실제 사람 1명 기준)</h2>

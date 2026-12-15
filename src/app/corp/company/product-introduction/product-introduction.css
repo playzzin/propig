@@ -1,20 +1,88 @@
 /* The native motion showcase has a stable layout; catalog anchors need no iframe handshake. */
-main#content-area[aria-labelledby='product-catalog-title'] :is(#product-catalog, #product-business-panorama, #company-introduction-execution) {
+main#content-area[aria-labelledby='product-title'] :is(#product-brief, #product-catalog, #product-business-panorama, #company-introduction-execution) {
   scroll-margin-top: 24px;
 }
 
 #product-catalog:focus-visible {
-  outline: 2px solid var(--catalog-accent);
+  outline: 2px solid var(--yellow);
   outline-offset: 4px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   #product-business-panorama [data-product-motion-artwork] {
-    animation: product-showreel-scene-in 240ms ease-out;
+    animation: product-showreel-scene-in 360ms cubic-bezier(.2,.8,.2,1);
   }
 }
 
 @keyframes product-showreel-scene-in {
   from { opacity: 0.78; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* Keep small scene captions legible without scaling the artwork or touch targets. */
+#product-business-panorama [data-automation-director] > p,
+#product-business-panorama [data-content-studio] [role='tab'] > span,
+#product-business-panorama [data-content-brand-strip] strong + span,
+#product-business-panorama [data-portrait-controls] :is(span, small),
+#product-business-panorama [data-content-studio] [role='tabpanel'] + div > span,
+#product-business-panorama [data-content-studio] [role='tabpanel'] > div:first-child > :is(b, small),
+#product-business-panorama [data-content-preview='blog'] :is([data-blog-platform] b, article > div:first-child, article > div:last-child > span, article b, small, figcaption, figcaption span, [data-blog-character] div > :is(p, span), article + div),
+#product-business-panorama [data-content-preview='instagram'] :is(b, small, p, .comic-original, [data-comic-panel] > span, [aria-hidden='true'] > span, button > span) {
+  font-size: 12px;
+}
+
+#product-business-panorama figure:is([data-layout], [data-finale]) > div > p {
+  font-size: clamp(12px, 1.35cqw, 16px);
+}
+
+#product-business-panorama [data-slot] p[data-kind] {
+  font-size: clamp(12px, 1.32cqw, 16px);
+}
+
+#product-business-panorama [data-slot] p[data-kind='shout'] {
+  font-size: clamp(12px, 1.9cqw, 23px);
+  animation-iteration-count: 1, 2;
+}
+
+#product-business-panorama [data-slot] b[data-stamp][data-size='s'] {
+  font-size: clamp(12px, 1.7cqw, 20px);
+}
+
+#product-business-panorama [data-slot] [data-shake] {
+  animation-duration: .4s, .34s;
+  animation-iteration-count: 1, 1;
+}
+
+#product-business-panorama [data-slot] [data-glow]::after,
+#product-business-panorama [data-slot] [data-enter] > i > i {
+  animation-duration: 2.4s;
+}
+
+#product-business-panorama [data-slot] b[data-tone]:not([data-stamp]) {
+  animation-duration: .45s, 2.4s;
+}
+
+/* The flash overlay is opaque by default when its keyframes are disabled. */
+#product-business-panorama figure[data-reduced='true'] [data-enter] > i::before {
+  opacity: 0;
+}
+
+#product-business-panorama [data-slot] [data-vibrate] img {
+  animation-iteration-count: 1, 3;
+}
+
+@container (max-width: 420px) {
+  #product-business-panorama [data-content-studio] [role='tabpanel'] + div {
+    flex-wrap: wrap;
+    padding-top: 6px;
+  }
+  #product-business-panorama [data-content-studio] [role='tabpanel'] + div > span:last-child::after {
+    content: none;
+  }
+}
+@container (max-width: 560px) {
+  #product-business-panorama [data-slot] p[data-kind] {
+    padding: .32em .5em;
+    line-height: 1.25;
+  }
 }

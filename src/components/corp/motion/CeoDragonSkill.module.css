@@ -141,7 +141,7 @@
 
 /* 파리 장면 */
 .box.box .arena[data-act='fly'] .hero { left: calc(var(--u) * 10); }
-.box.box .arena[data-act='fly'][data-beat='1'] .hero { animation: tremble 110ms steps(2, end) infinite; }
+.box.box .arena[data-act='fly'][data-beat='1'] .hero { animation: tremble 160ms steps(2, end) 2 alternate; }
 .box.box .arena[data-act='fly'][data-beat='3'] .hero { animation: flee 1500ms cubic-bezier(0.5, 0, 0.9, 0.5) both; }
 .box.box .bang { position: absolute; z-index: 5; bottom: calc(var(--u) * 24); left: calc(var(--u) * 30); width: calc(var(--u) * 6); max-width: none !important; height: auto; animation: pop 420ms cubic-bezier(0.2, 1.8, 0.4, 1) both; }
 
@@ -189,7 +189,7 @@
 /* ───── 시작 전 포스터 ───── */
 .box.box .poster { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: calc(var(--u) * 3); padding: calc(var(--u) * 3) calc(var(--u) * 5); }
 .box.box .posterArt { position: relative; order: 2; height: calc(var(--u) * 36); }
-.box.box .posterDragon { position: absolute; top: 0; right: 0; display: block; width: calc(var(--u) * 30); animation: hover 1800ms ease-in-out infinite alternate; }
+.box.box .posterDragon { position: absolute; top: 0; right: 0; display: block; width: calc(var(--u) * 30); animation: hover 2400ms ease-in-out infinite alternate; }
 .box.box .posterHero { position: absolute; bottom: 0; left: 0; display: block; width: calc(var(--u) * 24); }
 .box.box .posterCopy { display: grid; justify-items: start; gap: calc(var(--u) * 1); }
 .box.box .posterTitle { color: #ffd36e; font-size: max(17px, calc(var(--u) * 3.6)); font-weight: 950; line-height: 1.2; letter-spacing: -0.04em; word-break: keep-all; text-shadow: 0 calc(var(--u) * 0.3) 0 #6b3511; }
@@ -212,7 +212,7 @@
   cursor: pointer;
   transition: transform 160ms ease, box-shadow 160ms ease;
 }
-.box.box .start::after { position: absolute; inset: 0; border: 2px solid #ffd36e; border-radius: inherit; content: ''; opacity: 0; pointer-events: none; animation: ring 1800ms 600ms ease-out infinite; }
+.box.box .start::after { position: absolute; inset: 0; border: 2px solid #ffd36e; border-radius: inherit; content: ''; opacity: 0; pointer-events: none; animation: ring 2400ms 600ms ease-out infinite; }
 .box.box .start:hover { transform: translateY(-2px); }
 .box.box .start:active { transform: translateY(2px); box-shadow: 0 1px 0 #a35a12; }
 

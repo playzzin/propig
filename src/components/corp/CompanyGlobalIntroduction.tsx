@@ -491,7 +491,7 @@ export default function CompanyGlobalIntroduction() {
               <PaperPlane />
             </span>
           </h1>
-          <p className={styles.instructions}>서울의 작은 방에서 시작한 그뚠상사. 네 브랜드가 건설 현장의 ERP와 협업 도구, 일상 위젯과 캐릭터 이야기를 만듭니다.</p>
+          <p className={styles.instructions}>그뚠상사는 건설 현장의 일을 줄이는 ERP와 협업 도구, 일상을 돕는 위젯과 캐릭터 콘텐츠를 만듭니다.</p>
         </div>
         <div id="company-global-stage" className={styles.art} onPointerMove={tiltStage} onPointerLeave={resetTilt}>
           <div className={styles.tilt}>
@@ -528,7 +528,7 @@ export default function CompanyGlobalIntroduction() {
               {isPlaying ? '일시정지' : isPaused ? '계속 재생' : view.kind === 'chapter' && view.status === 'complete' ? '다시 재생' : '인트로 재생'}
             </button>
             <div className={styles.jumpLinks}>
-              <a href="#company-brands" className={styles.brandsLink}>네 브랜드 <span aria-hidden="true">↓</span></a>
+              <a href="#company-overview" className={styles.brandsLink}>네 브랜드 <span aria-hidden="true">↓</span></a>
               <a href="#dashboard2-operating" className={styles.brandsLink}>일하는 방식 <span aria-hidden="true">↓</span></a>
             </div>
           </div>

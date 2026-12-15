@@ -91,7 +91,7 @@
 .chat > li[data-from='me'] { justify-content: flex-end; padding-bottom: 12px; }
 .bubble { max-width: 84%; padding: 8px 11px; border: 2px solid var(--ink); border-radius: 4px 14px 14px; background: #fff; font-size: 13.5px; font-weight: 800; line-height: 1.4; word-break: keep-all; }
 .typing { display: inline-flex; gap: 4px; padding: 11px 12px; }
-.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: 0.35; animation: dot 900ms calc(var(--n, 0) * 150ms) ease-in-out infinite; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: 0.35; animation: dot 2200ms calc(var(--n, 0) * 150ms) ease-in-out infinite; }
 .typing i:nth-child(2) { --n: 1; }
 .typing i:nth-child(3) { --n: 2; }
 .chatEmo { width: 104px; font-size: 15px; }
@@ -175,7 +175,7 @@
 .player::before { position: absolute; inset: 0; background: radial-gradient(ellipse 62% 13% at 50% 79%, #ffd84d73, transparent 72%), conic-gradient(from 150deg at 50% -8%, transparent 0 10deg, #ffffff24 10deg 30deg, transparent 30deg 42deg, #ffffff17 42deg 60deg, transparent 60deg); content: ''; }
 .shortsTag { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: 999px; background: #e11d48; font-size: 11px; font-weight: 950; line-height: 1.4; }
 .eq { position: absolute; top: 12px; right: 12px; display: flex; align-items: flex-end; gap: 3px; height: 16px; }
-.eq i { width: 3px; height: 100%; border-radius: 2px; background: #fff; transform-origin: bottom; animation: eq 520ms calc(var(--i) * -130ms) ease-in-out infinite alternate; }
+.eq i { width: 3px; height: 100%; border-radius: 2px; background: #fff; transform-origin: bottom; animation: eq 2100ms calc(var(--i) * -130ms) ease-in-out infinite alternate; }
 .dancer { position: absolute; bottom: 20%; left: 50%; width: 80%; font-size: 18px; translate: -50% 0; }
 .actions { position: absolute; right: 8px; bottom: 30%; display: grid; justify-items: center; gap: 10px; font-size: 11px; font-weight: 900; line-height: 1.3; }
 .actions > span { display: grid; justify-items: center; gap: 2px; }
@@ -235,12 +235,12 @@
 /* ───────── 움직임 (움직임 줄이기 설정에서는 전부 꺼짐) ───────── */
 @media (prefers-reduced-motion: no-preference) {
   .word { animation: wordIn 480ms 200ms var(--pop) both; }
-  .like svg, .actions > span:first-child svg { animation: beat 900ms 2s ease-in-out infinite; }
+  .like svg, .actions > span:first-child svg { animation: beat 2300ms 2s ease-in-out infinite; }
   .hearts i { animation: heartUp 2.2s calc(var(--i) * 550ms) ease-out infinite; }
   .likeHearts > i { animation: likeUp 2.4s calc(2400ms + var(--i) * 700ms) ease-out infinite; }
-  .twinkles > i { animation: twinkle 1.8s calc(var(--i) * 450ms) ease-in-out infinite; }
+  .twinkles > i { animation: twinkle 2600ms calc(var(--i) * 450ms) ease-in-out infinite; }
   .coverCoin { animation: coinRoll 3.4s 1.4s linear infinite; }
-  .bag > span[data-item='moth'] img { animation: flap 170ms ease-in-out infinite alternate; }
+  .bag > span[data-item='moth'] img { animation: flap 2100ms ease-in-out infinite alternate; }
   .pick .still { animation: bob 3.6s calc(var(--i) * -370ms) ease-in-out infinite; }
   .pick:hover .still { animation: wiggle 520ms ease-in-out; }
   .pickBurst > i { animation: pickBurst 640ms calc(var(--i) * 25ms) ease-out both; }
@@ -252,12 +252,12 @@
   .emo[data-seq='tail'] .reel > img { animation: reelTail var(--ms, 900ms) step-end infinite; }
 
   /* 움짤 위에 얹는 몸 전체의 추가 움직임 */
-  .emo[data-move='shake'] .reel { animation: shake 280ms ease-in-out infinite; }
-  .emo[data-move='vibrate'] .reel { animation: vibrate 110ms steps(2, end) infinite; }
-  .emo[data-move='tremble'] .reel { animation: tremble 240ms ease-in-out infinite; }
-  .emo[data-move='pulse'] .reel { animation: pulse 900ms ease-in-out infinite; }
-  .emo[data-move='dash'] .reel { animation: dash 520ms ease-in-out infinite alternate; }
-  .emo[data-move='groove'] .reel { animation: groove 760ms ease-in-out infinite alternate; }
+  .emo[data-move='shake'] .reel { animation: shake 160ms ease-in-out 2 alternate; }
+  .emo[data-move='vibrate'] .reel { animation: vibrate 160ms steps(2, end) 2 alternate; }
+  .emo[data-move='tremble'] .reel { animation: tremble 160ms ease-in-out 2 alternate; }
+  .emo[data-move='pulse'] .reel { animation: pulse 2300ms ease-in-out infinite; }
+  .emo[data-move='dash'] .reel { animation: dash 2100ms ease-in-out infinite alternate; }
+  .emo[data-move='groove'] .reel { animation: groove 2100ms ease-in-out infinite alternate; }
 
   /* 아이템 움직임 아홉 가지 */
   .fx > i[data-p='rise'] { animation: fxRise var(--t, 1.9s) var(--d, 0ms) ease-out infinite; }
@@ -267,7 +267,7 @@
   .fx > i[data-p='trail'] { animation: fxTrail var(--t, 1.1s) var(--d, 0ms) ease-out infinite; }
   .fx > i[data-p='drip'] { animation: fxDrip var(--t, 1.2s) var(--d, 0ms) ease-in infinite; }
   .fx > i[data-p='flutter'] { animation: fxFlutter var(--t, 2.4s) var(--d, 0ms) ease-in-out infinite; }
-  .fx > i[data-p='flutter'] > img { animation: flap 150ms ease-in-out infinite alternate; }
+  .fx > i[data-p='flutter'] > img { animation: flap 2100ms ease-in-out infinite alternate; }
   .fx > i[data-p='orbit'] { opacity: 1; animation: orbitX calc(var(--t, 2.2s) / 2) var(--d, 0ms) ease-in-out infinite alternate; }
   .fx > i[data-p='orbit'] > img { animation: orbitY calc(var(--t, 2.2s) / 2) calc(var(--d, 0ms) - var(--t, 2.2s) / 4) ease-in-out infinite alternate; }
   .fx > i[data-p='flash'] { animation: fxFlash var(--ms, 1.6s) linear infinite; }

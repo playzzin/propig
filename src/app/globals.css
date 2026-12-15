@@ -1209,7 +1209,7 @@ html[data-propig-design='codeit'] .menu-divider::before {
     max-width: none;
   }
 
-  .header-title-block h1 {
+  .header-title-block :is(h1, .route-title) {
     font-size: 1rem !important;
     line-height: 1.2;
   }
@@ -3259,7 +3259,7 @@ html[data-propig-design='codeit'] .admin-menu-divider-line {
   -webkit-overflow-scrolling: touch;
 }
 
-.header-title-block h1,
+.header-title-block :is(h1, .route-title),
 .header-title-block p {
   margin: 0;
   min-width: 0;
@@ -3268,7 +3268,7 @@ html[data-propig-design='codeit'] .admin-menu-divider-line {
   white-space: nowrap;
 }
 
-.header-title-block h1 {
+.header-title-block :is(h1, .route-title) {
   color: var(--text-main);
   font-size: 1.2rem;
   font-weight: 600;
@@ -3279,7 +3279,7 @@ html[data-propig-design='codeit'] .admin-menu-divider-line {
   font-size: 0.8rem;
 }
 
-.header-title-block h1 {
+.header-title-block :is(h1, .route-title) {
   color: #f8fafc !important;
   font-weight: 850 !important;
 }
@@ -3677,7 +3677,7 @@ html[data-corp-route='true'] main#content-area :where(img, video, iframe, canvas
     border-inline-start: 1px solid var(--shell-line);
   }
 
-  .app-wrapper[data-menu-placement='top'] .header-title-block h1 {
+  .app-wrapper[data-menu-placement='top'] .header-title-block :is(h1, .route-title) {
     font-size: 0.95rem;
   }
 

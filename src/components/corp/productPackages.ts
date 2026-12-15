@@ -60,6 +60,7 @@ export type ProductPackage = {
   category: ProductCategoryId;
   name: string;
   tagline: string;
+  outcome: string;
   badge?: string;
   target: string;
   /** 시작가 (만원, VAT 별도) */
@@ -124,6 +125,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'iot',
     name: '데스크테리어 IoT 스타터',
     tagline: '책상 위 터치모니터에 위젯과 매크로 대시보드를 깔아 드립니다. 누르면 다 됩니다.',
+    outcome: '여러 앱과 조명을 터치 한 번으로 켜요.',
     badge: 'BEST',
     target: '작업실 · 1인 사무실 · 홈오피스',
     price: 39,
@@ -143,7 +145,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     options: [
       { id: 'monitor', label: '터치모니터 구매 대행 (모니터 값 실비 별도)', price: 5 },
       { id: 'macro', label: '매크로 버튼 10개 추가', price: 15 },
-      { id: 'pad', label: '버튼 패드(스트림덱형) 연동', price: 20 },
+      { id: 'pad', label: '매크로 버튼 패드 연동', price: 20 },
     ],
   },
 
@@ -152,6 +154,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'iot',
     name: '스마트홈 올인원',
     tagline: '로봇청소기부터 냉장고·난방까지 — 컴퓨터·음성·손짓으로 집 전체를 움직입니다.',
+    outcome: '집 안 가전을 하나의 명령으로 제어해요.',
     badge: 'PREMIUM',
     target: '집 전체 · 소형 사무실 · 매장',
     price: 149,
@@ -180,6 +183,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'automation',
     name: '서류 자동화 패키지',
     tagline: '사업계획서·근로계약서·세금계산서·거래명세서 — 한 번 입력하면 서류는 알아서 나옵니다.',
+    outcome: '입력한 거래 정보로 여러 서류를 채워요.',
     badge: 'NEW',
     target: '서류 작업에 하루를 쓰는 소규모 사업장 · 현장 사무실',
     price: 99,
@@ -198,7 +202,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     ],
     options: [
       { id: 'forms', label: '서류 종류 3개 추가 (견적서·발주서·위임장 등)', price: 40 },
-      { id: 'hometax', label: '홈택스·회계 프로그램 연동', price: 80 },
+      { id: 'hometax', label: '세무·회계 프로그램 연동', price: 80 },
       { id: 'care', label: '월 유지보수', price: 15, monthly: true },
     ],
   },
@@ -209,6 +213,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'web-app',
     name: 'CY 현장관리 ERP',
     tagline: '건설 현장 문서를 웹과 스마트폰으로 — 청연 ERP 실사용 기반.',
+    outcome: '현장일보를 정산에 그대로 반영해요.',
     badge: '실사용 검증',
     target: '시공사 · 전문건설사 · 현장 관리팀',
     price: 590,
@@ -236,6 +241,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'web-app',
     name: '웹·앱 런칭',
     tagline: '회사·서비스 소개 사이트를 빠르게 — 홈 화면 앱까지 한 번에.',
+    outcome: '소개 사이트와 홈 화면 앱을 함께 열어요.',
     target: '창업 · 소상공인 · 신규 서비스',
     price: 190,
     period: '3~4주',
@@ -247,7 +253,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
       { Icon: MonitorSmartphone, title: '반응형 웹 5페이지', desc: 'PC·태블릿·휴대폰 화면 모두 대응' },
       { Icon: PenTool, title: '관리자 페이지', desc: '공지·게시판·문의 내역 직접 관리' },
       { Icon: Globe, title: '도메인·호스팅·보안 인증', desc: '주소 연결과 https 설정까지' },
-      { Icon: Search, title: '검색 등록 기본', desc: '네이버·구글 검색 노출 기본 세팅' },
+      { Icon: Search, title: '검색 등록 기본', desc: '주요 검색엔진 등록과 노출 설정' },
       { Icon: Smartphone, title: '홈 화면 앱(PWA)', desc: '휴대폰 홈 화면에 앱처럼 설치' },
       { Icon: LifeBuoy, title: '수정 지원 1개월', desc: '오픈 후 문구·이미지 수정 포함' },
     ],
@@ -262,6 +268,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'web-app',
     name: 'AI 업무 도우미',
     tagline: '사내 문서로 답하는 우리 회사 전용 AI 비서.',
+    outcome: '사내 문서에서 답과 근거를 함께 찾아요.',
     target: '문의·매뉴얼·규정이 많은 팀',
     price: 290,
     period: '4~6주',
@@ -287,7 +294,8 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     id: 'pkg-media-shorts',
     category: 'media',
     name: '숏폼 콘텐츠 월 패키지',
-    tagline: '릴스·쇼츠·틱톡용 숏폼을 매달 8편.',
+    tagline: '채널마다 규격에 맞춰 짧은 세로 영상을 매달 8편씩 제작합니다.',
+    outcome: '직접 편집할 필요 없이 매달 8편을 받아요.',
     badge: '월 구독',
     target: '브랜드 · 매장 · 1인 사업자 SNS',
     price: 120,
@@ -301,7 +309,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
       { Icon: ClipboardList, title: '월 기획 회의', desc: '이번 달 주제·훅·업로드 일정 잡기' },
       { Icon: Film, title: '숏폼 8편 편집', desc: '15~60초 세로 영상 편집' },
       { Icon: Captions, title: '자막·효과음·썸네일', desc: '끝까지 보게 만드는 마감 작업' },
-      { Icon: MonitorSmartphone, title: '채널별 규격 변환', desc: '릴스·쇼츠·틱톡 규격 맞춤' },
+      { Icon: MonitorSmartphone, title: '채널별 규격 변환', desc: '게시할 채널별 영상 규격 맞춤' },
       { Icon: BarChart3, title: '월간 성과 리포트', desc: '조회·저장·반응 좋은 영상 정리' },
     ],
     options: [
@@ -314,6 +322,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'media',
     name: '제품 소개 영상',
     tagline: '60~90초 소개 영상 한 편과 숏폼 컷 3편.',
+    outcome: '제품 쓰는 법을 90초 안에 보여 줘요.',
     target: '신제품 · 서비스 출시 · 투자 설명',
     price: 180,
     period: '3~4주',
@@ -340,6 +349,7 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
     category: 'partner',
     name: '크리에이터 판매 패키지',
     tagline: '생성형 콘텐츠로 상품을 만들고 링크 하나로 판매.',
+    outcome: '콘텐츠를 상품으로 묶어 링크로 팔아요.',
     target: '1인 크리에이터 · 온라인 셀러',
     price: 90,
     monthly: true,

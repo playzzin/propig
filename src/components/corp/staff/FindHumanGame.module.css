@@ -74,7 +74,7 @@
 @keyframes spotlight { from { transform: scale(.75); } 60% { transform: scale(1.35); } to { transform: scale(1.12); } }
 @keyframes wrong { 20%,60% { transform: translateX(4px); } 40%,80% { transform: translateX(-4px); } }
 @keyframes quip { 0%,100% { opacity: 0; transform: translateY(3px); } 14%,85% { opacity: 1; transform: none; } }
-@media (max-width: 1010px) {
+@container (max-width: 1000px) {
   .arcade { grid-template-columns: 1fr; justify-items: center; }
   .console, .board { width: min(100%,595px); }
   .console { gap: 8px; }
@@ -96,14 +96,14 @@
 }
 @media (max-width: 720px) {
   /* Reserve room for fifteen rows and keep the hint and time within one phone screen. */
-  .arcade { min-height: 726px; gap: 10px; align-content: center; }
+  .arcade { min-height: min(650px, 82svh); gap: 10px; align-content: center; }
   .board { min-height: 0; }
   .arcade:not([data-full]) .console { gap: 15px; }
-  .arcade:not([data-full]) .board { min-height: 380px; }
+  .arcade:not([data-full]) .board { min-height: min(84vw, 345px); }
   .arcade:not([data-full]) .time { font-size: 36px; }
   .arcade:not([data-full]) .result { min-height: 86px; }
   .arcade[data-full] { padding-block: 8px; }
-  .field[data-round='3'] { --cap: 40px; --gap: 2px; }
+  .field[data-round='3'] { --cap: clamp(28px, calc((100svh - 275px) / 15), 40px); --gap: 2px; }
   .arcade[data-full] .console { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 6px; align-items: center; }
   .arcade[data-full] .rounds, .arcade[data-full] .result > span:first-of-type,
   .arcade[data-full] .controls button[aria-disabled=true], .arcade[data-complete] .readout,

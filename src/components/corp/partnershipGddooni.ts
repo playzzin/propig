@@ -33,7 +33,7 @@ export const PARTNER_EMAIL = 'support@propig.com';
 
 export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: InquiryProduct, extra?: string) {
   const subject = product
-    ? `[PRO PIG 제휴] ${product.name} 문의`
+    ? `[그뚠 제휴] ${product.name} 문의`
     : partner ? `[그뚠상사 제휴] ${partner.label} · ${partner.wanted} 보고 연락드립니다`
       : '[그뚠상사 제휴] 유형은 몰라도 같이 해보고 싶어요';
   const body = [

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { CopyInquiry } from './PartnershipBrief';
 import styles from './PartnershipGddooniBoard.module.css';
 import { CHEMISTRY_QUIZ, MOU_CLAUSES, PARTNER_EMAIL, PARTNER_IMAGES, PARTNER_WANTED, getPartnerInquiry, type InquiryProduct, type PartnerWanted } from './partnershipGddooni';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
@@ -10,32 +11,21 @@ type Style = CSSProperties & Record<`--${string}`, string | number>;
 const TAB_COUNT = 5;
 const ROTATIONS = [-2.5, 2, -1.5, 2.5];
 
-function reveal(target: HTMLElement | null, block: ScrollLogicalPosition, instant = false) {
+function reveal(target: HTMLElement | null, block: ScrollLogicalPosition) {
   if (!target) return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   target.focus({ preventScroll: true });
-  target.scrollIntoView({ behavior: reduced || instant ? 'instant' : 'smooth', block });
+  target.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block });
 }
 
-export default function PartnershipGddooniBoard({ active, scrollOnLoad, product, onChapterChange }: {
+export default function PartnershipGddooniBoard({ active, product, onChapterChange }: {
   active: PartnerWanted;
-  scrollOnLoad: boolean;
   product?: InquiryProduct;
   onChapterChange: (chapter: PartnershipChapterId) => void;
 }) {
   const [torn, setTorn] = useState<Record<string, number[]>>({});
   const [note, setNote] = useState('');
   const selected = useRef<PartnershipChapterId | null>(null);
-
-  useEffect(() => {
-    if (!scrollOnLoad) return;
-    const frame = window.requestAnimationFrame(() => {
-      const sheet = document.getElementById('partnership-sheet');
-      // An early keyboard or pointer action takes priority over the initial deep link.
-      if (!sheet?.closest('main')?.contains(document.activeElement)) reveal(sheet, 'start', true);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [scrollOnLoad]);
 
   useEffect(() => {
     if (selected.current === active.id) {
@@ -63,7 +53,7 @@ export default function PartnershipGddooniBoard({ active, scrollOnLoad, product,
 
   return (
     <section id="partnership-board" tabIndex={-1} className={styles.board} aria-labelledby="partnership-board-title">
-      <header className={styles.head}>
+      <header className={styles.head} data-motion-scene>
         <div className={styles.headCopy}>
           <p className={styles.kicker}>그뚠상사 · 제휴 구함 게시판</p>
           <h2 id="partnership-board-title" className={styles.title}>
@@ -84,7 +74,7 @@ export default function PartnershipGddooniBoard({ active, scrollOnLoad, product,
 
       <div className={styles.cork}>
         <p className={styles.corkLabel}>그뚠상사 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
-        <ul className={styles.posters}>
+        <ul className={styles.posters} data-motion-scene>
           {PARTNER_WANTED.map((item, index) => {
             const tornList = torn[item.id] ?? [];
             const left = TAB_COUNT - tornList.length;
@@ -98,7 +88,7 @@ export default function PartnershipGddooniBoard({ active, scrollOnLoad, product,
                 <span className={styles.pin} aria-hidden="true" />
                 <button type="button" className={styles.posterHit} data-partner-id={item.id} aria-controls="partnership-sheet" aria-pressed={item.id === active.id} onClick={() => select(item.id)}>
                   <span className={styles.stamp}>{item.tag}</span>
-                  <span className={styles.posterImage}><img src={item.image} alt="" loading={index < 2 ? 'eager' : 'lazy'} /></span>
+                  <span className={styles.posterImage}><img src={item.image} alt="" loading="lazy" /></span>
                   <span className={styles.posterKicker}>{item.label}</span>
                   <strong className={styles.posterTitle}>{item.wanted}</strong>
                   <span className={styles.posterSpecs}>
@@ -129,7 +119,7 @@ export default function PartnershipGddooniBoard({ active, scrollOnLoad, product,
         <MouContract product={product} partner={active} />
       </div>
 
-      <div className={styles.ending}>
+      <div className={styles.ending} data-motion-scene>
         <img src={PARTNER_IMAGES.fail} alt="셔터 내린 가게 앞에서 컵라면을 먹으며 엄지를 든 그뚠이" loading="lazy" />
         <div>
           <p className={styles.endingKicker}>그뚠이의 제휴 철학</p>
@@ -166,7 +156,7 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
       </header>
       <div className={styles.sheetGallery}>
         <div className={styles.sheetImage}>
-          <img src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />
+          <img loading="lazy" src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />
           <span className={styles.sheetStamp}>{item.tag}</span>
         </div>
         <span className={styles.sheetCaption}>{item.caption}</span>
@@ -201,8 +191,8 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
             {item.translations.map((line, i) => (
               <li key={line.ad} style={{ '--i': i } as Style}>
                 <span className={styles.flipInner}>
-                  <span className={styles.flipFront}>“{line.ad}”</span>
-                  <span className={styles.flipBack}>{line.real}</span>
+                  <span className={styles.flipFront} aria-hidden={real}>“{line.ad}”</span>
+                  <span className={styles.flipBack} aria-hidden={!real}>{line.real}</span>
                 </span>
               </li>
             ))}
@@ -210,33 +200,6 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
         </div>
       </div>
     </article>
-  );
-}
-
-function CopyInquiry({ text }: { text: string }) {
-  const [message, setMessage] = useState('');
-  const [manual, setManual] = useState('');
-  async function copy(value: string, label: string) {
-    setManual('');
-    try {
-      await navigator.clipboard.writeText(value);
-      setMessage(`${label} 복사 완료`);
-    } catch {
-      setMessage('아래 내용을 선택해 직접 복사해 주세요.');
-      setManual(value);
-    }
-  }
-
-  return (
-    <div className={styles.copyInquiry}>
-      <b>{PARTNER_EMAIL}</b>
-      <div>
-        <button type="button" onClick={() => copy(PARTNER_EMAIL, '주소')}>주소 복사</button>
-        <button type="button" onClick={() => copy(text, '문의 내용')}>문의 내용 복사</button>
-      </div>
-      <span role="status">{message || '메일 앱에서 직접 보내야 제안이 전달됩니다.'}</span>
-      {manual && <textarea readOnly aria-label="직접 복사할 내용" rows={manual === PARTNER_EMAIL ? 1 : 6} value={manual} onFocus={event => event.currentTarget.select()} />}
-    </div>
   );
 }
 
@@ -252,7 +215,7 @@ function ChemistryTest() {
       : { image: PARTNER_IMAGES.fail, title: '망해도 웃으면서 · 그래도 얘기는 해 봐요', text: '궁합은 낮지만, 그뚠이는 원래 궁합 낮은 사업도 다 해 봤습니다.' };
 
   return (
-    <div className={styles.game} data-game="chemistry">
+    <div className={styles.game} data-motion-scene data-game="chemistry">
       <header><p>GAME 01</p><h3>제휴 궁합 테스트</h3></header>
       <ol className={styles.quiz}>
         {CHEMISTRY_QUIZ.map((item, i) => (
@@ -267,7 +230,7 @@ function ChemistryTest() {
       </ol>
       {done ? (
         <div key={score} className={styles.quizResult} role="status">
-          <img src={result.image} alt="" />
+          <img loading="lazy" src={result.image} alt="" />
           <div>
             <b>궁합 {score}%</b>
             <strong>{result.title}</strong>
@@ -299,7 +262,7 @@ function MouContract({ product, partner }: { product?: InquiryProduct; partner: 
   };
 
   return (
-    <div className={styles.game} data-game="mou" data-stamped={stamped || undefined}>
+    <div className={styles.game} data-motion-scene data-game="mou" data-stamped={stamped || undefined}>
       <header><p>GAME 02 · 놀이 전용</p><h3>농담 MOU 도장 찍기</h3><p>도장을 찍어도 제안이나 계약이 접수되지 않아요.</p></header>
       <div className={styles.mou}>
         <p className={styles.mouTitle}>그뚠상사 제휴 양해각서 <small>(농담 버전)</small></p>
@@ -318,7 +281,7 @@ function MouContract({ product, partner }: { product?: InquiryProduct; partner: 
       </div>
       {stamped ? (
         <div className={styles.quizResult} role="status">
-          <img src={PARTNER_IMAGES.deal} alt="" />
+          <img loading="lazy" src={PARTNER_IMAGES.deal} alt="" />
           <div>
             <b>MOU 체결 (농담)</b>
             <strong>그뚠이가 콜라를 터뜨렸습니다 🎉</strong>

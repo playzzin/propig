@@ -97,7 +97,7 @@ function StudioVideo({ vertical, playing, reducedMotion, onSelect, onPlaybackCha
     <VideoProduct data-video-format={vertical ? 'portrait' : 'landscape'} data-video-id={videoId} data-player-state={videoPlaying ? 'playing' : 'paused'} data-player-status={status} data-player-time={position} data-player-duration={duration} data-player-muted={muted}>
       {vertical ? <ProductPortraitStage>{player}</ProductPortraitStage> : <LandscapeCanvas>{player}</LandscapeCanvas>}
       <VideoDetails className="source-details">
-        <div data-video-brand={vertical ? 'tiktok' : 'youtube'}><ContentBrandMark channel={vertical ? 'tiktok' : 'youtube'} /><div><strong>{name} <span>{vertical ? '틱톡' : '유튜브'}</span></strong><small>{title} · simply pig</small></div></div>
+        <div data-video-brand={vertical ? 'tiktok' : 'youtube'}><ContentBrandMark channel={vertical ? 'tiktok' : 'youtube'} /><div><strong>{name} <span>{vertical ? '틱톡' : '유튜브'}</span></strong><small>{title} · SIMPLYPIG</small></div></div>
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${name} 원본 영상 보기`}>원본 보기 <ArrowUpRight size={14} aria-hidden="true" /></a>
       </VideoDetails>
       <VideoControls data-portrait-controls={vertical || undefined}>
@@ -171,7 +171,7 @@ function BlogPreview({ onSelect, playing, reducedMotion, automaticTour = false, 
       <BlogMasthead><b>그뚠이의 블로그</b><BlogPlatformLogos /></BlogMasthead>
       <BlogArticle ref={articleRef} tabIndex={0} aria-label="블로그 시연 글: 그뚠이의 업무일지" onFocus={onSelect} onPointerDown={onSelect} onWheel={onSelect} onKeyDown={onSelect}>
         <ArticleCategory>그뚠이의 업무일지 <span>이야기 01</span></ArticleCategory>
-        <ArticleByline><span>그</span><div><b>그뚠이 · 프로피그</b><small>브랜드 콘텐츠 시연 · 3분 읽기</small></div></ArticleByline>
+        <ArticleByline><span>그</span><div><b>그뚠이 · SIMPLYPIG</b><small>브랜드 콘텐츠 시연 · 3분 읽기</small></div></ArticleByline>
         <ArticleIllustration data-blog-character="cover">
           <div><h4>할 일은 가볍게,<br /><em>하루는 여유롭게.</em></h4><p>반복되는 일은 맡겨두고,<br />나는 중요한 것부터 확인한다.</p><span>그뚠이의 조금 편한 하루 <ArrowUpRight size={14} aria-hidden="true" /></span></div>
           <Image src={SHOWREEL_MEDIA.mascots.work} alt="태블릿으로 오늘의 업무를 확인하는 그뚠이" width={280} height={280} unoptimized draggable={false} />
@@ -188,7 +188,7 @@ function BlogPreview({ onSelect, playing, reducedMotion, automaticTour = false, 
         <blockquote>“일은 차근차근.<br />여유는 조금 더.”</blockquote>
         <h5>03. 남은 시간은 새로운 이야기에</h5>
         <p>정리가 끝나면 오늘의 발견을 짧은 글로 남긴다. 업무 중 떠오른 아이디어, 직접 써 본 물건, 내일 해 보고 싶은 일까지. 글에 사진과 캐릭터를 더하고, 블로그·영상·웹툰으로 같은 이야기를 다르게 전한다.</p>
-        <p>그뚠이의 하루는 이렇게 이어진다. 모든 일을 한꺼번에 바꾸기보다, 자주 반복하는 작은 일 하나부터 편하게 만드는 것. 프로피그가 웹·앱·자동화·콘텐츠를 함께 만드는 이유다.</p>
+        <p>그뚠이의 하루는 이렇게 이어진다. 모든 일을 한꺼번에 바꾸기보다, 자주 반복하는 작은 일 하나부터 편하게 만드는 것. 그뚠이 웹·앱·자동화·콘텐츠를 함께 만드는 이유다.</p>
         <ArticleEnd><span>오늘의 기록 끝</span><b>내일은 또 무엇을 가볍게 해 볼까?</b></ArticleEnd>
       </BlogArticle>
       <ReadingHint><BookOpen size={13} aria-hidden="true" /><span>{automaticTour && playing && !reducedMotion ? '본문이 순서대로 펼쳐집니다. 화면을 누르면 멈춰 읽을 수 있어요.' : '화면 안을 스크롤해 본문을 읽어보세요.'}</span></ReadingHint>
@@ -220,13 +220,13 @@ function WebtoonPreview({ playing, reducedMotion, onSelect, automaticTour = fals
   return (
     <InstagramWindow>
       <InstagramMasthead><ContentBrandMark channel="instagram" /><span>Instagram</span><small>스토리 웹툰</small><MoreHorizontal size={19} aria-hidden="true" /></InstagramMasthead>
-      <InstagramAuthor><span>P</span><div><b>propig.story</b><small>그뚠이 스토리 · 1화 창업배경</small></div><span className="comic-original">시연</span></InstagramAuthor>
+      <InstagramAuthor><span>그</span><div><b>그뚠스토리</b><small>그뚠이 스토리 · 1화 창업배경</small></div><span className="comic-original">시연</span></InstagramAuthor>
       <ComicViewport><ComicFrame key={panel} role="img" aria-label={`웹툰 ${panel + 1}번째 컷. ${COMIC_CAPTIONS[panel]}`} data-comic-panel={panel + 1} data-comic-ratio={aspectRatio} $moving={moving} style={{ aspectRatio, width: `min(100%, ${aspectRatio * 100}cqh)` }}>
         <Image src={SHOWREEL_MEDIA.webtoon} width={1024} height={1536} alt="" unoptimized aria-hidden="true" style={{ width: `${1024 / crop.width * 100}%`, height: `${1536 / crop.height * 100}%`, left: `${-crop.x / crop.width * 100}%`, top: `${-crop.y / crop.height * 100}%` }} />
         <span aria-hidden="true">{String(panel + 1).padStart(2, '0')} / 12</span>
       </ComicFrame></ComicViewport>
       <ComicReactions aria-hidden="true"><Heart size={20} /><MessageCircle size={20} /><Send size={19} /><span>한 컷씩 이어지는 브랜드 이야기</span></ComicReactions>
-      <ComicCaption aria-live={automatic ? 'off' : 'polite'}><b>propig.story</b> {COMIC_CAPTIONS[panel]}</ComicCaption>
+      <ComicCaption aria-live={automatic ? 'off' : 'polite'}><b>그뚠스토리</b> {COMIC_CAPTIONS[panel]}</ComicCaption>
       <ComicToolbar><ComicNavigation>
         <button type="button" onClick={() => turnPanel(-1)} aria-label="웹툰 이전 컷"><ChevronLeft size={19} aria-hidden="true" /></button>
         <span role="img" aria-label={`전체 12컷 중 ${panel + 1}번째 컷`}>{COMIC_CAPTIONS.map((_, index) => <i key={index} data-active={index === panel} />)}</span>
@@ -276,7 +276,7 @@ export default function ProductContentStudio({ playing, reducedMotion, onSelect,
         ) : <>
           <WindowBar>
             <span aria-hidden="true"><i /><i /><i /></span>
-            {current.id === 'tiktok' ? <b data-video-window-brand={current.id}><ContentBrandMark channel={current.id} />{current.label}</b> : <b>propig / {current.id}</b>}
+            {current.id === 'tiktok' ? <b data-video-window-brand={current.id}><ContentBrandMark channel={current.id} />{current.label}</b> : <b>그뚠 / {current.id}</b>}
             <small>{current.id === 'tiktok' ? '15초 · ' : ''}{current.ratio}</small>
           </WindowBar>
           <ContentViewport key={current.id} $playing={playing && !reducedMotion} data-content-preview={current.id}>

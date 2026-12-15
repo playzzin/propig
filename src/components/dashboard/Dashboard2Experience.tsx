@@ -18,6 +18,8 @@ import {
 import styled from 'styled-components';
 import { BarChart3, PieChart, Scale } from 'lucide-react';
 import FounderStory from '@/components/corp/FounderStory';
+import { CorpGuide } from '@/components/corp/CorpGuide';
+import CeoQuickIntro from '@/components/corp/CeoQuickIntro';
 import CeoGreeting from '@/components/corp/CeoGreeting';
 import { ceoCharacterStages } from '@/components/corp/ceoCharacterStages';
 import { getDashboardStyleCorpVariant } from '@/constants/dashboardStyleCorpRoutes';
@@ -1513,11 +1515,7 @@ export default function Dashboard2Experience({
       {isCeoVariant ? (
         <BusinessSection id="ceo-document-section" aria-labelledby="ceo-document-title">
         <SectionInner>
-          <SectionHeading>
-            <p>CEO PROFILE</p>
-            <h1 id="ceo-document-title">대표소개서</h1>
-            <span>“거창한 약속 대신, 오늘 맡은 일 하나를 제대로 끝내는 것부터 하겠습니다.”</span>
-          </SectionHeading>
+          <CeoQuickIntro />
 
           <CeoDocumentHub>
             <CeoDocumentTabs role="tablist" aria-label="대표소개서 탭 선택">
@@ -1576,6 +1574,7 @@ export default function Dashboard2Experience({
               ↑ 대표소개서 탭으로
             </button>
           </CeoDocumentHub>
+          <CorpGuide page="ceo" />
         </SectionInner>
         </BusinessSection>
       ) : null}
@@ -3619,42 +3618,6 @@ const _SystemSection = styled.section`
   padding: 80px 20px;
 `;
 
-const SectionHeading = styled.div`
-  text-align: center;
-
-  p {
-    margin: 0;
-    color: #1d4ed8;
-    font-size: 1rem;
-    font-weight: 950;
-  }
-
-  h1, h2 {
-    margin: 16px 0 0;
-    color: #24242a;
-    font-size: 3rem;
-    font-weight: 950;
-    line-height: 1.18;
-    word-break: keep-all;
-  }
-
-  span {
-    display: block;
-    max-width: 720px;
-    margin: 20px auto 0;
-    color: #475569;
-    font-size: 1rem;
-    line-height: 1.75;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 720px) {
-    h1, h2 {
-      font-size: 2.15rem;
-    }
-  }
-`;
-
 const _StepGrid = styled.div`
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3956,8 +3919,6 @@ const BusinessSection = styled.section`
 
   &#ceo-document-section {
     padding: clamp(20px, 3vw, 40px) clamp(12px, 3vw, 20px) 48px;
-    h1 { margin-top: 6px; }
-    h1 + span { margin-top: 10px; text-wrap: balance; }
   }
 `;
 
@@ -4142,7 +4103,7 @@ const CeoDocumentTabs = styled.div`
 
   small {
     color: #2563eb;
-    font-size: 0.68rem;
+    font-size: 12px;
     font-weight: 950;
     letter-spacing: 0.12em;
   }

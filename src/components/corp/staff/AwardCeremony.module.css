@@ -70,7 +70,7 @@
 .strip { display: block; height: 100%; }
 .ticket { height: 100%; display: grid; justify-items: center; align-content: center; gap: 6px; }
 .ticket .portrait { --size: var(--face); border-width: 2px; box-shadow: 0 0 0 1px var(--black); }
-.ticket b { color: #402338; font-size: clamp(9px,1.9cqw,13px); line-height: 1.2; font-weight: 950; }
+.ticket b { color: #402338; font-size: clamp(12px,1.9cqw,13px); max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; font-weight: 950; }
 .strip[data-spinning] { animation: roll 1.04s ease-out both; }
 .reel:nth-child(2) .strip[data-spinning] { animation-duration: 1.49s; }
 .reel:last-child .strip[data-spinning] { animation: lastRoll 2.33s ease-out both; }
@@ -168,7 +168,7 @@
   border-radius: 50%;
   background: radial-gradient(ellipse,#fff2ac,#fcca6385 72%,transparent 76%);
 }
-@keyframes light { 0%,36% { opacity: 0; } 45%,85% { opacity: 1; } 56% { opacity: .4; } }
+@keyframes light { 0%,24% { opacity: 0; } 100% { opacity: 1; } }
 .podium { position: relative; display: grid; width: min(100%,224px); height: 210px; align-items: end; justify-items: center; padding-bottom: 13px; }
 .pose { width: min(90%,165px); }
 .pose[data-pose=bow] { animation: enter 1.46s ease-out; }
@@ -245,8 +245,8 @@
 .frame::before { content: ''; position: absolute; top: -12px; left: 46%; width: 8px; height: 8px; border-radius: 50%; background: #a47654; }
 .frame[data-won] { color: #ffe5ab; background: #39253c; border-color: #e9a64a; box-shadow: 2px 5px #090711; animation: hang .68s ease-out both; }
 .frame .miniature { --size: clamp(36px,7cqw,60px); border-width: 2px; }
-.frame b { font-size: clamp(9px,1.23cqw,12px); font-weight: 950; }
-.badge { position: absolute; top: -8px; right: -6px; padding: 2px 5px; border-radius: 7px; background: var(--yellow); color: #4e1c24; font-weight: 950; font-size: 10px; rotate: 7deg; }
+.frame b { font-size: 12px; overflow-wrap: anywhere; text-align: center; line-height: 1.1; font-weight: 950; }
+.badge { position: absolute; top: -8px; right: -6px; padding: 2px 5px; border-radius: 7px; background: var(--yellow); color: #4e1c24; font-weight: 950; font-size: 12px; rotate: 7deg; }
 .banner { display: grid; min-height: 39px; place-content: center; }
 .banner strong { margin-top: 7px; padding: 5px 19px; clip-path: polygon(0 0,100% 0,96% 50%,100% 100%,0 100%,4% 50%); background: var(--yellow); color: #40162a; font-size: 14px; font-weight: 950; animation: unfurl .44s var(--pop) both; }
 @keyframes hang { from { transform: translateY(-24px) scale(1.23); opacity: 0; } 37% { transform: translateY(2px) scale(.94); opacity: 1; } 56% { transform: rotate(-10deg); } 76% { transform: rotate(6deg); } }
@@ -255,7 +255,6 @@
 @container awards (max-width: 826px) {
   .layout { grid-template-columns: minmax(0,1fr) min(26%,105px); gap: 16px 10px; }
   .layout > header { grid-column: 1; }
-  .layout > header p { font-size: 10px; }
   .layout > header > span { font-size: 13px; }
   .photo { grid-area: 1 / 2; padding: 4px; rotate: 3deg; }
   .photo figcaption { display: none; }
@@ -264,9 +263,7 @@
 @container awards (max-width: 672px) {
   .gallery { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px 5px; }
   .frame { width: min(98%,85px); height: 77px; border-width: 3px; }
-  .frame b { font-size: clamp(8px,2.5cqw,10px); }
   .hallHead h3 { font-size: 16px; }
-  .hallHead small { font-size: 11px; }
 }
 @container machine (max-width: 519px) {
   .console { grid-template-columns: minmax(0,1fr); gap: 7px; }
@@ -286,9 +283,8 @@
   .certificate { width: 100%; min-height: 136px; padding: 8px 9px 30px; }
   .certificate strong { font-size: 20px; }
   .certificate p { margin-top: 4px; }
-  .certificate small { font-size: 11px; }
-  .seal { font-size: 11px; bottom: 5px; padding: 1px 5px; }
-  .again { top: -12px; right: 0; font-size: 11px; }
+  .seal { bottom: 5px; padding: 1px 5px; }
+  .again { top: -12px; right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .award *, .award *::before, .award *::after { animation: none !important; transition: none !important; }

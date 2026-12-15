@@ -84,7 +84,7 @@ export const CAREER_TRACKS: readonly CareerTrack[] = [
     eyebrow: 'OPEN PROPOSAL',
     label: '새 역할 제안',
     title: '아직 이름 붙지 않은 역할을 함께 정의하는 일',
-    summary: '현재 분류에 꼭 맞지 않아도 Propig과 함께 풀고 싶은 문제가 분명하다면 먼저 제안해 주세요.',
+    summary: '현재 분류에 꼭 맞지 않아도 그뚠과 함께 풀고 싶은 문제가 분명하다면 먼저 제안해 주세요.',
     mission: '멋진 직함보다 왜 필요한지, 어떤 작은 결과부터 만들 수 있는지, 서로 무엇을 확인해야 하는지를 함께 정의합니다.',
     accent: '#c8a5ff',
     contributions: [
@@ -102,7 +102,7 @@ export const CAREER_PROCESS: readonly CareerProcessStep[] = [
   {
     step: '01',
     title: '지원 내용을 읽습니다',
-    description: '이력의 화려함보다 어떤 문제를 어떻게 풀었는지, Propig에서 무엇을 함께 만들고 싶은지 살펴봅니다.',
+    description: '이력의 화려함보다 어떤 문제를 어떻게 풀었는지, 그뚠에서 무엇을 함께 만들고 싶은지 살펴봅니다.',
     candidatePromise: '역할이 열리지 않은 인재풀 문의라면 그 사실을 채용 확정처럼 포장하지 않습니다.',
   },
   {
@@ -178,9 +178,9 @@ export interface CareerApplicationDraft {
 
 export function getCareerApplicationMailto(draft: CareerApplicationDraft): string {
   const track = getCareerTrack(draft.trackId);
-  const subject = `[PRO PIG 인재풀] ${track.label} · ${draft.name.trim()}`;
+  const subject = `[그뚠 인재풀] ${track.label} · ${draft.name.trim()}`;
   const body = [
-    'PRO PIG 인재풀 및 협업 제안으로 연락드립니다.',
+    '그뚠 인재풀 및 협업 제안으로 연락드립니다.',
     '',
     `관심 분야: ${track.label}`,
     `이름: ${draft.name.trim()}`,
@@ -191,7 +191,7 @@ export function getCareerApplicationMailto(draft: CareerApplicationDraft): strin
     '[나와 경험 소개]',
     draft.introduction.trim(),
     '',
-    '[Propig과 함께하고 싶은 이유]',
+    '[그뚠과 함께하고 싶은 이유]',
     draft.motivation.trim(),
     '',
     '[가능한 시점·협업 형태]',

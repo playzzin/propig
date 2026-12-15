@@ -1,6 +1,6 @@
 'use client';
 
-import { Stamp, useScene } from './motion/Motion';
+import { Stamp, useQuietMotion, useScene } from './motion/Motion';
 
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import Image from 'next/image';
@@ -37,18 +37,6 @@ function playheadReducer(state: Playhead, action: PlayheadAction): Playhead {
   return state.act < LAST_ACT ? { act: state.act + 1, t: 0 } : { act: state.act, t: actMs(state.act) };
 }
 
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return reduced;
-}
-
 function Opening({ s }: { s: number }) {
   return (
     <>
@@ -62,7 +50,7 @@ function Opening({ s }: { s: number }) {
           <span>개발 · 디자인 · 영상 · 영업 · 설치 · 고객센터 전부 혼자</span>
         </div>
       ) : null}
-      {s >= 1.2 ? <img className={styles.starCeo} src={CEO_SHOW_MEDIA.star} alt="금색 재킷을 입고 마이크를 든 그뚠이 대표" draggable={false} /> : null}
+      <img fetchPriority="high" loading="eager" className={styles.starCeo} src={CEO_SHOW_MEDIA.star} alt="금색 재킷을 입고 마이크를 든 그뚠이 대표" draggable={false} />
       {s >= 2.4 && s < 4.6 ? <p className={styles.bubble} data-side="right">안녕하세요!<br />그냥돼지 대표 <b>그뚠이</b>입니다!</p> : null}
       {s >= 4.6 ? <p className={styles.bubble} data-side="right" data-tone="gold">오늘 이 무대,<br /><b>전부 제가 합니다!</b></p> : null}
       {s >= 3.8 ? (
@@ -381,9 +369,10 @@ function Ending({ s, onReplay, onLetter }: { s: number; onReplay: () => void; on
 }
 
 export default function CeoGreeting() {
-  const reduced = useReducedMotion();
+  const reduced = useQuietMotion();
   const [{ act, t }, dispatch] = useReducer(playheadReducer, { act: 0, t: 0 });
   const [playing, setPlaying] = useState(true);
+  const [run, restart] = useReducer((n: number) => n + 1, 0);
   const { ref: stageRef, visible } = useScene<HTMLDivElement>();
   const letterRef = useRef<HTMLElement>(null);
   const current = CEO_ACTS[act] ?? CEO_ACTS[0]!;
@@ -402,6 +391,7 @@ export default function CeoGreeting() {
   }, []);
 
   const replay = useCallback(() => {
+    restart();
     goTo(0);
     if (!reduced) setPlaying(true);
   }, [goTo, reduced]);
@@ -434,11 +424,16 @@ export default function CeoGreeting() {
 
   return (
     <section className={styles.greeting} aria-label="대표인사말">
-      <link rel="preload" as="image" href={CEO_SHOW_MEDIA.star} />
+      <link rel="preload" as="image" fetchPriority="high" href={CEO_SHOW_MEDIA.star} />
       {running && nextCostume && <link rel="preload" as="image" href={nextCostume} />}
 
       <div className={styles.controls}>
-        <button type="button" className={styles.toLetter} onClick={readLetter}>인사말 바로 읽기 <ChevronDown aria-hidden /></button>
+        <div className={styles.playbill}>
+          <strong aria-live="polite" aria-atomic="true">{act + 1}막 / {CEO_ACTS.length}막 · {current.label}</strong>
+          <progress aria-label="원맨쇼 진행률" value={act + time / current.ms} max={CEO_ACTS.length} />
+        </div>
+        <button type="button" className={styles.toLetter} onClick={readLetter}>건너뛰기 <ChevronDown aria-hidden /></button>
+        <button type="button" className={styles.restart} onClick={replay}><RotateCcw aria-hidden />처음부터</button>
         <button type="button" className={styles.ctrl} onClick={() => goTo(act - 1)} disabled={act === 0} aria-label="이전 막"><SkipBack aria-hidden /></button>
         {!reduced && <button type="button" className={styles.ctrl} data-main onClick={togglePlay} aria-label={finished ? '처음부터 다시 보기' : playing ? '일시정지' : '재생'}>
           {finished ? <RotateCcw aria-hidden /> : playing ? <Pause aria-hidden /> : <Play aria-hidden />}
@@ -463,7 +458,7 @@ export default function CeoGreeting() {
         <i className={styles.backdrop} aria-hidden />
         <i className={styles.spot} aria-hidden />
         <i className={styles.valance} aria-hidden />
-        <div className={styles.act} key={`${current.id}-${act}`}>
+        <div className={styles.act} key={`${current.id}-${run}`}>
           {current.id === 'opening' ? <Opening s={s} /> : null}
           {current.id === 'roles' ? <Roles s={s} t={time} /> : null}
           {current.id === 'org' ? <Org s={s} /> : null}
