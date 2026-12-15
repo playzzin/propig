@@ -4,6 +4,7 @@ import Script from 'next/script';
 import { RouteProviders } from './RouteProviders';
 import { Toaster } from 'sonner';
 import { RouteAppLayout } from '@/components/RouteAppLayout';
+import { SITE_BRAND, SITE_ORIGIN, siteMetadata } from '@/lib/corpMetadata';
 import StyledComponentsRegistry from '@/lib/registry';
 
 const developmentCacheResetScript = `
@@ -52,11 +53,11 @@ const developmentCacheResetScript = `
 `;
 
 export const metadata: Metadata = {
-  title: '그뚠',
-  description: '방구석에서 세계로. 그뚠이의 회사 SIMPLYPIG를 소개합니다.',
-  applicationName: '그뚠',
+  metadataBase: new URL(SITE_ORIGIN),
+  ...siteMetadata(),
+  applicationName: SITE_BRAND,
   manifest: '/manifest.json',
-  appleWebApp: { title: '그뚠' },
+  appleWebApp: { title: SITE_BRAND },
 };
 
 export const viewport = {

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+export const SITE_ORIGIN = 'https://propig-63524.web.app';
 export const SITE_BRAND = '그뚠';
 export const SITE_DESCRIPTION = '방구석에서 세계로. 그뚠이의 회사 SIMPLYPIG를 소개합니다.';
 
@@ -55,14 +56,39 @@ const CORP_PAGE_META: Record<string, CorpPageMeta> = {
   },
 };
 
-/** 회사 사이트 페이지의 브라우저 탭 제목·설명. 예: "회사소개 | 그뚠" */
-export function corpMetadata(path: string): Metadata {
-  const meta = CORP_PAGE_META[path];
-  if (!meta) return { title: SITE_BRAND, description: SITE_DESCRIPTION };
+export const CORP_PAGE_PATHS = Object.keys(CORP_PAGE_META);
+
+export function siteMetadata(title = SITE_BRAND, description = SITE_DESCRIPTION, path?: string): Metadata {
+  const images = [{
+    url: '/images/corp/og/geuttun-og.jpg',
+    width: 1200,
+    height: 630,
+    alt: '그뚠 — 방구석에서, 세계로!',
+  }];
 
   return {
-    title: meta.title === SITE_BRAND ? SITE_BRAND : `${meta.title} | ${SITE_BRAND}`,
-    description: meta.description,
-    alternates: { canonical: new URL(path, 'https://propig-63524.web.app') },
+    title,
+    description,
+    openGraph: {
+      type: 'website',
+      siteName: SITE_BRAND,
+      locale: 'ko_KR',
+      url: path,
+      title,
+      description,
+      images,
+    },
+    twitter: { card: 'summary_large_image', title, description, images },
+  };
+}
+
+export function corpMetadata(path: string): Metadata {
+  const meta = CORP_PAGE_META[path];
+  if (!meta) return siteMetadata();
+
+  const title = meta.title === SITE_BRAND ? SITE_BRAND : `${meta.title} | ${SITE_BRAND}`;
+  return {
+    ...siteMetadata(title, meta.description, path),
+    alternates: { canonical: path },
   };
 }

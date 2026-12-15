@@ -699,7 +699,12 @@ export default function CompanyGlobalIntroduction() {
           </div>
         </div>
         <p className={styles.attribution}>
-          <a href="https://www.mapchart.net/asia-detailed.html">MapChart 대한민국</a> · <a href="https://www.mapchart.net/world.html">MapChart 세계</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 경계 및 권역 편집
+          <span>
+            <a href="https://www.mapchart.net/asia-detailed.html">MapChart 대한민국</a> · <a href="https://www.mapchart.net/world.html">MapChart 세계</a>
+          </span>
+          <span>
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 경계 및 권역 편집
+          </span>
         </p>
       </div>
     </section>
