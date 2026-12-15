@@ -47,7 +47,7 @@
   border-bottom: 1px solid #ffffff1a;
   background-color: #0b081acc;
 }
-.barTitle { overflow: hidden; color: #ffe2a4; font-size: max(9px, calc(var(--u) * 1.75)); font-weight: 900; letter-spacing: 0.14em; text-overflow: ellipsis; white-space: nowrap; }
+.barTitle { overflow: hidden; color: #ffe2a4; font-size: max(10.5px, calc(var(--u) * 1.75)); font-weight: 900; letter-spacing: 0.14em; text-overflow: ellipsis; white-space: nowrap; }
 .pips { display: flex; gap: calc(var(--u) * 0.8); }
 .pips button { position: relative; width: calc(var(--u) * 4.2); height: max(20px, calc(var(--u) * 3.6)); padding: 0; border: 0; background: none; cursor: pointer; }
 .pips button::before, .pips i {
@@ -95,7 +95,7 @@
   padding: calc(var(--u) * 1.6) calc(var(--u) * 3) 0;
 }
 .head { grid-area: head; display: grid; align-self: end; gap: calc(var(--u) * 0.5); }
-.kicker { color: #a9d6ff; font-size: max(9px, calc(var(--u) * 1.7)); font-weight: 850; letter-spacing: 0.18em; animation: rise 420ms 80ms ease-out both; }
+.kicker { color: #a9d6ff; font-size: max(10.5px, calc(var(--u) * 1.7)); font-weight: 850; letter-spacing: 0.18em; animation: rise 420ms 80ms ease-out both; }
 .title {
   color: #ffd36e;
   font-size: calc(var(--u) * 4.5);
@@ -139,7 +139,7 @@
 .fx[data-fx='flame'] { top: 0; left: var(--x); width: 20%; animation: flameRise 900ms var(--d) ease-out infinite; }
 .fx[data-fx='sweat'] { top: 20%; left: var(--x); width: 11%; animation: sweat 1000ms var(--d) ease-out infinite; }
 .fx[data-fx='twinkle'] { top: var(--y); left: var(--x); width: 14%; animation: twinkle 1500ms var(--d) ease-in-out infinite; }
-.zzz { position: absolute; top: 12%; right: 2%; padding: calc(var(--u) * 0.3) calc(var(--u) * 1); border-radius: 999px; background-color: #ffffff1f; color: #cfd8ee; font-size: max(9px, calc(var(--u) * 1.7)); font-weight: 850; white-space: nowrap; animation: rise 500ms 900ms ease-out both, floaty 2600ms 1400ms ease-in-out infinite; }
+.zzz { position: absolute; top: 12%; right: 2%; padding: calc(var(--u) * 0.3) calc(var(--u) * 1); border-radius: 999px; background-color: #ffffff1f; color: #cfd8ee; font-size: max(10.5px, calc(var(--u) * 1.7)); font-weight: 850; white-space: nowrap; animation: rise 500ms 900ms ease-out both, floaty 2600ms 1400ms ease-in-out infinite; }
 
 /* ───── 시작: 사건 기록 ───── */
 .docket { display: grid; gap: calc(var(--u) * 0.9); width: min(100%, calc(var(--u) * 42)); }
@@ -169,7 +169,7 @@
   background-color: #fff8e7;
   box-shadow: 0 calc(var(--u) * 1.2) calc(var(--u) * 2.4) #0008;
   color: #2b2118;
-  font-size: max(9.5px, calc(var(--u) * 2));
+  font-size: max(11px, calc(var(--u) * 2));
   rotate: -1.5deg;
   animation: paperIn 520ms 300ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
 }
@@ -215,7 +215,7 @@
 .needle { transform: rotate(-84deg); transform-box: view-box; transform-origin: 60px 62px; animation: needleDrop 1900ms 450ms cubic-bezier(0.3, 1.25, 0.5, 1) both; }
 .needle path { fill: #fff7e4; }
 .hubDot { fill: #fff7e4; stroke: #0d0a22; stroke-width: 2; }
-.gaugeLow, .gaugeHigh { position: absolute; bottom: calc(var(--u) * -0.4); color: #cfd8ee; font-size: max(8.5px, calc(var(--u) * 1.5)); font-weight: 850; }
+.gaugeLow, .gaugeHigh { position: absolute; bottom: calc(var(--u) * -0.4); color: #cfd8ee; font-size: max(10px, calc(var(--u) * 1.5)); font-weight: 850; }
 .gaugeLow { left: 6%; color: #7df0b8; }
 .gaugeHigh { right: 0; color: #ffa3a3; }
 .gaugeRead { display: block; margin-top: calc(var(--u) * 1.6); color: #b5ffb9; font-size: calc(var(--u) * 2.7); font-weight: 950; text-align: center; white-space: nowrap; }
@@ -229,7 +229,7 @@
   border: 1px solid #ffffff24;
   border-radius: calc(var(--u) * 1.2);
   background-color: #ffffff12;
-  font-size: max(9.5px, calc(var(--u) * 2));
+  font-size: max(11px, calc(var(--u) * 2));
   animation: slideIn 420ms calc(var(--i) * 420ms + 900ms) cubic-bezier(0.2, 1.3, 0.4, 1) both;
 }
 .lost span { position: relative; font-weight: 900; white-space: nowrap; }
@@ -260,7 +260,7 @@
   border-radius: 60% 45% 45% 60% / 50%;
   background-color: var(--fc);
   color: #062a45;
-  font-size: max(9px, calc(var(--u) * 1.7));
+  font-size: max(10.5px, calc(var(--u) * 1.7));
   font-weight: 950;
   white-space: nowrap;
   opacity: 0;
@@ -270,14 +270,14 @@
 .fish::after { position: absolute; top: 50%; left: calc(100% - var(--u) * 0.5); border-style: solid; border-width: calc(var(--u) * 1.5) calc(var(--u) * 1.9) calc(var(--u) * 1.5) 0; border-color: transparent var(--fc) transparent transparent; content: ''; translate: 0 -50%; }
 .fish[data-prize] { --fc: #ffd36e; color: #3a2206; }
 .pond[data-caught] .fish[data-prize] { display: none; }
-.waiting { position: absolute; top: calc(var(--u) * 1.4); right: calc(var(--u) * 1.6); padding: calc(var(--u) * 0.4) calc(var(--u) * 1.2); border-radius: 999px; background-color: #ffffff1f; color: #cfd8ee; font-size: max(9px, calc(var(--u) * 1.7)); font-weight: 800; animation: blinkSoft 1400ms ease-in-out infinite; }
-.prize { position: absolute; top: 12%; left: 34%; padding: calc(var(--u) * 0.5) calc(var(--u) * 1.4); border-radius: 999px; background-color: #ffd36e; box-shadow: 0 0 calc(var(--u) * 2) #ffd36e; color: #3a2206; font-size: max(9.5px, calc(var(--u) * 2)); font-weight: 950; white-space: nowrap; translate: -50% 0; animation: reelUp 1100ms 250ms cubic-bezier(0.3, 1.3, 0.5, 1) both; }
+.waiting { position: absolute; top: calc(var(--u) * 1.4); right: calc(var(--u) * 1.6); padding: calc(var(--u) * 0.4) calc(var(--u) * 1.2); border-radius: 999px; background-color: #ffffff1f; color: #cfd8ee; font-size: max(10.5px, calc(var(--u) * 1.7)); font-weight: 800; animation: blinkSoft 1400ms ease-in-out infinite; }
+.prize { position: absolute; top: 12%; left: 34%; padding: calc(var(--u) * 0.5) calc(var(--u) * 1.4); border-radius: 999px; background-color: #ffd36e; box-shadow: 0 0 calc(var(--u) * 2) #ffd36e; color: #3a2206; font-size: max(11px, calc(var(--u) * 2)); font-weight: 950; white-space: nowrap; translate: -50% 0; animation: reelUp 1100ms 250ms cubic-bezier(0.3, 1.3, 0.5, 1) both; }
 .gotcha { position: absolute; top: 24%; right: calc(var(--u) * 3); color: #ffd36e; font-size: calc(var(--u) * 5.6); font-weight: 950; letter-spacing: -0.04em; rotate: -8deg; text-shadow: 0 calc(var(--u) * 0.4) 0 #6b3511, 0 0 calc(var(--u) * 2.4) #ffb84d; animation: gotcha 620ms cubic-bezier(0.2, 1.8, 0.4, 1) both, wobble 300ms 620ms ease-in-out 3; }
 
 /* ───── 이유 4: 분쇄기 ───── */
 .grinder { position: relative; flex: none; width: calc(var(--u) * 46); height: calc(var(--u) * 25); }
 .feed { position: absolute; top: 0; left: 0; width: calc(var(--u) * 24); height: calc(var(--u) * 11); }
-.feed i { position: absolute; top: 0; left: var(--x); padding: calc(var(--u) * 0.3) calc(var(--u) * 1); border-radius: 999px; background-color: #ff8fb8; color: #3a0a1e; font-size: max(9px, calc(var(--u) * 1.7)); font-style: normal; font-weight: 950; white-space: nowrap; opacity: 0; translate: -50% 0; animation: feedDrop 2200ms calc(var(--i) * 440ms + 300ms) cubic-bezier(0.5, 0, 0.8, 0.6) infinite; }
+.feed i { position: absolute; top: 0; left: var(--x); padding: calc(var(--u) * 0.3) calc(var(--u) * 1); border-radius: 999px; background-color: #ff8fb8; color: #3a0a1e; font-size: max(10.5px, calc(var(--u) * 1.7)); font-style: normal; font-weight: 950; white-space: nowrap; opacity: 0; translate: -50% 0; animation: feedDrop 2200ms calc(var(--i) * 440ms + 300ms) cubic-bezier(0.5, 0, 0.8, 0.6) infinite; }
 .hopper { position: absolute; top: calc(var(--u) * 6.6); left: calc(var(--u) * 3); width: calc(var(--u) * 18); height: calc(var(--u) * 5.4); background-color: #4a3c86; clip-path: polygon(0 0, 100% 0, 74% 100%, 26% 100%); }
 .hopper::before { position: absolute; inset: 0 0 auto; height: calc(var(--u) * 0.8); background-color: #ffd36e; content: ''; }
 .mill { position: absolute; top: calc(var(--u) * 11.8); left: 0; display: grid; place-items: center; width: calc(var(--u) * 24); height: calc(var(--u) * 12); border: calc(var(--u) * 0.4) solid #ffd36e99; border-radius: calc(var(--u) * 1.8); background-color: #1a1538; box-shadow: inset 0 0 calc(var(--u) * 2) #000a; animation: rumble 140ms steps(2, end) infinite; }
@@ -287,11 +287,11 @@
 .gearA polygon { fill: #ffd36e; }
 .gearB polygon { fill: #ff8fb8; }
 .mill circle { fill: #1a1538; }
-.millTag { position: absolute; bottom: 0; left: 50%; padding: calc(var(--u) * 0.2) calc(var(--u) * 1); border-radius: 999px; background-color: #ffd36e; color: #3a2206; font-size: max(8.5px, calc(var(--u) * 1.45)); font-weight: 950; white-space: nowrap; translate: -50% 55%; }
+.millTag { position: absolute; bottom: 0; left: 50%; padding: calc(var(--u) * 0.2) calc(var(--u) * 1); border-radius: 999px; background-color: #ffd36e; color: #3a2206; font-size: max(10px, calc(var(--u) * 1.45)); font-weight: 950; white-space: nowrap; translate: -50% 55%; }
 .chute { position: absolute; top: calc(var(--u) * 15.4); left: calc(var(--u) * 24.4); width: calc(var(--u) * 4.4); height: calc(var(--u) * 2.6); background-color: #ffd36e99; clip-path: polygon(0 0, 100% 30%, 100% 70%, 0 100%); animation: blinkSoft 600ms ease-in-out infinite; }
 .output { position: absolute; top: calc(var(--u) * 1.5); left: calc(var(--u) * 30); display: grid; gap: calc(var(--u) * 1); }
 .output li { width: fit-content; padding: calc(var(--u) * 0.7) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 1.2); background-color: #b5ffb9; box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 1.4) #0007; color: #0b3d17; font-size: max(10px, calc(var(--u) * 2.2)); font-weight: 950; white-space: nowrap; animation: outPop 520ms calc(var(--i) * 1150ms + 1500ms) cubic-bezier(0.2, 1.6, 0.4, 1) both; }
-.meter { position: absolute; right: 0; bottom: calc(var(--u) * 0.2); left: calc(var(--u) * 30); display: grid; gap: calc(var(--u) * 0.1); color: #ffe2a4; font-size: max(9px, calc(var(--u) * 1.7)); font-weight: 850; white-space: nowrap; }
+.meter { position: absolute; right: 0; bottom: calc(var(--u) * 0.2); left: calc(var(--u) * 30); display: grid; gap: calc(var(--u) * 0.1); color: #ffe2a4; font-size: max(10.5px, calc(var(--u) * 1.7)); font-weight: 850; white-space: nowrap; }
 .meter b { color: #ff8f8f; font-size: 1.9em; font-weight: 950; line-height: 1.1; }
 .meter i { overflow: hidden; height: max(4px, calc(var(--u) * 0.9)); border-radius: 999px; background-color: #ffffff24; }
 .meter u { display: block; height: 100%; border-radius: inherit; background-color: #ff6b6b; transform-origin: left; animation: fill 2600ms 700ms cubic-bezier(0.3, 0.8, 0.4, 1) both; }
@@ -300,7 +300,7 @@
 .verdict { position: relative; width: min(100%, calc(var(--u) * 56)); }
 .sum { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--u) * 1) calc(var(--u) * 1.1); }
 .sum > span:not(.sumResult) { display: grid; justify-items: center; min-width: calc(var(--u) * 9); padding: calc(var(--u) * 0.8) calc(var(--u) * 1.4); border: 1px solid #ffffff2e; border-radius: calc(var(--u) * 1.4); background-color: #ffffff14; animation: chipIn 460ms calc(var(--i) * 260ms + 350ms) cubic-bezier(0.2, 1.5, 0.4, 1) both; }
-.sum small { color: #a9d6ff; font-size: max(8.5px, calc(var(--u) * 1.5)); font-weight: 850; white-space: nowrap; }
+.sum small { color: #a9d6ff; font-size: max(10px, calc(var(--u) * 1.5)); font-weight: 850; white-space: nowrap; }
 .sum > span:not(.sumResult) b { font-size: calc(var(--u) * 3.2); font-weight: 950; line-height: 1.15; white-space: nowrap; }
 .sumResult { display: inline-flex; align-items: center; gap: calc(var(--u) * 1.1); animation: chipIn 520ms 1250ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .sum i { color: #ffd36e; font-size: calc(var(--u) * 2.8); font-style: normal; font-weight: 950; }

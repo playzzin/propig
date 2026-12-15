@@ -1,4 +1,4 @@
-const CACHE_NAME = 'propig-static-v5';
+const CACHE_NAME = 'propig-static-v6';
 const PRECACHE_URLS = [
   '/manifest.json',
   '/favicon.ico',

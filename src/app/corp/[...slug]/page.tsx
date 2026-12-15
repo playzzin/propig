@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { CORP_PAGE_DEFINITIONS, getCorpPageBySlug } from '@/constants/corpPages';
 import { CorpInfoPage } from '@/components/corp/CorpInfoPage';
+import { corpMetadata } from '@/lib/corpMetadata';
 
 const DEDICATED_CORP_PAGE_PATHS = new Set([
   '/corp/partnership/business',
@@ -27,6 +28,11 @@ interface CorpDynamicPageProps {
   params: Promise<{
     slug: string[];
   }>;
+}
+
+export async function generateMetadata({ params }: CorpDynamicPageProps) {
+  const { slug } = await params;
+  return corpMetadata(`/corp/${(slug ?? []).join('/')}`);
 }
 
 export default async function CorpDynamicPage({ params }: CorpDynamicPageProps) {
