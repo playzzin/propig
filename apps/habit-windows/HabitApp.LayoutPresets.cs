@@ -9,14 +9,14 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
-    private sealed class LayoutActionException(string message) : Exception(message);
+    private sealed class LayoutActionException(string message) : InvalidOperationException(message);
 
     private FrameworkElement? starterLayout;
     private bool applyingSavedLayout;
     private const string ShowHiddenBeforeApplying = "숨긴 위젯이 있습니다. ‘모두 다시 표시’를 선택한 뒤 배치를 적용해 주세요.";
 
     private bool CanShowStarterLayout =>
-        SessionRestored && savedLayout.OfferStarterLayout && trackedPlacements.Count == 0;
+        !catalog.Compact && SessionRestored && savedLayout.OfferStarterLayout && trackedPlacements.Count == 0;
 
     private FrameworkElement? MakeStarterLayout()
     {
@@ -77,15 +77,17 @@ internal sealed partial class HabitApp
         return button;
     }
 
-    private void ShowSavedLayouts()
+    private void ShowSavedLayouts() => ShowSavedLayouts(main);
+
+    private void ShowSavedLayouts(Window owner)
     {
         if (!SessionRestored || exiting) return;
         var uid = firebase.Uid;
         var dialog = new ProPigWindow("저장한 배치", 475, 442)
         {
-            Owner = main, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = owner, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             MinWidth = 340, MinHeight = 270,
-            Height = Math.Min(442, ((ProPigWindow)main).MonitorWorkArea().Height)
+            Height = Math.Min(442, ((ProPigWindow)owner).MonitorWorkArea().Height)
         };
         var name = new TextBox
         {
@@ -119,7 +121,7 @@ internal sealed partial class HabitApp
         }
         void Refresh(IEnumerable<WidgetLayoutPreset> layouts, string? selected = null)
         {
-            var presets = layouts.OrderBy(preset => preset.Name != WidgetLayoutPreset.PreviousName)
+            var presets = layouts.Where(catalog.Supports).OrderBy(preset => preset.Name != WidgetLayoutPreset.PreviousName)
                 .ThenBy(preset => preset.Name, StringComparer.CurrentCulture).ToArray();
             list.ItemsSource = presets;
             list.SelectedItem = presets.FirstOrDefault(preset => WidgetLayoutPreset.Names.Equals(preset.Name, selected))
@@ -179,10 +181,12 @@ internal sealed partial class HabitApp
     private WidgetLayoutPreset CaptureLayoutPreset(string name, WidgetMonitor[] ordered)
     {
         var windows = new Dictionary<string, WidgetPresetPlacement>(StringComparer.Ordinal);
-        foreach (var entry in WidgetEntry.All)
+        foreach (var entry in catalog.Listed)
         {
-            if (WidgetWindow(entry) is not ProPigWindow window) continue;
-            if (WidgetGeometry.Read(window) is not { } geometry)
+            if (WidgetWindow(entry) is not ProPigWindow window || IsLingeringVisit(window)) continue;
+            WidgetGeometry? visitHome = null;
+            if (SummonHome(window, out visitHome, out var notArranged) && notArranged) continue;
+            if ((visitHome ?? WidgetGeometry.Read(window)) is not { } geometry)
                 throw new LayoutActionException("열린 위젯의 위치를 읽지 못했습니다. 창을 표시한 후 다시 시도해 주세요.");
             var bounds = geometry.Bounds;
             windows.Add(entry.Id, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height, geometry.Monitor,
@@ -191,9 +195,11 @@ internal sealed partial class HabitApp
         return new(name, windows);
     }
 
-    private void ApplySavedLayout(string? uid, string name)
+    private void ApplySavedLayout(string? uid, string name, bool keepXLEditor = false, WidgetLayoutPreset? directPreset = null)
     {
-        if (groupHiddenWidgets.Count != 0) throw new LayoutActionException(ShowHiddenBeforeApplying);
+        if (keepXLEditor) SettleXLSummon(keepOpen: true);
+        else RetireXLSummon();
+        if (!keepXLEditor && groupHiddenWidgets.Count != 0) throw new LayoutActionException(ShowHiddenBeforeApplying);
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);
         if (!FlushPlacement()) throw new LayoutActionException("현재 배치를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
         var ordered = WidgetPresetDisplay.Order(ProPigWindow.WidgetMonitors(identifyDisplays: true));
@@ -201,11 +207,17 @@ internal sealed partial class HabitApp
         var keepOpen = new HashSet<string>(StringComparer.Ordinal);
         savedLayout = layoutStore.SwitchPreset(uid, name, previous, (layout, preset) =>
         {
-            if (preset == null || !preset.CanApply(uid))
+            preset = directPreset ?? preset;
+            if (preset == null || !catalog.Supports(preset) || !preset.CanApply(uid, catalog))
                 throw new LayoutActionException("이 배치의 위젯 또는 위치 정보를 읽을 수 없습니다. 다른 배치를 선택해 주세요.");
-            foreach (var entry in WidgetEntry.Listed.Where(entry => entry.CanOpen(uid)))
+            foreach (var entry in catalog.Listed.Where(entry => entry.CanOpen(uid)))
             {
                 var window = WidgetWindow(entry) as ProPigWindow;
+                if (keepXLEditor && entry.Id == "geuttun-xl" && window != null)
+                {
+                    keepOpen.Add(entry.Id);
+                    continue;
+                }
                 var locked = window?.IsLayoutLocked ?? layout.FindPlacement(entry.Id)?.Window?.LockPosition == true;
                 var hasPosition = preset.Windows.TryGetValue(entry.Id, out var placement);
                 if ((locked && window != null) || hasPosition) keepOpen.Add(entry.Id);
@@ -218,7 +230,7 @@ internal sealed partial class HabitApp
         try
         {
             applyingSavedLayout = true;
-            foreach (var entry in WidgetEntry.All)
+            foreach (var entry in catalog.Listed)
             {
                 if (WidgetWindow(entry) is not ProPigWindow window) continue;
                 if (!keepOpen.Contains(entry.Id))
@@ -226,7 +238,7 @@ internal sealed partial class HabitApp
                     window.Close();
                     continue;
                 }
-                if (window.IsLayoutLocked) continue;
+                if (window.IsLayoutLocked || keepXLEditor && entry.Id == "geuttun-xl") continue;
                 var placement = savedLayout.Placement(entry.Id);
                 if (!window.IsVisible)
                 {
@@ -247,7 +259,7 @@ internal sealed partial class HabitApp
                 }
             }
             applyingSavedLayout = false;
-            foreach (var entry in WidgetEntry.Listed.Where(entry => keepOpen.Contains(entry.Id) && !IsWidgetOpen(entry)))
+            foreach (var entry in catalog.Listed.Where(entry => keepOpen.Contains(entry.Id) && !IsWidgetOpen(entry)))
                 OpenManagedWidget(entry, restore: true);
         }
         catch (Exception error) when (error is InvalidOperationException or Win32Exception || IsLayoutStorageError(error))

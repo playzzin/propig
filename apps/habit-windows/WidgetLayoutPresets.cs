@@ -109,12 +109,13 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
     internal static bool ValidName(string? name) => name is { Length: > 0 and <= MaxNameLength } &&
         name == name.Trim() && !name.Any(char.IsControl);
 
-    private static bool CanApplyWindow(string id) => !WidgetEntry.IsRetiredWidgetId(id) && !WidgetEntry.IsLegacyHabitId(id);
+    private static bool CanApplyWindow(string id) => !WidgetEntry.IsRetiredWidgetId(id) && !GeuttunDeckRoutes.IsRetired(id) && !WidgetEntry.IsLegacyHabitId(id);
 
-    internal bool CanApply(string? uid)
+    internal bool CanApply(string? uid, DesktopWidgetCatalog? catalog = null)
     {
         if (Windows == null) return false;
-        var windows = Windows.Where(pair => CanApplyWindow(pair.Key)).ToArray();
+        var windows = Windows.Where(pair => CanApplyWindow(pair.Key) &&
+            (catalog == null || WidgetEntry.ById(pair.Key) is not { } known || catalog.Includes(known))).ToArray();
         return (windows.Length > 0 || Name == PreviousName && Windows.Count == 0) && windows.All(pair =>
             WidgetEntry.ById(pair.Key)?.CanOpen(uid) == true && pair.Value is { IsValid: true });
     }
@@ -133,7 +134,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
             try
             {
                 if (item.Deserialize<WidgetLayoutPreset>() is { } preset &&
-                    preset.Windows?.Any(row => !WidgetEntry.IsRetiredWidgetId(row.Key) && row.Value is { HasFiniteNumbers: false }) != true &&
+                    preset.Windows?.Any(row => !WidgetEntry.IsRetiredWidgetId(row.Key) && !GeuttunDeckRoutes.IsRetired(row.Key) && row.Value is { HasFiniteNumbers: false }) != true &&
                     ValidName(preset.Name) && names.Add(preset.Name))
                 {
                     // Preserve the old keys for older builds and apply the current window IDs.

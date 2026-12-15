@@ -53,7 +53,7 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 | --- | --- | --- |
 | Firestore 규칙: `users/{uid}` 문서와 모든 하위 컬렉션 쓰기(관리자 포함) | 거부 | 그뚠 하위 컬렉션만 거부(`geuttunUserCollections()`와 기기·위젯·화면·요청·슬롯·설정·조합·푸시 토큰·메모 알림) |
 | 기기 하위(`devices/{id}`와 위젯·화면·요청·슬롯)의 **삭제** | 허용 | 허용. 만들기·고치기만 잠근다: 삭제는 데이터를 되살리지 못하고, 기기 제거는 한 묶음에 최대 500건을 지우는데 문서마다 잠금을 조회하면 규칙 평가가 느려져 클라이언트가 멈췄다(change-requests 검사) |
-| Firestore 규칙: `users/{uid}` 문서의 그뚠 필드 `stickyNotesTagColors`(메모 태그 색상) | 거부 | 그 필드를 바꾸는 쓰기만 거부(프로필 등 다른 필드는 허용) |
+| Firestore 규칙: `users/{uid}` 문서의 그뚠 필드 `stickyNotesTagColors`(메모 태그 색상)·`memoCategoryNames`(메모 카테고리 이름) | 거부 | 그 필드를 바꾸는 쓰기만 거부(프로필 등 다른 필드는 허용) |
 | Firestore 규칙: `driveItems`, `bookmarks`, `categories`, `ai_generations`, `video_studio_projects`, `video_studio_clips`, `video_studio_jobs` 쓰기 | 거부(**문서 소유자 기준**: `ownerId`/`userId`의 계정이 잠겨 있으면 관리자 쓰기도 거부. 넓은 관리자 쓰기 규칙에서 이 컬렉션들을 뺐다) | 허용 |
 | 호스팅 API 전부(`hostingCommon.requireUser`), `analyzeBookmark`(`requireAuthenticatedUser`), `analyzeYoutubeVideo`, `extractBookmarkMetadata`·`extractBatchMetadata`, `adminStorage` | 거부(423 또는 `failed-precondition`) | 허용 |
 | 그뚠 서버 경로: `accountMarket`(연결·해제 트랜잭션 안에서 잠금 확인), `setMemoReminder`와 알림 발송(트랜잭션 안), 그뚠뎃 로그인 연결 3종(승인·코드 교환·작업 공간 세션 트랜잭션 안에서 확인하고, 사용자 지정 토큰 발급 직전에 한 번 더 확인) | 거부 | 거부 |
@@ -83,7 +83,7 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 
 - `users/{uid}` 아래: `habitTracker`(습관), `todoListTasks`·`todoListCategories`·`todoWidgetSync`(할 일), `stickyNotes`·`memoNotifications`(메모), `devices`(+`widgets`·`displays`·`changeRequests`·`changeSlots`, 관제탑 순서대로. 부모 문서가 없는 기기의 하위 문서도 `listDocuments`로 찾아 지운다), `geuttunPresets`(+`widgets`), `geuttunSettings`, `pushTargets`, `geuttunWidgetReceipts`, `pcWidgetSettings`·`pcWidgetDevices`(PC 위젯 공유), `bucketListItems`·`bucketListCategories`(버킷리스트 데이터, 화면을 빼도(#173) 남는 데이터), `propigStore`(대시보드 앱 등록·관심 종목 목록 `marketView`), `propigCalculator`, `marketAccount`(관심 종목 계정 연결)
 - 최상위: `memoReminderJobs`(`userId`), `marketAccountCredentials/{uid}`, `geuttunWidgetPushQueue/{uid}`, `onboardingInvitations/habitDesktopAuth/accounts/{sha256(uid)}`와 `grants`(`uid`)
-- `users/{uid}` 문서의 그뚠 필드: `stickyNotesTagColors`(메모 태그 색상)와 그 쓰기가 싣는 리셋 세대 `geuttunGen`·`geuttunGenAt`(`GEUTTUN_USER_ROOT_FIELDS`, `docs/account-deletion-device-contract.md` 4.2절). 문서의 다른 필드는 남긴다.
+- `users/{uid}` 문서의 그뚠 필드: `stickyNotesTagColors`(메모 태그 색상), `memoCategoryNames`(색=카테고리의 이름)와 그 쓰기가 싣는 리셋 세대 `geuttunGen`·`geuttunGenAt`(`GEUTTUN_USER_ROOT_FIELDS`, `docs/account-deletion-device-contract.md` 4.2절). 문서의 다른 필드는 남긴다.
 - 남는 것: Auth 계정, `users/{uid}` 문서(그뚠 필드 제외), 다른 사이트의 기록, 업로드한 파일, **삭제 표시** `users/{uid}/accountState/geuttunReset`(계정이 있는 동안. 기기가 리셋 전 작업을 다시 올리지 않게 하는 세대 값)
 - **리셋 세대**: 이 브라우저(`geuttunResetGuard`, 메모·할 일 저널 업로드 직전에 매번 서버에서 읽고(시간 캐시 없음, 동시에 기다린 호출은 같은 결과), **각 쓰기 트랜잭션 안에서 표시 문서를 다시 읽어** 그 편집을 큐에 넣을 때 고정한 세대(메모 행·할 일 항목의 `resetGen`, `assertQueuedGeneration`)보다 새 리셋이면 그 쓰기를 취소하고 버린다. 공유 저장소의 "적용한 세대"와 비교하지 않는다: 다른 탭이 먼저 리셋을 적용해 그 값을 올려도, 이 탭이 이미 읽어 둔 옛 편집은 고정된 세대로 걸러진다. 할 일 저널은 확인 뒤 대기열을 다시 읽어 그 사이 버려진 항목을 보내지 않는다)와 그뚠앱(`WidgetRepository.flush`, 대기 쓰기 전송 직전)은 `resetAt`을 마지막으로 적용한 값과 비교한다. 더 새로우면 그 계정의 대기 작업과 사본을 버리고 세대를 기록한다. 세대를 처음 보는 기기에 대기 작업이 있으면 리셋 전후를 구별할 수 없으므로 버린다. 세대를 읽지 못하면 올리지 않고 다음에 다시 시도한다. 그뚠뎃은 계약 문서 2.2절대로 구현한다(Codex).
 

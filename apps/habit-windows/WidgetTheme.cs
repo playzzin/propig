@@ -92,6 +92,7 @@ internal sealed class WidgetThemeResources
         }
     }
 
+    internal WidgetTheme CurrentTheme => selected;
     internal IReadOnlyList<WidgetAccentVariant> AccentOptions => accents[selected];
     internal string? EffectiveAccent { get; private set; }
 
@@ -132,6 +133,8 @@ internal sealed class WidgetThemeResources
             appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
         AddManagerBrushes(palette, colors);
+        // Keep layout measurements stable when Windows contrast mode restores visible edges.
+        palette.Add("WidgetFlatEdge", colors == null ? Brushes.Transparent : (Brush)palette["GeuttunBrushBorderStrong"]);
         palette.Add("WidgetChromeAppearance", appearance);
         palette.Add("GeuttunFontSans", font);
         palette.Add("WidgetDeviceSkinSurface", deviceSurface);

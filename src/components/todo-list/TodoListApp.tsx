@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled, { css } from 'styled-components';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
@@ -31,7 +31,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { ensureFirestorePersistence } from '@/firebase/config';
+import { auth, ensureFirestorePersistence } from '@/firebase/config';
+import { matchingTodo, useCompletionUndo } from '@/app/todo-list/_lib/useCompletionUndo';
 import {
   DEFAULT_TODO_CATEGORIES,
   TODO_ANYTIME_COMPLETION_KEY,
@@ -320,6 +321,12 @@ function TodoListSession() {
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [isManageOpen, setIsManageOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const todayKey = getTodayKey();
+  const completion = useCompletionUndo(tasks,
+    JSON.stringify([currentUser?.uid, todayKey, view, selectedDate, statusFilter, categoryFilter]),
+    !!currentUser && !authLoading && !isLoading && !error);
+  const savingCompletion = useRef(new Set<string>());
+  const undo = completion.offer;
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -558,8 +565,24 @@ function TodoListSession() {
 
     try {
       await todoListService.setOccurrenceCompleted(currentUser.uid, taskId, dateKey, !exists);
+      return true;
     } catch {
       toast.error('완료 상태 변경에 실패했습니다.');
+    }
+  };
+
+  const toggleDesktopOccurrence = async (item: Occurrence, target: string, restore = false) => {
+    if (!currentUser || auth.currentUser?.uid !== currentUser.uid || todayKey !== getTodayKey() || isLoading || error) return;
+    const task = matchingTodo(tasks, item.task);
+    if (!task || task.completedDates.includes(item.dateKey) !== item.completed) return;
+    const key = completion.controlId(item);
+    if (savingCompletion.current.has(key)) return;
+    savingCompletion.current.add(key);
+    const saved = completion.begin(item, target, restore);
+    try {
+      if (await toggleOccurrence(task.id, item.dateKey) && auth.currentUser?.uid === currentUser.uid) saved();
+    } finally {
+      savingCompletion.current.delete(key);
     }
   };
 
@@ -762,7 +785,7 @@ function TodoListSession() {
     setSelectedDate(toDateKey(addDays(date, view === 'week' ? amount * 7 : amount)));
   };
 
-  const renderOccurrence = (occurrence: Occurrence, compact = false) => {
+  const renderOccurrence = (occurrence: Occurrence, compact = false, section = 'list') => {
     const { task, dateKey, completed } = occurrence;
     const category = getCategoryMeta(categories, task.categoryId);
 
@@ -770,7 +793,12 @@ function TodoListSession() {
       <TaskItem key={`${task.id}-${dateKey}`} $color={category.color} $done={completed} $compact={compact}>
         <TaskCheckButton
           type="button"
-          onClick={() => void toggleOccurrence(task.id, dateKey)}
+          id={completion.controlId(occurrence, section)}
+          onClick={event => {
+            if (event.currentTarget.closest('[data-menu-widget="todo-planner"]')) {
+              void toggleDesktopOccurrence(occurrence, event.currentTarget.id);
+            } else void toggleOccurrence(task.id, dateKey);
+          }}
           aria-label={completed ? '미완료로 변경' : '완료로 변경'}
           title={completed ? '미완료로 변경' : '완료로 변경'}
         >
@@ -935,7 +963,7 @@ function TodoListSession() {
             </FocusJumpButton>
           </FocusPanelHeader>
           <FocusTaskList>
-            {focusOccurrences.slice(0, 3).map((occurrence) => renderOccurrence(occurrence, true))}
+            {focusOccurrences.slice(0, 3).map((occurrence) => renderOccurrence(occurrence, true, 'focus'))}
             {focusOccurrences.length > 3 ? <FocusMoreText>+{focusOccurrences.length - 3}개의 남은 일정</FocusMoreText> : null}
           </FocusTaskList>
         </FocusPanel>
@@ -1617,11 +1645,46 @@ function TodoListSession() {
           ) : null}
         </PlannerPanel>
       </Workspace>
+      {undo && <CompletionNotice role="status">
+        <span title={undo.task.title}>{undo.task.title}</span> 완료
+        <button type="button" aria-label={`${undo.task.title} 완료 되돌리기`}
+          onClick={() => void toggleDesktopOccurrence(undo, undo.target, true)}>되돌리기</button>
+      </CompletionNotice>}
     </Shell>
   );
 }
 
 export default TodoListApp;
+
+const CompletionNotice = styled.div`
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 0 auto;
+  padding: 5px 8px 5px 12px;
+  border: 1px solid #365c51;
+  border-radius: 10px;
+  background: #10221f;
+  color: #edf7ef;
+  font-size: .85rem;
+  white-space: nowrap;
+  span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  button {
+    min-height: 32px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    color: #85edb6;
+    background: #204538;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid currentColor; }
+`;
 
 const Shell = styled.main`
   height: 100%;

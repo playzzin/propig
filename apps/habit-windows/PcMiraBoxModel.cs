@@ -6,7 +6,7 @@ internal enum MiraBoxKnob { None, Scene, Volume }
 internal static class PcMiraBoxModel
 {
     internal const int N4Keys = 10, N4Knobs = 4;
-    internal static string WidgetName(MiraBoxFamily family) => family == MiraBoxFamily.N4 ? "그뚠n4" : "그뚠xl";
+    internal static string WidgetName(MiraBoxFamily family) => family == MiraBoxFamily.N4 ? "그뚠n4" : "그뚠뎃";
     internal static bool IsDeck(DesktopSurface? surface) => surface is DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4;
     internal static MiraBoxFamily ForSurface(DesktopSurface surface) =>
         surface == DesktopSurface.MiraBoxN4 ? MiraBoxFamily.N4 : MiraBoxFamily.XL;

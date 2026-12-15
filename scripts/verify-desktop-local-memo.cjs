@@ -29,6 +29,8 @@ const stubs = {
       return () => {};
     }
     export async function saveStickyNoteText() { throw new Error('Unexpected legacy write'); }
+    // Category names for the colour palette (read only in the widget).
+    export function subscribeMemoCategoryNames(_, next) { next({}); return () => {}; }
     // Records the reset-generation watchers so a check can deliver a reset notice (this tab or another).
     export function watchMemoGeneration(uid, onChange) {
       const entry = { uid, onChange };

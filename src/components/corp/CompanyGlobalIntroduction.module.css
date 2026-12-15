@@ -98,7 +98,8 @@
   .art:hover .tilt::after { opacity: 1; }
 }
 .copy .instructions {
-  max-inline-size: 27ch;
+  max-inline-size: 40ch;
+  text-wrap: balance;
   color: #c3d6e8;
   font-size: clamp(13px, 1.25vw, 16px);
   line-height: 1.65;
@@ -123,7 +124,7 @@
   background: #0e2b45;
   color: #d9eafa;
   font: inherit;
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(12px, 1.1vw, 14px);
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -149,7 +150,7 @@
   position: absolute;
   inset: 3px 4px auto auto;
   color: var(--scene-color);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1;
   content: '✓';
   animation: fillIn 240ms ease-out both;
@@ -165,7 +166,7 @@
   animation-fill-mode: both;
 }
 
-.actions { display: flex; flex-wrap: wrap; gap: 8px 15px; align-items: center; }
+.actions { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; }
 .tourButton, .brandsLink { display: inline-flex; min-height: 44px; align-items: center; gap: 9px; font: inherit; font-size: 13px; font-weight: 800; }
 .tourButton {
   padding: 0 13px;
@@ -184,21 +185,24 @@
 .brandsLink span { display: inline-block; animation: arrowHint 1600ms 2400ms ease-in-out infinite; }
 .play { border: 5px solid transparent; border-left: 8px solid currentColor; border-right: 0; }
 .pause { width: 9px; height: 10px; border-inline: 3px solid currentColor; }
-.brandsLink { color: #d7eafa; text-decoration: underline; text-underline-offset: 4px; }
+.jumpLinks { display: flex; flex-wrap: wrap; gap: 12px; }
+.jumpLinks .brandsLink { color: #dfedff; font-weight: 750; font-size: 14px; gap: 4px; text-decoration: none; }
+.jumpLinks .brandsLink span { color: #ffdc80; }
+.jumpLinks .brandsLink:hover { text-decoration: underline; text-underline-offset: 5px; }
 
 .explorer { min-width: 0; }
 .mapToolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 8px; }
-.mapToolbar p { color: #c6deef; font-size: clamp(11px, 1.4vw, 16px); font-weight: 850; word-break: keep-all; }
+.mapToolbar p { color: #c6deef; font-size: clamp(13px, 1.4vw, 16px); font-weight: 850; word-break: keep-all; }
 .mapChoices { display: inline-flex; flex: none; gap: 3px; padding: 2px; border: 1px solid #3f6784; border-radius: 8px; }
 .mapChoices button {
-  min-height: 34px;
+  min-height: 44px;
   padding-inline: 9px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: #c0d9eb;
   font: inherit;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -436,7 +440,7 @@
   background: #102c46;
   color: #e0effb;
   font: inherit;
-  font-size: clamp(10px, 1.03vw, 13px);
+  font-size: clamp(12px, 1.05vw, 14px);
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -473,7 +477,7 @@
 .scene .sceneRegion { color: var(--scene-color); font-size: 12px; font-weight: 850; }
 .scene .sceneCopy h2 { margin-block: 3px 5px; font-size: clamp(18px, 2vw, 26px); font-weight: 850; line-height: 1.16; }
 .scene .sceneDescription { color: #cbdceb; font-size: 13px; line-height: 1.5; word-break: keep-all; }
-.hero .attribution { margin-block-start: 7px; color: #a8c4d6; font-size: 11px; text-align: end; }
+.hero .attribution { margin-block-start: 7px; color: #a8c4d6; font-size: 12px; text-align: end; }
 .attribution a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 .hero[data-paused='true'] *,
@@ -577,6 +581,17 @@
 }
 @keyframes impact { from { opacity: 0; transform: scale(0.6); } 45% { opacity: 0.82; } to { opacity: 0; transform: scale(2.6); } }
 
+@media (min-width: 921px) and (max-height: 740px) {
+  .hero { padding-block: 16px; gap: 26px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .intro { align-content: start; }
+  .hero .copy h1 { font-size: clamp(31px, 3.2vw, 45px); margin-block: 4px 6px; }
+  .copy .titleDream { display: inline-block; }
+  .copy .instructions { max-inline-size: none; font-size: 14px; line-height: 1.45; }
+  .art { width: min(100%, clamp(255px, calc((100vh - 356px) * 1.42), 405px)); justify-self: center; margin-block: 8px; }
+  .chapters { margin-block-end: 6px; }
+  .explorer { align-self: start; }
+}
+
 @media (max-width: 920px) {
   .regionList { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .regionList button { font-size: 12px; }
@@ -587,11 +602,11 @@
   .intro { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'copy' 'art' 'controls'; align-items: center; gap: 9px; }
   .hero .copy h1 { margin-block: 5px; font-size: clamp(30px, 7vw, 44px); }
   .copy .titleDream { display: inline-block; }
-  .copy .company { font-size: 10px; }
+  .copy .company { font-size: 12px; }
   .copy .instructions { max-inline-size: 43ch; font-size: 12px; line-height: 1.5; }
   .art { margin: 0; }
   .chapters { margin-block-end: 6px; }
-  .chapters button { min-height: 36px; font-size: 11px; }
+  .chapters button { min-height: 38px; font-size: 12.5px; }
   .mapFrame { border-radius: 11px; padding: 4px; }
   .plugMascot { scale: 1.2; }
   .plugFlash text { font-size: 26px; }
@@ -600,7 +615,7 @@
   .seaLabel { font-size: 22px; }
   .insetLabel { font-size: 17px; }
   .regionList { margin-block: 8px; }
-  .regionList button { font-size: 11px; }
+  .regionList button { font-size: 12.5px; }
   .scene { min-height: 109px; padding: 9px 10px 11px; }
 }
 
@@ -616,4 +631,14 @@
 @media (prefers-reduced-motion: reduce) {
   .hero *, .hero *::before, .hero *::after { animation: none !important; transition: none !important; }
   .plugMoment, .mapLaunch, .mapCelebration { display: none; }
+}
+
+.hero .chapters button, .hero .regionList button { min-height: 44px; }
+.hero button:disabled { cursor: progress; opacity: .68; }
+@media (max-width: 460px) {
+  .actions { gap: 5px 8px; }
+  .jumpLinks { gap: 9px; }
+  .actions .tourButton { padding-inline: 9px; }
+  .jumpLinks .brandsLink { font-size: 13px; gap: 2px; }
+  .copy .instructions { font-size: 13px; }
 }

@@ -57,6 +57,8 @@ internal sealed class LocalPcSystem : IDisposable
             resources.Drives(), resources.Network()) { Hardware = details }, sensors.Sample());
     }
 
+    internal bool HardwareReady => hardware?.IsCompleted == true;
+
     internal void Pause() => previousTotal = 0;
 
     public void Dispose() => sensors.Dispose();

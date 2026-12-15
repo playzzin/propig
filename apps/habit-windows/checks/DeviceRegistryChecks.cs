@@ -77,7 +77,7 @@ internal static class DeviceRegistryChecks
         string? account = null;
         var uploads = new List<DeviceUpload>();
         var offline = false;
-        var layout = Layout("member", ("clock", 10));
+        var layout = Layout("member", ("geuttun-xl", 10));
         var registry = new DeviceRegistry(() => account, uid => "0123456789abcdef0123456789abcdef",
             _ => new DeviceReport("TEST-PC", "1.4.4.0", "Windows 10.0.26100", DeviceRegistry.Capabilities),
             uid => DeviceRegistry.ReadWidgets(layout, uid),
@@ -112,7 +112,7 @@ internal static class DeviceRegistryChecks
             await registry.Tick(); // The pending debounce owns the next upload.
         }
         Check(uploads.Count == 1 && registry.DebouncePending, "Layout changes wait for the debounce period.");
-        layout = Layout("member", ("clock", 10), ("system", 400));
+        layout = Layout("member", ("geuttun-xl", 10), ("quick-launcher", 400));
         clock.Advance(DeviceRegistry.Debounce);
         await Task.Yield();
         Check(uploads.Count == 2 && uploads[1] is { WidgetsChanged: true, Widgets.Count: 2 } && !registry.DebouncePending,
@@ -144,9 +144,9 @@ internal static class DeviceRegistryChecks
         await registry.Tick();
         Check(uploads.Count == 4, "Signing out stops device uploads.");
         account = "second";
-        layout = Layout("second", ("todo-planner", 0), ("todo", 90));
+        layout = Layout("second", ("quick-launcher", 0), ("todo-planner", 90));
         await registry.Tick();
-        Check(uploads.Count == 5 && uploads[4] is { Account: "second", WidgetsChanged: true, Widgets: [{ Id: "todo-planner" }] },
+        Check(uploads.Count == 5 && uploads[4] is { Account: "second", WidgetsChanged: true, Widgets: [{ Id: "quick-launcher" }] },
             "Another account receives only its own current widget copies.");
     }
 
@@ -170,7 +170,7 @@ internal static class DeviceRegistryChecks
         var layout = Layout("member", ("clock", 12.345), ("memo-workspace", 0), ("todo-planner", 42));
         layout.ChangeMemo("member", "note-secret-id", MemoWindowChange.OpenExisting);
         layout.Placement("todo-planner").HiddenParts = ["progress"];
-        var widgets = DeviceRegistry.ReadWidgets(layout, "member");
+        var widgets = DeviceRegistry.ReadWidgets(layout, "member", LegacyWidgetFixtures.Catalog);
         Check(widgets.All(widget => widget.Monitor == "DISPLAY2"), "Only the display name of a monitor is uploaded.");
         Check(widgets.Single(widget => widget.Id == "memo-workspace").Items.SequenceEqual(["metadata"]) &&
             widgets.Single(widget => widget.Id == "todo-planner").Items.SequenceEqual(["summary"]),
@@ -211,8 +211,13 @@ internal static class DeviceRegistryChecks
         {
             ["clock"] = new(clock.Fingerprint, 3), ["system"] = new(system.Fingerprint, 1), ["bucket"] = new("old", 2),
         };
+        var pair = DeviceRegistry.ReadWidgets(Layout("member", ("geuttun-xl", 0), ("clock", 50), ("quick-launcher", 120)), "member");
+        var live = new DeviceUpload("member", "0123456789abcdef0123456789abcdef", report, pair, true);
+        Check(pair.Select(row => row.Id).Order().SequenceEqual(["geuttun-xl", "quick-launcher"]) &&
+            DeviceCommit.Build(Database, live, true, remote)["writes"]!.AsArray().All(write => write!["delete"] == null),
+            "The new app syncs only the installed pair and does not delete retired widget data.");
         var moved = system with { X = 90 };
-        var updated = DeviceCommit.Build(Database, new("member", "0123456789abcdef0123456789abcdef", report, [clock, moved], true), true, remote);
+        var updated = DeviceCommit.Build(Database, new("member", "0123456789abcdef0123456789abcdef", report, [clock, moved], true), true, remote, LegacyWidgetFixtures.Catalog);
         var updates = updated["writes"]!.AsArray();
         var mask = updates[0]!["updateMask"]!["fieldPaths"]!.AsArray().Select(path => path!.GetValue<string>()).ToArray();
         Check(!mask.Contains("displayName") && !mask.Contains("createdAt") && updates[0]!["updateTransforms"]!.AsArray().Count == 1,
@@ -258,7 +263,7 @@ internal static class DeviceRegistryChecks
         var clock = new ManualClock();
         var registry = new DeviceRegistry(() => account, _ => deviceId,
             _ => new DeviceReport("EMULATOR-PC", "1.4.4.0", "Windows 10.0.26100", DeviceRegistry.Capabilities),
-            uid => DeviceRegistry.ReadWidgets(layout, uid),
+            uid => DeviceRegistry.ReadWidgets(layout, uid, LegacyWidgetFixtures.Catalog),
             (job, cancel) => FirebaseHabits.WriteDeviceAsync(http, origin, database, bearer, job, () => true, cancel),
             CancellationToken.None, clock);
         var devicePath = $"{origin}/v1/{database}/documents/users/{account}/devices/{deviceId}";
@@ -324,9 +329,9 @@ internal static class DeviceRegistryChecks
     {
         const string account = "fixture-account", deviceId = "fedcba9876543210fedcba9876543210";
         var report = DeviceRegistry.ReadReport(new PcDeviceLink { Alias = "그뚠 테스트 PC" });
-        var first = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 10), ("system", 400)), account);
-        var second = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 50), ("memo-workspace", 0)), account);
-        var reduced = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 70)), account);
+        var first = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 10), ("system", 400)), account, LegacyWidgetFixtures.Catalog);
+        var second = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 50), ("memo-workspace", 0)), account, LegacyWidgetFixtures.Catalog);
+        var reduced = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 70)), account, LegacyWidgetFixtures.Catalog);
         var remote = first.ToDictionary(widget => widget.Id, widget => new DeviceCommit.RemoteWidget(widget.Fingerprint, 1));
         var payload = new JsonObject
         {
@@ -335,7 +340,7 @@ internal static class DeviceRegistryChecks
             ["commits"] = new JsonArray(
                 DeviceCommit.Build(Database, new(account, deviceId, report, first, true), false, null),
                 DeviceCommit.Build(Database, new(account, deviceId, report, first, false), true, null),
-                DeviceCommit.Build(Database, new(account, deviceId, report, second, true), true, remote)),
+                DeviceCommit.Build(Database, new(account, deviceId, report, second, true), true, remote, LegacyWidgetFixtures.Catalog)),
             ["expectedWidgets"] = new JsonArray(second.Select(widget => (JsonNode)widget.Id).ToArray()),
             // After the web removes the entry, the PC registers again with fewer widgets.
             ["reregister"] = DeviceCommit.Build(Database, new(account, deviceId, report, reduced, true), false, null),

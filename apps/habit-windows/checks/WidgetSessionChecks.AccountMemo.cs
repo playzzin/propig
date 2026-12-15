@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -195,7 +196,7 @@ internal static partial class WidgetSessionChecks
                 using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(4) };
                 var controller = new HabitApp(profile, openMemoFirestore: (uid, guard) => new(client,
                     fixture.Origin ?? "http://127.0.0.1:1", $"projects/{fixture.Project ?? "demo-offline"}/databases/pppp", uid,
-                    _ => Task.FromResult(fixture.Token ?? "offline"), guard, transport.NewWatchHandler));
+                    _ => Task.FromResult(fixture.Token ?? "offline"), guard, transport.NewWatchHandler), widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: true);
                 app.Startup += async (_, _) =>
                 {
@@ -314,6 +315,7 @@ internal static partial class WidgetSessionChecks
     {
         internal volatile bool Offline, WatchOffline;
         internal bool LoseNextCommit;
+        internal Task LostReply = Task.CompletedTask;
         internal int LostCommits, SuccessfulCommits, CollectionQueries, WatchConnections, WatchedNoteReads;
         private readonly List<Socket> watchSockets = [];
 
@@ -361,6 +363,7 @@ internal static partial class WidgetSessionChecks
             LoseNextCommit = false;
             LostCommits++;
             response.Dispose();
+            await LostReply.WaitAsync(cancel);
             throw new HttpRequestException("Synthetic loss of the successful commit response.");
         }
     }
@@ -500,17 +503,34 @@ internal static partial class WidgetSessionChecks
                 Check(store.Read()[WebNote] is { NeedsReview: false, RemoteFields: { } fields } &&
                     fields["NeedsReview"].GetString() == "a web extension field" && fields["UpdatedAt"].ValueKind == JsonValueKind.String,
                     "Additional web fields must not change journal metadata even when their names match.");
-                var online = await Open(WebNote);
-                Check(MemoText(online).Text == "Web created memo", "The native editor must display the same document.");
-                transport.LoseNextCommit = true;
-                MemoText(online).Text = "Windows write with lost receipt";
-                await WaitFor(() => transport.LostCommits == 1, "Firestore must apply the first patch before its reply is lost.");
-                MemoText(online).Text = "Windows edit after lost receipt";
-                await Close(online);
-                ClickButton(Command(list, "새로고침"));
-                await WaitFor(() => Synced(WebNote) && HasBody(WebNote, "Windows edit after lost receipt"), "Retry must acknowledge and settle both pending versions.");
-                Check(transport.SuccessfulCommits == 2, "A lost acknowledgment must not add an extra remote write.");
-                Console.WriteLine("PASS Auth emulator account, web to WPF display, lost successful reply, and two Windows updates on the same document.");
+                var sync = (AccountMemoSync)typeof(HabitApp).GetField("accountMemoSync", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(controller)!;
+                var reported = false;
+                sync.StatusChanged += () => reported |= sync.Status.StartsWith("계정 동기화를 기다리고 있어요.", StringComparison.Ordinal);
+                var shown = "Web created memo";
+                // Refresh both after the failure is reported and while the failing write is still in flight.
+                foreach (var inFlight in new[] { false, true })
+                {
+                    var online = await Open(WebNote);
+                    Check(MemoText(online).Text == shown, "The native editor must display the same document.");
+                    var commits = transport.SuccessfulCommits;
+                    var lost = transport.LostCommits;
+                    var failure = new TaskCompletionSource();
+                    if (!inFlight) failure.SetResult();
+                    transport.LostReply = failure.Task;
+                    transport.LoseNextCommit = true;
+                    MemoText(online).Text = $"Windows write with lost receipt {lost}";
+                    await WaitFor(() => transport.LostCommits == lost + 1, "Firestore must apply the first patch before its reply is lost.");
+                    if (!inFlight) await WaitFor(() => reported, "The lost reply must be reported.");
+                    MemoText(online).Text = shown = inFlight ? "Windows edit after lost receipt" : "Windows edit after reported failure";
+                    await Close(online);
+                    ClickButton(Command(list, "새로고침"));
+                    failure.TrySetResult();
+                    // The automatic retry takes 30 seconds, so only the refresh can settle this within the wait.
+                    await WaitFor(() => Synced(WebNote) && HasBody(WebNote, shown),
+                        $"Retry must acknowledge and settle both pending versions (refresh during the failing write: {inFlight}).");
+                    Check(transport.SuccessfulCommits == commits + 2, "A lost acknowledgment must not add an extra remote write.");
+                }
+                Console.WriteLine("PASS Auth emulator account, web to WPF display, and refresh after or during a lost successful reply with no extra write.");
                 return;
             case "offline":
                 var stale = await Open(WebNote);

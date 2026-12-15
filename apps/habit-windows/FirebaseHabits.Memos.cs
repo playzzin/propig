@@ -133,6 +133,52 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
         throw new HttpRequestException("The memo document changed while saving.");
     }
 
+    /// <summary>Reads users/{uid} memoCategoryNames. A missing field or document means no category was renamed.</summary>
+    internal async Task<IReadOnlyDictionary<string, string?>> ReadCategoryNamesAsync(CancellationToken cancel)
+    {
+        var names = new Dictionary<string, string?>(StringComparer.Ordinal);
+        using var response = await RequestAsync(HttpMethod.Get,
+            UserUrl + "?mask.fieldPaths=" + MemoCategoryNames.Field, null, cancel);
+        if (response.StatusCode == HttpStatusCode.NotFound) return names;
+        response.EnsureSuccessStatusCode();
+        var document = await ReadAsync(response, cancel);
+        if (!document.TryGetProperty("fields", out var fields) || !fields.TryGetProperty(MemoCategoryNames.Field, out var value) ||
+            value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("mapValue", out var map) ||
+            map.ValueKind != JsonValueKind.Object || !map.TryGetProperty("fields", out var entries) ||
+            entries.ValueKind != JsonValueKind.Object) return names;
+        foreach (var entry in entries.EnumerateObject())
+            names[entry.Name] = entry.Value.ValueKind == JsonValueKind.Object &&
+                entry.Value.TryGetProperty("stringValue", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+        return names;
+    }
+
+    /// <summary>Writes all six category names to users/{uid} through the account's 그뚠 write boundary.</summary>
+    internal async Task WriteCategoryNamesAsync(IReadOnlyDictionary<string, string> names, CancellationToken cancel,
+        DateTimeOffset? resetGeneration)
+    {
+        var map = new JsonObject(names.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)JsonValue.Create(pair.Value))));
+        var body = new JsonObject
+        {
+            ["writes"] = new JsonArray(new JsonObject
+            {
+                ["update"] = new JsonObject
+                {
+                    ["name"] = UserName,
+                    ["fields"] = new JsonObject { [MemoCategoryNames.Field] = WindowsControlRest.Encode(map) },
+                },
+                ["updateMask"] = new JsonObject { ["fieldPaths"] = new JsonArray(MemoCategoryNames.Field) },
+            }),
+        };
+        if (writeBoundary != null)
+        {
+            // The boundary stamps geuttunGen/geuttunGenAt and checks the reset generation in the same transaction.
+            await writeBoundary(await token(cancel), cancel, resetGeneration).CommitBody(body);
+            return;
+        }
+        using var response = await RequestAsync(HttpMethod.Post, CommitUrl, body, cancel);
+        response.EnsureSuccessStatusCode();
+    }
+
     private sealed record RemoteNote(LocalMemo? Note, string Version);
 
     private async Task<RemoteNote?> ReadNoteAsync(string id, CancellationToken cancel)

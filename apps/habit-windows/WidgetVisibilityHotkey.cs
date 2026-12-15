@@ -13,10 +13,10 @@ internal sealed class WidgetVisibilityHotkey : IDisposable
     private readonly Action toggle;
     internal int? RegistrationError { get; }
 
-    internal WidgetVisibilityHotkey(Action toggle)
+    internal WidgetVisibilityHotkey(Action toggle, uint key = F11)
     {
         this.toggle = toggle;
-        if (RegisterHotKey(receiver.Handle, Id, Modifiers, F11)) receiver.AddHook(HandleMessage);
+        if (RegisterHotKey(receiver.Handle, Id, Modifiers, key)) receiver.AddHook(HandleMessage);
         else RegistrationError = Marshal.GetLastWin32Error();
     }
 

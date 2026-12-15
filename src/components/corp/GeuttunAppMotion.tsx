@@ -13,8 +13,6 @@ import {
   Lightbulb,
   ListTodo,
   Mic,
-  Pause,
-  Play,
   StickyNote,
   Tv,
   Wifi,
@@ -22,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuietMotion, useScene } from './motion/Motion';
+import BrandSceneControls from './BrandSceneControls';
 import styles from './GeuttunAppMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -316,14 +315,14 @@ export default function GeuttunAppMotion() {
   }, [inView]);
 
   useEffect(() => {
-    if (!inView || reduced) return undefined;
+    if (!inView || reduced || !playing) return undefined;
     const timer = window.setInterval(() => {
       const jitter = (v: number, lo: number, hi: number, amp: number) => Math.max(lo, Math.min(hi, Math.round(v + (Math.random() - 0.5) * amp)));
       setSys((p) => ({ cpu: jitter(p.cpu, 8, 96, 26), ram: jitter(p.ram, 40, 88, 8), gpu: jitter(p.gpu, 5, 90, 22), disk: p.disk, temp: jitter(p.temp, 42, 78, 6) }));
       setNet((p) => [...p.slice(1), Math.max(1, Math.round(4 + Math.random() * 12))]);
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [inView, reduced]);
+  }, [inView, reduced, playing]);
 
   // 장면 자동 진행
   useEffect(() => {
@@ -371,11 +370,14 @@ export default function GeuttunAppMotion() {
     return () => { window.cancelAnimationFrame(frame); timers.forEach((t) => window.clearTimeout(t)); };
   }, [focus, reduced, inView]);
 
-  const goTo = useCallback((index: number) => setStep(index), []);
+  const goTo = useCallback((index: number) => {
+    setPlaying(false);
+    setStep(index);
+  }, []);
   const toggleIot = useCallback((id: string) => setIot((p) => ({ ...p, [id]: !p[id] })), []);
   const focusWidget = (id: FeatureId) => {
     const index = FEATURES.findIndex((f) => f.id === id);
-    if (index >= 0) setStep(index);
+    if (index >= 0) goTo(index);
   };
 
   const widget = (id: FeatureId, title: string, Icon: LucideIcon, body: ReactNode, extra?: string) => (
@@ -422,7 +424,7 @@ export default function GeuttunAppMotion() {
               <span className={styles.waves} aria-hidden="true">
                 {Array.from({ length: 18 }, (_, i) => <i key={i} style={{ '--i': i } as Style} />)}
               </span>
-              <span className={styles.transcript} aria-live="polite">
+              <span className={styles.transcript} aria-live={playing && !reduced ? 'off' : 'polite'}>
                 {focus === 'voice' && heard ? (
                   <>
                     <q>{heard}</q>
@@ -449,18 +451,16 @@ export default function GeuttunAppMotion() {
           <strong>{feature.title}</strong>
           <span>{feature.line}</span>
         </div>
-        <div className={styles.controls}>
-          <div className={styles.dots} role="group" aria-label="기능 선택">
-            {FEATURES.map((f, i) => (
-              <button key={f.id} type="button" aria-label={f.title} aria-pressed={i === step} onClick={() => goTo(i)}>
-                {i === step && playing && !reduced && inView ? <i style={{ '--d': `${f.ms}ms` } as Style} /> : null}
-              </button>
-            ))}
-          </div>
-          <button type="button" className={styles.play} onClick={() => setPlaying((v) => !v)} aria-label={playing ? '일시정지' : '재생'}>
-            {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-          </button>
-        </div>
+        <BrandSceneControls
+          scenes={FEATURES}
+          step={step}
+          playing={playing}
+          visible={inView}
+          reduced={reduced}
+          onSelect={goTo}
+          onPlay={setPlaying}
+          label="기능 선택"
+        />
       </div>
 
       <ul className={styles.features}>

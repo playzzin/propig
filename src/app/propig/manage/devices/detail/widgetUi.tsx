@@ -22,8 +22,8 @@ const WIDGET_ICONS: Record<string, LucideIcon> = {
   clock: Clock3, calendar: CalendarDays, memo: StickyNote, 'sticky-notes': StickyNote, 'memo-workspace': NotebookPen,
   todo: ListTodo, 'todo-planner': CalendarRange, system: Cpu, usage: Gauge, market: TrendingUp, calculator: Calculator,
   bookmarks: Bookmark, summary: LayoutDashboard, dashboard: LayoutDashboard, 'habit-daily': CalendarCheck,
-  'geuttun-xl': Keyboard, 'geuttun-n4': Keyboard,
-  mirabox: Keyboard, 'mirabox-n4': Keyboard,
+  'geuttun-xl': Keyboard,
+  mirabox: Keyboard,
 };
 
 export function WidgetIcon({ kind, size = 18 }: { kind: string; size?: number }) {

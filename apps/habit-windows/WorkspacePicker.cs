@@ -1,0 +1,264 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static ProPig.Habits.LauncherTools;
+using Screen = ProPig.Habits.WindowsLaunchMonitor.Display;
+
+namespace ProPig.Habits;
+
+internal static class WorkspacePicker
+{
+    internal sealed record Definition(string Name,List<LauncherItem> Items,LauncherWorkspace Plan,bool Connect);
+    private sealed record Choice(LauncherItem Item,CheckBox Include,ComboBox Monitor,TextBox Alias,
+        TextBox Title,WorkspaceSeat? Seat,RadioButton Focus,StackPanel Panel)
+    { public string? Project { get; set; }=Seat?.Project; }
+
+    private static string Label(Screen s) => $"{s.Label}   {s.Bounds.Width}×{s.Bounds.Height}"+
+        (s.Bounds is { Width:2560, Height:720 } ? " · 제논엣지" : "");
+
+    internal static Definition? Show(Window? owner,QuickLauncherStore store,LauncherState state,LauncherGroup? group,WorkspaceScan scan)
+    {
+        if (!scan.Complete || scan.Screens.Length==0) throw new InvalidOperationException("화면과 창을 모두 확인할 수 없습니다.");
+        var dialog=Dialog(group==null?"현재 작업 환경 저장":"현재 창 배치 추가",750,716,owner);
+        var save=Action("저장",()=>dialog.DialogResult=true,true);
+        var info=Text("",true);
+        var connect=Check("저장 후 그뚠뎃에 연결");
+        var panel=Body(dialog,Row(info,connect,Action("취소",dialog.Close),save));
+        var plan=group?.Workspace;
+        var name=Input("작업 이름",group?.Name??"내 작업 환경",GeuttunDeckTargets.LabelLimit);
+        name.Width=193;
+        var icon=Pick("작업 아이콘",LauncherWorkspace.Icons,Math.Max(0,Array.IndexOf(LauncherWorkspace.Icons,plan?.Icon)));
+        var profiles=state.Profiles.ToArray();
+        var profile=Pick("복원할 런처 프로필",profiles.Select(p=>p.Name),Math.Max(0,Array.FindIndex(profiles,
+            p=>p.Id==(plan?.SwitchTo??state.ActiveProfileId))));
+        panel.Children.Add(Heading("작업 버튼"));
+        icon.MinWidth=67;
+        panel.Children.Add(Row(icon,name,Text("복원할 프로필",true),profile));
+        var screens=scan.Screens;
+        int Index(string? id) => Array.FindIndex(screens,d=>d.Id==id);
+        // A disconnected destination is not an instruction to save the temporary primary-screen position.
+        bool Offline(WorkspaceFrame? frame) => frame!=null && Index(frame.Display)<0;
+        ComboBox DisplayChoice(string label,WorkspaceFrame? home,int fallback)
+        {
+            var labels=screens.Select(Label);
+            if (Offline(home)) return Pick(label,labels.Append("연결 대기 · 원래 화면 유지"),screens.Length);
+            return Pick(label,labels,home==null ? fallback : Index(home.Display));
+        }
+        var mode=Pick("창 배치",WorkspaceZones.Names);
+        Slider Edge(string caption)
+        {
+            var slider=new Slider { Minimum=10,Maximum=90,Value=50,Width=134,TickFrequency=1,
+                IsSnapToTickEnabled=true,ToolTip=caption,Margin=new(6),VerticalAlignment=VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(slider,caption);
+            return slider;
+        }
+        var left=Edge("첫 가로 경계");
+        var right=Edge("둘째 가로 경계");
+        var top=Edge("세로 경계");
+        var split=Text("",true);
+        var controls=Row(left,right,top,split);
+        panel.Children.Add(Row(Text("화면별 배치"),mode));
+        panel.Children.Add(controls);
+        WorkspaceZones Zones()=>new(mode.SelectedIndex,(int)left.Value,(int)right.Value,(int)top.Value);
+        WorkspaceFrame Frame(Choice row,Choice[] chosen)
+        {
+            if (row.Monitor.SelectedIndex==screens.Length) return row.Seat!.Frame;
+            int position=chosen.TakeWhile(c=>c!=row).Count(c=>c.Seat!=null && c.Monitor.SelectedIndex==row.Monitor.SelectedIndex);
+            var original=row.Seat!.Frame with { Display=screens[row.Monitor.SelectedIndex].Id };
+            return Zones().At(position,original);
+        }
+        var map=new Canvas { Width=648,Height=120,Background=Brushes.Transparent };
+        var preview=new StackPanel();
+        preview.Children.Add(new Viewbox { Child=map,Height=128,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly });
+        var legend=Text("",true,12);
+        preview.Children.Add(legend);
+        panel.Children.Add(Card(preview));
+        var rows=new List<Choice>();
+        var list=new StackPanel();
+        var status=Text("창을 골라 순서와 화면을 정하세요. 문서 내용과 대화는 저장하지 않습니다.",true,12);
+        panel.Children.Add(Heading("복원할 창"));
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+        var deckStore=store.LinkedDeck;
+        var deck=deckStore.Read();
+        var pages=deckStore.Profiles(deck).SelectMany(p=>(deckStore.ActiveProfile(deck)==p.Id ? deck.Pages :
+            deck.Profiles?.FirstOrDefault(v=>v.Id==p.Id)?.Pages??[]).Where(page=>!page.IsGroup)
+            .Select(page=>(Profile:p.Id,Page:page.Id,Label:p.Name+"  /  "+page.Name))).ToArray();
+        var pageBox=Pick("그뚠뎃 페이지",new[]{"그뚠뎃 유지"}.Concat(pages.Select(p=>p.Label)),
+            1+Array.FindIndex(pages,p=>p.Page==plan?.Deck?.Page && p.Profile==plan.Deck.Profile));
+        var currentDeck=LauncherWorkspaceSession.Host?.CurrentDeckFrame();
+        var basis=plan?.Deck?.Frame??currentDeck;
+        int monitor=Index(plan?.Deck?.Frame.Display??basis?.Display);
+        if (monitor<0) monitor=Array.FindIndex(screens,s=>s.Bounds is {Width:2560,Height:720});
+        var deckMonitor=DisplayChoice("그뚠뎃 화면",plan?.Deck?.Frame,Math.Max(0,monitor));
+        var deckAlias=Input("화면 별칭",plan?.Deck?.Alias??"",32);
+        void DeckOptions()
+        {
+            deckAlias.IsEnabled=deckMonitor.IsEnabled=pageBox.SelectedIndex>0;
+            if(deckMonitor.SelectedIndex==screens.Length) deckAlias.Text=plan?.Deck?.Alias??"";
+            else if(deckMonitor.SelectedIndex>=0 && string.IsNullOrWhiteSpace(deckAlias.Text))
+            {
+                var screen=screens[deckMonitor.SelectedIndex];
+                deckAlias.Text=screen.Bounds is { Width:2560,Height:720 }?"제논엣지":screen.Label;
+            }
+        }
+        pageBox.SelectionChanged+=(_,_)=>{DeckOptions();Draw();};
+        deckMonitor.SelectionChanged+=(_,_)=>{deckAlias.Clear();DeckOptions();Draw();};
+        DeckOptions();
+        panel.Children.Add(Heading("그뚠뎃  ·  페이지와 화면"));
+        panel.Children.Add(Row(pageBox,deckMonitor,deckAlias));
+        var reconnect=Check("화면이 다시 연결되면 원래 배치로 복귀",plan?.Reconnect??true);
+        panel.Children.Add(reconnect);
+        void Draw()
+        {
+            var chosen=rows.Where(c=>c.Include.IsChecked==true).ToArray();
+            int count=chosen.Length;
+            var zones=Zones();
+            bool over=chosen.Where(c=>c.Seat!=null && c.Monitor.SelectedIndex<screens.Length).GroupBy(c=>c.Monitor.SelectedIndex).Any(g=>g.Count()>zones.Capacity);
+            split.Text=zones.Mode switch {
+                2=>$"{zones.Left}%  ·  {zones.Right-zones.Left}%  ·  {100-zones.Right}%",
+                3=>$"가로 {zones.Left}%   세로 {zones.Top}%",
+                _=>$"{zones.Left}%   ·   {100-zones.Left}%" };
+            save.IsEnabled=!over && count is >0 and <=QuickLauncherStore.MaxItems && GeuttunDeckTargets.ValidLabel(name.Text.Trim()) &&
+                chosen.All(c=>GeuttunDeckTargets.ValidLabel(c.Title.Text.Trim()) && (c.Seat==null||c.Monitor.SelectedIndex>=0));
+            info.Text=over ? $"화면당 창 {zones.Capacity}개까지 선택하세요." : count>QuickLauncherStore.MaxItems ? $"한도 초과 · {count-QuickLauncherStore.MaxItems}개를 빼 주세요." :
+                $"창 {count} / {QuickLauncherStore.MaxItems}   ·   선택한 순서대로 실행";
+            legend.Text=count==0?"아래 목록에서 창을 선택하세요.":string.Join("    ",chosen.Select((c,i)=>$"{i+1}   {c.Title.Text}"));
+            map.Children.Clear();
+            int x=screens.Min(s=>s.Bounds.Left),y=screens.Min(s=>s.Bounds.Top);
+            double k=Math.Min(638d/(screens.Max(s=>s.Bounds.Right)-x),110d/(screens.Max(s=>s.Bounds.Bottom)-y));
+            double originX=(648-(screens.Max(s=>s.Bounds.Right)-x)*k)/2;
+            double originY=(120-(screens.Max(s=>s.Bounds.Bottom)-y)*k)/2;
+            void Rect(System.Drawing.Rectangle r,Brush border,Brush fill,string caption)
+            {
+                var b=new Border { BorderThickness=new(1),BorderBrush=border,Background=fill,
+                    Width=Math.Max(2,r.Width*k-2),Height=Math.Max(2,r.Height*k-2),CornerRadius=new(4),ClipToBounds=true };
+                if (caption!="" && b.Width>=18 && b.Height>=18)
+                {
+                    var label=Text(caption,false,11);
+                    label.VerticalAlignment=VerticalAlignment.Center;
+                    label.HorizontalAlignment=HorizontalAlignment.Center;
+                    b.Child=label;
+                }
+                Canvas.SetLeft(b,originX+(r.Left-x)*k); Canvas.SetTop(b,originY+(r.Top-y)*k);map.Children.Add(b);
+            }
+            foreach(var screen in screens)
+                Rect(screen.Bounds,Brushes.SlateGray,new SolidColorBrush(Color.FromArgb(48,110,140,146)),
+                    chosen.Any(c=>c.Monitor.SelectedIndex==Index(screen.Id)) ? "" : screen.Label);
+            if(pageBox.SelectedIndex>0 && deckMonitor.SelectedIndex>=0 && deckMonitor.SelectedIndex<screens.Length)
+            {
+                var display=screens[deckMonitor.SelectedIndex];
+                Rect((basis??new(display.Id,.04,.04,.92,.92,1)).Fit(display),Brushes.SkyBlue,
+                    new SolidColorBrush(Color.FromArgb(65,105,161,248)),"그뚠뎃");
+            }
+            for(int i=0;i<count;i++)
+                if(!over && chosen[i] is { Seat:not null, Monitor.SelectedIndex:>=0 } c && c.Monitor.SelectedIndex<screens.Length)
+                    Rect(Frame(c,chosen).Fit(screens[c.Monitor.SelectedIndex]),Brushes.MediumAquamarine,
+                        new SolidColorBrush(Color.FromArgb(58,39,195,130)),(i+1).ToString());
+        }
+        void Refresh()
+        {
+            list.Children.Clear();
+            foreach(var row in rows)
+            {
+                if(row.Panel.Parent is Border old) old.Child=null;
+                list.Children.Add(Card(row.Panel));
+            }
+            Draw();
+        }
+        void Add(LauncherItem item,WorkspaceSeat? seat,string caption,bool keep,bool focused)
+        {
+            var section=new StackPanel { Margin=new(0,3,0,5) };
+            var check=Check("",keep);
+            check.IsEnabled=!keep;
+            var title=Input("항목 이름",item.Title,GeuttunDeckTargets.LabelLimit);
+            title.Width=142;
+            var display=DisplayChoice("배치 화면",seat?.Frame,-1);
+            display.IsEnabled=seat!=null;
+            var alias=Input("화면 별칭",seat?.Alias??"",32);
+            alias.Width=100;
+            alias.IsEnabled=seat!=null;
+            var focus=new RadioButton { Content="마지막",IsChecked=focused,GroupName="Focus",IsEnabled=seat!=null,
+                VerticalAlignment=VerticalAlignment.Center,ToolTip="마지막에 이 창으로 돌아가기",Margin=new(4) };
+            focus.SetResourceReference(FrameworkElement.StyleProperty,"WidgetChoice");
+            System.Windows.Automation.AutomationProperties.SetName(check,"복원할 창 선택 · "+caption);
+            var c=new Choice(item,check,display,alias,title,seat,focus,section);
+            rows.Add(c);
+            void Move(int by)
+            {
+                int index=rows.IndexOf(c);
+                if ((uint)(index+by)>=rows.Count) return;
+                rows.RemoveAt(index);rows.Insert(index+by,c);Refresh();
+            }
+            var up=Action("↑",()=>Move(-1));up.ToolTip="먼저 실행";
+            var down=Action("↓",()=>Move(1));down.ToolTip="나중에 실행";
+            section.Children.Add(Row(check,title,display,alias,focus,up,down));
+            section.Children.Add(Text("   "+caption,true,11));
+            if (seat!=null && item.Action=="app" && System.IO.Path.GetFileName(item.Target).Equals("Code.exe",StringComparison.OrdinalIgnoreCase))
+            {
+                var path=Text(c.Project??"프로젝트 폴더를 직접 연결하면 새 창에서 엽니다.",true,11);
+                section.Children.Add(Row(Action("프로젝트 폴더",()=>
+                {
+                    var pick=new Microsoft.Win32.OpenFolderDialog();
+                    if (pick.ShowDialog(dialog)!=true || !GeuttunDeckDropTargets.IsLocalShape(pick.FolderName)) return;
+                    c.Project=path.Text=pick.FolderName;
+                }),path,Action("해제",()=>{ c.Project=null; path.Text="폴더 연결 없음"; })));
+            }
+            check.Click+=(_,_)=>Draw();
+            title.TextChanged+=(_,_)=>Draw();
+            display.SelectionChanged+=(_,_)=>Draw();
+        }
+        var remaining=scan.Windows.ToList();
+        if (group!=null)
+            for (int i=0;i<group.Items.Count;i++)
+            {
+                var item=group.Items[i];
+                var seat=plan?.Seats.ElementAtOrDefault(i);
+                if (seat?.TargetKey!=LauncherWorkspace.Key(item)) seat=null;
+                var found=remaining.Where(w=>LauncherWorkspace.Key(w.Item)==LauncherWorkspace.Key(item) &&
+                    (seat==null || w.Identity==seat.Identity)).ToArray();
+                if (found.Length==1)
+                {
+                    var w=found[0];remaining.Remove(w);
+                    if (!Offline(seat?.Frame))
+                        seat=new(LauncherWorkspace.Key(item),w.Identity,w.Frame,seat?.Alias??"",seat?.Project);
+                }
+                Add(item,seat,found.Length==1?found[0].Caption:seat==null?"기존 대상 유지 · 실행만":"저장된 배치 유지 · "+seat.Alias,true,plan?.Focus==i);
+            }
+        foreach(var w in remaining)
+            Add(w.Item,new(LauncherWorkspace.Key(w.Item),w.Identity,w.Frame,screens.First(s=>s.Id==w.Frame.Display).Label),
+                w.Caption,false,false);
+        controls.Visibility=Visibility.Collapsed;
+        mode.SelectionChanged+=(_,_)=>
+        {
+            int n=mode.SelectedIndex;
+            controls.Visibility=n>0?Visibility.Visible:Visibility.Collapsed;
+            right.Visibility=n==2?Visibility.Visible:Visibility.Collapsed;
+            top.Visibility=n==3?Visibility.Visible:Visibility.Collapsed;
+            right.Minimum=55;
+            left.Maximum=n==2?45:90;
+            left.Value=n==2?25:50;
+            right.Value=75;
+            top.Value=50;
+            Draw();
+        };
+        foreach(var boundary in new[]{left,right,top}) boundary.ValueChanged+=(_,_)=>Draw();
+        name.TextChanged+=(_,_)=>Draw();
+        Refresh();
+        if (dialog.ShowDialog()!=true) return null;
+        var selected=rows.Where(c=>c.Include.IsChecked==true).ToArray();
+        WorkspaceDeck? target=null;
+        if(pageBox.SelectedIndex>0)
+        {
+            var page=pages[pageBox.SelectedIndex-1];
+            var frame=deckMonitor.SelectedIndex==screens.Length ? plan!.Deck!.Frame :
+                (basis??new WorkspaceFrame("",.04,.04,.92,.92,1)) with { Display=screens[deckMonitor.SelectedIndex].Id,Show=1 };
+            target=new(page.Profile,page.Page,frame,deckAlias.Text.Trim());
+        }
+        return new(name.Text.Trim(),selected.Select(c=>c.Item with { Title=c.Title.Text.Trim() }).ToList(),
+            new(LauncherWorkspace.Here,LauncherWorkspace.Icons[icon.SelectedIndex],selected.Select(c=>
+                c.Seat==null ? null : c.Seat with { Frame=Frame(c,selected),
+                    Alias=c.Alias.Text.Trim(),Project=c.Project }).ToArray(),Array.FindIndex(selected,c=>c.Focus.IsChecked==true),target,
+                reconnect.IsChecked==true,profiles[profile.SelectedIndex].Id),connect.IsChecked==true);
+    }
+}

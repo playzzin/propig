@@ -13,7 +13,7 @@ using System.Windows.Media.Imaging;
 
 namespace ProPig.Habits;
 
-internal sealed class NativeWeatherPanel : StackPanel, IDisposable
+internal sealed partial class NativeWeatherPanel : StackPanel, IDisposable
 {
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private static readonly Dictionary<string, ImageSource> Artwork = new(StringComparer.Ordinal);
@@ -70,7 +70,11 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         current = new StackPanel { Orientation = Orientation.Horizontal, Children = { currentIcon, readingText } };
         heading.FontWeight = FontWeights.SemiBold;
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        forecastSection = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Children = { heading, week } };
+        var units = Label("최고 / 최저 (°C)", 11, "HabitMuted");
+        DockPanel.SetDock(units, Dock.Right);
+        var legend = new DockPanel { Children = { units, heading } };
+        forecastSection = new StackPanel { Margin = new Thickness(0, 7, 0, 0), Children = { legend, week, DayDetails() } };
+        AutomationProperties.SetAutomationId(status, "WeatherLastReceipt");
 
         retry = new Button { MinHeight = 25, Padding = new Thickness(7, 2, 7, 2), FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
@@ -116,9 +120,17 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         }
         Children.Add(forecastSection);
         Children.Add(update);
-        Children.Add(info);
+        Children.Add(footer);
+        footer.Children.Add(info);
         Paint(DateTimeOffset.UtcNow);
         PaintStatus();
+    }
+
+    private readonly DockPanel footer = new();
+    internal void AttachCalendarButton(Button button)
+    {
+        DockPanel.SetDock(button, Dock.Right);
+        footer.Children.Insert(0, button);
     }
 
     private bool Ready => !disposed && !paused && enabled;
@@ -173,10 +185,25 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 
     private void SelectCity(object sender, SelectionChangedEventArgs args)
     {
-        if (disposed || cities.SelectedItem is not NativeWeatherForecast.City next || next == city) return;
+        if (cities.SelectedItem is NativeWeatherForecast.City next) SelectForecastCity(next);
+    }
+
+    internal NativeWeatherForecast.City CurrentCity => city;
+    internal event Action? ForecastCityChanged;
+
+    internal bool SelectForecastCity(NativeWeatherForecast.City next, bool requireSave = false)
+    {
+        if (disposed) return false;
+        if (next == city) return true;
         CancelPreference();
         SaveSelection(next);
+        if (requireSave && unsavedSelection)
+        {
+            unsavedSelection = false;
+            return false;
+        }
         ShowCity(next);
+        return true;
     }
 
     private void SaveSelection(NativeWeatherForecast.City next)
@@ -192,6 +219,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
     {
         CancelRequest();
         city = next;
+        selectedDate = null;
         cities.SelectedItem = next; // The selection event sees the updated city and does not enqueue a write.
         reading = null;
         retryAt = default;
@@ -201,6 +229,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         Paint(now);
         PaintStatus();
         if (Ready) _ = LoadAsync(now, manual: false);
+        ForecastCityChanged?.Invoke();
     }
 
     private void RetryClicked(object sender, RoutedEventArgs args)
@@ -280,7 +309,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         {
             var cached = await Task.Run(() => source.ReadCache(requested, now), pending.Token);
             if (request != pending) return;
-            if (cached != null && (reading == null || cached.FetchedAt > reading.FetchedAt)) reading = cached;
+            if (cached != null) AcceptReading(cached);
             if (reading != null && !manual && !failed && NativeWeatherForecast.IsFresh(reading, now))
             {
                 message = "";
@@ -291,7 +320,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
             PaintStatus();
             var result = await source.FetchAsync(requested, now, pending.Token);
             if (request != pending) return;
-            reading = result;
+            AcceptReading(result);
             retryAt = default;
             failed = false;
             message = errorMessage = "";
@@ -321,6 +350,16 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
                 PaintStatus();
             }
         }
+    }
+
+    // A delayed refresh may not supersede a newer receipt or a different city's selection.
+    internal bool AcceptReading(NativeWeatherForecast.Reading next)
+    {
+        if (disposed || next.Station != city.Station || reading != null && next.FetchedAt <= reading.FetchedAt) return false;
+        reading = next;
+        Paint(DateTimeOffset.UtcNow);
+        PaintStatus();
+        return true;
     }
 
     private void PaintStatus()
@@ -362,41 +401,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         var outlook = NativeWeatherForecast.Describe(reading, now);
         heading.Text = outlook.Archived ? "저장된 7일 예보" : "7일 예보";
         AutomationProperties.SetName(week, heading.Text);
-        week.Children.Clear();
-        foreach (var entry in outlook.Days) week.Children.Add(DayCell(entry, today));
-    }
-
-    private static ForecastCell DayCell(NativeWeatherForecast.Day day, DateOnly today)
-    {
-        var isToday = day.Date == today;
-        var title = CenterLabel(isToday ? "오늘" : day.Date.ToString("ddd", Korean), 11, isToday ? "HabitMint" : "HabitText");
-        title.FontWeight = FontWeights.SemiBold;
-        var date = CenterLabel(day.Date.ToString("M/d", Korean), 10, "HabitMuted");
-        var symbol = NativeWeatherForecast.Symbol(day.Icon);
-        var icon = IconPlate(21);
-        PaintIcon(icon, symbol);
-        var high = CenterLabel(Value(day.High, "°"), 11, "GeuttunBrushWarning");
-        var low = CenterLabel(Value(day.Low, "°"), 11, "GeuttunBrushInfo");
-        var rain = CenterLabel(Value(day.Rain, "%"), 10, "HabitMuted");
-        AutomationProperties.SetName(high, "최고 기온 " + Description(day.High, "°"));
-        AutomationProperties.SetName(low, "최저 기온 " + Description(day.Low, "°"));
-        AutomationProperties.SetName(rain, "최대 강수확률 " + Description(day.Rain, "%"));
-        var cell = new ForecastCell
-        {
-            Child = new StackPanel { Children = { title, date, icon, high, low, rain } },
-            Margin = new Thickness(1, 0, 1, 0), Padding = new Thickness(0, 3, 0, 3),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5)
-        };
-        cell.SetResourceReference(Border.BorderBrushProperty, isToday ? "HabitMint" : "HabitLine");
-        cell.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
-        var accessibleDate = day.Date.ToString("M월 d일 dddd", Korean);
-        var help = accessibleDate + " · " + symbol.Label +
-            " · 최고 " + Description(day.High, "°") + " · 최저 " + Description(day.Low, "°") +
-            " · 최대 강수확률 " + Description(day.Rain, "%");
-        cell.ToolTip = help;
-        AutomationProperties.SetName(cell, accessibleDate);
-        AutomationProperties.SetHelpText(cell, help);
-        return cell;
+        RenderDays(outlook.Days, today);
     }
 
     private static Border IconPlate(double size) => new()
@@ -414,18 +419,6 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         // The no-data artwork has dark lettering. The forecast artwork has pale shapes.
         if (symbol.Artwork == "not-available") plate.ClearValue(Border.BackgroundProperty);
         else plate.SetResourceReference(Border.BackgroundProperty, "WidgetWeatherIconBackground");
-    }
-
-    private sealed class ForecastCell : Border
-    {
-        protected override AutomationPeer OnCreateAutomationPeer() => new ForecastCellPeer(this);
-    }
-
-    private sealed class ForecastCellPeer(ForecastCell owner) : FrameworkElementAutomationPeer(owner)
-    {
-        protected override string GetClassNameCore() => nameof(ForecastCell);
-        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Group;
-        protected override bool IsControlElementCore() => true;
     }
 
     private static string Value(double? value, string unit) =>

@@ -20,7 +20,7 @@
 }
 
 .stage { --u: 1cqw; position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; background: #0b1530; }
-.stage[data-layout='narrow'] { --u: 2cqw; aspect-ratio: 3 / 4; }
+.stage[data-layout='narrow'] { --u: 2cqw; aspect-ratio: 3 / 5.2; }
 .stage::before {
   position: absolute;
   z-index: -1;
@@ -360,9 +360,9 @@
 .panelFoot { margin-top: calc(var(--u) * 0.2); padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5); border-radius: calc(var(--u) * 0.5); background: #17243b; color: #fff; font-size: calc(var(--u) * 0.75); font-weight: 900; text-align: center; animation: fadeUp 400ms 1900ms ease-out both; }
 .panelFoot[data-invest] { background: #ff6f9f; animation: fadeUp 400ms 900ms ease-out both, badgeBlink 1400ms 1400ms ease-in-out infinite; }
 
-.stage[data-layout='narrow'] .reqPanel, .stage[data-layout='narrow'] .dataPanel { top: 66%; width: 46.5%; }
-.stage[data-layout='narrow'] .reqPanel { left: 2%; }
-.stage[data-layout='narrow'] .dataPanel { right: 2%; }
+.stage[data-layout='narrow'] .reqPanel, .stage[data-layout='narrow'] .dataPanel { top: 62%; width: 47.5%; }
+.stage[data-layout='narrow'] .reqPanel { left: 1.5%; }
+.stage[data-layout='narrow'] .dataPanel { right: 1.5%; }
 .stage[data-layout='narrow'] .reqPanel:not([data-on]) + .dataPanel { right: 26%; }
 .stage[data-layout='narrow'] .nodeIcon { width: calc(var(--u) * 3.4); height: calc(var(--u) * 3.4); font-size: calc(var(--u) * 1.5); }
 .stage[data-layout='narrow'] .node b { font-size: calc(var(--u) * 0.72); }
@@ -425,19 +425,10 @@
 .captionText { display: grid; gap: 2px; min-width: 0; animation: captionIn 480ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 .captionText strong { color: #fff; font-size: 17px; font-weight: 900; word-break: keep-all; }
 .captionText span { color: #aab8d4; font-size: 13px; word-break: keep-all; }
-.controls { display: flex; flex: none; align-items: center; gap: 10px; }
-.dots { display: flex; gap: 6px; }
-.dots button { position: relative; overflow: hidden; width: 24px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: #ffffff33; cursor: pointer; }
-.dots button[aria-pressed='true'] { background: #ffffff66; }
-.dots button i { position: absolute; inset: 0; background: var(--req); transform-origin: left; animation: progress var(--d) linear both; }
-.play { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 2px solid #ffffff55; border-radius: 50%; background: transparent; color: #fff; font-size: 13px; font-weight: 900; cursor: pointer; }
-.dots button:focus-visible, .play:focus-visible { outline: 2px solid var(--req); outline-offset: 2px; }
 @container (max-width: 560px) {
   .caption { flex-direction: column; align-items: flex-start; }
   /* 장면마다 자막 줄 수가 달라도 아래 내용이 들썩이지 않게: 제목 2줄 + 설명 2줄 높이를 잡아 둔다 */
   .captionText { align-content: start; min-height: 92px; }
-  .dots { gap: 5px; }
-  .dots button { width: 16px; }
 }
 
 .corp { display: flex; align-items: center; gap: calc(var(--u) * 0.5); animation: moneyIn 520ms 150ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
@@ -501,7 +492,48 @@
 @keyframes toHalfB { from { width: var(--b); } to { width: 46%; } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes captionIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* 휴대폰(좁은 화면)에서 글씨가 너무 작아지지 않도록 최소 크기 보장 */
+.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { top: calc(var(--u) * 1.5); left: calc(var(--u) * -1.7); }
+.stage[data-layout='narrow'] .reqSeal { width: max(26px, calc(var(--u) * 3)); height: max(26px, calc(var(--u) * 3)); white-space: nowrap; }
+.stage[data-layout='narrow'] .corp i { flex-shrink: 0; width: max(24px, calc(var(--u) * 2.2)); height: max(24px, calc(var(--u) * 2.2)); white-space: nowrap; }
+.stage[data-layout='narrow'] .groupLabel { font-size: max(10px, calc(var(--u) * 1)); }
+.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { font-size: max(8px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .node[data-erp] .nodeIcon::after { font-size: max(8px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .investTag { font-size: max(9px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .investors i { font-size: max(9px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .node b { font-size: max(10px, calc(var(--u) * 0.72)); }
+.stage[data-layout='narrow'] .partner b { font-size: max(8.5px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .hubLabel { font-size: max(10.5px, calc(var(--u) * 0.95)); }
+.stage[data-layout='narrow'] .hubBadge { font-size: max(10px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet { font-size: max(10px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet[data-label] { font-size: max(9.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelHead b { font-size: max(10.5px, calc(var(--u) * 1.1)); }
+.stage[data-layout='narrow'] .panelHead em { font-size: max(9px, calc(var(--u) * 0.7)); }
+.stage[data-layout='narrow'] .kv { font-size: max(9px, calc(var(--u) * 0.82)); }
+.stage[data-layout='narrow'] .reqSeal { font-size: max(8.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote > span { font-size: max(9px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote[data-best] em::after { font-size: max(8px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .help small { font-size: max(8.5px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .help b { font-size: max(9.5px, calc(var(--u) * 0.88)); }
+.stage[data-layout='narrow'] .help em { font-size: max(8.5px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .share > span:first-child { font-size: max(9px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelFoot { font-size: max(9px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .erpRow b { font-size: max(9.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .erpRow small { font-size: max(8.5px, calc(var(--u) * 0.66)); }
+.stage[data-layout='narrow'] .team { font-size: max(9.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .team small { font-size: max(8.5px, calc(var(--u) * 0.64)); }
+.stage[data-layout='narrow'] .autoDoc { font-size: max(9px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .rank { font-size: max(9px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .year > b { font-size: max(9.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year em { font-size: max(9.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year small { font-size: max(8.5px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .flow i { font-size: max(9px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .flow em { font-size: max(9.5px, calc(var(--u) * 0.9)); }
+.stage[data-layout='narrow'] .corp i { font-size: max(8.5px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .corp b { font-size: max(10.5px, calc(var(--u) * 1.15)); }
+.stage[data-layout='narrow'] .equityCenter small { font-size: max(9px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .equityLegend > span { font-size: max(9px, calc(var(--u) * 0.78)); }
 
 @media (prefers-reduced-motion: reduce) {
   .motion *, .motion *::before, .motion *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }

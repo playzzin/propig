@@ -169,6 +169,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 }
 
 .composer button,
+.undo button,
 .notice button,
 .error button {
   display: inline-flex;
@@ -187,6 +188,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 }
 
 .composer button:enabled,
+.undo button:enabled,
 .notice button,
 .error button,
 .task:has(input:enabled) {
@@ -199,6 +201,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 }
 
 .composer :focus-visible,
+.undo button:focus-visible,
 .disclosure:focus-visible,
 .notice button:focus-visible,
 .error button:focus-visible,
@@ -225,6 +228,23 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 .notice[role='status'] {
   color: var(--muted);
 }
+
+.undo {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px var(--gutter);
+  background: var(--widget-card);
+  border-top: 1px solid var(--line);
+  font-size: .82rem;
+  white-space: nowrap;
+}
+
+.undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.undo button { margin-inline-start: auto; }
 
 .list {
   display: grid;

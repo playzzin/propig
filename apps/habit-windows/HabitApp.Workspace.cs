@@ -10,7 +10,7 @@ internal sealed partial class HabitApp
     {
         var uid = firebase.Uid;
         if (desktopWorkspace != null && desktopWorkspace.AccountUid != uid) CloseWorkspace();
-        var dashboard = uid != null && showDashboard && !ActiveCleanupPending();
+        var dashboard = uid != null && showDashboard && !catalog.Compact && !ActiveCleanupPending();
         workspacePanel.Visibility = dashboard ? Visibility.Visible : Visibility.Collapsed;
         catalogPanel.Visibility = dashboard ? Visibility.Collapsed : Visibility.Visible;
         if (uid == null || !dashboard)
@@ -68,7 +68,7 @@ internal sealed partial class HabitApp
                     footer.Children.Add(StatusNotice("◷", "브라우저에서 앱 연결을 승인해 주세요.", "Pending"));
                 else if (connection == AccountConnection.Failed)
                     footer.Children.Add(StatusNotice("⚠", "로그인 확인 필요 · 다시 시도해 주세요.", "Attention"));
-                else
+                else if (!catalog.Compact)
                     footer.Children.Add(Text("게스트 · 계정 위젯은 로그인 후 사용할 수 있습니다.", 12, Muted));
                 if ((PcWidgetWindows.SettingsEntry(pendingPanel ?? "") ?? WidgetEntry.ById(pendingPanel)) is { } requested)
                     footer.Children.Add(Text($"연결 후 열기 · {requested.Label}{(pendingPanel?.StartsWith("settings/") == true ? " 설정" : "")}", 12, Muted));
@@ -83,7 +83,7 @@ internal sealed partial class HabitApp
             if (connection == AccountConnection.Connected) footer.Children.Add(StatusNotice("✓", "계정 연결 완료", "Applied"));
             if (firebase.DeletionInProgress(uid))
                 footer.Children.Add(StatusNotice("◷", "계정 삭제 진행 중 · 동기화 일시 중지", "Pending"));
-            if (!ActiveCleanupPending()) actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
+            if (!catalog.Compact && !ActiveCleanupPending()) actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
             actions.Children.Add(Button("계정 삭제", OpenAccountDeletion));
             AddAccountDeletionActions(actions, uid);
             actions.Children.Add(Button("로그아웃", SignOut));
@@ -96,8 +96,9 @@ internal sealed partial class HabitApp
         bool activeCleanupNeedsAction() => ActiveCleanupPending() ||
             firebase.Deletion.Read().Values.Any(state => state.Cleanup.Count != 0 || state.DeletedAt != null && state.Kept == null);
         footer.Children.Add(actions);
+        footer.Children.Add(StartScreenSelector());
         if (shortcutNotice != null) footer.Children.Add(ShortcutNotice());
-        manager.SetApplicationMenu(CreateWidgetActions("위젯 및 앱 동작"));
+        manager.SetApplicationMenu(CreateWidgetActions(catalog.Compact ? "앱 설정" : "위젯 및 앱 동작"));
         manager.SetStarterLayout(MakeStarterLayout());
         catalogToolbar.Content = footer;
         manager.Refresh();
@@ -183,6 +184,7 @@ internal sealed partial class HabitApp
         CloseWorkspace();
         SuspendAccountWidgets();
         showDashboard = false;
+        if (firebase.Uid is { } signedOut) ForgetDeckEdits(signedOut);
         firebase.SignOut();
         connection = AccountConnection.Idle;
         RestoreWidgets();

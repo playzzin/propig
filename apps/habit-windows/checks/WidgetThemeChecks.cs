@@ -108,7 +108,7 @@ internal static partial class WidgetThemeChecks
                 {
                     Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
                 });
-                var controller = new HabitApp(profile);
+                var controller = new HabitApp(profile, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: phase != "switch");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -441,7 +441,7 @@ internal static partial class WidgetThemeChecks
         JsonNode.Parse(File.ReadAllText(Path.Combine(profile, "widget-state.json")))!["Preferences"]!.AsObject();
 
     private static ProPigWindow FindWidget(Application app, string id) => app.Windows.OfType<ProPigWindow>()
-        .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+        .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.WindowName} 위젯");
 
     private static RadioButton ThemeChoice(Window manager, string label) => Visuals<RadioButton>(manager)
         .Single(button => button.GroupName == "WidgetTheme" && Equals(button.Content, label));
@@ -485,8 +485,8 @@ internal static partial class WidgetThemeChecks
 
     private static void CheckWeatherIconContrast(Window clock, Color windowBackground, string theme)
     {
-        var icons = Visuals<Border>(clock).Where(border => border.Child is Image { Source: BitmapSource })
-            .Where(border => ((Image)border.Child).Width is 21 or 32).ToArray();
+        var forecast = Visuals<NativeWeatherPanel>(clock).Single();
+        var icons = Visuals<Border>(forecast).Where(border => border.Child is Image { Source: BitmapSource }).ToArray();
         Check(icons.Length == 8, "The forecast fixture must display the current conditions and seven days.");
         var artwork = icons.Select(plate => ((BitmapImage)((Image)plate.Child).Source).UriSource.Segments[^1]).ToHashSet();
         Check(artwork.SetEquals(["partly-cloudy-day.png", "rain.png"]), "The forecast must use the cloudy and rainy fixture icons.");

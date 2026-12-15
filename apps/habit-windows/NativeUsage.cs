@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed class NativeUsage : ScrollViewer, IDisposable
+internal sealed partial class NativeUsage : ScrollViewer, IDisposable
 {
     private readonly ProPigWindow owner;
     private readonly PcWidgetHub hub;
@@ -310,111 +310,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         Unloaded -= ActivityChanged;
         owner.StateChanged -= ActivityChanged;
         owner.WidgetCollapseChanged -= UpdateActivity;
-    }
-
-    private sealed class ProviderCard
-    {
-        internal string Id { get; }
-        internal Border Body { get; }
-        private readonly TextBlock plan = Label("");
-        private readonly TextBlock state = Label("", muted: true), auth = Label("", muted: true), guide = Label("", muted: true);
-        private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true), source = Label("", muted: true);
-        private readonly TextBlock spend = Label("");
-        private readonly StackPanel quotas = new();
-        private readonly Dictionary<string, LimitCard> cards = new(StringComparer.Ordinal);
-
-        internal ProviderCard(string id, string name, string note)
-        {
-            Id = id;
-            var heading = Heading(name);
-            heading.FontSize = 16;
-            plan.FontWeight = FontWeights.SemiBold;
-            var local = new StackPanel();
-            local.Children.Add(heading);
-            local.Children.Add(Label(note, muted: true));
-            local.Children.Add(plan);
-            foreach (var row in new UIElement[] { state, quotas, spend, auth, source, pace, guide, stamp })
-                local.Children.Add(row);
-            Body = new Border { Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 0),
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = local };
-            Body.SetResourceReference(BorderBrushProperty, "HabitLine");
-            Body.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeControlFill");
-            AutomationProperties.SetAutomationId(Body, "usage-" + id);
-        }
-
-        internal void Show(PcProvider? raw, long? updated, DateTimeOffset now)
-        {
-            var provider = NativeUsageModel.Current(raw, now);
-            plan.Text = provider?.Plan ?? "구독 플랜 미확인";
-            state.Text = NativeUsageModel.State(Id, provider);
-            var available = provider?.Status is "OK" or "MANUAL";
-            var windows = available ? NativeUsageModel.Windows(provider!) : [];
-            // The 5-hour and weekly windows first, then per-model windows in the order the provider sent them.
-            var ordered = windows.OrderBy(limit => limit.Id switch { "5h" => 0, "7d" => 1, _ => 2 }).ToArray();
-            if (!cards.Keys.SequenceEqual(ordered.Select(limit => limit.Id)))
-            {
-                cards.Clear();
-                quotas.Children.Clear();
-                foreach (var limit in ordered)
-                {
-                    var card = new LimitCard();
-                    cards[limit.Id] = card;
-                    quotas.Children.Add(card.Body);
-                }
-            }
-            foreach (var limit in ordered) cards[limit.Id].Show(NativeUsageModel.Label(Id, limit), limit, now);
-            // Readings older than ten minutes stay readable but dimmed, with their age in the stamp.
-            quotas.Opacity = NativeUsageModel.Dimmed(provider, now) ? 0.55 : 1;
-            Text(spend, NativeUsageModel.Spend(provider?.Today ?? raw?.Today));
-            Text(guide, NativeUsageModel.Guidance(Id, provider));
-            Text(auth, Id == "claude" ? NativeUsageModel.ClaudeAuth(provider?.AuthStatus) : "");
-            var origin = !available ? "" : provider?.Status == "MANUAL" ? "IDE에서 확인한 값 · 직접 입력" : NativeUsageModel.Source(provider);
-            Text(source, origin.Length == 0 ? "" : origin + (provider?.MeasuredAt == null ? " · 측정 시각 미제공" : ""));
-            Text(pace, available ? NativeUsageModel.Pace(provider!, updated, now) : "");
-            Text(stamp, NativeUsageModel.Stamp(provider?.MeasuredAt, now));
-        }
-
-        private static void Text(TextBlock label, string value)
-        {
-            label.Text = value;
-            label.Visibility = value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        private sealed class LimitCard
-        {
-            private readonly TextBlock text = Label("");
-            private readonly TextBlock reset = Label("", muted: true);
-            private readonly ProgressBar bar = Meter();
-            internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 3, 0, 0) };
-
-            internal LimitCard()
-            {
-                Body.Children.Add(text);
-                Body.Children.Add(bar);
-                Body.Children.Add(reset);
-            }
-
-            internal void Show(string name, PcLimit limit, DateTimeOffset now)
-            {
-                var level = NativeUsageModel.Severity(limit, now);
-                // The level is written out, not only coloured.
-                text.Text = name + " " + NativeUsageModel.Format(limit.Remaining) + "%" + level switch
-                {
-                    NativeUsageModel.Level.Danger => " · 위험", NativeUsageModel.Level.Warning => " · 주의", _ => ""
-                };
-                bar.Value = Math.Clamp(limit.Remaining, 0, 100);
-                bar.SetResourceReference(ForegroundProperty, level switch
-                {
-                    NativeUsageModel.Level.Danger => "GeuttunBrushStatusError",
-                    NativeUsageModel.Level.Warning => "GeuttunBrushStatusAttention",
-                    _ => "HabitMint"
-                });
-                AutomationProperties.SetName(bar, text.Text);
-                var exhaustion = NativeUsageModel.Exhaustion(limit, now);
-                var when = NativeUsageModel.Reset(limit.ResetsAt, now, limit.Expired);
-                Text(reset, exhaustion.Length == 0 ? when : when.Length == 0 ? exhaustion : when + " · " + exhaustion);
-            }
-        }
     }
 
     private sealed class TokenHistory

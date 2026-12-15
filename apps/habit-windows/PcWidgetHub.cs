@@ -74,8 +74,18 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         var usage = SampleUsage();
         if (activeAccount() != account || !current()) return null;
         var manual = devices().GetValueOrDefault(account)?.ManualGemini;
-        return (WithManualUsage(usage, manual), manual);
+        var shown = WithManualUsage(usage, manual);
+        lastUsage = new(account, shown);
+        return (shown, manual);
     }
+
+    private sealed record AccountUsage(string Account, PcUsage Usage);
+    private volatile AccountUsage? lastUsage;
+
+    // The last reading the AI usage widget took for this account. It never samples, so it never starts
+    // file scans or limit requests; old readings become stale through NativeUsageModel.Current.
+    internal PcUsage? LastNativeUsage(string account) =>
+        lastUsage is { } last && last.Account == account && activeAccount() == account ? last.Usage : null;
 
     private PcUsage SampleUsage() => sampleUsage?.Invoke() ?? sampler.Value.SampleUsage();
 

@@ -495,10 +495,10 @@ export default function GeuttunStoryMotion() {
 
   // 장면 안의 순서(대화 한 줄, 만화 한 컷)를 넘기는 박자
   useEffect(() => {
-    if (reduced || !visible) return undefined;
+    if (!running) return undefined;
     const timer = window.setInterval(() => setTick((value) => Math.min(value + 1, 99)), 950);
     return () => window.clearInterval(timer);
-  }, [step, run, reduced, visible]);
+  }, [step, run, running]);
 
   // 장면 자동 진행
   useEffect(() => {
@@ -509,10 +509,10 @@ export default function GeuttunStoryMotion() {
 
   // 다음 장면의 움짤을 미리 받아 두어 장면이 바뀔 때 빈 칸이 보이지 않게 한다
   useEffect(() => {
-    if (!visible) return;
+    if (!running) return;
     const next = SCENES[(step + 1) % SCENES.length] ?? SCENES[0];
     for (const id of [next.host, ...next.uses]) new Image().src = reelSrc(id);
-  }, [step, visible]);
+  }, [step, running]);
 
   // 좁은 화면에서 지금 장면의 탭이 가려지지 않게 탭 줄만 옆으로 민다 (페이지는 움직이지 않음)
   useEffect(() => {
@@ -535,15 +535,17 @@ export default function GeuttunStoryMotion() {
       <div className={styles.bar}>
         <div ref={tabsRef} className={styles.tabs} role="group" aria-label="그뚠스토리 콘텐츠 종류">
           {SCENES.map((item, i) => (
-            <button key={item.id} type="button" className={styles.tab} style={{ '--c': item.color } as Style} aria-pressed={i === step} onClick={() => goTo(i)}>
+            <button key={item.id} type="button" className={styles.tab} style={{ '--c': item.color } as Style} aria-pressed={i === step} onClick={() => { setPlaying(false); goTo(i); setTick(99); }}>
               <item.Icon aria-hidden="true" />{item.title}
               {i === step && running ? <i key={run} style={{ '--d': `${item.ms}ms` } as Style} /> : null}
             </button>
           ))}
         </div>
-        <button type="button" className={styles.play} onClick={() => setPlaying((value) => !value)} aria-label={playing ? '일시정지' : '재생'}>
-          {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-        </button>
+        {!reduced && (
+          <button type="button" className={styles.play} onClick={() => setPlaying((value) => !value)} aria-label={playing ? '일시정지' : '재생'}>
+            {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+          </button>
+        )}
       </div>
 
       <div className={styles.stage} data-scene={scene.id} style={{ '--c': scene.color } as Style}>
@@ -565,7 +567,7 @@ export default function GeuttunStoryMotion() {
       <div className={styles.caption} style={{ '--c': scene.color } as Style}>
         <span className={styles.captionIcon}><scene.Icon aria-hidden="true" /></span>
         <div key={scene.id} className={styles.captionText}>
-          <strong>{scene.title}</strong>
+          <strong><small>{step + 1} / {SCENES.length}</small> {scene.title}</strong>
           <span>{scene.line}</span>
         </div>
       </div>

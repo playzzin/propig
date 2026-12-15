@@ -7,6 +7,10 @@
     <AssemblyName>ProPig.WidgetChecks</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../../public/widgets/mirabox/*.gif" LogicalName="DeckFixture.%(Filename)%(Extension)" />
     <ProjectReference Include="../HabitWindows.csproj" />
   </ItemGroup>
+  <Target Name="CopyLauncherForSmokeCheck" AfterTargets="Build" Condition="Exists('$(TargetDir)ProPig.Habits.exe')">
+    <Copy SourceFiles="$(TargetDir)ProPig.Habits.exe" DestinationFiles="$(TargetDir)ProPig.Launcher.exe" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

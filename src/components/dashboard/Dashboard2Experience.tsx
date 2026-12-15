@@ -782,7 +782,7 @@ export default function Dashboard2Experience({
   }, [brandStorySlideIndex, isBrandStoryActive]);
 
   useEffect(() => {
-    if (!isCeoVariant || typeof window === 'undefined') return undefined;
+    if (!isCeoVariant || activeCeoDocumentTab !== 'resume' || typeof window === 'undefined') return undefined;
 
     const nextProfile = ceoHeroProfiles[(activeCeoProfileIndex + 1) % ceoHeroProfiles.length];
     if (!nextProfile || nextProfile.media.type !== 'image') return undefined;
@@ -798,7 +798,7 @@ export default function Dashboard2Experience({
         nextCeoProfileImageRef.current = null;
       }
     };
-  }, [activeCeoProfileIndex, isCeoVariant]);
+  }, [activeCeoProfileIndex, activeCeoDocumentTab, isCeoVariant]);
 
   useEffect(() => {
     const root = pageRef.current;
@@ -1026,9 +1026,7 @@ export default function Dashboard2Experience({
     if (!nextTab) return;
 
     selectDocument(nextTab.id);
-    window.requestAnimationFrame(() => {
-      document.getElementById(`ceo-document-tab-${nextTab.id}`)?.focus();
-    });
+    document.getElementById(`ceo-document-tab-${nextTab.id}`)?.focus();
   };
 
   const handleOperatingSelection = (index: number, fromFooter = false) => {
@@ -1414,7 +1412,17 @@ export default function Dashboard2Experience({
                         data-ceo-hero-accordion-trigger={index}
                         aria-expanded={isOpen}
                         aria-controls={panelId}
-                        onClick={() => setOpenCeoHeroAccordionState({ variant: resolvedVariant, index: isOpen ? -1 : index })}
+                        onClick={(event) => {
+                          const trigger = event.currentTarget;
+                          setOpenCeoHeroAccordionState({ variant: resolvedVariant, index: isOpen ? -1 : index });
+                          if (!isOpen) requestAnimationFrame(() => {
+                            const bounds = trigger.getBoundingClientRect();
+                            const viewport = pageRef.current?.getBoundingClientRect();
+                            if (viewport && (bounds.top < viewport.top || bounds.bottom > viewport.bottom - 180)) {
+                              trigger.scrollIntoView({ block: 'start', behavior: 'instant' });
+                            }
+                          });
+                        }}
                       >
                         <span className="resume-heading">
                           <span className="resume-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
@@ -1504,16 +1512,14 @@ export default function Dashboard2Experience({
 
       {isCeoVariant ? (
         <BusinessSection id="ceo-document-section" aria-labelledby="ceo-document-title">
-        <SectionInner initial={shouldReduceMotion ? false : 'hidden'} whileInView="visible" viewport={{ once: true, amount: 0.18 }} variants={staggerVariant}>
+        <SectionInner>
           <SectionHeading>
-            <motion.p variants={revealVariant}>CEO PROFILE</motion.p>
-            <motion.h1 id="ceo-document-title" variants={revealVariant}>대표소개서</motion.h1>
-            <motion.span variants={revealVariant}>
-              방문자에게는 대표의 방향을, 구성원에게는 판단 기준을, 파트너에게는 신뢰의 근거를 보여줍니다.
-            </motion.span>
+            <p>CEO PROFILE</p>
+            <h1 id="ceo-document-title">대표소개서</h1>
+            <span>“거창한 약속 대신, 오늘 맡은 일 하나를 제대로 끝내는 것부터 하겠습니다.”</span>
           </SectionHeading>
 
-          <CeoDocumentHub variants={revealVariant}>
+          <CeoDocumentHub>
             <CeoDocumentTabs role="tablist" aria-label="대표소개서 탭 선택">
               {ceoDocumentTabs.map((tab, index) => {
                 const isActive = (act ?? activeCeoDocumentTab) === tab.id;
@@ -1558,6 +1564,17 @@ export default function Dashboard2Experience({
 
               {activeCeoDocumentTab === 'history' ? <CompanyHistoryExperience embedded id="ceo-company-history" /> : null}
             </CeoDocumentPanel>
+            <button
+              type="button"
+              className="return-to-tabs"
+              onClick={() => {
+                const tab = document.getElementById(`ceo-document-tab-${activeCeoDocumentTab}`);
+                tab?.focus({ preventScroll: true });
+                tab?.scrollIntoView({ block: 'center', behavior: 'instant' });
+              }}
+            >
+              ↑ 대표소개서 탭으로
+            </button>
           </CeoDocumentHub>
         </SectionInner>
         </BusinessSection>
@@ -2495,6 +2512,8 @@ const CeoHeroAccordionList = styled.div`
   box-shadow: 0 20px 48px rgba(15, 23, 42, 0.08);
 
   .resume-heading { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  [data-ceo-hero-accordion-trigger] { scroll-margin-top: 24px; }
+  .resume-heading, .resume-detail { overflow-wrap: anywhere; }
   .resume-number { width: 36px; height: 36px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: #eaf1ff; color: #1d4ed8; font-size: 0.72rem; font-weight: 950; }
 
 
@@ -3934,11 +3953,33 @@ const _SiteGrid = styled.div`
 const BusinessSection = styled.section`
   background: #ffffff;
   padding: 80px 20px;
+
+  &#ceo-document-section {
+    padding: clamp(20px, 3vw, 40px) clamp(12px, 3vw, 20px) 48px;
+    h1 { margin-top: 6px; }
+    h1 + span { margin-top: 10px; text-wrap: balance; }
+  }
 `;
 
 
-const CeoDocumentHub = styled(motion.section)`
-  margin-top: 36px;
+const CeoDocumentHub = styled.section`
+  margin-top: 20px;
+
+  .return-to-tabs {
+    display: block;
+    margin: 24px auto 0;
+    min-height: 44px;
+    padding: 8px 20px;
+    background: #eff5ff;
+    color: #1e40af;
+    border-radius: 999px;
+    border: 1px solid #c9daf5;
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  .return-to-tabs:hover { background: #dbeafe; }
+  .return-to-tabs:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
 `;
 
 const StatisticsPresentation = styled.section`
@@ -4111,42 +4152,23 @@ const CeoDocumentTabs = styled.div`
     font-weight: 950;
   }
 
-  @media (max-width: 620px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  @media (max-width: 720px) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 5px;
     padding: 5px;
 
-    button:last-child {
-      grid-column: 1 / -1;
-    }
+    button:nth-child(-n+2) { grid-column: span 3; }
 
     button {
-      min-height: 62px;
+      grid-column: span 2;
+      min-height: 46px;
       align-items: center;
-      padding: 10px 7px;
+      padding: 7px 3px;
       text-align: center;
     }
 
-    small {
-      font-size: 0.59rem;
-    }
-
-    strong {
-      font-size: 0.86rem;
-    }
-  }
-
-  @media (max-width: 480px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    button {
-      min-height: 58px;
-      padding: 9px 10px;
-    }
-
-    strong {
-      font-size: 0.9rem;
-    }
+    small { display: none; }
+    strong { font-size: 0.9rem; }
   }
 
   @media (prefers-reduced-motion: reduce) {

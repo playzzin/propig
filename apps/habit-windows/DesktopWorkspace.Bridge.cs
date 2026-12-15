@@ -113,6 +113,7 @@ internal sealed partial class DesktopWorkspace
             {
                 case "workspace-connected" when tokenDelivered:
                     connected = true;
+                    quickTools?.Availability(true);
                     if (memo != null) memoWasConnected = true;
                     currentMenuChanged?.Invoke();
                     timeout.Stop();

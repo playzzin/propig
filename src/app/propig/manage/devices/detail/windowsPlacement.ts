@@ -36,12 +36,12 @@ export const WINDOWS_WINDOW_MINIMUMS: Readonly<Record<string, Size>> = {
 };
 
 /** Widgets WidgetPresentation.FitSize scales down whole (GeuttunDeckRoutes.IsDeck). */
-export const WINDOWS_DECK_IDS: readonly string[] = ['geuttun-xl', 'geuttun-n4'];
+export const WINDOWS_DECK_IDS: readonly string[] = ['geuttun-xl'];
 
 /** WidgetEntry.All with PcWidgetWindows.Panels: the widget IDs a Windows device applies requests to. */
 export const WINDOWS_WIDGET_IDS: readonly string[] = [
   'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily',
-  'system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4', 'market',
+  'system', 'clock', 'usage', 'geuttun-xl', 'market',
   'calculator', 'bookmarks', 'dashboard', 'store', 'guide',
 ];
 

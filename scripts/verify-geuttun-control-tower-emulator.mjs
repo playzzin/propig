@@ -329,6 +329,13 @@ try {
   const oldHabit = fixtureCopy('habit', 90, ['progress', 'habit-completed']);
   const tracker = fixtureCopy('habit-daily', 240, ['metadata']);
   const oldBucket = fixtureCopy('bucket', 480, ['dates']);
+  for (const id of ['geuttun-n4', 'mirabox-n4']) {
+    const deck = fixtureCopy(id, 480, ['page-name']);
+    const alias = { ...deck, id: 'previous-deck-row' };
+    assert.deepEqual(control.windowsWidgetCopies([oldHabit, tracker, deck, alias]), [tracker]);
+    assert.deepEqual(control.presetWidgetsFromLayout(displays, [tracker, deck, alias]).widgets,
+      control.presetWidgetsFromLayout(displays, [tracker]).widgets, 'a retired deck cannot enter a new desktop preset');
+  }
   assert.deepEqual(control.windowsWidgetCopies([oldHabit, tracker, oldBucket]), [tracker]);
   assert.deepEqual(control.windowsWidgetCopies([oldHabit, oldBucket]), [oldHabit], 'keep the legacy tracker only for read-only display');
   const oldPreset = control.presetWidgetsFromLayout(displays, [oldHabit, oldBucket]);

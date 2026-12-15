@@ -1,18 +1,16 @@
 namespace ProPig.Habits;
 
-internal abstract class GeuttunDeckModel(string fileName, int columns, int rows, int knobs = 0)
+internal abstract class GeuttunDeckModel(string fileName, int columns, int rows)
 {
     internal string FileName { get; } = fileName;
     internal int Columns { get; } = columns;
     internal int Rows { get; } = rows;
-    internal int Knobs { get; } = knobs;
     internal int GridSlots => Rows * Columns;
-    internal int Capacity => GridSlots + Knobs;
+    internal int Capacity => GridSlots;
 
     internal static GeuttunDeckModel For(GeuttunDeckKind kind) => kind switch
     {
         GeuttunDeckKind.XL => GeuttunXL.Model,
-        GeuttunDeckKind.N4 => GeuttunN4.Model,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

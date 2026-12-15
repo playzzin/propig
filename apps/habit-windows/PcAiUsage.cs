@@ -201,15 +201,16 @@ internal sealed class PcAiUsage : IDisposable
     {
         var limits = stored.Windows.Select(window =>
         {
-            // A window whose reset passed has reset: show it as unused until the next reading.
+            // A scheduled reset does not tell us what was used since. Keep the actual sample as history.
             if (window.ResetsAt is long reset && reset <= now)
-                return new PcLimit(window.Id, 100, null, window.Minutes, window.Model, Expired: true);
+                return new PcLimit(window.Id, Math.Round(100 - window.Used, 1), reset, window.Minutes, window.Model, Expired: true);
             var forecast = PcUsageForecast.Estimate(window, ledger.Samples(id + ":" + window.Id), now);
             return new PcLimit(window.Id, Math.Round(100 - window.Used, 1), window.ResetsAt, window.Minutes, window.Model, forecast.Eta);
         }).ToArray();
         var five = limits.FirstOrDefault(l => l.Id == "5h");
         var week = limits.FirstOrDefault(l => l.Id == "7d");
-        return new PcProvider(id, "OK", five?.Remaining, week?.Remaining, five?.ResetsAt, week?.ResetsAt, stored.At)
+        return new PcProvider(id, "OK", five is { Expired: false } ? five.Remaining : null,
+            week is { Expired: false } ? week.Remaining : null, five?.ResetsAt, week?.ResetsAt, stored.At)
             { Limits = limits, Source = stored.Source };
     }
 

@@ -144,13 +144,18 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4', 'market']);
-  assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'market']);
+  assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl']);
   for (const deck of contract.geuttunDecks) {
     assert.equal(contract.findGeuttunDeck(deck.legacyId)?.id, deck.id);
     assert.equal(contract.findGeuttunDeck(deck.id)?.id, deck.id);
   }
   assert.equal(contract.findGeuttunDeck('mirabox-other'), undefined);
+  for (const id of ['mirabox-n4', 'geuttun-n4']) {
+    assert.equal(contract.findGeuttunDeck(id), undefined);
+    assert.equal(contract.isRetiredDeck(id), true);
+    assert.equal(isPcPanel(id), false);
+  }
   assert.deepEqual(contract.readPcShareItems({system: true, usage: false}), {system: true, usage: false, mirabox: false});
   assert.equal(contract.readPcShareItems({system: true, usage: false, mirabox: 'yes'}), null);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
@@ -1621,6 +1626,11 @@ async function checkResponsiveWidgets() {
         return () => { window.memoSnapshot = undefined; };
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
+      export function subscribeMemoCategoryNames(_, next) {
+        window.setMemoCategoryNames = names => next(names);
+        next(window.memoCategoryNames ?? {});
+        return () => { window.setMemoCategoryNames = undefined; };
+      }
       export function watchMemoGeneration(uid, onChange) {
         const entry = { uid, onChange };
         (window.generationWatchers ||= []).push(entry);
@@ -1683,6 +1693,7 @@ async function checkResponsiveWidgets() {
       window.hydratePcBoard = () => {
         const container = document.querySelector('#root');
         container.innerHTML = renderToString(<PcWidgetBoard/>);
+        window.serverWidgetLaunchers = container.querySelectorAll('a[href^="propig-widgets:"]').length;
         root = hydrateRoot(container, <PcWidgetBoard/>);
       };
       window.showWidget = (id, sample, desktop) => {
@@ -1953,7 +1964,9 @@ async function checkResponsiveWidgets() {
       }, { panel, fixture });
       await render(target, 'pc-board');
       const deck = contract.findGeuttunDeck(panel);
-      if (deck) {
+      if (contract.isRetiredDeck(panel)) {
+        await target.getByText('지원이 종료된 위젯입니다.', {exact: true}).waitFor();
+      } else if (deck) {
         await target.getByRole('region', {name: deck.label, exact: true}).waitFor();
       } else {
         const ready = await target.waitForFunction(() => window.pcReady);
@@ -2031,7 +2044,24 @@ async function checkResponsiveWidgets() {
         await page.close();
       }
     }
-    console.log('PASS Chromium independent Windows deck launch and settings, signed-in and guest legacy links, compact layout and no hardware, cloud, or authentication bridge.');
+    for (const id of ['geuttun-n4', 'mirabox-n4']) {
+      const desktop = await nativePc(id);
+      assert.deepEqual(await desktop.evaluate(() => window.nativeMessages), [],
+        'retired desktop links must not handshake, open any widget, or read private data');
+      assert.equal(await desktop.getByRole('main').getByRole('link').count(), 0);
+      assert.equal(await desktop.getByRole('main').getByRole('button').count(), 0);
+      await desktop.close();
+      const page = await open();
+      await page.evaluate(id => { history.replaceState(null, '', '/propig/pc-widgets?panel=' + id); }, id);
+      await page.evaluate(() => window.hydratePcBoard());
+      await page.getByText('지원이 종료된 위젯입니다.', {exact: true}).waitFor();
+      assert.equal(await page.evaluate(() => window.serverWidgetLaunchers), 0, 'the static shell cannot open the default widget before hydration');
+      assert.equal(await page.getByRole('main').getByRole('link').count(), 0, 'the retired URL does not redirect to XL');
+      assert.equal(await page.getByRole('main').getByRole('button').count(), 0);
+      assert.equal(await page.evaluate(() => window.pcSubscriptions ?? 0), 0, 'the retired URL cannot start another shared panel');
+      await page.close();
+    }
+    console.log('PASS Chromium XL launch and settings, retired N4 links with no window, cloud, or host bridge, and compact layouts.');
     // Forced colours (Windows high contrast): the connection status icon must follow the system text colour. Its own
     // orange (#FFAD6B) is 1.84:1 on a white Canvas, so no orange pixel may remain in the status at 390 or 1440.
     const forced = await open();
@@ -2518,11 +2548,12 @@ async function checkResponsiveWidgets() {
 
     await render(page, 'memo-list');
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
-    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 3);
-    await hide('memo-body', 'memo-pin');
-    assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
+    // One line per memo at every width: titles only, the body stays out of the list.
+    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 1);
+    assert.equal(await page.getByText('확인할 본문', { exact: true }).count(), 0);
+    await hide('memo-pin');
+    assert.equal(await page.getByRole('button', { name: '검토 메모 고정' }).count(), 0);
     await hide();
-    assert(await page.getByText('확인할 본문', { exact: true }).isVisible());
     await page.keyboard.press('Control+f');
     const search = page.getByRole('searchbox', { name: '메모 검색' });
     assert(await search.evaluate(input => input === document.activeElement));
@@ -2624,8 +2655,17 @@ async function checkResponsiveWidgets() {
     await page.waitForFunction(() => window.memoReplies.some(message => message.type === 'workspace-memo-title' && message.title === '회의 준비'));
     assert.deepEqual(await page.evaluate(() => window.memoReplies.findLast(message => message.type === 'workspace-memo-title')),
       { type: 'workspace-memo-title', version: 1, requestId: 'fixture-memo', title: '회의 준비' });
-    await page.getByRole('button', { name: '색상' }).click();
-    await page.getByRole('button', { name: '보라' }).click();
+    await page.getByRole('button', { name: '색상 · 노랑' }).click();
+    const palette = page.getByRole('group', { name: '메모 색상' });
+    assert.equal(await palette.getByRole('button').count(), 6);
+    await palette.getByRole('button', { name: '보라', exact: true }).waitFor();
+    // A memo's colour is its category: the palette follows names renamed on the memo screen.
+    await page.evaluate(() => window.setMemoCategoryNames({ violet: '프로젝트' }));
+    const renamed = page.getByRole('button', { name: '프로젝트', exact: true });
+    await renamed.waitFor();
+    assert.equal(await page.getByRole('button', { name: '보라', exact: true }).count(), 0);
+    await renamed.click();
+    await page.getByRole('button', { name: '색상 · 프로젝트' }).waitFor();
     await editor.fill('크기를 바꾸며 편집');
     await page.setViewportSize({ width: 176, height: 170 });
     assert(await editor.evaluate(input => input === document.activeElement));
@@ -2664,6 +2704,7 @@ async function checkResponsiveWidgets() {
     await page.waitForFunction(() => window.memoWrites.at(-1).content === '닫기 직전의 마지막 입력');
 
     await render(page, 'memo-list');
+    await page.waitForFunction(() => window.setMemoCategoryNames === undefined);
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
     await render(page, 'memo-note');
     await editor.waitFor();

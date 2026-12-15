@@ -65,10 +65,13 @@ async function readSupportMail(link) {
 async function verifyProductContext(page, inquiryPath, productName) {
   const response = await page.goto(new URL(inquiryPath, baseUrl).href, { waitUntil: 'domcontentloaded' });
   assert.equal(response?.status(), 200, inquiryPath);
+  // Wait for the interactive board before Playwright touches the server-rendered inputs.
+  await page.locator('[data-partnership-hub][aria-busy="false"]').waitFor();
   const contact = page.getByRole('link', { name: `${productName} 문의`, exact: true });
   const mail = await readSupportMail(contact);
   assert.equal(mail.get('subject'), `[PRO PIG 제휴] ${productName} 문의`);
   assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${productName}`));
+  assert.ok(mail.get('body')?.includes(`제품 ID: ${new URL(inquiryPath, baseUrl).searchParams.get('product')}`));
   return contact;
 }
 
@@ -98,6 +101,7 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
       const quote = await readSupportMail(detail.getByRole('link', { name: '견적서 메일로 받기', exact: true }));
       assert.equal(quote.get('subject'), `[PRO PIG 패키지 구매 상담] ${productName}`);
       assert.ok(quote.get('body')?.includes(`패키지: ${productName}`));
+      assert.ok(quote.get('body')?.includes(`제품 ID: ${id}`));
       const href = await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href');
       assert.equal(href, `${partnershipPath}?product=${id}`);
       await verifyProductContext(inquiryPage, href, productName);
@@ -126,7 +130,8 @@ async function verifyViewport(browser, viewport) {
   const contact = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
   assert.equal(await page.getByRole('link', { name: '제휴 구함 게시판으로 건너뛰기' }).getAttribute('href'), '#partnership-board');
   assert.equal(await page.locator('#partnership-inquiry').count(), 0);
-  const board = page.locator('#partnership-board');
+  // While React replaces the server fallback, only the interactive board owns the controls.
+  const board = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-board:visible');
   const chapters = ['business', 'advertising', 'investment', 'sponsorship'];
   const posters = board.locator('button[data-partner-id]');
   assert.deepEqual(await posters.evaluateAll(buttons => buttons.map(button => button.dataset.partnerId)), chapters);
@@ -134,6 +139,7 @@ async function verifyViewport(browser, viewport) {
   await page.waitForFunction(() => document.activeElement?.id === 'partnership-board');
 
   const sheet = board.locator('#partnership-sheet');
+  const partnerLabels = { business: '사업 제휴', advertising: '광고 제휴', investment: '투자 제휴', sponsorship: '후원' };
   for (const chapter of chapters) {
     const poster = posters.and(page.locator(`[data-partner-id="${chapter}"]`));
     if (mobile) await poster.tap();
@@ -145,6 +151,13 @@ async function verifyViewport(browser, viewport) {
     assert.equal(new URL(page.url()).pathname, `/corp/partnership/${chapter}`);
     assert.equal(new URL(page.url()).searchParams.get('product'), productId);
     const sheetMail = await readSupportMail(sheet.locator('a[href^="mailto:"]'));
+    const current = await readSupportMail(contact);
+    for (const draft of [sheetMail, current]) {
+      assert.ok(draft.get('body')?.includes(`관심 있는 제휴: ${partnerLabels[chapter]}`));
+      assert.ok(draft.get('body')?.includes(`제품 ID: ${productId}`));
+    }
+    await sheet.getByRole('button', { name: '주소 복사', exact: true }).waitFor();
+    await sheet.getByRole('button', { name: '문의 내용 복사', exact: true }).waitFor();
     assert.ok(sheetMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
   }
   const sponsorshipMail = await readSupportMail(contact);

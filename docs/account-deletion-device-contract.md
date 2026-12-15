@@ -158,7 +158,7 @@
 | `pcWidgetDevices` | 그뚠뎃 기기 GUID(고정) | 잠금 + 세대 | 잠금 | 없음: 그뚠뎃 REST만 지우고(표본이 없을 때), REST는 SDK 대기열이 없으며 자기 트랜잭션에서 세대를 비교한다 |
 | `bucketListItems`, `bucketListCategories` | 무작위(`addDoc`) | 잠금 + 세대 | 잠금 | 없음: 무작위 ID |
 | `propigStore`, `propigCalculator` | 고정(앱 등록·`marketView`·대시보드 설정, `workspace`) | 잠금 + 세대 | 잠금 | 없음: 지우는 클라이언트가 없다 |
-| `users/{uid}`의 그뚠 필드(`stickyNotesTagColors`) | 사용자 문서 | 그 필드가 바뀔 때 잠금 + 세대. 세대 필드 자체도 그뚠 필드(`GEUTTUN_USER_ROOT_FIELDS`)라 리셋이 함께 지운다 | 필드 지우기는 업데이트라 세대 확인 | 해당 없음 |
+| `users/{uid}`의 그뚠 필드(`stickyNotesTagColors`, `memoCategoryNames`) | 사용자 문서 | 그 필드가 바뀔 때 잠금 + 세대. 세대 필드 자체도 그뚠 필드(`GEUTTUN_USER_ROOT_FIELDS`)라 리셋이 함께 지운다 | 필드 지우기는 업데이트라 세대 확인 | 해당 없음 |
 | `geuttunSettings` | `theme`(고정) | 잠금 + 세대(허용 키에 두 필드 추가) | 잠금 | 없음: 지우는 클라이언트가 없다 |
 | `geuttunPresets/{id}`, `…/widgets/{n}` | 무작위 조합 ID | 잠금 + 세대(허용 키에 두 필드 추가) | 잠금 | 없음: 무작위 조합 ID, 위젯은 그 조합과 함께만 지운다 |
 | `devices/**`(기기·위젯 사본·화면·관제탑 요청·슬롯), `pushTargets` | 기기 ID(고정) | 잠금만(세대 확인 안 함) | 기기 하위는 잠금 없음(기존), `pushTargets`는 잠금 | 아래 ‘기기 경로의 예외’ |

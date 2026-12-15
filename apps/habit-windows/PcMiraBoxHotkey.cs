@@ -42,6 +42,9 @@ internal sealed record PcMiraBoxHotkey(string Name, ushort Key, PcMiraBoxHotkey.
         (ushort)(0x6f + number), Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift, Destination.Obs)))
         .ToDictionary(key => (key.Key, key.With));
 
+    internal static bool UsesChord(ushort key, GeuttunDeckHotkey.Modifiers modifiers) =>
+        Supported.ContainsKey((key, (Modifiers)modifiers));
+
     internal ushort[] InputKeys()
     {
         var keys = new List<ushort>(5);

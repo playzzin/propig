@@ -13,6 +13,9 @@ const CATCH_ALL_CORP_PAGE_DEFINITIONS = CORP_PAGE_DEFINITIONS.filter(
   (page) => !page.path.startsWith('/corp/company/') && !DEDICATED_CORP_PAGE_PATHS.has(page.path),
 );
 
+// Only the listed corporate pages exist in the static export and local preview.
+export const dynamicParams = false;
+
 export function generateStaticParams() {
   return CATCH_ALL_CORP_PAGE_DEFINITIONS.map((page) => ({
     slug: page.path.replace(/^\/corp\//, '').split('/'),

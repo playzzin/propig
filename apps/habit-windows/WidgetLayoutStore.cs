@@ -180,26 +180,34 @@ internal sealed class DesktopLayout : WidgetSelection
         var calendar = items.GetValueOrDefault(WidgetEntry.LegacyCalendarId);
         if (items.GetValueOrDefault("clock") is not { } clock)
         {
-            if (calendar != null) items["clock"] = JsonSerializer.SerializeToElement(calendar).Deserialize<DesktopWidgetPlacement>()!;
+            if (calendar != null)
+            {
+                items["clock"] = JsonSerializer.SerializeToElement(calendar).Deserialize<DesktopWidgetPlacement>()!;
+                items["clock"].CalendarExpanded = true;
+            }
             return;
         }
         if (calendar != null)
+        {
+            clock.CalendarExpanded = true;
             foreach (var part in new[] { "weekends", "adjacent-dates" })
                 if (!calendar.IsVisible(part)) clock.SetVisible(part, false);
+        }
 
         if (clock.Window?.LockPosition == true || clock.ControlAbsolute != null ||
             clock.Width is not double width || clock.Height is not double height) return;
         // The old size buttons made windows just tall enough for the forecast. Keep custom bounds.
         (double Width, double Height)[] previousSizes = [(400, 282), (560, 292), (712, 304)];
         var preset = Array.FindIndex(previousSizes, size => Math.Abs(size.Width - width) <= 1 && Math.Abs(size.Height - height) <= 1);
-        if (preset >= 0) clock.Height = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock))[preset].Size.Height;
+        if (preset >= 0 && calendar != null) clock.Height = WidgetPresentation.CalendarHeights[preset];
     }
 
     internal DesktopWidgetPlacement Placement(string id)
     {
         var placement = FindPlacement(id);
         if (placement == null)
-            Placements[id] = placement = new();
+            Placements[id] = placement = id == "quick-launcher"
+                ? new() { Window = new(AlwaysOnTop: true, HideFromTaskbar: true) } : new();
         return placement;
     }
 
@@ -238,6 +246,11 @@ internal sealed class DesktopLayout : WidgetSelection
             if (entry.Surface is DesktopSurface surface && old.DesktopWidgets?.GetValueOrDefault(surface) is { } placement)
                 layout.Placements[entry.Id] = placement;
         }
+        // Retain retired geometry when importing a pre-layout-store file. These keys are never restored.
+        if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.GeuttunN4) is {} retired)
+            layout.Placements.TryAdd("geuttun-n4", retired);
+        if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.MiraBoxN4) is {} oldRetired)
+            layout.Placements.TryAdd("mirabox-n4", oldRetired);
         if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.Calendar) is { } calendar)
             layout.Placements[WidgetEntry.LegacyCalendarId] = calendar;
         foreach (var pair in GeuttunDeckRoutes.Legacy)

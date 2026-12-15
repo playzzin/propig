@@ -126,8 +126,8 @@ internal static partial class WidgetSessionChecks
                 "A rejected account must close its calendar and restore the guest windows.");
             var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
             Check(!ReferenceEquals(early, Calendars().Single()) && !File.Exists(Path.Combine(directory, "session.bin")) &&
-                WidgetEntry.ToRestore(layout, FixtureUid).Single().Id == "clock" &&
-                WidgetEntry.ToRestore(layout, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", todo.Id]) &&
+                LegacyWidgetFixtures.Catalog.ToRestore(layout, FixtureUid).Single().Id == "clock" &&
+                LegacyWidgetFixtures.Catalog.ToRestore(layout, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", todo.Id]) &&
                 !layout.GuestWidgets.Contains("dock"),
                 "The rejected account must leave both persisted layouts intact and restore a new guest calendar.");
             Console.WriteLine("PASS account calendar restores before a held refresh; rejection closes it and restores the guest layout once.");
@@ -167,7 +167,7 @@ internal static partial class WidgetSessionChecks
         Check(actions.Contains("위젯 설정…") && actions.Contains("창 동작 설정") && actions.Contains("앱 열기"),
             "Common window and appearance settings stay available on the unified widget.");
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
-        Check(WidgetEntry.ToRestore(layout, account ? FixtureUid : null).Single().Id == "clock" &&
+        Check(LegacyWidgetFixtures.Catalog.ToRestore(layout, account ? FixtureUid : null).Single().Id == "clock" &&
             File.Exists(Path.Combine(directory, "session.bin")) == account,
             "The old calendar must restore the unified widget for the current owner.");
         if (restore)
@@ -184,6 +184,16 @@ internal static partial class WidgetSessionChecks
             Check(ReferenceEquals(Window(), window), "Repeat catalog activation must find the existing calendar.");
             controller.ActivatePanel("calendar");
             Check(ReferenceEquals(Window(), window), "The legacy calendar link must find the same window.");
+            bool CalendarSaved() => new WidgetLayoutStore(directory, null).ReadOrUpdate()
+                .FindPlacement(account ? FixtureUid : null, "clock")?.CalendarExpanded == true;
+            ClickCalendar(NamedButton(combined, "달력 접기"));
+            window.UpdateLayout();
+            Check(!calendar.IsVisible && !CalendarSaved() && Math.Abs(window.ActualHeight - 322) < 2,
+                "Hiding the month must persist without resizing a custom-size clock.");
+            ClickCalendar(NamedButton(combined, $"{today.Month}월 달력 열기"));
+            window.UpdateLayout();
+            Check(calendar.IsVisible && CalendarSaved() && Math.Abs(window.ActualHeight - 322) < 2,
+                "Showing the month must persist and preserve custom dimensions before restart.");
             controller.EditWidgetsFromTray();
             Check(window.IsEditingLayout && !window.PassesPointerInput, "Placement editing must restore pointer input on the native calendar.");
             app.MainWindow.Close();

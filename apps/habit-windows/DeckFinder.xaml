@@ -1,0 +1,136 @@
+<UserControl x:Class="ProPig.Habits.DeckFinder" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="{DynamicResource GeuttunFontSans}" Foreground="{DynamicResource HabitText}"
+    SnapsToDevicePixels="True" UseLayoutRounding="True" KeyboardNavigation.TabNavigation="Cycle"
+    AutomationProperties.Name="현재 프로필에서 찾기">
+    <Grid Margin="8">
+        <Border Style="{DynamicResource WidgetFlyoutSurface}" />
+        <Grid Margin="12,10,12,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Border CornerRadius="9" Background="{DynamicResource GeuttunBrushSurfaceSunken}"
+                        BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}" BorderThickness="1" Padding="10,2">
+                    <DockPanel>
+                        <Path Width="15" Height="15" Stretch="Uniform" Margin="0,0,9,0" StrokeThickness="1.6"
+                              Stroke="{DynamicResource HabitMuted}" Data="M7,1 A6,6 0 1 0 7.01,1 M11,11 L16,16"/>
+                        <Grid>
+                            <TextBox x:Name="Query" AutomationProperties.Name="키 이름, 페이지, 초성 또는 키 번호 검색"
+                                     FontSize="14" Padding="0" MinHeight="33" BorderThickness="0"
+                                     Foreground="{DynamicResource HabitText}" CaretBrush="{DynamicResource HabitText}"
+                                     Background="Transparent" VerticalContentAlignment="Center" MaxLength="96"/>
+                            <TextBlock x:Name="Hint" Text="키·페이지 이름, 초성, #번호" Margin="4,0,0,0" IsHitTestVisible="False"
+                                       Foreground="{DynamicResource HabitMuted}" FontSize="12"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <Button x:Name="Dismiss" Grid.Column="1" Width="29" Margin="5,0,0,0" Style="{DynamicResource XlNavigation}"
+                        AutomationProperties.Name="찾기 닫기" ToolTip="찾기 닫기 (Esc)">
+                    <Path Width="12" Height="12" StrokeThickness="1.5" Stroke="{DynamicResource HabitText}" Data="M1,1 L11,11 M1,11 L11,1"/>
+                </Button>
+            </Grid>
+            <DockPanel Grid.Row="1" Margin="0,10,0,7">
+                <Button x:Name="Everything" Style="{DynamicResource XlNavigation}" Content="전체"/>
+                <Button x:Name="PageFilter" Style="{DynamicResource XlNavigation}" Content="페이지"/>
+                <Button x:Name="Favorites" Style="{DynamicResource XlNavigation}" Content="즐겨찾기" ToolTip="현재 프로필에서 별표한 항목"/>
+                <Button x:Name="Review" Style="{DynamicResource XlNavigation}" Content="점검"
+                        ToolTip="같은 대상, 경로 확인, 동작 미설정, 연결 오류, 배열 밖의 키"/>
+                <Button x:Name="Scope" Style="{DynamicResource XlNavigation}" Content="전체 프로필"
+                        ToolTip="런처와 그뚠뎃의 모든 프로필 검색 · 선택 항목 실행 Ctrl+Enter" />
+                <TextBlock x:Name="Count" FontSize="11.5" Foreground="{DynamicResource HabitMuted}"
+                           TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.LiveSetting="Polite" Margin="3,0"/>
+            </DockPanel>
+            <ListBox x:Name="Results" Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0"
+                     AutomationProperties.Name="찾기 결과" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     IsTextSearchEnabled="False" KeyboardNavigation.DirectionalNavigation="Contained">
+                <ListBox.Resources>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource HabitScrollBar}"/>
+                </ListBox.Resources>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Accessible}"/>
+                        <Setter Property="ToolTip" Value="{Binding Accessible}"/>
+                        <Setter Property="Margin" Value="0,1,2,1"/>
+                        <Setter Property="Height" Value="46"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Tile" Padding="8,5" CornerRadius="9" Background="Transparent"
+                                            BorderThickness="1.5" BorderBrush="Transparent">
+                                        <ContentPresenter/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Tile" Property="Background" Value="{DynamicResource GeuttunBrushSurfaceRaised}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Tile" Property="Background" Value="{DynamicResource GeuttunBrushChromeChoiceSelected}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="34" Height="34" CornerRadius="9" Margin="0,0,10,0" Background="{DynamicResource GeuttunBrushSurfaceSunken}">
+                                <ContentPresenter Content="{Binding Icon}"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource HabitText}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource HabitMuted}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="6,0,1,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Location}" TextAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource HabitText}"/>
+                                <TextBlock x:Name="Warning" Text="{Binding Badge}" ToolTip="{Binding Notice}" TextAlignment="Right" MaxWidth="90" TextTrimming="CharacterEllipsis"
+                                           FontSize="11" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed"/>
+                            </StackPanel>
+                            <Button x:Name="Star" Grid.Column="3" Margin="5,0,0,0" Style="{DynamicResource XlNavigation}"
+                                    Padding="2" Width="29" Height="30" Content="{Binding StarIcon}" FontSize="17"
+                                    Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed"
+                                    AutomationProperties.Name="{Binding StarLabel}" ToolTip="{Binding StarLabel}" Click="StarClicked"/>
+                        </Grid>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding CanStar}" Value="True">
+                                <Setter TargetName="Star" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                                <Setter TargetName="Warning" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel x:Name="Empty" Grid.Row="2" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock x:Name="EmptyTitle" TextAlignment="Center" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <Button x:Name="ResetFilter" Content="전체 보기" HorizontalAlignment="Center" Margin="0,9,0,0" Style="{DynamicResource XlChip}"/>
+            </StackPanel>
+            <Border Grid.Row="3" Margin="0,8,0,0" Padding="0,9,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WidgetFlatEdge}">
+                <DockPanel>
+                    <Button x:Name="Locate" DockPanel.Dock="Right" Style="{DynamicResource XlAction}" Content="위치 보기  ↵" MinHeight="30"/>
+                    <Button x:Name="Change" DockPanel.Dock="Right" Style="{DynamicResource XlChip}" Content="편집  F2" Margin="4,0,6,0" MinHeight="30"/>
+                    <TextBlock x:Name="Context" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource HabitMuted}"
+                               FontSize="11.5" VerticalAlignment="Center" Margin="2,0,4,0"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

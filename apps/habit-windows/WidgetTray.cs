@@ -14,16 +14,17 @@ internal sealed class WidgetTray : IDisposable
         Func<WidgetEntry, bool> isOpen, Func<WidgetEntry, bool> isHidden, Action<WidgetEntry> findOrOpen,
         Func<(string Label, bool Enabled)> groupFoldAction,
         Action toggleGroupFold, Func<(string Label, bool Enabled)> groupVisibilityAction, Action toggleVisibility,
-        Action editWidgets, Action exit)
+        Action editWidgets, Action exit, bool compact = false)
     {
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
         icon = (Icon)source.Clone();
-        menu.Items.Add("위젯 관리", null, (_, _) => manage());
-        menu.Items.Add("위젯 편집…", null, (_, _) => editWidgets());
-        menu.Items.Add("대시보드", null, (_, _) => dashboard());
-        var widgets = new Forms.ToolStripMenuItem("위젯");
-        menu.Items.Add(widgets);
+        menu.Items.Add(compact ? "내 프로그램" : "위젯 관리", null, (_, _) => manage());
+        menu.Items.Add(compact ? "배치 편집…" : "위젯 편집…", null, (_, _) => editWidgets());
+        if (!compact) menu.Items.Add("대시보드", null, (_, _) => dashboard());
+        var widgets = compact ? null : new Forms.ToolStripMenuItem("위젯");
+        if (widgets != null) menu.Items.Add(widgets);
+        var direct = new List<Forms.ToolStripMenuItem>();
         var collapseAll = menu.Items.Add("열린 위젯 모두 접기", null, (_, _) => toggleGroupFold());
         var toggleAll = menu.Items.Add("열린 위젯 모두 숨기기", null, (_, _) => toggleVisibility());
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -32,17 +33,24 @@ internal sealed class WidgetTray : IDisposable
         {
             (collapseAll.Text, collapseAll.Enabled) = groupFoldAction();
             (toggleAll.Text, toggleAll.Enabled) = groupVisibilityAction();
-            while (widgets.DropDownItems.Count > 0) widgets.DropDownItems[0].Dispose();
+            while (widgets is { DropDownItems.Count: > 0 }) widgets.DropDownItems[0].Dispose();
+            foreach (var item in direct) item.Dispose();
+            direct.Clear();
             foreach (var entry in available())
             {
                 var open = isOpen(entry);
                 var option = new Forms.ToolStripMenuItem(entry.OpenActionLabel(open, isHidden(entry))) { Checked = open };
                 option.Click += (_, _) => findOrOpen(entry);
-                widgets.DropDownItems.Add(option);
+                if (widgets == null)
+                {
+                    menu.Items.Insert(direct.Count, option);
+                    direct.Add(option);
+                }
+                else widgets.DropDownItems.Add(option);
             }
-            widgets.Enabled = widgets.DropDownItems.Count != 0;
+            if (widgets != null) widgets.Enabled = widgets.DropDownItems.Count != 0;
         };
-        notification = new Forms.NotifyIcon { Icon = icon, Text = title + " · 위젯 관리", ContextMenuStrip = menu, Visible = true };
+        notification = new Forms.NotifyIcon { Icon = icon, Text = title + (compact ? " · 내 프로그램" : " · 위젯 관리"), ContextMenuStrip = menu, Visible = true };
         void OpenManager(object? sender, Forms.MouseEventArgs e)
         {
             if (e.Button == Forms.MouseButtons.Left) manage();

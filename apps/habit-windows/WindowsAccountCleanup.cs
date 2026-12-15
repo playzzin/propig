@@ -15,17 +15,24 @@ internal sealed class WindowsAccountCleanup(string root)
         var profile = PublicWidgetView.AccountProfileName(uid);
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid)));
         yield return Path.Combine(root, "account-memos", profile + ".json");
+        yield return MemoCategoryNames.PathFor(root, uid);
         yield return new TodoStore(root, uid).FilePath;
         yield return Path.Combine(root, "HabitRecords", profile + ".json");
         yield return Path.Combine(root, "weather-native-v1", "city-account-" + hash + ".json");
         yield return Path.Combine(root, "bucket-native-v1", profile + ".json");
         yield return Path.Combine(root, "market-native-v1", profile + ".json");
         yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL);
-        yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.N4);
+        yield return QuickLauncherStore.PathFor(root, uid);
+        yield return QuickLauncherStore.AppearancePathFor(root, uid);
+        // Retired N4 key data is removed only as part of this account’s authorized cleanup.
+        yield return Path.Combine(root, "GeuttunDecks", profile, "n4.json");
         if (!whole) yield break;
         yield return Path.Combine(root, "mirabox-" + profile + ".json");
         yield return Path.Combine(root, "mirabox-n4-" + profile + ".json");
     }
+
+    private string LauncherSnapshots(string uid) => GeuttunDeckSnapshots.FolderFor(QuickLauncherStore.PathFor(root,uid));
+    private string DeckSnapshots(string uid) => GeuttunDeckSnapshots.FolderFor(GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL));
 
     private string RetainedRegistration(string uid) =>
         Path.Combine(root, "account-retained", PublicWidgetView.AccountProfileName(uid) + ".json");
@@ -95,7 +102,8 @@ internal sealed class WindowsAccountCleanup(string root)
 
     internal bool HasCopies(string uid) =>
         Files(uid, whole: false).Any(path => !IsOwnedPath(path) || File.Exists(path) || File.Exists(path + ".tmp")) ||
-        Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() ||
+        Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() || Directory.Exists(DeckSnapshots(uid)) ||
+        Directory.Exists(LauncherSnapshots(uid)) ||
         Settings().Any(path =>
         {
             var file = new WidgetSettingsFile<JsonObject>(path);
@@ -167,6 +175,14 @@ internal sealed class WindowsAccountCleanup(string root)
                 });
         });
         foreach (var path in Profiles(job.Uid)) Try(Relative(path), () => DeleteProfile(path));
+        // Automatic XL layout snapshots belong to the account's key data.
+        Try(Relative(DeckSnapshots(job.Uid)), () => DeleteProfile(DeckSnapshots(job.Uid)));
+        Try(Relative(LauncherSnapshots(job.Uid)), () =>
+        {
+            DeleteProfile(LauncherSnapshots(job.Uid));
+            GeuttunDeckSnapshots.Forget(QuickLauncherStore.PathFor(root,job.Uid));
+            QuickLauncherStore.ForgetApprovals(QuickLauncherStore.PathFor(root,job.Uid));
+        });
 
         foreach (var path in LegacyProfiles())
         {
@@ -227,7 +243,7 @@ internal sealed class WindowsAccountCleanup(string root)
             foreach (var profile in Directory.EnumerateDirectories(decks))
                 if (Path.GetFileName(profile) != PublicWidgetView.AccountProfileName(uid) &&
                     (!IsOwnedPath(profile) || Directory.EnumerateFileSystemEntries(profile).Any())) return true;
-        foreach (var dir in new[] { "account-memos", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
+        foreach (var dir in new[] { "account-memos", "memo-categories", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
         {
             var path = Path.Combine(root, dir);
             if (!IsOwnedPath(path)) return true;
