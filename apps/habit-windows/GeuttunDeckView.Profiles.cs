@@ -28,6 +28,7 @@ internal sealed partial class GeuttunDeckView
             PaintOrganization();
         };
         MovePicked.Click += (_, _) => ShowMoveKeys(MovePicked);
+        CopyPicked.Click += (_, _) => CopySelection();
         ClearPicked.Click += (_, _) => ClearSelection();
         base.PreviewKeyDown += (_, e) =>
         {
@@ -45,6 +46,11 @@ internal sealed partial class GeuttunDeckView
             }
             if (Keyboard.Modifiers != ModifierKeys.Control || state == null || !current()) return;
             var chip = InputAncestor<Button>(origin);
+            if (key == Key.V && e.IsRepeat && chip is SlotButton)
+            {
+                e.Handled = true;
+                return;
+            }
             bool profileFocus = ProfileTools.IsKeyboardFocusWithin || ProfileRail.IsKeyboardFocusWithin ||
                 chip?.Parent == ProfileChips || ReferenceEquals(origin, this) && !HasMultiSelection;
             if (key == Key.C && profileFocus)
@@ -54,6 +60,9 @@ internal sealed partial class GeuttunDeckView
             }
             else if (key == Key.V && (copiedProfiles != null || profileFocus) && !InspectorOwnsInput(origin))
             {
+                // The grid already dispatches both key and profile formats through RegisterFrom.
+                // Read the clipboard at most once per gesture, even after a previous profile copy.
+                if (chip is SlotButton) return;
                 try
                 {
                     var data = readClipboard();
@@ -61,9 +70,9 @@ internal sealed partial class GeuttunDeckView
                     e.Handled = true;
                     if (!e.IsRepeat) PasteProfiles(data);
                 }
-                catch (ExternalException) { e.Handled = true; ClipboardBusy(); }
+                catch (Exception error) when (RegistrationError(error)) { e.Handled = true; ClipboardBusy(); }
             }
-            else if (key == Key.M && CanSelectKeys && selectedSlots.Count > 0)
+            else if (key == Key.M && CanSelectKeys && selectedSlots.Count > 0 && IsSelectionInput(origin))
             {
                 e.Handled = true;
                 if (!e.IsRepeat) ShowMoveKeys(chip ?? PickKeys);
@@ -76,8 +85,10 @@ internal sealed partial class GeuttunDeckView
         var count = Page == null ? 0 : selectedSlots.Count(Page.Keys.ContainsKey);
         PickKeys.Content = pickingKeys ? $"✓ 선택 중 · {count}" : "여러 키 선택";
         AutomationProperties.SetItemStatus(PickKeys, pickingKeys ? "선택됨" : "");
-        MovePicked.Visibility = ClearPicked.Visibility = count > 0 && (pickingKeys || HasMultiSelection)
+        MovePicked.Visibility = CopyPicked.Visibility = ClearPicked.Visibility = count > 0 && UsesCheckedKeys
             ? Visibility.Visible : Visibility.Collapsed;
+        ClearPicked.Content = count > 1 ? $"{count}개 삭제" : "삭제";
+        AutomationProperties.SetName(ClearPicked, $"선택한 키 {count}개 삭제");
         ProfileTools.Visibility = pickingKeys || HasMultiSelection ? Visibility.Collapsed : Visibility.Visible;
         ProfileCopy.ToolTip = state == null ? "프로필 복사" :
             $"‘{store.Profiles(state).First(p => p.Id == store.ActiveProfile(state)).Name}’ 전체 복사 (Ctrl+C)";
@@ -167,7 +178,9 @@ internal sealed partial class GeuttunDeckView
         ShowLayoutNotice(message);
     }
 
-    private void ShowMoveKeys(Button anchor)
+    private void ShowMoveKeys(Button anchor) => WithFeedback(() => OpenKeyDestinations(anchor));
+
+    private void OpenKeyDestinations(Button anchor)
     {
         if (!CanSelectKeys || !FlushInspectorEdit() || state == null || Page is not { } source) return;
         var expected = source.Keys.Where(p => selectedSlots.Contains(p.Key)).ToDictionary();
@@ -175,14 +188,19 @@ internal sealed partial class GeuttunDeckView
         var profile = store.ActiveProfile(state);
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
         AddMenuItem(menu, $"키 {expected.Count}개를 빈칸으로 이동", () => {}, false);
-        foreach (var page in GeuttunDeckStore.VisiblePages(state).Where(p => p.Id != source.Id))
+        foreach (var page in store.MoveTargets(profile, source.Id))
         {
-            var item = AddMenuItem(menu, page.Name, () =>
+            var space = page.Slots.Length;
+            var item = AddMenuItem(menu, $"{page.Name}  ·  빈칸 {space}개", () =>
             {
-                if (!CanSelectKeys || Page?.Id != source.Id || !FlushInspectorEdit()) return;
-                WithFeedback(() => FinishOrganization(store.MoveKeys(profile, source.Id, page.Id, expected),
+                if (!CanSelectKeys || Page?.Id != source.Id || !FlushInspectorEdit() ||
+                    !selectedSlots.Where(source.Keys.ContainsKey).ToHashSet().SetEquals(expected.Keys)) return;
+                WithFeedback(() => FinishOrganization(store.MoveKeys(profile, source.Id, page.Id, expected, page),
                     $"키 {expected.Count}개를 ‘{page.Name}’로 옮겼어요"));
-            });
+            }, space >= expected.Count);
+            item.ToolTip = space < expected.Count ? $"빈칸 {expected.Count - space}개가 더 필요해요."
+                : $"왼쪽 위부터 {string.Join(", ", page.Slots.Take(expected.Count).Select(i => i + 1))}번 칸에 배치합니다.";
+            ToolTipService.SetShowOnDisabled(item, true);
             AutomationProperties.SetAutomationId(item, "MoveTo-" + page.Id);
         }
         if (menu.Items.Count == 1) { Say("페이지 메뉴에서 이동할 페이지를 먼저 추가해 주세요."); return; }
@@ -190,6 +208,29 @@ internal sealed partial class GeuttunDeckView
         if (anchor is not SlotButton) anchor.ContextMenu = menu;
         menu.Closed += (_, _) => { if (anchor.ContextMenu == menu) anchor.ClearValue(ContextMenuProperty); };
         menu.IsOpen = true;
+    }
+
+    private void ConfirmProfileChanges(Window owner, IReadOnlyList<(string Id, string Name)> profiles,
+        HashSet<string> selected, string? target, GeuttunDeckHistory.FileRevision? expected)
+    {
+        if (selected.Count == 0 || !CanUseLayoutHistory() || state == null) return;
+        if (!store.Profiles(state).SequenceEqual(profiles))
+        {
+            Say("! 프로필이 바뀌었어요. 목록을 다시 열어 주세요.", warning: true);
+            return;
+        }
+        var names = string.Join(", ", profiles.Where(p => selected.Contains(p.Id)).Select(p => p.Name));
+        var pages = (state.Profiles ?? []).Where(p => selected.Contains(p.Id))
+            .SelectMany(p => p.Pages ?? state.Pages).ToArray();
+        var counts = $"페이지 {pages.Count(p => !p.IsGroup)}개 · 키 {pages.Sum(p => p.Keys.Count)}개";
+        var prompt = target == null
+            ? $"‘{names}’ 프로필을 삭제할까요?\n{counts}\n이 프로필로 전환하는 키는 다시 지정해야 합니다."
+            : $"‘{names}’의 페이지를 ‘{profiles.First(p => p.Id == target).Name}’에 추가할까요?\n{counts}\n원래 프로필에는 빈 홈 페이지만 남고 앱 연결은 유지됩니다.";
+        if (!ShowEditorDialog(() => MessageBox.Show(owner, prompt, "그뚠뎃 · 프로필 정리",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) ||
+            !CanUseLayoutHistory()) return;
+        WithFeedback(() => FinishOrganization(store.OrganizeProfiles(selected, target, expected),
+            target == null ? $"프로필 {selected.Count}개를 삭제했어요" : $"프로필 {selected.Count}개의 페이지를 옮겼어요"));
     }
 
     private void ShowProfileBatch()
@@ -232,15 +273,7 @@ internal sealed partial class GeuttunDeckView
         }
         void Commit(string? target)
         {
-            if (!CanSelectKeys || selected.Count == 0 || !current()) return;
-            var names = string.Join(", ", profiles.Where(p => selected.Contains(p.Id)).Select(p => p.Name));
-            var prompt = target == null
-                ? $"‘{names}’ 프로필과 그 안의 페이지 및 키를 삭제할까요?\n연결된 프로필 전환 키는 다시 지정해야 합니다."
-                : $"‘{names}’의 모든 페이지를 ‘{profiles.First(p => p.Id == target).Name}’에 추가할까요?\n원래 프로필에는 빈 홈 페이지만 남고 앱 연결은 유지됩니다.";
-            if (!ShowEditorDialog(() => MessageBox.Show(owner, prompt, "그뚠뎃 · 프로필 정리",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) || !CanSelectKeys) return;
-            WithFeedback(() => FinishOrganization(store.OrganizeProfiles(selected, target, revision),
-                target == null ? $"프로필 {selected.Count}개를 삭제했어요" : $"프로필 {selected.Count}개의 페이지를 옮겼어요"));
+            if (CanSelectKeys) ConfirmProfileChanges(owner, profiles, selected, target, revision);
         }
         menu.PreviewKeyDown += (_, e) =>
         {

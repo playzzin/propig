@@ -413,8 +413,11 @@ internal sealed partial class GeuttunDeckView
 
     internal void ShowProfileMenu(FrameworkElement? anchor = null)
     {
-        if (!current() || state is not { } snapshot || ProfileMenu.ContextMenu?.IsOpen == true ||
-            Window.GetWindow(this) is not { } owner) return;
+        if (!current() || ProfileMenu.ContextMenu?.IsOpen == true || !FlushInspectorEdit() ||
+            state is not { } snapshot || Window.GetWindow(this) is not { } owner) return;
+        GeuttunDeckHistory.FileRevision? version;
+        try { version = store.ProfileRevision; }
+        catch (Exception e) when (RegistrationError(e)) { Say("! " + ErrorText(e), warning: true); return; }
         var profiles = store.Profiles(snapshot);
         var id = store.ActiveProfile(snapshot);
         var name = profiles.First(p => p.Id == id).Name;
@@ -442,12 +445,8 @@ internal sealed partial class GeuttunDeckView
             { Say("백업 폴더를 열 수 없어요. 저장 위치와 권한을 확인해 주세요."); }
         }, icon: "\uE8B7");
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, "프로필 삭제…", () =>
-        {
-            if (current() && MessageBox.Show(owner, $"‘{name}’ 프로필과 안에 있는 페이지 및 키를 삭제할까요?", "프로필 삭제",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && current())
-                ChangeLayout(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
-        }, profiles.Count > 1, "\uE74D");
+        AddMenuItem(menu, "프로필 삭제…", () => ConfirmProfileChanges(owner, profiles, [id], null, version),
+            profiles.Count > 1, "\uE74D");
         WidgetFlyout.Attach(menu);
         ProfileMenu.ContextMenu = menu;
         menu.Closed += (_, _) =>

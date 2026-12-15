@@ -216,6 +216,8 @@
             <WrapPanel x:Name="EditActions">
                 <Button x:Name="PickKeys" Content="여러 키 선택" Style="{DynamicResource XlChip}" Margin="10,0,0,0"
                         ToolTip="키를 차례로 눌러 선택하거나 선택 해제합니다. Ctrl·Shift 클릭도 사용할 수 있어요."/>
+                <Button x:Name="CopyPicked" Content="복사" Style="{DynamicResource XlChip}" Visibility="Collapsed" Margin="4,0,0,0"
+                        ToolTip="선택한 키 복사 (Ctrl+C)" AutomationProperties.Name="선택한 키 복사"/>
                 <Button x:Name="MovePicked" Content="페이지 이동" Style="{DynamicResource XlChip}" Visibility="Collapsed" Margin="4,0,0,0"
                         ToolTip="선택한 키를 다른 페이지의 빈칸으로 이동 (Ctrl+M)"/>
                 <Button x:Name="ClearPicked" Content="삭제" Style="{DynamicResource XlChip}" Visibility="Collapsed" Margin="4,0,0,0"
@@ -366,26 +368,20 @@
                             <ContentPresenter x:Name="InspectorContent">
                                 <ContentPresenter.Content>
                                     <StackPanel x:Name="MultiInspector">
-                                        <TextBlock x:Name="MultiSelectionTitle" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,7"/>
-                                        <TextBlock x:Name="MultiColorLabel" Text="키 색상 코드" Margin="0,0,0,3"/>
-                                        <WrapPanel Margin="0,0,0,7">
-                                            <TextBox x:Name="MultiColor" Width="88" MaxLength="7" Margin="0,0,4,0"
+                                        <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed"
+                                                Style="{DynamicResource XlChip}" Margin="0,1,0,12" MinHeight="30"/>
+                                        <TextBlock x:Name="MultiSelectionTitle" FontSize="13" FontWeight="SemiBold" Margin="0,2,0,5"/>
+                                        <WrapPanel x:Name="MultiSwatches" Margin="-2,0,0,5"/>
+                                        <WrapPanel Margin="0,0,0,10">
+                                            <TextBox x:Name="MultiColor" Width="98" MaxLength="7" Margin="0,0,6,0"
+                                                     Style="{DynamicResource WidgetManagerSearch}" BorderBrush="{DynamicResource WidgetFlatEdge}"
                                                      Text="#79E4B5" AutomationProperties.Name="선택한 키 색상 코드"
-                                                     AutomationProperties.LabeledBy="{Binding ElementName=MultiColorLabel}"/>
-                                            <Button x:Name="MultiApplyColor" Content="색상 적용" Style="{DynamicResource XlChip}"
+                                                     AutomationProperties.LabeledBy="{Binding ElementName=MultiSelectionTitle}"/>
+                                            <Button x:Name="MultiApplyColor" Content="색상 적용" Style="{DynamicResource XlChip}" MinHeight="30"
                                                     AutomationProperties.Name="선택한 키 색상 적용"/>
                                         </WrapPanel>
                                         <ContentControl x:Name="MultiIconPicker" HorizontalContentAlignment="Stretch"/>
-                                        <WrapPanel Margin="0,0,0,7">
-                                            <Button x:Name="MultiClear" Content="비우기" Style="{DynamicResource XlChip}"
-                                                    AutomationProperties.Name="선택한 키 비우기"/>
-                                            <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed" Style="{DynamicResource XlChip}"/>
-                                            <Button x:Name="MultiCopy" Content="복사" Style="{DynamicResource XlChip}"
-                                                    AutomationProperties.Name="선택한 키 복사"/>
-                                            <Button x:Name="MultiMove" Content="페이지 이동" Style="{DynamicResource XlChip}"
-                                                    ToolTip="다른 페이지의 빈칸으로 이동 (Ctrl+M)"/>
-                                        </WrapPanel>
-                                        <TextBlock Text="Ctrl+C 복사 · Ctrl+V 붙여넣기 · Delete 비우기&#x0a;Shift+방향키 범위 선택 · Ctrl+A 전체 선택"
+                                        <TextBlock Text="Ctrl+A 전체 선택 · Esc 선택 해제" FontSize="11" Margin="0,10,0,2"
                                                    TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
                                     </StackPanel>
                                 </ContentPresenter.Content>

@@ -8,9 +8,11 @@ internal sealed partial class GeuttunDeckView
     {
         InspectorContent.Content = null;
         MultiApplyColor.Click += (_, _) => ApplySelectionColor();
-        MultiClear.Click += (_, _) => ClearSelection();
-        MultiCopy.Click += (_, _) => CopySelection();
-        MultiMove.Click += (_, _) => ShowMoveKeys(MultiMove);
+        GeuttunDeckEditor.AddSwatches(MultiSwatches, (Style)FindResource("XlChip"), value =>
+        {
+            MultiColor.Text = value;
+            ApplySelectionColor();
+        }, multiple: true);
         MultiGroup.Click += (_, _) => CreateSelectionGroup();
         MultiIconPicker.Content = GeuttunDeckEditor.IconGallery((Style)FindResource("XlChip"), ApplySelectionIcon, multiple: true);
     }
@@ -25,13 +27,11 @@ internal sealed partial class GeuttunDeckView
             return;
         }
         if (!ReferenceEquals(InspectorContent.Content, MultiInspector)) InspectorContent.Content = MultiInspector;
-        MultiSelectionTitle.Text = $"{selectedSlots.Count}개 선택";
         var count = Page is { } page ? selectedSlots.Count(page.Keys.ContainsKey) : 0;
         var hasKeys = count != 0;
-        MultiMove.IsEnabled = hasKeys;
-        MultiClear.Content = hasKeys ? $"{count}개 비우기" : "비우기";
-        MultiClear.ToolTip = $"선택 {selectedSlots.Count}개 · 빈칸을 제외하고 {count}개 비우기 (Delete)";
-        MultiColor.IsEnabled = MultiApplyColor.IsEnabled = MultiCopy.IsEnabled = MultiClear.IsEnabled = hasKeys;
+        MultiSelectionTitle.Text = !hasKeys ? "빈칸만 선택했어요" : count == selectedSlots.Count
+            ? "키 색상" : $"키 색상 · 빈칸 {selectedSlots.Count - count}개 제외";
+        MultiSwatches.IsEnabled = MultiColor.IsEnabled = MultiApplyColor.IsEnabled = hasKeys;
         MultiIconPicker.IsEnabled = hasKeys;
     }
 

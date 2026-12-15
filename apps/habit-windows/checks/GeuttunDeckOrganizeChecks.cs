@@ -81,6 +81,35 @@ internal static class GeuttunDeckOrganizeChecks
             "Undo the first profile paste without losing hidden keys on any page.");
         Check(single.ApplyHistory(true)!.Value.State.Profiles?.Count == 2, "Redo first profile paste.");
         Console.WriteLine("PASS First profile paste/undo/redo retains legacy hidden keys and original version on undo.");
+        var sourceId = single.ActiveProfile(single.Read());
+        single.SetProfileApps(sourceId, ["sample.exe"]);
+        single.SetLauncherProfile(sourceId, QuickLauncherStore.DefaultProfileId);
+        var duplicate = single.DuplicateProfile(sourceId, "작업 복제");
+        var named = duplicate.Profiles!.Single(p => p.Name == "작업 복제");
+        Check(named.Apps == null && named.LauncherProfileId == QuickLauncherStore.DefaultProfileId &&
+            old.Read().Pages.First().Keys[0] == original.Pages.First().Keys[0], "The menu copy must also preserve hidden and launcher links.");
+        var restoredCopy = single.ApplyHistory(false, duplicate)!.Value.State;
+        Check(single.ActiveProfile(restoredCopy) == sourceId && restoredCopy.Profiles!.Count == 2, "Undo the named duplicate.");
+        var homeId = restoredCopy.Pages.First().Id;
+        var from = single.AddPage("이동 원본").ActivePageId;
+        var sample = new GeuttunDeckKey("이동 키", "next-page", "", "#23445B", "arrow");
+        single.SetKey(from, 0, sample);
+        var preview = single.MoveTargets(sourceId, from).Single(p => p.Id == homeId);
+        var originalKeys = old.Read().Pages.Single(p => p.Id == homeId).Keys;
+        Check(preview.Slots.SequenceEqual(Enumerable.Range(0, 32).Except(originalKeys.Keys)),
+            "Preview counts only physically available slots, including reservations from older builds.");
+        single.SetKey(homeId, preview.Slots[0], sample);
+        var selectedKey = new Dictionary<int, GeuttunDeckKey> { [0] = sample };
+        var stable = File.ReadAllBytes(single.FilePath);
+        try { single.MoveKeys(sourceId, from, homeId, selectedKey, preview); }
+        catch (InvalidOperationException) { }
+        Check(stable.SequenceEqual(File.ReadAllBytes(single.FilePath)), "A destination that changed after opening the menu must be reviewed.");
+        var currentTarget = single.MoveTargets(sourceId, from).Single(p => p.Id == homeId);
+        single.MoveKeys(sourceId, from, homeId, selectedKey, currentTarget);
+        var arrived = old.Read().Pages.Single(p => p.Id == homeId).Keys;
+        Check(arrived[currentTarget.Slots[0]] == sample && originalKeys.All(p => arrived[p.Key] == p.Value),
+            "Movement uses the previewed slot and preserves all live and hidden bindings.");
+        Console.WriteLine("PASS Named copy retains launcher and hidden bindings, move preview excludes protected slots and rejects stale destinations.");
         Console.WriteLine("PASS Multi-profile copy, remapped links, batch page transfer, delete/undo/redo, exclusive app bindings, stale and capacity checks.");
     }
 }

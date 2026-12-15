@@ -21,6 +21,7 @@ internal static class GeuttunDeckHistoryChecks
         try
         {
             CheckRoundTrip(root.FullName);
+            CheckProfileEdits(root.FullName);
             CheckExternalChange(root.FullName);
             CheckIsolation(root.FullName);
             CheckForgottenSessions(root.FullName);
@@ -34,6 +35,35 @@ internal static class GeuttunDeckHistoryChecks
         finally { root.Delete(recursive: true); }
         if (args[0] == "--xl-history") DesktopLayerChecks.RunOnFixtureDesktop("--xl-history-view-child");
         return true;
+    }
+
+    private static void CheckProfileEdits(string root)
+    {
+        var store = Store(root, "profile-preservation");
+        var original = store.ActiveProfile(store.Read());
+        var work = store.ActiveProfile(store.AddProfile("업무"));
+        var paste = store.PasteProfiles(store.CopyProfiles(new HashSet<string> { work }), store.ProfileRevision);
+        var clone = store.ActiveProfile(paste);
+        store.RenameProfile(original, "계속 사용");
+        var latest = store.SetProfileApps(work, ["editor.exe"]);
+        var undone = store.ApplyHistory(false, latest)!.Value.State;
+        bool Preserved(GeuttunDeckState saved) =>
+            saved.Profiles!.Single(p => p.Id == original).Name == "계속 사용" &&
+            saved.Profiles!.Single(p => p.Id == work).Apps is ["editor.exe"];
+        Need(Preserved(undone) && undone.Profiles!.Count == 2,
+            "Undo paste must preserve later names and app links on surviving profiles.");
+        var again = store.ApplyHistory(true)!.Value.State;
+        Need(Preserved(again) && store.ActiveProfile(again) == clone, "Redo must preserve later changes.");
+        var configured = store.SetProfileApps(clone, ["explorer.exe"]);
+        var bytes = File.ReadAllBytes(store.FilePath);
+        try { store.ApplyHistory(false, configured); }
+        catch (InvalidOperationException) { }
+        Need(bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Undo must not discard a newly assigned app.");
+        var afterRemoval = store.RemoveProfile(work);
+        Need(afterRemoval.Profiles!.Count == 2 && store.ApplyHistory(false, afterRemoval)?.State.Profiles?.Count == 3,
+            "Single profile removal has the same undo path as batch removal.");
+        Need(store.ApplyHistory(true)?.State.Profiles?.Count == 2, "Redo only removes the chosen profile.");
+        Console.WriteLine("PASS Profile undo preserves newer metadata, protects new links and covers single deletion.");
     }
 
     private static void CheckRoundTrip(string root)

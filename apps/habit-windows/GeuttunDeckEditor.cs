@@ -70,6 +70,22 @@ internal static partial class GeuttunDeckEditor
         return button;
     }
 
+    internal static void AddSwatches(Panel panel, Style chip, Action<string> apply, bool multiple = false)
+    {
+        foreach (var swatch in Swatches)
+        {
+            var label = multiple ? $"선택한 키에 {swatch.Name}색 적용" : swatch.Name;
+            var pick = Command(label, () => apply(swatch.Color), secondaryStyle: chip);
+            pick.Padding = new Thickness(4);
+            pick.Width = 31;
+            pick.MinHeight = 30;
+            pick.ToolTip = label;
+            pick.Content = new Border { Width = 13, Height = 13, CornerRadius = new CornerRadius(7),
+                Background = (Brush)new BrushConverter().ConvertFromString(swatch.Color)! };
+            panel.Children.Add(pick);
+        }
+    }
+
     private static TextBox Field(string name, string value, int max, bool autoSave = false)
     {
         var field = new TextBox { Text = value, MaxLength = max, MinHeight = 30, Padding = new Thickness(7, 4, 7, 4) };
@@ -398,21 +414,11 @@ internal static partial class GeuttunDeckEditor
             if (field != composing) timer.Start();
         }
 
-        foreach (var swatch in Swatches)
+        AddSwatches(colors, chip, value =>
         {
-            var pick = FormCommand(swatch.Name, () =>
-            {
-                color.Text = swatch.Color;
-                Changed();
-            });
-            pick.Padding = new Thickness(4);
-            pick.Width = 31;
-            pick.MinHeight = 30;
-            pick.ToolTip = swatch.Name;
-            pick.Content = new Border { Width = 13, Height = 13, CornerRadius = new CornerRadius(7),
-                Background = (Brush)new BrushConverter().ConvertFromString(swatch.Color)! };
-            colors.Children.Add(pick);
-        }
+            color.Text = value;
+            Changed();
+        });
         pickImage.Click += (_, _) =>
         {
             var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = "키 이미지|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico", CheckFileExists = true };

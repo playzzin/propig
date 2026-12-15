@@ -5,22 +5,40 @@ internal sealed partial class GeuttunDeckStore
     // All payloads stay in this store's session. The clipboard receives only a random reference.
     internal sealed record ProfileBundle(GeuttunDeckProfile[] Profiles, string Active, string? ReturnTo, bool LegacySingle)
     {
-        internal void Restore(GeuttunDeckState state)
+        internal void Restore(GeuttunDeckState state, ProfileBundle expected)
         {
             PrepareProfiles(state);
-            var active = Profiles.Single(p => p.Id == Active);
+            // Names and automatic switching are saved independently of key history. A later
+            // assignment must survive undo, or block undo if its owner would disappear.
+            var current = state.Profiles!.ToDictionary(p => p.Id);
+            if (state.ActiveProfileId != expected.Active || current.Count != expected.Profiles.Length ||
+                expected.Profiles.Any(p => !current.ContainsKey(p.Id)))
+                throw new InvalidOperationException(MissingProfile);
+            foreach (var previous in expected.Profiles)
+            {
+                if (Profiles.Any(p => p.Id == previous.Id)) continue;
+                var live = current[previous.Id];
+                if (live.Name != previous.Name || live.LauncherProfileId != previous.LauncherProfileId ||
+                    !(live.Apps ?? []).SequenceEqual(previous.Apps ?? []))
+                    throw new InvalidOperationException($"‘{live.Name}’의 이름이나 연결이 바뀌어 프로필을 보존했어요. 삭제하려면 프로필 정리를 사용하세요.");
+            }
+            var restored = Profiles.Select(p => current.TryGetValue(p.Id, out var live)
+                ? p with { Name = live.Name, Apps = live.Apps, LauncherProfileId = live.LauncherProfileId }
+                : p).ToArray();
+            var active = restored.Single(p => p.Id == Active);
             state.ActiveProfileId = Active;
             state.AutoProfileReturnId = ReturnTo;
             state.Pages = CopyPayload(active.Pages!);
             state.ActivePageId = active.ActivePageId!;
-            if (LegacySingle && !state.AutoProfilesLocked && state.AutoProfilesPaused == null)
+            if (LegacySingle && !state.AutoProfilesLocked && state.AutoProfilesPaused == null &&
+                active is { Name: DefaultProfileName, Apps: null, LauncherProfileId: null })
             {
                 state.Version = 1;
                 state.ActiveProfileId = null;
                 state.Profiles = null;
                 return;
             }
-            state.Profiles = Profiles.Select(p => p.Id == Active ? p with { Pages = null, ActivePageId = null }
+            state.Profiles = restored.Select(p => p.Id == Active ? p with { Pages = null, ActivePageId = null }
                 : p with { Pages = CopyPayload(p.Pages!) }).ToList();
         }
 
@@ -57,7 +75,7 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckHistory.FileRevision? ProfileRevision => ReadHistoryRevision();
 
     private GeuttunDeckState EditProfiles(GeuttunDeckHistory.FileRevision? expected, string label,
-        Action<GeuttunDeckState> edit)
+        Action<GeuttunDeckState, ProfileBundle> edit)
     {
         List<ReservedDeckKey> reserved = [];
         ProfileBundle? before = null, after = null;
@@ -68,7 +86,7 @@ internal sealed partial class GeuttunDeckStore
             before = CaptureBundle(state, reserved);
             layout = GeuttunDeckHistory.Layout.Capture(state, null, reserved);
             PrepareProfiles(state);
-            edit(state);
+            edit(state, before);
             after = CaptureBundle(state, reserved);
         }, afterWrite: state =>
         {
@@ -80,16 +98,28 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckState PasteProfiles(ProfileBundle source, GeuttunDeckHistory.FileRevision? expected) =>
-        EditProfiles(expected, $"프로필 {source.Profiles.Length}개 붙여넣기", state =>
+        EditProfiles(expected, $"프로필 {source.Profiles.Length}개 붙여넣기",
+            (state, _) => InsertCopies(state, source.Profiles));
+
+    internal GeuttunDeckState DuplicateProfile(string id, string name) =>
+        EditProfiles(ProfileRevision, "프로필 복제", (state, before) =>
         {
-            if (state.Profiles!.Count + source.Profiles.Length > MaxProfiles)
-                throw new InvalidOperationException($"프로필은 최대 {MaxProfiles}개예요. 붙여넣을 자리가 부족합니다.");
-            var names = state.Profiles.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var ids = source.Profiles.ToDictionary(p => p.Id, _ => NewId());
-            var first = state.Profiles.Count;
-            foreach (var profile in source.Profiles)
+            var item = before.Profiles.SingleOrDefault(p => p.Id == id) ?? throw new InvalidOperationException(MissingProfile);
+            InsertCopies(state, [item], ProfileName(name));
+        });
+
+    private void InsertCopies(GeuttunDeckState state, GeuttunDeckProfile[] source, string? customName = null)
+    {
+        if (state.Profiles!.Count + source.Length > MaxProfiles)
+            throw new InvalidOperationException($"프로필은 최대 {MaxProfiles}개예요. 붙여넣을 자리가 부족합니다.");
+        var names = state.Profiles.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ids = source.ToDictionary(p => p.Id, _ => NewId());
+        var first = state.Profiles.Count;
+        foreach (var profile in source)
+        {
+            var name = customName;
+            if (name == null)
             {
-                string name;
                 int i = 1;
                 do
                 {
@@ -99,21 +129,22 @@ internal sealed partial class GeuttunDeckStore
                     name = profile.Name[..length].TrimEnd() + suffix;
                     i++;
                 } while (!names.Add(name));
-                var (pages, selected) = CopyPages(profile.Pages!, profile.ActivePageId!, verifyArtwork: false);
-                foreach (var page in pages)
-                foreach (var (slot,key) in page.Keys.ToArray())
-                    if (key.Action == GeuttunDeckActions.Profile && ids.TryGetValue(key.Target, out var target))
-                        page.Keys[slot] = key with { Target = target };
-                // A process can switch to one profile only. Preserve the original exclusive app assignment.
-                state.Profiles.Add(profile with { Id = ids[profile.Id], Name = name, Pages = pages,
-                    ActivePageId = selected, Apps = null });
             }
-            Activate(state, first);
-        });
+            var (pages, selected) = CopyPages(profile.Pages!, profile.ActivePageId!, verifyArtwork: false);
+            foreach (var page in pages)
+            foreach (var (slot, key) in page.Keys.ToArray())
+                if (key.Action == GeuttunDeckActions.Profile && ids.TryGetValue(key.Target, out var target))
+                    page.Keys[slot] = key with { Target = target };
+            // A process can switch to one profile only. Preserve the original exclusive app assignment.
+            state.Profiles.Add(profile with { Id = ids[profile.Id], Name = name, Pages = pages,
+                ActivePageId = selected, Apps = null });
+        }
+        Activate(state, first);
+    }
 
     internal GeuttunDeckState OrganizeProfiles(IReadOnlySet<string> ids, string? destination,
         GeuttunDeckHistory.FileRevision? expected) =>
-        EditProfiles(expected, $"프로필 {ids.Count}개 " + (destination == null ? "삭제" : "페이지 이동"), state =>
+        EditProfiles(expected, $"프로필 {ids.Count}개 " + (destination == null ? "삭제" : "페이지 이동"), (state, _) =>
         {
             var profiles = state.Profiles!;
             if (ids.Count == 0 || profiles.Count(p => ids.Contains(p.Id)) != ids.Count)
@@ -122,7 +153,12 @@ internal sealed partial class GeuttunDeckStore
                 throw new InvalidOperationException("프로필을 하나 이상 남겨 주세요.");
             if (destination == null)
             {
-                if (ids.Contains(ActiveProfile(state))) Activate(state, profiles.FindIndex(p => !ids.Contains(p.Id)));
+                if (ids.Contains(ActiveProfile(state)))
+                {
+                    int index = ProfileIndex(state, ActiveProfile(state));
+                    int next = profiles.FindIndex(index + 1, p => !ids.Contains(p.Id));
+                    Activate(state, next >= 0 ? next : profiles.FindLastIndex(p => !ids.Contains(p.Id)));
+                }
                 if (state.AutoProfileReturnId is { } old && ids.Contains(old)) state.AutoProfileReturnId = null;
                 profiles.RemoveAll(p => ids.Contains(p.Id));
                 return;
@@ -143,7 +179,24 @@ internal sealed partial class GeuttunDeckStore
             state.ActivePageId = moved.First(p => !p.IsGroup).Id;
         });
 
-    internal GeuttunDeckState MoveKeys(string profile, string from, string to, IReadOnlyDictionary<int,GeuttunDeckKey> expected)
+    internal sealed record MoveTarget(string Id, string Name, int[] Slots);
+
+    // Older bindings can look like blank slots. Preview and commit must exclude the same ones.
+    private static int[] Vacancies(GeuttunDeckState state, GeuttunDeckPage page, List<ReservedDeckKey> reserved) =>
+        Enumerable.Range(0, GeuttunDeckGrid.For(state).Capacity)
+            .Where(i => !page.Keys.ContainsKey(i) && !reserved.Any(r => r.Keys == page.Keys && r.Slot == i)).ToArray();
+
+    internal MoveTarget[] MoveTargets(string profile, string from)
+    {
+        List<ReservedDeckKey> reserved = [];
+        var state = Load(historyKeys: reserved);
+        if (ActiveProfile(state) != profile || state.ActivePageId != from) throw new InvalidOperationException(Changed);
+        return VisiblePages(state).Where(p => p.Id != from)
+            .Select(p => new MoveTarget(p.Id, p.Name, Vacancies(state, p, reserved))).ToArray();
+    }
+
+    internal GeuttunDeckState MoveKeys(string profile, string from, string to, IReadOnlyDictionary<int, GeuttunDeckKey> expected,
+        MoveTarget? preview = null)
     {
         List<ReservedDeckKey> reserved = [];
         return EditLayout(state =>
@@ -154,13 +207,15 @@ internal sealed partial class GeuttunDeckStore
             var target = Page(state, to);
             if (target.IsGroup || expected.Any(pair => source.Keys.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new InvalidOperationException(Changed);
-            var free = new Queue<int>(Enumerable.Range(0, GeuttunDeckGrid.For(state).Capacity)
-                .Where(i => !target.Keys.ContainsKey(i) && !reserved.Any(r => r.Keys == target.Keys && r.Slot == i)));
-            if (free.Count < expected.Count)
-                throw new InvalidOperationException($"‘{target.Name}’ 빈칸 {free.Count}개 · {expected.Count}개가 필요해요. 이동하지 않았습니다.");
-            foreach (var (slot,key) in expected.OrderBy(pair => pair.Key))
+            var free = Vacancies(state, target, reserved);
+            if (preview != null && (preview.Id != to || preview.Name != target.Name || !free.SequenceEqual(preview.Slots)))
+                throw new InvalidOperationException("이동할 페이지가 바뀌었어요. 빈칸을 다시 확인해 주세요.");
+            if (free.Length < expected.Count)
+                throw new InvalidOperationException($"‘{target.Name}’ 빈칸 {free.Length}개 · {expected.Count}개가 필요해요. 이동하지 않았습니다.");
+            int index = 0;
+            foreach (var (slot, key) in expected.OrderBy(pair => pair.Key))
             {
-                int next = free.Dequeue();
+                int next = free[index++];
                 var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
                 if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
                 source.Keys.Remove(slot);

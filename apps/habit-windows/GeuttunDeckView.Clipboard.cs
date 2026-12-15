@@ -18,7 +18,8 @@ internal sealed partial class GeuttunDeckView
 
     private void CopySelection()
     {
-        if (!CanSelectKeys || !HasMultiSelection) return;
+        if (!CanSelectKeys || !UsesCheckedKeys || selectedSlots.Count == 0) return;
+        if (selectedSlots.Count == 1) { CopyBinding(selectedSlots.Min); return; }
         CopyBindings([.. selectedSlots], isBlock: true);
     }
 

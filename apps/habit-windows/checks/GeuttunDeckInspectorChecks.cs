@@ -258,7 +258,7 @@ internal static class GeuttunDeckInspectorChecks
         }
     }
 
-    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false)
+    internal static bool WithModifiers(ModifierKeys modifiers, Func<bool> action)
     {
         var original = new byte[256];
         Check(GetKeyboardState(original), "Read the private fixture thread's keyboard state.");
@@ -269,6 +269,14 @@ internal static class GeuttunDeckInspectorChecks
         try
         {
             Check(SetKeyboardState(keys) && Keyboard.Modifiers == modifiers, "Set modifiers on the fixture thread.");
+            return action();
+        }
+        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
+    }
+
+    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false) =>
+        WithModifiers(modifiers, () =>
+        {
             var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(source), Environment.TickCount, key)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = source };
             if (imeProcessed)
@@ -280,9 +288,7 @@ internal static class GeuttunDeckInspectorChecks
                 source.RaiseEvent(input);
             }
             return input.Handled;
-        }
-        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
-    }
+        });
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -325,7 +331,13 @@ internal static class GeuttunDeckInspectorChecks
 
     private static void Press(Button button)
     {
-        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        // The inspector scenario specifies plain clicks. Never inherit a modifier key
+        // sampled when the worker thread entered its private desktop.
+        WithModifiers(ModifierKeys.None, () =>
+        {
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            return true;
+        });
         Pump();
     }
 

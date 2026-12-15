@@ -203,7 +203,8 @@ internal sealed partial class GeuttunDeckStore
                     if (!expected.Matches(state)) throw StaleHistory();
                     if (visible != null && (ActiveProfile(visible) != ActiveProfile(state) || !expected.Matches(visible)))
                         throw new InvalidOperationException("화면을 표시한 뒤 그뚠뎃 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
-                    if ((redo ? entry.ProfilesAfter : entry.ProfilesBefore) is { } bundle) bundle.Restore(state);
+                    if (entry.ProfilesBefore is { } before && entry.ProfilesAfter is { } after)
+                        (redo ? after : before).Restore(state, redo ? before : after);
                     else RestoreLayout(state, expected, target);
                 }, afterWrite: s => history.Advance(redo, ActiveProfile(s)), replayingHistory: true,
                     keepProfileHistory: entry.ProfilesBefore != null, forceSnapshot: entry.ProfilesBefore != null,
