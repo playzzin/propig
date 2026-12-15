@@ -108,6 +108,8 @@ internal sealed partial class GeuttunDeckView
         // Large horizontal touch panels need larger navigation targets, without changing the key numbers.
         var touch=!editing && !CompactVisit && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
         double zoom=touch ? Math.Min(1.48,Math.Min(ActualHeight/480,ActualWidth/1450)) : 1;
+        if (!touch && !editing && !InWidgetSettings && host?.IsDeckFullscreen == true)
+            zoom = Math.Clamp(Math.Min(ActualWidth / 1160, ActualHeight / 680), 1, 2.5);
         if(Math.Abs(Layout.LayoutTransform.Value.M11-zoom)>.01)
             Layout.LayoutTransform=zoom==1 ? System.Windows.Media.Transform.Identity : new System.Windows.Media.ScaleTransform(zoom,zoom);
         MonitorRow.MaxWidth=touch?670:double.PositiveInfinity;
@@ -124,7 +126,7 @@ internal sealed partial class GeuttunDeckView
         FindKey.IsEnabled = state != null;
         FindLabel.Visibility = ActualWidth >= 700 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
         FindHotkey.Visibility = ActualWidth >= 900 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
-        ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null ? Visibility.Visible : Visibility.Collapsed;
+        ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null && host?.IsDeckFullscreen != true ? Visibility.Visible : Visibility.Collapsed;
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings || CompactVisit ? Visibility.Collapsed : Visibility.Visible;
         ProfileLabel.Visibility = roomy && !InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
@@ -176,7 +178,8 @@ internal sealed partial class GeuttunDeckView
         chip.Content ??= text;
         if (selected)
         {
-            chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+            chip.SetResourceReference(BackgroundProperty, editing || appearance.Classic
+                ? "GeuttunBrushChromeChoiceSelected" : "DeckLauncherSelected");
         }
         AutomationProperties.SetName(chip, name);
         AutomationProperties.SetAutomationId(chip, id);
@@ -231,7 +234,9 @@ internal sealed partial class GeuttunDeckView
         if (overflow) room = Math.Max(0, room - 29);
         int count = overflow ? Math.Clamp((int)(room / 90), 1, profiles.Count) : profiles.Count;
         int start = Math.Clamp(index - count / 2, 0, profiles.Count - count);
-        int width = (int)Math.Clamp(room / count - 4, 1, 154);
+        // The active chip also carries an 18 DIP profile icon. Reserve its space before sharing the rest.
+        int icon = !editing && !appearance.Classic && !SystemParameters.HighContrast && room / count >= 89 ? 18 : 0;
+        int width = (int)Math.Clamp((room - icon) / count - 4, 1, 154);
         for (int i = start; i < start + count; i++)
         {
             var (id, name) = profiles[i];
@@ -241,7 +246,7 @@ internal sealed partial class GeuttunDeckView
                 if (!current() || state == null || store.ActiveProfile(state) == id ||
                     !store.Profiles(state).Any(p => p.Id == id)) return;
                 Change(() => store.SelectProfile(id));
-            }, width);
+            }, selected ? Math.Min(width + icon, 154) : width);
             chip.Tag = id;
             ProfileChips.Children.Add(chip);
             if (selected && hadFocus) chip.Focus();

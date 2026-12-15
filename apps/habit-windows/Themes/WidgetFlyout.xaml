@@ -126,16 +126,17 @@
     </Style>
     <Style x:Key="XlList" TargetType="ComboBox">
         <Setter Property="Foreground" Value="{DynamicResource HabitText}"/>
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceRaised}"/>
         <Setter Property="MaxDropDownHeight" Value="320"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
                     <Grid>
-                        <ToggleButton Focusable="False" ClickMode="Press"
+                        <ToggleButton Focusable="False" ClickMode="Press" Background="{TemplateBinding Background}"
                                       IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="Field" Background="{DynamicResource GeuttunBrushSurfaceRaised}"
+                                    <Border x:Name="Field" Background="{TemplateBinding Background}"
                                             BorderBrush="{DynamicResource WidgetFlatEdge}" BorderThickness="1" CornerRadius="8">
                                         <Path Data="M 0,0 L 3,3 L 6,0" StrokeThickness="1.2" Stroke="{DynamicResource HabitText}"
                                               Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Right"/>

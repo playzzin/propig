@@ -48,7 +48,15 @@ internal sealed partial class ProPigWindow : Window
     public static readonly DependencyProperty IsEditingLayoutProperty =
         DependencyProperty.Register(nameof(IsEditingLayout), typeof(bool), typeof(ProPigWindow),
             new PropertyMetadata(false, (element, _) => ((ProPigWindow)element).ResetHoverEffect()));
-    public bool IsEditingLayout { get => (bool)GetValue(IsEditingLayoutProperty); internal set => SetValue(IsEditingLayoutProperty, value); }
+    public bool IsEditingLayout
+    {
+        get => (bool)GetValue(IsEditingLayoutProperty);
+        internal set
+        {
+            if (value) ExitDeckFullscreen();
+            SetValue(IsEditingLayoutProperty, value);
+        }
+    }
     private static readonly DependencyPropertyKey HasXlFramePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(HasXlFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty HasXlFrameProperty = HasXlFramePropertyKey.DependencyProperty;
@@ -145,6 +153,7 @@ internal sealed partial class ProPigWindow : Window
     {
         get
         {
+            if (deckHome != null) return deckHome.Bounds;
             var bounds = RestoreBounds;
             if (IsWidgetCollapsed && !bounds.IsEmpty)
             {
@@ -155,7 +164,7 @@ internal sealed partial class ProPigWindow : Window
         }
     }
 
-    internal bool WidgetWasMaximized => IsWidgetCollapsed ? expandedMaximized : WindowState == WindowState.Maximized;
+    internal bool WidgetWasMaximized => deckHome?.Maximized ?? (IsWidgetCollapsed ? expandedMaximized : WindowState == WindowState.Maximized);
 
     internal bool RestoreWidgetGeometry(Rect bounds, WidgetMonitorAnchor? anchor, Rect originalWork, bool maximized)
     {
@@ -180,6 +189,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal void SetWidgetSize(Size size, Rect work)
     {
+        ExitDeckFullscreen();
         WindowState = WindowState.Normal;
         if (HasLauncherDock)
         {
@@ -218,6 +228,7 @@ internal sealed partial class ProPigWindow : Window
     internal void SetWidgetCollapsed(bool collapsed)
     {
         if (collapsed == IsWidgetCollapsed) return;
+        ExitDeckFullscreen();
         if (!collapsed)
         {
             var work = MonitorWorkArea();
@@ -353,9 +364,10 @@ internal sealed partial class ProPigWindow : Window
     {
         if (HasLauncherDock) return;
         var chrome = WindowChrome.GetWindowChrome(this);
-        var edge = IsLayoutLocked || IsWidgetCollapsed ? 0 : ResizeBorder;
+        if (HasXlFrame) chrome.CornerRadius = IsDeckFullscreen ? default : WidgetCorners;
+        var edge = IsLayoutLocked || IsWidgetCollapsed || IsDeckFullscreen ? 0 : ResizeBorder;
         chrome.ResizeBorderThickness = new Thickness(edge);
-        chrome.CaptionHeight = (IsDesktopWidget ? WidgetTitleBarHeight : TitleBarHeight) - edge + Padding.Top;
+        chrome.CaptionHeight = IsDeckFullscreen ? 0 : (IsDesktopWidget ? WidgetTitleBarHeight : TitleBarHeight) - edge + Padding.Top;
     }
 
     internal Rect MonitorWorkArea()
@@ -409,6 +421,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal WidgetMonitorAnchor? CaptureMonitorAnchor(Rect bounds)
     {
+        if (deckHome != null) return deckHome.Anchor;
         var hwnd = new WindowInteropHelper(this).Handle;
         var dpi = GetDpiForWindow(hwnd);
         if (dpi == 0 || ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return null;
@@ -431,6 +444,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal void MoveToWidgetMonitor(WidgetMonitor monitor, Rect bounds)
     {
+        ExitDeckFullscreen();
         Width = bounds.Width;
         Height = bounds.Height;
         PositionOnMonitor(monitor, bounds);

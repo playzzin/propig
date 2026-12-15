@@ -25,6 +25,7 @@ internal sealed partial class ProPigWindow
         changeWidgetOptions = setWindow;
         openAppearanceSettings = () => configure(WidgetSettingsTab.Appearance);
         SetValue(HasXlFramePropertyKey, entry.Surface == DesktopSurface.GeuttunXL);
+        if (HasXlFrame) SetupDeckFullscreen();
         if (PcMiraBoxModel.IsDeck(entry.Surface))
             SetValue(HasMiraSkinFramePropertyKey, true);
         if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))
@@ -50,7 +51,7 @@ internal sealed partial class ProPigWindow
             return item;
         }
         var presets = WidgetPresentation.Sizes(entry);
-        bool AllowedPreset(object? parameter) => !IsLayoutLocked && parameter is Size size && presets.Any(p => p.Size == size);
+        bool AllowedPreset(object? parameter) => !IsLayoutLocked && !IsDeckFullscreen && parameter is Size size && presets.Any(p => p.Size == size);
         CommandBindings.Add(new CommandBinding(WidgetSizePresetCommand, (_, e) =>
         {
             if (AllowedPreset(e.Parameter)) resize((Size)e.Parameter);
@@ -106,7 +107,7 @@ internal sealed partial class ProPigWindow
         context.Opened += (_, _) =>
         {
             SetWidgetMenuActive(true);
-            sizes.IsEnabled = !IsLayoutLocked;
+            sizes.IsEnabled = !IsLayoutLocked && !IsDeckFullscreen;
             if (HasXlFrame)
             {
                 layoutLock.Icon = WidgetFlyout.Icon(IsLayoutLocked ? "\uE785" : "\uE72E");
@@ -144,6 +145,8 @@ internal sealed partial class ProPigWindow
                 const int wmExitSizeMove = 0x0232, wmMoving = 0x0216, wmCancelMode = 0x001F;
                 const int wmNcRightButtonUp = 0x00A5, caption = 2;
                 if (WorkspaceReconnect.DeviceChanged(message, command)) CurrentDeck?.ResetDeviceContacts();
+                if (IsDeckFullscreen && message is 0x007E or 0x02E0) // Display topology / DPI changed.
+                    Dispatcher.BeginInvoke(new Action(() => { if (IsLoaded) ExitDeckFullscreen(); }));
                 if (message is 0x001A or 0x031A or 0x007E or 0x02E0) Dispatcher.BeginInvoke(new Action(ResetHoverEffect));
                 if (message == wmNcRightButtonUp && command == caption)
                 {
@@ -162,7 +165,7 @@ internal sealed partial class ProPigWindow
                 {
                     var action = command & 0xFFF0;
                     if (action == scClose) { handled = true; RequestClose(); }
-                    else if (IsLayoutLocked && action is scMove or scSize or scMaximize) handled = true;
+                    else if ((IsLayoutLocked || IsDeckFullscreen) && action is scMove or scSize or scMaximize) handled = true;
                 }
                 return 0;
             });

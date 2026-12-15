@@ -60,6 +60,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 AutomationProperties.GetItemStatus(Id<Button>(view, "GeuttunXLMonitor-" + displays[1].Id)) == "선택됨",
                 "Choose a display by stable ID without a second row of text.");
             Capture(host, "xl-navigation.png");
+            CheckDeckFullscreen(host, view, store);
             var frame = (Border)host.Template.FindName("Frame",host);
             var title = (Border)host.Template.FindName("TitleBar",host);
             var key = (Button)((UniformGrid)view.FindName("Keys")).Children[0];
@@ -135,6 +136,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 unchanged.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Widget settings are still reachable and poses do not write xl.json.");
 
             host.Width = 364; host.Height = 349; Pump();
+            Visible((Button)host.Template.FindName("DeckFullscreenButton", host));
             Visible(Profile(first)); Visible(list); Visible((Button)view.FindName("Edit"));
             list.SelectedItem = list.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, meeting));
             Pump();

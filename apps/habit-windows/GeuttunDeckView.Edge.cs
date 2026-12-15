@@ -18,7 +18,7 @@ internal sealed partial class GeuttunDeckView
     private int addSlot = -1;
     private bool Gathered => appearance.Gather && !appearance.Classic && !editing && Page is { Background: null };
     private bool Packed => CompactVisit || Gathered;
-    private bool CompactVisit => visitingEdge && !editing && !appearance.Classic && Page is { Background: null };
+    private bool CompactVisit => visitingEdge && host?.IsDeckFullscreen != true && !editing && !appearance.Classic && Page is { Background: null };
 
     private Size? EdgeSize(string pageId)
     {
@@ -32,6 +32,19 @@ internal sealed partial class GeuttunDeckView
     {
         if (visitingEdge == value) return;
         visitingEdge = value;
+        RefreshVisitLayout();
+    }
+
+    internal void FullscreenChanged()
+    {
+        RefreshEdges();
+        // Keep the visit alive while showing the original key grid, then pack the same slots on return.
+        if (visitingEdge) RefreshVisitLayout();
+        else if (IsLoaded && state != null) FitXL();
+    }
+
+    private void RefreshVisitLayout()
+    {
         if (!IsLoaded || state == null) return;
         var oldFree = addSlot;
         ArrangeRunKeys();
@@ -151,7 +164,7 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshEdges(bool force = false)
     {
-        if (host is not { IsVisible: true } window || !appearance.Enabled || edgeOpen == null || state == null || !IsLoaded)
+        if (host is not { IsVisible: true, IsDeckFullscreen: false } window || !appearance.Enabled || edgeOpen == null || state == null || !IsLoaded)
         {
             CloseEdges();
             return;

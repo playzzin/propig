@@ -133,6 +133,16 @@ internal sealed class WidgetThemeResources
             appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
         AddManagerBrushes(palette, colors);
+        // Reuse the launcher glass and button surfaces. Keep the deck's own font, accent and system contrast.
+        var launcher = QuickLauncherSkins.Palette(new LauncherAppearance(), isDark, colors != null);
+        palette.Add("DeckLauncherPanel", colors == null ? launcher.Panel : (Brush)palette["GeuttunBrushBackground"]);
+        palette.Add("DeckLauncherSlot", colors == null ? launcher.Slot : Brushes.Transparent);
+        palette.Add("DeckLauncherEdge", colors == null ? launcher.Edge : Brushes.Transparent);
+        palette.Add("DeckLauncherHover", launcher.Hover);
+        var selectedSurface = launcher.Accent.Clone();
+        selectedSurface.Opacity = isDark ? .32 : .16;
+        selectedSurface.Freeze();
+        palette.Add("DeckLauncherSelected", colors == null ? selectedSurface : (Brush)palette["GeuttunBrushChromeChoiceSelected"]);
         // Keep layout measurements stable when Windows contrast mode restores visible edges.
         palette.Add("WidgetFlatEdge", colors == null ? Brushes.Transparent : (Brush)palette["GeuttunBrushBorderStrong"]);
         palette.Add("WidgetChromeAppearance", appearance);

@@ -519,6 +519,8 @@
 
     <Geometry x:Key="ProPigMinimizeGlyph">M 1,6 H 11</Geometry>
     <Geometry x:Key="ProPigMaximizeGlyph">M 1,1 H 11 V 11 H 1 Z</Geometry>
+    <Geometry x:Key="DeckFullscreenGlyph">M 1,4 V 1 H 4 M 8,1 H 11 V 4 M 11,8 V 11 H 8 M 4,11 H 1 V 8</Geometry>
+    <Geometry x:Key="DeckExitFullscreenGlyph">M 4,1 V 4 H 1 M 8,1 V 4 H 11 M 11,8 H 8 V 11 M 4,11 V 8 H 1</Geometry>
     <Geometry x:Key="ProPigRestoreGlyph">M 4,4 V 1 H 11 V 8 H 8 M 1,4 H 8 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigCollapseGlyph">M 2,8 L 6,4 L 10,8</Geometry>
     <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
@@ -618,6 +620,10 @@
                                         <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
                                                 ToolTip="창 접기" AutomationProperties.Name="창 접기" />
+                                        <Button x:Name="DeckFullscreenButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                AutomationProperties.AutomationId="DeckFullscreenButton" AutomationProperties.Name="전체 화면"
+                                                AutomationProperties.AcceleratorKey="F11" ToolTip="전체 화면 (F11)" ToolTipService.ShowOnDisabled="True"
+                                                Content="{StaticResource DeckFullscreenGlyph}" Command="{x:Static local:ProPigWindow.ToggleDeckFullscreenCommand}"/>
                                         <Button x:Name="MinimizeButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
@@ -707,8 +713,15 @@
                             <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="HasXlFrame" Value="True">
-                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource DeckLauncherPanel}" />
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource WidgetFlatEdge}" />
+                            <Setter TargetName="DeckFullscreenButton" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsLayoutLocked" Value="True">
+                            <Setter TargetName="DeckFullscreenButton" Property="ToolTip" Value="이동·크기 잠금을 풀면 전체 화면을 사용할 수 있어요" />
+                        </Trigger>
+                        <Trigger Property="IsEditingLayout" Value="True">
+                            <Setter TargetName="DeckFullscreenButton" Property="ToolTip" Value="배치 편집을 마치면 전체 화면을 사용할 수 있어요" />
                         </Trigger>
                         <Trigger Property="HasMiraSkinFrame" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WidgetDeviceSkinSurface}" />
@@ -745,7 +758,20 @@
                             <Setter TargetName="ResizeButton" Property="ToolTip" Value="이전 크기로 복원" />
                             <Setter TargetName="ResizeButton" Property="AutomationProperties.Name" Value="이전 크기로 복원" />
                         </Trigger>
+                        <Trigger Property="IsDeckFullscreen" Value="True">
+                            <Setter TargetName="ClientArea" Property="Margin" Value="0" />
+                            <Setter TargetName="BottomEdge" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="CornerGrip" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="Frame" Property="CornerRadius" Value="0" />
+                            <Setter TargetName="TitleBar" Property="CornerRadius" Value="0" />
+                            <Setter TargetName="DeckFullscreenButton" Property="Content" Value="{StaticResource DeckExitFullscreenGlyph}" />
+                            <Setter TargetName="DeckFullscreenButton" Property="ToolTip" Value="전체 화면 종료 (Esc 또는 F11)" />
+                            <Setter TargetName="DeckFullscreenButton" Property="AutomationProperties.Name" Value="전체 화면 종료" />
+                            <Setter TargetName="DeckFullscreenButton" Property="Background" Value="{DynamicResource DeckLauncherSelected}" />
+                            <Setter TargetName="DeckFullscreenButton" Property="Foreground" Value="{DynamicResource HabitText}" />
+                        </Trigger>
                         <Trigger Property="IsWidgetCollapsed" Value="True">
+                            <Setter TargetName="DeckFullscreenButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />

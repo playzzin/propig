@@ -106,6 +106,22 @@ internal static partial class WidgetSessionChecks
             store.Read().Pages.Single(p => p.Id == shopping).Keys[18].Title == labels[8],
             "The side panel packs nine sparse keys and one free slot without changing indices.");
         GeuttunDeckEditorFlowChecks.Capture(window, "deck-shopping.png");
+        var visit = window.WidgetBounds;
+        var shoppingBytes = File.ReadAllBytes(store.FilePath);
+        Check(GeuttunDeckInspectorChecks.SendKey(deck, Key.F11), "Fullscreen is available during a side-tab visit.");
+        await Idle();
+        Check(window.IsDeckFullscreen && Rails().Length == 0 && keys.Columns == 8 && keys.Children.OfType<Button>().All(b => b.IsVisible),
+            "Fullscreen hides the temporary rails and restores the original key grid.");
+        GeuttunDeckEditorFlowChecks.Capture(window, "deck-shopping-fullscreen.png");
+        escape(window);
+        await Idle();
+        Check(!window.IsDeckFullscreen && window.WindowState == WindowState.Normal && window.SummonTopmost &&
+            (window.WidgetBounds.TopLeft - visit.TopLeft).Length < 1.6 && (window.WidgetBounds.BottomRight - visit.BottomRight).Length < 1.6 &&
+            Rails().Length == 2 && keys.Columns == 4 && packed.SequenceEqual(keys.Children.OfType<Button>().Where(b => b.IsVisible)) &&
+            shoppingBytes.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+            "First Escape restores the same compact visit without changing the shopping page or layout.");
+        rail = Rails().OrderBy(r => r.Left).Last();
+        Console.WriteLine("PASS side-tab fullscreen, grid, Escape to the same compact shopping page and both rails.");
         Press(detached);
         Check(store.Read().ActivePageId == shopping, "Detached tab ignored.");
         rail.Expand(true);

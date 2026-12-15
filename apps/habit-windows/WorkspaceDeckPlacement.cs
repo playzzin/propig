@@ -12,6 +12,7 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
 
     internal static WorkspaceFrame? Capture(ProPigWindow window, Screen[] screens)
     {
+        if (window.IsDeckFullscreen) return window.WindowedDeckFrame;
         var handle = new WindowInteropHelper(window).Handle;
         var frame = WindowsLaunchMonitor.Frame(handle, screens);
         if (frame == null || !window.IsWidgetCollapsed) return frame;
@@ -27,7 +28,8 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
     private bool Unchanged(ProPigWindow window, Screen[] screens)
     {
         if (after == null || !SameWindow(window) || window.IsWidgetCollapsed != temporary) return false;
-        var current = WindowsLaunchMonitor.Frame(new WindowInteropHelper(window).Handle, screens);
+        var current = window.IsDeckFullscreen ? window.WindowedDeckFrame :
+            WindowsLaunchMonitor.Frame(new WindowInteropHelper(window).Handle, screens);
         if (current == null) return false;
         var previous = screens.FirstOrDefault(d => d.Id == after.Display);
         return previous == null || current.Display == previous.Id && current.Show == after.Show &&
@@ -47,6 +49,7 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
         applying = true;
         try
         {
+            window.ExitDeckFullscreen();
             window.SetWidgetCollapsed(false);
             if (!WindowsLaunchMonitor.ApplyFrame(handle, target, goal)) return false;
             if (fallback)
@@ -73,6 +76,7 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
         applying = true;
         try
         {
+            window.ExitDeckFullscreen();
             window.SetWidgetCollapsed(false);
             if (!WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(window).Handle, target, before)) return false;
             window.SetWidgetCollapsed(wasFolded);

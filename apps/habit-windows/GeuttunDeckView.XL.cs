@@ -433,6 +433,9 @@ internal sealed partial class GeuttunDeckView
     public static readonly DependencyProperty LauncherFaceProperty = DependencyProperty.RegisterAttached(
         "LauncherFace", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
     public static bool GetLauncherFace(DependencyObject target) => (bool)target.GetValue(LauncherFaceProperty);
+    public static readonly DependencyProperty EmptyLauncherFaceProperty = DependencyProperty.RegisterAttached(
+        "EmptyLauncherFace", typeof(bool), typeof(GeuttunDeckView), new PropertyMetadata(false));
+    public static bool GetEmptyLauncherFace(DependencyObject target) => (bool)target.GetValue(EmptyLauncherFaceProperty);
 
     private void ShowAddTile(Grid grid, bool small)
     {
@@ -443,7 +446,8 @@ internal sealed partial class GeuttunDeckView
             HorizontalAlignment = HorizontalAlignment.Center, Child = icon };
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        tile.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccentSoft");
+        tile.SetResourceReference(Border.BackgroundProperty, !appearance.Classic && !SystemParameters.HighContrast
+            ? "DeckLauncherSelected" : "GeuttunBrushAccentSoft");
         var plus = new Viewbox { StretchDirection = StretchDirection.DownOnly, Margin = new(2, small ? 1 : 3, 2, 0), Child = tile };
         AutomationProperties.SetAutomationId(plus, "DeckAddHere");
         grid.Children.Add(plus);
@@ -465,6 +469,7 @@ internal sealed partial class GeuttunDeckView
         if (slot == 0) PreparePageBackground();
         var launcherFace = !editing && !appearance.Classic && backdropPicture == null && !SystemParameters.HighContrast;
         buttons[slot].SetValue(LauncherFaceProperty, launcherFace);
+        buttons[slot].SetValue(EmptyLauncherFaceProperty, launcherFace && key == null && slot != addSlot && !IsBackSlot(slot));
         if (IsBackSlot(slot))
         {
             var back = new TextBlock { Text = BackCaption, FontSize = 13, FontWeight = FontWeights.SemiBold,
