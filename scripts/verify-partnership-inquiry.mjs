@@ -58,7 +58,7 @@ async function resolveExecutablePath() {
 
 async function readSupportMail(link) {
   const href = await link.getAttribute('href');
-  assert.ok(href?.startsWith('mailto:support@propig.com?'), 'Inquiry CTA must target the support email.');
+  assert.ok(href?.startsWith('mailto:playzzin@gmail.com?'), 'Inquiry CTA must target the support email.');
   return new URL(href).searchParams;
 }
 
@@ -67,9 +67,11 @@ async function verifyProductContext(page, inquiryPath, productName) {
   assert.equal(response?.status(), 200, inquiryPath);
   // Wait for the interactive board before Playwright touches the server-rendered inputs.
   await page.locator('[data-partnership-hub][aria-busy="false"]').waitFor();
-  const contact = page.getByRole('link', { name: `${productName} 문의`, exact: true });
+  const contact = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-brief:visible')
+    .getByRole('link', { name: `${productName} 문의`, exact: true });
   const mail = await readSupportMail(contact);
-  assert.equal(mail.get('subject'), `[그뚠 제휴] ${productName} 문의`);
+  const category = inquiryPath.includes('/sponsorship') ? '후원' : '사업';
+  assert.equal(mail.get('subject'), `[제휴-${category}] ${productName} 문의`);
   assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${productName}`));
   assert.ok(mail.get('body')?.includes(`제품 ID: ${new URL(inquiryPath, baseUrl).searchParams.get('product')}`));
   return contact;
@@ -150,15 +152,24 @@ async function verifyViewport(browser, viewport) {
     await sheet.getByRole('heading', { level: 3 }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/corp/partnership/${chapter}`);
     assert.equal(new URL(page.url()).searchParams.get('product'), productId);
+    assert.equal(await page.locator('[data-story-chapter]:visible').count(), 1);
+    assert.equal(await page.locator('[data-ledger]:visible').count(), 1);
     const sheetMail = await readSupportMail(sheet.locator('a[href^="mailto:"]'));
     const current = await readSupportMail(contact);
+    const ledger = page.locator(`[data-partnership-hub][aria-busy="false"] [data-ledger="${chapter}"]:visible`);
+    await ledger.waitFor();
+    assert.equal(await ledger.locator('[data-entry]').count(), 6);
+    assert.equal(await ledger.getByRole('img').count(), 6);
+    assert.ok(await ledger.getByText(/실제 실적·수익률이 아닙니다/).isVisible());
     for (const draft of [sheetMail, current]) {
+      assert.ok(draft.get('subject')?.startsWith(`[제휴-${partnerLabels[chapter].split(' ')[0]}]`));
       assert.ok(draft.get('body')?.includes(`관심 있는 제휴: ${partnerLabels[chapter]}`));
       assert.ok(draft.get('body')?.includes(`제품 ID: ${productId}`));
     }
     await sheet.getByRole('button', { name: '주소 복사', exact: true }).waitFor();
     await sheet.getByRole('button', { name: '문의 내용 복사', exact: true }).waitFor();
     assert.ok(sheetMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
+    assert.equal(await sheet.getByText('playzzin@gmail.com', { exact: true }).count(), 1);
   }
   const sponsorshipMail = await readSupportMail(contact);
   assert.match(sponsorshipMail.get('body') ?? '', /관심 있는 제휴: 후원/);
@@ -176,6 +187,15 @@ async function verifyViewport(browser, viewport) {
   assert.match(negotiatedMail.get('body') ?? '', /농담 MOU: 5개 조항 모두 동의/);
   await verifyProductContext(page, `/corp/partnership/sponsorship?product=${productId}`, creEditorNames[productId]);
   await page.getByRole('img', { name: /후원금 사용 비율: 식대 90%/ }).waitFor();
+  const ending = page.locator('#sponsor-ending:visible');
+  for (const item of ['AI 도구 구독', 'OTT 구독', '클라우드 저장공간']) {
+    await ending.getByText(item, { exact: true }).waitFor();
+  }
+  const receipt = await ending.locator('dl dd').allTextContents();
+  const amounts = receipt.map(value => Number(value.replace(/\D/g, '')));
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  assert.equal(total, 1000000);
+  assert.equal(amounts.slice(0, 4).reduce((sum, amount) => sum + amount, 0), total * .9);
   const dimensions = await page.evaluate(() => ({
     viewport: window.innerWidth,
     documentWidth: document.documentElement.scrollWidth,
