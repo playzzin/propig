@@ -20,6 +20,14 @@ internal static partial class LauncherFeatureChecks
             group=state.Groups.Single();
             var prefs=LauncherPreferences.For(store,p=>p.VoiceNames=new(){[state.ActiveProfileId+"/"+group.Id]="코딩"});
             var names=GeuttunCommand.Catalog(store,state,prefs);
+            VoiceChoice[] voice=[new(group,"코딩"),new(new("other","문서",[]),"쓰기")];
+            Pass(VoiceChoice.AliasConflict(voice,group,"쓰 기",[]) &&
+                VoiceChoice.AliasConflict(voice,group,"그뚠뎃 개발 페이지 보여 줘",["개발"]) &&
+                VoiceChoice.AliasConflict(voice,group,"방금 배치 되돌려",[]) &&
+                !VoiceChoice.AliasConflict(voice,group,"편집",[]) &&
+                VoiceChoice.Match(voice,"코딩 작업 환경 열어").Single().Button==group &&
+                VoiceChoice.Match(voice,"코딩 환경 열어 줘").Single().Button==group,
+                "speech vocabulary matches Rust workspace forms and rejects alias collisions");
             const string query="청연 개발 환경 열어";
             Task<(GeuttunCommand? Match,string Message)> Ask(string text)=>GeuttunCommand.Interpret(text,names,default);
             Pass((await GeuttunCommand.Interpret(query,names,default,(_,_)=>Task.FromResult("old\tworkspace\t0"))).Match==null &&

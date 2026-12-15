@@ -7,11 +7,15 @@ internal static partial class LauncherFeatureChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if(args is ["--launcher-soak"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-soak-child",210000);
+        if(args is ["--launcher-soak"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-soak-child",(uint)(60000+SoakCycles()*37500));
         else if(args is ["--launcher-soak-child"]) DesktopLayerChecks.RunSta(Soak);
         else if(args is ["--jarvis"]) Commands().GetAwaiter().GetResult();
         else if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
         else if(args is ["--geuttun-package-child"]) Package();
+        else if(args is ["--launcher-upgrade"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-upgrade-child");
+        else if(args is ["--launcher-upgrade-child"]) DesktopLayerChecks.RunSta(LauncherUpgradeChecks.Run);
+        else if(args is ["--launcher-devices"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-devices-child",90000);
+        else if(args is ["--launcher-devices-child"]) DesktopLayerChecks.RunSta(Devices);
         else if(args is ["--deck-display"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-display-child",90000);
         else if(args is ["--deck-display-child"]) DesktopLayerChecks.RunSta(DeckDisplay);
         else if (args is ["--deck-time"]) TimeKeys();
@@ -33,10 +37,13 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-activity"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-activity-child",65000);
         else if(args is ["--launcher-activity-child"]) DesktopLayerChecks.RunSta(Activity);
         else if(args is ["--launcher-aigit"]) Rooms();
+        else if(args is ["--launcher-aigit-readonly"]) RoomsReadOnly().GetAwaiter().GetResult();
         else if(args is ["--launcher-share"]) Share();
         else if(args is ["--launcher-home-voice"]) HomeVoice().GetAwaiter().GetResult();
         else if(args is ["--launcher-first-use"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-first-use-child");
         else if(args is ["--launcher-first-use-child"]) DesktopLayerChecks.RunSta(QuickLauncherChecks.FirstUse);
+        else if(args is ["--launcher-code-pair"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-code-pair-child",120000);
+        else if(args is ["--launcher-code-pair-child"]) CodePair().GetAwaiter().GetResult();
         else if(args is ["--launcher-native"]) DesktopLayerChecks.RunOnFixtureDesktop("--workspace-native-child",60000);
         else if(args is ["--workspace-native-child"]) NativePair().GetAwaiter().GetResult();
         else if(args is ["--workspace-host",var token] && Guid.TryParseExact(token,"N",out _))
@@ -52,6 +59,7 @@ internal static partial class LauncherFeatureChecks
         Commands().GetAwaiter().GetResult();
         TryRun(["--geuttun-package"]);
         TryRun(["--deck-display"]);
+        TryRun(["--launcher-upgrade"]);
         TryRun(["--launcher-search"]);
         TryRun(["--launcher-first-use"]);
         TryRun(["--launcher-native"]);
@@ -67,6 +75,21 @@ internal static partial class LauncherFeatureChecks
     }
     private static void Workspaces()
     {
+        var display = Screens[0];
+        var anchored = new Rectangle(display.Work.X + 20, display.Work.Y + 30, 900, 600);
+        var reduced = new Rectangle(anchored.X, anchored.Y, 600, 400);
+        Pass(WorkspaceFrame.Capture(display, reduced).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced with { X = reduced.X + 12 }).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced with { Height = 375 }).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced, 3).DpiResize(display, anchored, 144, 96) &&
+            !WorkspaceFrame.Capture(display, reduced).DpiResize(display, anchored, 96, 96),
+            "DPI retry excludes moved, manually resized, maximized and same-scale windows");
+        var burst=new WorkspaceReconnect();
+        burst.Signal();
+        int stale=burst.Generation;
+        for(int i=0;i<30;i++) burst.Signal();
+        Pass(!burst.Retry(stale) && burst.Retry(burst.Generation) && burst.Retry(burst.Generation) &&
+            !burst.Retry(burst.Generation),"KVM burst prevents stale refresh and stops after two retries");
         var basis=new WorkspaceFrame(Screens[1].Id,.1,.15,.4,.5,3,true);
         Pass(new WorkspaceZones(0,25,75,50).At(0,basis)==basis,"current layout retains maximization and bounds");
         foreach(var d in new[]{Display(4,-3840,0,3840,2160),Display(5,0,0,2560,720),Display(6,-1707,-961,1707,961)})
@@ -172,6 +195,16 @@ internal static partial class LauncherFeatureChecks
         await engine.Reflow(degraded.Moves,false,()=>true,default);
         Pass(fake.Windows[0].Frame.Display==Screens[0].Id && degraded.Steps.Count(x=>x.Failed)==3 && launches==0,
             "workspace disconnect, temporary placement and return without launches");
+        var booting=fake.Windows[0];
+        fake.Windows.RemoveAt(0);
+        var returned=await engine.Reflow(degraded.Moves,false,()=>true,default);
+        Pass(returned.Length==3 && returned.Single(m=>m.Pending).Before.Handle==booting.Handle,
+            "KVM transient window absence retains only the missing placement as pending");
+        fake.Windows.Insert(0,booting);
+        var ready=await engine.Reflow(returned,false,()=>true,default);
+        Pass(ready.Length==3 && !ready.Any(m=>m.Pending) && ready[0].Before==degraded.Moves[0].Before &&
+            (await engine.Reflow(ready,true,()=>true,default)).Length==3 && launches==0,
+            "OS auto-return and transient window recovery keep undo history, no launches");
         fake.Windows.RemoveAt(3);
         fake.Missing=true;
         var missing=await Run();
@@ -182,6 +215,35 @@ internal static partial class LauncherFeatureChecks
         fake.Windows.Add(Window(0,121));
         var ambiguous=await Run();
         Pass(ambiguous.Steps[0].Failed && launches==1,"workspace indistinguishable windows skipped");
+        var saved=group.Workspace!.Seats[0]!;
+        var collision=saved with { ConfirmWindow=true };
+        var single=new WorkspaceScan(Screens,[Window(0,91)],true);
+        Pass(single.Match(Items[0],collision)==(null,true) &&
+            single.Match(Items[0],saved with {Project=@"D:\개발\청연"})==(null,true) &&
+            !System.Text.Json.JsonSerializer.Serialize(saved).Contains("ConfirmWindow"),
+            "same-name project survivor and unverified root never auto-reused, old seat encoding unchanged");
+        var full=Window(0,91) with {Caption=@"doc - D:\개발\청연 - Visual Studio Code"};
+        full=full with { Identity=LauncherWorkspace.Identity(full.Item,"Test",full.Caption) };
+        var evidence=single with {Windows=[full]};
+        var path=saved with {Project=@"D:\개발\청연",Identity=full.Identity};
+        Pass(evidence.Match(Items[0],path).Window==full &&
+            evidence.Candidates(path with {Project=@"D:\타사\청연"}).Length==0,
+            "explicit VS Code root must match the full path");
+        var other=fake.Windows[0];
+        var picked=await engine.Restore(group,()=>true,Start,_=>throw new Exception(),Deck,default,
+            choose:(_,_,_,options,_)=>new(options.Single(w=>w.Handle==121)));
+        Pass(!picked.Steps[0].Failed && picked.Moves[0].Before.Handle==121 && fake.Windows[0]==other && launches==1,
+            "explicit selection moves only the requested project without another launch");
+        var changed=await engine.Restore(group,()=>true,Start,_=>throw new Exception(),Deck,default,
+            choose:(_,_,_,options,_)=>{
+                fake.Windows[0]=fake.Windows[0] with { Born=DateTime.UtcNow };
+                return new(options.Single(w=>w.Handle==91));
+            });
+        Pass(changed.Steps[0].Failed && changed.Moves.Length==2 && launches==1,
+            "recycled selected handle rejected before move");
+        Pass(WorkspacePicker.Alias("2 · 기본",Screens[2])==Screens[2].Label &&
+            WorkspacePicker.Alias("3 · 오른쪽",Screens[3])=="제논엣지" &&
+            WorkspacePicker.Alias("ERP 검증",Screens[0])=="ERP 검증","monitor alias follows target and keeps custom names");
         var canceled=await engine.Restore(group,()=>true,Start,_=>false,Deck,new CancellationToken(true));
         Pass(canceled.Canceled && !LauncherWorkspaceSession.Busy,"workspace cancellation releases guard");
         foreach (double scale in new[]{1,1.25,1.5,2})

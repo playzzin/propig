@@ -106,7 +106,14 @@ internal sealed partial class QuickLauncherView
         var dialog=Dialog("그뚠뎃에 연결",640,590,Window.GetWindow(this));
         var preview=Text("");
         var confirm=Action("연결",()=>dialog.DialogResult=true,true);
-        var body=Body(dialog,Row(Action("취소",dialog.Close),confirm));
+        var back=Action("취소",dialog.Close);
+        back.IsCancel=true;
+        var bottom=new DockPanel();
+        var buttons=Row(back,confirm);
+        DockPanel.SetDock(buttons,Dock.Right);
+        bottom.Children.Add(buttons);
+        bottom.Children.Add(preview);
+        var body=Body(dialog,bottom);
         var profile=LauncherTools.Pick("프로필",profiles.Select(p=>p.ProfileName),Math.Max(0,Array.FindIndex(profiles,
             p=>p.Profile==group.Workspace?.Deck?.Profile)));
         var page=LauncherTools.Pick("페이지",[]);
@@ -115,10 +122,21 @@ internal sealed partial class QuickLauncherView
         var hint=Text("",true);
         var title=Text(group.Name,false,18);
         var image=GeuttunDeckArtwork.LoadKeyImage(group.Items[0].ValidImage?.Text)?.Create(36);
-        body.Children.Add(Card(Row((FrameworkElement?)image??Text(group.Workspace?.Icon??"▦",false,28),title)));
-        body.Children.Add(Row(Text("프로필"),profile,Text("페이지"),page));
+        var stats=Text("",true,12);
+        var vacant=Action("첫 빈 키",()=>{});
+        var header=new DockPanel();
+        var summary=Row(stats,vacant);
+        DockPanel.SetDock(summary,Dock.Right);
+        header.Children.Add(summary);
+        title.TextTrimming=TextTrimming.CharacterEllipsis;
+        title.TextWrapping=TextWrapping.NoWrap;
+        title.ToolTip=group.Name;
+        header.Children.Add(Row((FrameworkElement?)image??Text(group.Workspace?.Icon??"▦",false,26),title));
+        body.Children.Add(header);
+        body.Children.Add(Row(Text("프로필",true),profile,Text("페이지",true),page));
         body.Children.Add(Card(grid));
-        body.Children.Add(preview);
+        var notice=Text("",true,12);
+        body.Children.Add(notice);
         body.Children.Add(copy);
         body.Children.Add(hint);
         int selected=-1;
@@ -128,14 +146,39 @@ internal sealed partial class QuickLauncherView
         {
             bool clone=copy.IsChecked==true;
             confirm.Content=clone?"복사 후 연결":"연결";
+            System.Windows.Automation.AutomationProperties.SetName(confirm,confirm.Content.ToString());
+            vacant.IsEnabled=target?.Vacant.Length>0;
+            stats.Text=target==null?"":$"{target.Grid.Label}   ·   빈 키 {target.Vacant.Length}개";
+            notice.Text=target?.Grid.DeviceNotice(target.Grid,false)??"";
+            notice.Visibility=notice.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
             confirm.IsEnabled=selected>=0 && (!clone || state!.Groups.Count<QuickLauncherStore.MaxGroups);
             preview.Text=selected<0?(target?.Vacant.Length==0?"이 페이지에 빈 키가 없습니다.":"빈 키 번호를 선택하세요."):
-                $"{target!.ProfileName}   ›   {target.Name}   ›   {selected+1}번 키    ·    {state!.Profiles.First(p=>p.Id==state.ActiveProfileId).Name} / "+
-                (clone?QuickLauncherStore.ShortName(group.Name," 복사본"):group.Name);
+                $"{target!.ProfileName}   ›   {target.Name}   ›   {selected+1}번 키"+
+                (selected>=GeuttunDeckGrid.Default.Capacity?"   ·   화면 전용":"");
             hint.Text=!clone?"연결하면 런처에서 바꾼 이름과 그림, 실행 항목이 키에 반영됩니다.":
                 state!.Groups.Count>=QuickLauncherStore.MaxGroups?"런처에 사본을 만들 빈칸이 없습니다.":
                 "런처 빈칸에 새 버튼을 만들고 연결합니다. 원본을 바꿔도 사본은 그대로입니다.";
         }
+        void SelectKey(int slot)
+        {
+            if(target==null || !target.Vacant.Contains(slot)) return;
+            if(selected>=0)
+            {
+                var old=(Button)grid.Children[selected];
+                old.Content=(selected+1).ToString();
+                old.SetResourceReference(StyleProperty,"HabitButton");
+                System.Windows.Automation.AutomationProperties.SetItemStatus(old,"빈 키");
+            }
+            selected=slot;
+            var key=(Button)grid.Children[slot];
+            key.Content=$"✓ {slot+1}";
+            key.SetResourceReference(StyleProperty,"HabitPrimaryButton");
+            System.Windows.Automation.AutomationProperties.SetItemStatus(key,"선택됨");
+            key.Focus();
+            key.BringIntoView();
+            Update();
+        }
+        vacant.Click+=(_,_)=>{if(target?.Vacant is [var first,..]) SelectKey(first);};
         void Fill()
         {
             selected=-1;
@@ -146,18 +189,14 @@ internal sealed partial class QuickLauncherView
                 grid.Columns=target.Grid.Columns;
                 foreach(int i in Enumerable.Range(0,target.Grid.Capacity))
                 {
-                    var b=Action((i+1).ToString(),()=>{});
+                    var b=Action((i+1).ToString(),()=>SelectKey(i));
                     b.IsEnabled=target.Vacant.Contains(i);
                     b.MinHeight=40;
                     b.Padding=new(2);
                     b.ToolTip=b.IsEnabled?"빈 키":"사용 중";
-                    b.Click+=(_,_)=>
-                    {
-                        if(selected>=0) ((Button)grid.Children[selected]).SetResourceReference(StyleProperty,"HabitButton");
-                        selected=i;
-                        b.SetResourceReference(StyleProperty,"HabitPrimaryButton");
-                        Update();
-                    };
+                    System.Windows.Automation.AutomationProperties.SetName(b,$"{i+1}번 키 · {b.ToolTip}"+
+                        (i>=GeuttunDeckGrid.Default.Capacity?" · 화면 전용":""));
+                    if(!b.IsEnabled) b.Content="–";
                     grid.Children.Add(b);
                 }
             }

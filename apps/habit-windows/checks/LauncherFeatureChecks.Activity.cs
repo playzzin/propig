@@ -53,6 +53,15 @@ internal static partial class LauncherFeatureChecks
             LauncherActivity.Report(store.FilePath,LauncherSignal.Done,"test");
             Idle("on");
             Pass(AutomationProperties.GetItemStatus(button)!="완료","activity expires");
+            LauncherActivity.Report(store.FilePath,LauncherSignal.Attention,"test",()=>throw new Exception());
+            LauncherPreferences.For(store,p=>p.Indicators=false);
+            LauncherActivity.Update(store);
+            Pass(!LauncherActivity.Watching && !LauncherActivity.Open(store.FilePath) &&
+                AutomationProperties.GetItemStatus(button)=="","turning indicators off drops stale actions and stops sampling");
+            window.Hide();
+            LauncherActivity.Update(store);
+            Pass(LauncherActivity.TrackedCount==0 && LauncherActivity.CachedProfiles==0,
+                "hidden surfaces release tracking and do not cache profile preferences");
         }
         finally { window.Close(); app.Shutdown();root.Delete(true); }
     }

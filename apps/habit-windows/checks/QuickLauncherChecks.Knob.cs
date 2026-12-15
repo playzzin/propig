@@ -14,8 +14,41 @@ internal static partial class QuickLauncherChecks
     [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint handle,uint message,nint key,nint data);
 
+    private static void NotifyUsb(nint hwnd, int code)
+    {
+        // WM_DEVICECHANGE arrival/removal require a valid DEV_BROADCAST_HDR.
+        var header = Marshal.AllocHGlobal(12);
+        try
+        {
+            Marshal.Copy(new[] { 12, 0, 0 }, 0, header, 3);
+            SendToFixture(hwnd, 0x0219, code, header);
+        }
+        finally { Marshal.FreeHGlobal(header); }
+    }
+
     private static void CheckKnob(string root)
     {
+        var attempts = new List<int>();
+        var temporary = new LauncherKnobKeys("Ctrl+Shift+F17", "Ctrl+Shift+F18", "Ctrl+Shift+F19");
+        using (var blocker = new QuickLauncherKnobHotkeys(_ => { }, temporary, single: true))
+        using (var retry = new QuickLauncherKnobHotkeys(attempts.Add, temporary))
+        {
+            Check(blocker.Error == null && retry.ErrorFor(1) != null && retry.ErrorFor(2) == null &&
+                retry.ErrorFor(3) == null, "Only the first chord conflicts.");
+            var handle = retry.Handle;
+            retry.RetryMissing();
+            SendMessageW(handle, 0x0312, 2, (0x81 << 16) | 6);
+            blocker.Dispose();
+            retry.RetryMissing();
+            retry.RetryMissing();
+            Check(retry.Handle == handle && retry.Error == null, "Recover only the missing chord in the same receiver.");
+            for (int id = 1; id <= 3; id++) SendMessageW(handle, 0x0312, id, ((0x7f + id) << 16) | 6);
+            Check(attempts.SequenceEqual([1,-1,1,0]), "Retries deliver each direction exactly once.");
+            retry.Dispose();
+            retry.RetryMissing();
+            using var next = new QuickLauncherKnobHotkeys(_ => { }, temporary);
+            Check(next.Error == null, "No hotkeys may survive disposal.");
+        }
         foreach (var layout in DockLayouts)
         {
             var store=new QuickLauncherStore(root,"dial-"+layout);
@@ -88,6 +121,30 @@ internal static partial class QuickLauncherChecks
                     }
                 }
                 CloseManager(view);Pump();
+                Check(view.HandleKnob(1) && Selected(0),"KVM preselection");
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(host).Handle;
+                NotifyUsb(hwnd, 0x8004);
+                NotifyUsb(hwnd, 0x8000);
+                Pump();
+                Check(!Selected(0), "USB switch discards the old selection.");
+                Check(!view.HandleKnob(1) && !view.HandleKnob(0) && started.IsEmpty,
+                    "USB switch drains both queued rotations and presses.");
+                if (layout == "radial")
+                {
+                    Until(() => view.HandleKnob(1));
+                    Check(Selected(0) && started.IsEmpty,"Fresh turns recover after the USB settle period.");
+                    NotifyUsb(hwnd, 0x8000);
+                    Pump();
+                    Check(!Selected(0) && !view.HandleKnob(1) && !view.HandleKnob(0), "Arrival alone clears input.");
+                    SendToFixture(hwnd,0x0218,4,0);
+                    Pump();
+                    view.ResetPendingDial(TimeSpan.Zero);
+                    Check(!view.HandleKnob(1), "Suspend remains blocked after the settle interval.");
+                    SendToFixture(hwnd,0x0218,18,0);
+                    Pump();
+                    Check(!view.HandleKnob(0), "Resume requires a fresh selection after settling.");
+                }
+                view.ResetPendingDial(TimeSpan.Zero);
                 Check(view.HandleKnob(0) && started.IsEmpty && view.HandleKnob(1) && Selected(0) &&
                     view.HandleKnob(1) && Selected(2),"Select only populated groups. A cold press never opens anything.");
                 for (int i=0;i<20;i++) Check(view.HandleKnob(1),"All turn events handled.");

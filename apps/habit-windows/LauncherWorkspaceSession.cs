@@ -8,7 +8,8 @@ namespace ProPig.Habits;
 // All entry points (including linked deck keys) call this on the WPF dispatcher after group approval.
 internal static partial class LauncherWorkspaceSession
 {
-    internal sealed record History(string Path,string Profile,long Revision,LauncherGroup Group,WorkspaceResult Result);
+    internal sealed record History(string Path,string Profile,long Revision,LauncherGroup Group,WorkspaceResult Result,
+        WorkspaceDeckPlacement? DeckPlacement = null);
     private static readonly Dictionary<string,History> Results=new();
     private static History? last;
     private static CancellationTokenSource? session;
@@ -50,8 +51,17 @@ internal static partial class LauncherWorkspaceSession
                 MessageBox.Show($"‘{item.Title}’와 일치하는 창을 구분하지 못했습니다. 새로 열까요?\n기존 창은 옮기지 않습니다.",
                     "창 확인",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
             bool placed=false;
-            var result=await engine.Restore(group,current,launch,Ask,d=>placed=Host?.PlaceWorkspaceDeck(store,d,true)==true,
-                stop.Token,previous?.Result.Steps);
+            var placement = previous?.DeckPlacement;
+            var result=await engine.Restore(group,current,launch,Ask,d =>
+            {
+                // A retry from a temporary screen still belongs to the original undo point.
+                if (placement != null)
+                    return placed = Host?.ApplyWorkspaceDeck(store, placement, d, undo:false) == true;
+                placement = Host?.BeginWorkspaceDeck(store, d);
+                return placed = placement != null;
+            },
+                stop.Token,previous?.Result.Steps,progress==null ? null :
+                    (item,seat,scan,windows,open)=>WorkspacePicker.Choose(progress,item,seat,scan,windows,open));
             // A linked deck key can intentionally change its own source page as the last step.
             // Confirm account and revision instead of treating that single transition as cancellation.
             if (!current() && !(placed && Host?.WorkspaceReady(store)==true && !stop.IsCancellationRequested &&
@@ -76,7 +86,7 @@ internal static partial class LauncherWorkspaceSession
                 if (result.Steps.All(s=>!s.Failed))
                     LauncherPreferences.For(store,p=> { p.Last=state.ActiveProfileId+"/"+group.Id; p.Signature=LauncherWorkspace.Signature(group); });
             }
-            last=Results[group.Id]=new(store.FilePath,state.ActiveProfileId,rev,group,result);
+            last=Results[group.Id]=new(store.FilePath,state.ActiveProfileId,rev,group,result,placement);
             if (Results.Count>32) Results.Remove(Results.Keys.First());
             var summary=result.Summary();
             if (fixture==null && summary.Failed>0 && !summary.Canceled && Application.Current!=null)
@@ -114,10 +124,11 @@ internal static partial class LauncherWorkspaceSession
         dialog.ShowDialog();
     }
 
-    internal static async Task Rearrange(QuickLauncherStore store,bool undo,Func<bool> current,bool automatic=false)
+    internal static async Task<bool> Rearrange(QuickLauncherStore store,bool undo,Func<bool> current,bool automatic=false)
     {
-        if (Busy || last is not {} h || h.Path!=store.FilePath || !current() ||
-            automatic && !h.Group.Workspace!.Reconnect) return;
+        if (Busy) return false;
+        if (last is not {} h || h.Path!=store.FilePath || automatic && !h.Group.Workspace!.Reconnect) return true;
+        if (!current()) return false;
         using var stop=new CancellationTokenSource();
         session=stop;
         try
@@ -125,21 +136,25 @@ internal static partial class LauncherWorkspaceSession
             bool Valid() => current() && !stop.IsCancellationRequested && last==h &&
                 store.LinkedProfile(h.Profile) is {} profile && profile.Groups.FirstOrDefault(g=>g.Id==h.Group.Id) is {} g &&
                 LauncherWorkspace.Signature(g)==LauncherWorkspace.Signature(h.Group);
-            if (!Valid()) return;
+            if (!Valid()) return true;
             var moved=await new WorkspaceRestore(new()).Reflow(h.Result.Moves,undo,Valid,stop.Token);
-            if (!Valid()) return;
-            if (h.Group.Workspace!.Deck is {} d)
+            if (!Valid()) return true;
+            bool settled=!moved.Any(m=>m.Pending);
+            bool deckMoved = false;
+            if (h.Group.Workspace!.Deck is {} d && h.DeckPlacement is {} placement)
             {
-                if (undo) Host?.UndoWorkspaceDeck();
-                else Host?.PlaceWorkspaceDeck(store,d,false);
+                deckMoved = Host?.ApplyWorkspaceDeck(store, placement, d, undo) == true;
+                if (!undo) settled &= deckMoved;
             }
             last=undo ? null : h with { Result=h.Result with { Moves=moved } };
-            if (undo) MessageBox.Show($"기존 창 {moved.Length}개를 되돌렸습니다. 새 앱과 직접 이동한 창은 그대로 유지합니다.","배치 되돌리기");
+            if (undo) MessageBox.Show($"기존 창 {moved.Length + (deckMoved ? 1 : 0)}개를 되돌렸습니다. 새 앱과 직접 이동한 창은 그대로 유지합니다.","배치 되돌리기");
+            return settled;
         }
         catch(Exception e) when (WorkspaceRestore.Recoverable(e)||e is OperationCanceledException)
         {
             if (!automatic && !stop.IsCancellationRequested && current())
                 MessageBox.Show("창이나 화면 목록을 확인하지 못했습니다. 연결이 안정되면 다시 시도하세요.","작업 환경");
+            return false;
         }
         finally { session=null; }
     }

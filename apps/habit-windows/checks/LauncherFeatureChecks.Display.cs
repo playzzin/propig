@@ -46,6 +46,17 @@ internal static partial class LauncherFeatureChecks
             Pass(view.ActualWidth==2560 && view.ActualHeight==720 && keys.Length>=24 &&
                 keys.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
                 $"2560x720 WPF touch render {keys.Length} keys, smallest {keys.Min(b=>b.ActualWidth):F0}x{keys.Min(b=>b.ActualHeight):F0}");
+            foreach (var (width,height) in new[]{(2048,576),(1707,480),(3840,2160)})
+            {
+                view.Width=width;
+                view.Height=height;
+                host.UpdateLayout();
+                Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+                var visible=((UniformGrid)view.FindName("Keys")).Children.OfType<Button>().Where(b=>b.IsVisible).ToArray();
+                Pass(visible.Length==keys.Length && visible.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
+                    $"{width}x{height} logical desktop, {visible.Length} accessible targets, min {visible.Min(b=>b.ActualWidth):F0}x{visible.Min(b=>b.ActualHeight):F0}");
+                if(width==1707) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled.png");
+            }
             host.Hide();
             Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
             Pass(view.ActiveLiveTimerCount==0,"hidden time/volume keys stop sampling");

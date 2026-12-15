@@ -26,11 +26,25 @@ internal sealed record WorkspaceFrame(string Display, double X, double Y, double
         return new(Math.Clamp(w.X+(int)Math.Round(X*w.Width), w.Left, w.Right-width),
             Math.Clamp(w.Y+(int)Math.Round(Y*w.Height), w.Top, w.Bottom-height), width, height);
     }
+    // Match the un-clamped rectangle, so dragging a window partly offscreen cannot look like
+    // a DPI correction. Only an anchored, exactly scale-proportional resize can be retried.
+    internal bool DpiResize(Screen d, Rectangle expected, uint from, uint to)
+    {
+        if (Show != 1 || Display != d.Id || from == 0 || to == 0 || to == from) return false;
+        var work = d.Work;
+        return Math.Abs(work.Left + X * work.Width - expected.Left) <= 2 &&
+            Math.Abs(work.Top + Y * work.Height - expected.Top) <= 2 &&
+            Math.Abs(Width * work.Width - expected.Width * (double)to / from) <= 2 &&
+            Math.Abs(Height * work.Height - expected.Height * (double)to / from) <= 2;
+    }
+
     internal static bool Near(Rectangle a, Rectangle b) => Math.Abs(a.X-b.X)<=3 && Math.Abs(a.Y-b.Y)<=3 &&
         Math.Abs(a.Width-b.Width)<=3 && Math.Abs(a.Height-b.Height)<=3;
 }
 
-internal sealed record WorkspaceSeat(string TargetKey, string Identity, WorkspaceFrame Frame, string Alias, string? Project=null);
+internal sealed record WorkspaceSeat(string TargetKey, string Identity, WorkspaceFrame Frame, string Alias, string? Project=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool ConfirmWindow=false);
 internal sealed record WorkspaceDeck(string Profile, string Page, WorkspaceFrame Frame, string Alias);
 internal sealed record LauncherWorkspace(string Machine, string Icon, WorkspaceSeat?[] Seats, int Focus,
     WorkspaceDeck? Deck, bool Reconnect, string? SwitchTo=null)
@@ -99,11 +113,30 @@ internal sealed record WorkspaceWindow(nint Handle, uint Pid, DateTime Born, Lau
 }
 internal sealed record WorkspaceScan(Screen[] Screens, List<WorkspaceWindow> Windows, bool Complete, bool BrowserOpen = false)
 {
+    internal bool Collides(WorkspaceWindow source) => Windows.Any(w => w.Handle!=source.Handle &&
+        w.Identity==source.Identity && LauncherWorkspace.Key(w.Item)==LauncherWorkspace.Key(source.Item));
+
+    // A basename is not proof of an explicit project path. A full root in the title can
+    // prove a match, otherwise allow the user to choose but never guess from z-order.
+    private static bool? MatchesProject(WorkspaceWindow w,WorkspaceSeat seat)
+    {
+        if (seat.Project==null) return null;
+        var parts=w.Caption.Split(" - ",StringSplitOptions.TrimEntries);
+        if (parts.Length<2 || !Path.IsPathFullyQualified(parts[^2])) return null;
+        return string.Equals(Path.TrimEndingDirectorySeparator(parts[^2].Replace('/','\\')),
+            Path.TrimEndingDirectorySeparator(seat.Project.Replace('/','\\')),StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal WorkspaceWindow[] Candidates(WorkspaceSeat seat) => Windows.Where(w =>
+        w.Identity==seat.Identity && LauncherWorkspace.Key(w.Item)==seat.TargetKey &&
+        MatchesProject(w,seat)!=false).ToArray();
+
     internal (WorkspaceWindow? Window, bool Ambiguous) Match(LauncherItem item, WorkspaceSeat seat)
     {
         if (!Complete || seat.TargetKey!=LauncherWorkspace.Key(item)) return (null,true);
-        var same = Windows.Where(w=>LauncherWorkspace.Key(w.Item)==seat.TargetKey).ToArray();
-        var exact = same.Where(w=>w.Identity==seat.Identity).ToArray();
-        return exact.Length == 1 ? (exact[0],false) : (null,same.Length>0 || item.Action=="web" && BrowserOpen);
+        var exact=Candidates(seat);
+        if (exact is [var one] && (seat.Project==null ? !seat.ConfirmWindow : MatchesProject(one,seat)==true))
+            return (one,false);
+        return (null,Windows.Any(w=>LauncherWorkspace.Key(w.Item)==seat.TargetKey) || item.Action=="web" && BrowserOpen);
     }
 }

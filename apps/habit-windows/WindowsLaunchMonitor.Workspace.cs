@@ -10,6 +10,8 @@ internal partial class WindowsLaunchMonitor
     [DllImport("user32.dll")] private static extern bool SetWindowPlacement(nint handle, ref WindowPlacement value);
     [DllImport("user32.dll",EntryPoint="SetForegroundWindow")] private static extern bool FocusWorkspace(nint handle);
 
+    [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
+
     internal static DateTime? Born(uint pid) => ReadProcess(pid)?.Started;
 
     internal static WorkspaceFrame? Frame(nint handle, Screen[] screens)
@@ -47,7 +49,18 @@ internal partial class WindowsLaunchMonitor
                 Show=frame.Show==2 ? 6 : frame.Show==1 ? 4 : 3,
                 Normal=new Rect { Left=rect.Left,Top=rect.Top,Right=rect.Right,Bottom=rect.Bottom }
             };
-            return SetWindowPlacement(handle,ref placement);
+            // On the owning UI thread WPF processes WM_DPICHANGED before this call returns.
+            // Its suggested size preserves DIPs, whereas workspaces store physical pixels.
+            bool own = frame.Show == 1 && GetWindowThreadProcessId(handle, out var pid) != 0 &&
+                pid == Environment.ProcessId;
+            uint before = own ? GetDpiForWindow(handle) : 0;
+            if (!SetWindowPlacement(handle,ref placement)) return false;
+            if (before == 0 || before == GetDpiForWindow(handle)) return true;
+            if (Frame(handle, [screen]) is not { Show: 1 } observed) return false;
+            if (WorkspaceFrame.Near(frame.Fit(screen), observed.Fit(screen))) return true;
+            if (!observed.DpiResize(screen, frame.Fit(screen), before, GetDpiForWindow(handle))) return false;
+            return SetWindowPlacement(handle,ref placement) && Frame(handle, [screen]) is { Show: 1 } corrected &&
+                WorkspaceFrame.Near(frame.Fit(screen), corrected.Fit(screen));
         }
         finally { if (dpi!=0) SetThreadDpiAwarenessContext(dpi); }
     }

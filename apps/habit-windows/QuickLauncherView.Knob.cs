@@ -42,7 +42,18 @@ internal sealed partial class QuickLauncherView
         { StopKnob(); return; }
         var keys = appearance.KnobKeys ?? new LauncherKnobKeys();
         if (knob != null && knob.Keys != keys) StopKnob();
-        knob ??= new QuickLauncherKnobHotkeys(step => HandleKnob(step), keys);
+        if (knob != null) return;
+        knob = new QuickLauncherKnobHotkeys(step => HandleKnob(step), keys);
+        updateDialStatus?.Invoke();
+    }
+
+    private Action? updateDialStatus;
+
+    private void RetryDial()
+    {
+        if (knob?.Error == null || DockInputBlocked || recordingDial != null) return;
+        knob.RetryMissing();
+        updateDialStatus?.Invoke();
     }
 
     private void StopKnob()
@@ -53,7 +64,13 @@ internal sealed partial class QuickLauncherView
         ClearKnobSelection();
     }
 
-    internal void ResetPendingDial() => ClearKnobSelection();
+    private long dialBlockedUntil;
+    internal void ResetPendingDial(TimeSpan settle)
+    {
+        ClearKnobSelection();
+        ProbeKnob(null);
+        dialBlockedUntil=Environment.TickCount64+(long)settle.TotalMilliseconds;
+    }
     private void ClearKnobSelection()
     {
         knobExpiry?.Stop();
@@ -70,7 +87,7 @@ internal sealed partial class QuickLauncherView
     // Direction zero is a click. Turning never activates or focuses the window.
     internal bool HandleKnob(int direction)
     {
-        if (!compact || !appearance.KnobEnabled || !IsVisible || dockFolded || !Live || state == null ||
+        if (DockInputBlocked || Environment.TickCount64<dialBlockedUntil || !compact || !appearance.KnobEnabled || !IsVisible || dockFolded || !Live || state == null ||
             Window.GetWindow(this) is not { IsEnabled:true, WindowState:not WindowState.Minimized } ||
             busy || editingLayout || menu?.IsOpen == true || ProgramFinder?.IsOpen == true ||
             importing != null || drag != null || highlighted != null || IsMouseCaptureWithin ||

@@ -15,6 +15,8 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         Margin = new Thickness(0, 8, 0, 0) };
     private readonly StackPanel notice;
     private bool disposed;
+    internal bool CanceledByDisposal(Exception? error) =>
+        disposed && error is COMException { HResult: unchecked((int)0x80004004) }; // E_ABORT
     private WidgetBrowserEnvironment? browser;
     private ProPigWindow? owner;
     private void OnWindowStateChanged(object? sender, EventArgs args) => UpdateMemoryTarget();
@@ -48,7 +50,8 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         options.IsInPrivateModeEnabled = profile == null;
         if (browserProfile != null) options.ProfileName = browserProfile;
         ProPigWindow.PrepareWebWidgetSurface(View);
-        await View.EnsureCoreWebView2Async(environment, options);
+        try { await View.EnsureCoreWebView2Async(environment, options); }
+        catch (COMException e) when (CanceledByDisposal(e)) { return null; }
         if (disposed || cancel.IsCancellationRequested) return null;
         if (appOwnedPage) await ProPigWindow.ApplyWebWidgetSurface(View);
         if (disposed || cancel.IsCancellationRequested) return null;

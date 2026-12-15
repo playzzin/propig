@@ -104,13 +104,33 @@ internal sealed partial class QuickLauncherView
             if(!Ready() || token.IsCancellationRequested) return;
             rooms.ItemsSource=AigitRoom.Parse(value);
             if(rooms.Items.Count>0) rooms.SelectedIndex=0;
-            status.Text=$"방 {rooms.Items.Count}개 · 읽을 방을 고르세요.";
+            status.Text = rooms.Items.Count == 0
+                ? value.Trim() == "방이 없습니다" ? "연결됨 · 열린 방이 없습니다. 초안은 이 PC에 저장할 수 있어요."
+                    : "방 목록 형식을 확인하지 못했어요. 에이지트에서 확인하세요."
+                : $"방 {rooms.Items.Count}개 · 읽을 방을 고르세요.";
         }));
         connect.ToolTip="설치된 에이지트의 로컬 연결 모듈 실행\n"+AigitClient.Module;
         body.Children.Add(Row(connect,rooms,Action("읽기 · 새로고침",()=>_ = Execute(Read)),Action("중단",()=>pending?.Cancel())));
         body.Children.Add(Row(peers,review));
         body.Children.Add(result);
         body.Children.Add(Text("요청 초안  ·  채팅은 참고용이며 PC에서 실행하지 않습니다.",true));
+        var workspaces=state!.Groups.Where(g=>g.Workspace!=null).ToArray();
+        if(workspaces.Length>0)
+        {
+            var source=LauncherTools.Pick("작업 환경 선택",workspaces.Select(g=>g.Name));
+            var insert=Action("배치 요약 넣기",()=>
+            {
+                if(!Ready() || source.SelectedIndex<0) return;
+                var prompt=AigitRequest.WorkspacePrompt(workspaces[source.SelectedIndex]);
+                string next=string.IsNullOrWhiteSpace(draft.Text)?prompt:draft.Text.TrimEnd()+Environment.NewLine+prompt;
+                if(next.Length>draft.MaxLength) {status.Text="초안을 줄인 뒤 다시 넣어 주세요.";return;}
+                draft.Text=next;
+                draft.Focus();draft.CaretIndex=next.Length;
+                status.Text="창과 화면 개수만 담았습니다. 전송 전 초안을 검토하세요.";
+            });
+            insert.ToolTip="창 제목, 폴더, 웹 주소, 화면 이름을 포함하지 않습니다.";
+            body.Children.Add(Row(source,insert));
+        }
         body.Children.Add(draft);
         copyMention.Click+=(_,_)=>LauncherTools.Safe(()=>
         {
@@ -119,15 +139,32 @@ internal sealed partial class QuickLauncherView
             string text=draft.Text.Trim();
             if(text.Length==0 || text.Contains('@')) { status.Text="내용을 입력하고 추가 멘션은 제외하세요.";return; }
             var request=AigitRequest.New(selected,peer,text);
-            Clipboard.SetText(request.Message(text));
-            LauncherPreferences.RememberRequest(store,request);
+            LauncherPreferences.RememberRequest(store,request,()=>Clipboard.SetText(request.Message(text)));
+            ShowFeed();
             status.Text="멘션과 요청 번호를 복사했습니다. 전송은 에이지트에서 직접 하세요.";
         });
-        body.Children.Add(Row(Action("초안 저장",()=>
+        void SaveDraft()
         {
-            if(Ready()) LauncherPreferences.For(store,p=>p.AiDraft=draft.Text);
+            if (!Ready()) return;
+            string next=draft.Text;
+            LauncherPreferences.For(store,p=>
+            {
+                if(p.AiDraft!=prefs.AiDraft && p.AiDraft!=next)
+                    throw new InvalidOperationException("저장된 초안이 바뀌었습니다. 입력 내용을 복사한 뒤 다시 열어 주세요.");
+                p.AiDraft=next;
+            });
+            prefs.AiDraft=next;
             status.Text="초안을 이 PC에 저장했습니다.";
-        }),Action("복사",()=>{ if(Ready() && draft.Text.Length>0) Clipboard.SetText(draft.Text); }),copyMention));
+        }
+        var save=Action("초안 저장",SaveDraft);
+        save.ToolTip="Ctrl+S";
+        draft.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key!=System.Windows.Input.Key.S || System.Windows.Input.Keyboard.Modifiers!=System.Windows.Input.ModifierKeys.Control) return;
+            e.Handled=true;
+            LauncherTools.Safe(SaveDraft);
+        };
+        body.Children.Add(Row(save,Action("복사",()=>{ if(Ready() && draft.Text.Length>0) Clipboard.SetText(draft.Text); }),copyMention));
         dialog.ShowDialog();
     }
 }

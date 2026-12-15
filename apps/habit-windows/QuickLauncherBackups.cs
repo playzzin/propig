@@ -32,9 +32,11 @@ internal sealed partial class QuickLauncherStore
     internal LauncherState RestoreBackup(long revision, DateTimeOffset stamp, string id)
     {
         var profile = Profile(ReadBackup(stamp),id);
-        // Use a fresh identity for every restored group. Never reactivate a deleted XL link.
-        return ImportProfile(revision,new(ProfileFormat,1,profile.Name,profile.Layout,profile.ButtonCount,
-            profile.Mascot ?? ReadAppearance().Mascot,profile.Groups));
+        // This is a validated local snapshot, not a portable export. Portable profiles
+        // intentionally strip project and companion deck data and reject full workspaces.
+        var mascot = profile.Mascot ?? ReadAppearance().Mascot;
+        return ProfilesAccess(revision, data =>
+            InsertCopy(data, profile, AvailableName(data, profile.Name), mascot, after: null), forceBackup: true);
     }
 }
 

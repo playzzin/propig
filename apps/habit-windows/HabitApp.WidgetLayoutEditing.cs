@@ -37,7 +37,7 @@ internal sealed partial class HabitApp
 
     private bool RememberBounds(ProPigWindow window)
     {
-        if (temporaryDeck && window==placedDeck || applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
+        if (activeDeckPlacement?.Holds(window) == true || applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
             WidgetGeometry.Read(window) is not { } geometry || placement.Observed == geometry) return false;
         placement.Observed = geometry;
         if (editingLayout) return false;

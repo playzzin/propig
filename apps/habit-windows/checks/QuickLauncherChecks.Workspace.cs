@@ -59,11 +59,24 @@ internal static partial class QuickLauncherChecks
             Dispatcher.CurrentDispatcher.InvokeAsync(()=>
             {
                 var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 작업 환경 저장");
-                foreach(var select in Descendants(picker).OfType<CheckBox>().Where(b=>b.Content?.ToString()=="").ToArray())
+                var search=Descendants(picker).OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="앱 이름 또는 창 제목 검색");
+                var checks=Descendants(picker).OfType<CheckBox>().Where(b=>b.Content?.ToString()=="").ToArray();
+                search.Text="erp";
+                picker.UpdateLayout();
+                Check(checks.Count(b=>b.IsVisible)==1 && checks[1].IsVisible,"filter window titles");
+                search.Clear();
+                foreach(var select in checks)
                 {
                     select.IsChecked=true;
                     select.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 }
+                var only=Descendants(picker).OfType<CheckBox>().Single(b=>b.Content?.ToString()=="선택한 창만");
+                only.IsChecked=true;
+                Check(!search.IsEnabled && checks.All(b=>b.IsChecked==true),"selected-only mode keeps selections");
+                only.IsChecked=false;
+                Click(Descendants(picker).OfType<Button>().First(b=>b.ToolTip?.ToString()=="나중에 실행"));
+                Check(Descendants(picker).OfType<CheckBox>().First(b=>b.Content?.ToString()=="")==checks[1],"move a selected row");
+                Click(Descendants(picker).OfType<Button>().First(b=>b.ToolTip?.ToString()=="나중에 실행"));
                 Descendants(picker).OfType<TextBox>().First(b=>b.Text=="내 작업 환경").Text="청연 개발";
                 Descendants(picker).OfType<ComboBox>().Single(b=>b.ToolTip?.ToString()=="창 배치").SelectedIndex=2;
                 picker.UpdateLayout();
@@ -73,13 +86,37 @@ internal static partial class QuickLauncherChecks
             var selected=WorkspacePicker.Show(host,store,store.Read(),null,scan);
             Check(selected?.Plan.Seats.Select(x=>x!.Frame.Width).SequenceEqual([.25,.5,.25])==true && selected.Plan.Seats.All(x=>x!.Frame.Show==1) && store.Read().Groups.Count==1 && sent.Count==1,
                 "review before persistence");
-            Console.WriteLine("PASS workspace picker visible, no side effects until confirmed");
+            Console.WriteLine("PASS workspace search, selected-only, reorder, no side effects until confirmed");
             var work=store.SaveWorkspace(store.Read().Revision,null,2,selected!.Name,selected.Items,selected.Plan);
             var workId=work.Groups.Single(g=>g.Slot==2).Id;
             var saved=work.Groups.Single(g=>g.Id==workId);
             var library=store.LinkedDeck;
             var deck=library.Read();
             var target=new WorkspaceDeck(library.ActiveProfile(deck),deck.ActivePageId,new(screen.Id,.03,.12,.8,.65,1),"제논엣지");
+            var right=screen with { Id="c".PadLeft(32,'0'), Label="3 · 오른쪽",Primary=false,Bounds=new(2560,0,2560,1440),Work=new(2560,0,2560,1400) };
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 창 배치 추가");
+                var aliases=Descendants(picker).OfType<TextBox>().Where(b=>b.ToolTip?.ToString()=="화면 별칭").ToArray();
+                aliases[1].Text="편집 모니터";
+                foreach(var box in Descendants(picker).OfType<ComboBox>().Where(b=>b.ToolTip?.ToString() is "배치 화면" or "그뚠뎃 화면"))
+                    box.SelectedIndex=1;
+                Click(Descendants(picker).OfType<Button>().Single(b=>b.Content?.ToString()=="저장"));
+            },DispatcherPriority.ApplicationIdle);
+            var moved=WorkspacePicker.Show(host,store,work,saved with {Workspace=saved.Workspace! with {Deck=target}},scan with {Screens=[screen,right]});
+            Check(moved?.Plan.Seats[0]?.Alias==right.Label && moved.Plan.Seats[1]?.Alias=="편집 모니터" &&
+                moved.Plan.Deck?.Alias==right.Label,"WPF monitor alias");
+            Console.WriteLine("PASS WPF display picker updates automatic aliases on deck and app only");
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="복원할 창 선택");
+                picker.UpdateLayout();
+                GeuttunDeckEditorFlowChecks.Capture(picker,"select-window.png");
+                Click(Descendants(picker).OfType<Button>().Last(b=>b.Content?.ToString()=="이 창 선택"));
+            },DispatcherPriority.ApplicationIdle);
+            var pick=WorkspacePicker.Choose(host,item,saved.Workspace!.Seats[0]!,scan,[scan.Windows[0],scan.Windows[1]],false);
+            Check(pick.Selected==scan.Windows[1] && !pick.Launch,"manual WPF window selection");
+            Console.WriteLine("PASS WPF explicit selection from ambiguous windows");
             var unplugged=saved with { Workspace=saved.Workspace! with { Deck=target } };
             var primary=screen with { Id="b".PadLeft(32,'0') };
             var fallback=new WorkspaceScan([primary],scan.Windows.Select(w=>w with
@@ -114,19 +151,76 @@ internal static partial class QuickLauncherChecks
             var lookup=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()?.StartsWith("자비스")==true);
             Until(()=>lookup.IsVisible);
             mascot.ContextMenu.IsOpen=false;
-            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            var verifyJarvis=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
             {
                 var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title.StartsWith("자비스"));
-                var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
-                phrase.Text="청연 개발 환경 열어";
-                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
-                Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
-                GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
-                prompt.Close();
+                try
+                {
+                    var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
+                    Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="작업 환경"));
+                    Check(phrase.Text=="청연 개발 환경 열어" && sent.Count==1,"use real workspace name without execution");
+                    Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
+                    Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
+                    Check(Descendants(prompt).OfType<TextBlock>().Any(t=>t.Text.Contains("항목 3개")),"command summary");
+                    var mic=Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="눌러서 말하기");
+                    Until(()=>mic.ToolTip!=null);
+                    if (LauncherDeviceCheck.SupportsKorean() == false)
+                        Check(!mic.IsEnabled && Descendants(prompt).OfType<TextBlock>().Any(t=>t.Text.Contains("한국어 명령 인식")),
+                            "Text search cannot re-enable an unsupported microphone.");
+                    prompt.UpdateLayout();
+                    GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
+                    phrase.Clear();
+                    Check(!Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true),"edited input clears stale command");
+                }
+                catch
+                {
+                    Console.WriteLine("INFO "+string.Join(" / ",Descendants(prompt).OfType<TextBlock>().Select(t=>t.Text)));
+                    throw;
+                }
+                finally { prompt.Close(); }
             },DispatcherPriority.ApplicationIdle);
             lookup.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyJarvis.Task.GetAwaiter().GetResult();
             Check(sent.Count==1,"a suggestion must never execute a command");
             Console.WriteLine("PASS character menu Jarvis text preview without activation");
+            var roomMenu=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="AI 단톡방…");
+            var verifyDraft=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var room=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="AI 단톡방");
+                try
+                {
+                    Click(Descendants(room).OfType<Button>().Single(b=>b.Content?.ToString()=="배치 요약 넣기"));
+                    var draft=Descendants(room).OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="요청 초안");
+                    Check(draft.Text.Contains("창 3개, 화면 1개") && !draft.Text.Contains("청연"),"only counts in local draft");
+                    Click(Descendants(room).OfType<Button>().Single(b=>b.Content?.ToString()=="초안 저장"));
+                    room.UpdateLayout();
+                    GeuttunDeckEditorFlowChecks.Capture(room,"ai-draft.png");
+                }
+                finally {room.Close();}
+            },DispatcherPriority.ApplicationIdle);
+            roomMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyDraft.Task.GetAwaiter().GetResult();
+            Check(LauncherPreferences.For(store).AiDraft?.Contains("창 3개")==true && sent.Count==1,"saved draft without network");
+            Console.WriteLine("PASS WPF local AI workspace draft without connection or send");
+            var devicesMenu=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="화면 · 장치 점검…");
+            var verifyDevices=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var devices=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="화면 · 장치 점검");
+                try
+                {
+                    var test=Descendants(devices).OfType<Button>().Single(b=>b.Content?.ToString()=="노브 입력 확인");
+                    Click(test);
+                }
+                finally { if (devices.IsVisible) devices.Close(); }
+            },DispatcherPriority.ApplicationIdle);
+            devicesMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyDevices.Task.GetAwaiter().GetResult();
+            var config=Manager(dock,"QuickLauncherKnobToggle");
+            Check(Find<Expander>(config,"QuickLauncherKnob").IsExpanded && !store.ReadAppearance().KnobEnabled,
+                "device check opens the input helper without enabling global hotkeys");
+            CloseManager(dock);
+            Pump();
+            Console.WriteLine("PASS character menu diagnostics opens the knob helper without registration");
             ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(dock,"QuickLauncherEdit-"+workId));
             var editor=Manager(dock,"QuickLauncherGroupName-"+workId);
@@ -135,6 +229,11 @@ internal static partial class QuickLauncherChecks
             {
                 var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="그뚠뎃에 연결");
                 var tile=Descendants(prompt).OfType<Button>().First(b=>b.IsEnabled && b.ToolTip?.ToString()=="빈 키");
+                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="첫 빈 키"));
+                Check(tile.Content?.ToString()?.StartsWith("✓ ")==true && !store.LinkedDeck.UsesLauncherGroup(work.ActiveProfileId+"/"+workId),
+                    "first free key is preview only");
+                Click(Descendants(prompt).OfType<Button>().Last(b=>b.ToolTip?.ToString()=="빈 키"));
+                Check(tile.Content?.ToString()?.StartsWith("✓ ")==false,"only one selected key");
                 Click(tile);
                 prompt.UpdateLayout();
                 GeuttunDeckEditorFlowChecks.Capture(prompt,"workspace-link.png");
@@ -142,7 +241,7 @@ internal static partial class QuickLauncherChecks
             },DispatcherPriority.ApplicationIdle);
             Click(link);
             Check(store.LinkedDeck.UsesLauncherGroup(work.ActiveProfileId+"/"+workId) && sent.Count==1,"key linked from editor");
-            Console.WriteLine("PASS WPF picker to deck preview and actual registration without running a key");
+            Console.WriteLine("PASS WPF first vacant key, reselection and registration without running a key");
         }
         finally {host.Close();app.Shutdown();root.Delete(true);}
     }

@@ -19,19 +19,55 @@ internal sealed class AigitClient
         return Directory.Exists(root)?Directory.EnumerateDirectories(root,"node-v*-win-x64")
             .OrderDescending().Select(dir=>Path.Combine(dir,"node.exe")).FirstOrDefault(File.Exists):null;
     }
-    private static async Task<string> Line(Stream source,CancellationToken token)
+    // Notifications and more than one reply can share a pipe read. Keep the unread suffix
+    // for the next message and bound total bytes per response, including notifications.
+    internal sealed class Replies(Stream source)
     {
-        var output=new MemoryStream();
-        var buffer=new byte[4096];
-        while(output.Length<512*1024)
+        private readonly byte[] buffer = new byte[4096];
+        private int first, end;
+
+        internal async Task<JsonElement> Read(int id, CancellationToken token)
         {
-            int count=await source.ReadAsync(buffer,token);
-            if(count==0) break;
-            int end=Array.IndexOf(buffer,(byte)10,0,count);
-            output.Write(buffer,0,end<0?count:end);
-            if(end>=0) return Encoding.UTF8.GetString(output.ToArray());
+            using var line = new MemoryStream();
+            int remaining = 512 * 1024;
+            int notifications = 0;
+            while (remaining > 0 && notifications <= 32)
+            {
+                token.ThrowIfCancellationRequested();
+                if (first == end)
+                {
+                    first = 0;
+                    end = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                    if (end == 0) break;
+                }
+                int newline = Array.IndexOf(buffer, (byte)10, first, end - first);
+                int count = (newline < 0 ? end : newline) - first;
+                remaining -= count + (newline < 0 ? 0 : 1);
+                if (remaining < 0) break;
+                line.Write(buffer, first, count);
+                first += count;
+                if (newline < 0) continue;
+                first++;
+                using var message = JsonDocument.Parse(line.GetBuffer().AsMemory(0, (int)line.Length));
+                var root = message.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("jsonrpc", out var rpc) ||
+                    rpc.ValueKind != JsonValueKind.String || rpc.GetString() != "2.0") break;
+                if (!root.TryGetProperty("id", out var seq) && root.TryGetProperty("method", out var method) &&
+                    method.ValueKind == JsonValueKind.String && method.GetString()!.StartsWith("notifications/", StringComparison.Ordinal))
+                {
+                    notifications++;
+                    line.SetLength(0);
+                    continue;
+                }
+                if (seq.ValueKind != JsonValueKind.Number || !seq.TryGetInt32(out int n) || n != id ||
+                    root.TryGetProperty("error", out _) || !root.TryGetProperty("result", out var response) ||
+                    response.ValueKind != JsonValueKind.Object ||
+                    response.TryGetProperty("isError", out var error) && error.ValueKind != JsonValueKind.False)
+                    throw new InvalidDataException("에이지트 설정에서 연결 상태와 방 권한을 확인하세요.");
+                return response.Clone();
+            }
+            throw new InvalidDataException("에이지트 응답 크기 또는 형식을 확인해 주세요.");
         }
-        throw new InvalidDataException("에이지트 응답 크기 또는 형식을 확인해 주세요.");
     }
 
     internal static async Task<string> Call(string tool,object input,CancellationToken stop)
@@ -54,16 +90,12 @@ internal sealed class AigitClient
         {
             client.ErrorDataReceived+=(_,_)=>{};
             client.BeginErrorReadLine();
+            var replies = new Replies(client.StandardOutput.BaseStream);
             async Task<JsonElement> Request(int id,string method,object args)
             {
                 string json=JsonSerializer.Serialize(new {jsonrpc="2.0",id,method,@params=args});
                 await client.StandardInput.WriteLineAsync(json.AsMemory(),token);
-                using var message=JsonDocument.Parse(await Line(client.StandardOutput.BaseStream,token));
-                var root=message.RootElement;
-                if(!root.TryGetProperty("id",out var seq)||seq.GetInt32()!=id||!root.TryGetProperty("result",out var response)||
-                    response.TryGetProperty("isError",out var error) && error.GetBoolean())
-                    throw new InvalidDataException("에이지트 설정에서 연결 상태와 방 권한을 확인하세요.");
-                return response.Clone();
+                return await replies.Read(id, token);
             }
             var hello=await Request(1,"initialize",new {protocolVersion="2025-06-18",capabilities=new {},clientInfo=new {name="Geuttun",version="1"}});
             if(hello.GetProperty("serverInfo").GetProperty("name").GetString()!="aigit") throw new InvalidDataException();
@@ -90,7 +122,7 @@ internal sealed record AigitPost(int Number,string From,string Text)
 {
     internal bool Owner=>From=="방 주인" || From.StartsWith("방 주인(",StringComparison.Ordinal);
 }
-internal sealed record AigitFeed(string[] Participants,List<AigitPost> Messages)
+internal sealed record AigitFeed(string Room,string[] Participants,List<AigitPost> Messages)
 {
     internal static AigitFeed Parse(string room,string text)
     {
@@ -109,7 +141,7 @@ internal sealed record AigitFeed(string[] Participants,List<AigitPost> Messages)
             else if(messages.Count>0 && line.Length>0)
                 messages[^1]=messages[^1] with { Text=messages[^1].Text+"\n"+line };
         }
-        return new(participants,messages);
+        return new(room,participants,messages);
     }
 }
 internal sealed record AigitRequest(string Id,string Room,string Peer,string Fingerprint,DateTimeOffset Sent)
@@ -117,7 +149,22 @@ internal sealed record AigitRequest(string Id,string Room,string Peer,string Fin
     internal static AigitRequest New(string room,string peer,string draft) =>
         new(Guid.NewGuid().ToString("N"),room,peer,LauncherWorkspace.Digest(room+"\n"+peer+"\n"+draft.Trim()),DateTimeOffset.UtcNow);
     internal string Message(string draft) => $"@{Peer} [요청 {Id}] 답변에 같은 요청 번호를 넣어 주세요.\n{draft.Trim()}";
-    internal AigitPost? Reply(AigitFeed feed) => feed.Messages.LastOrDefault(m=>m.From==Peer && !m.Owner && m.Text.Contains(Id,StringComparison.Ordinal));
+    internal AigitPost? Reply(AigitFeed feed)
+    {
+        if(feed.Room!=Room || !Guid.TryParseExact(Id,"N",out _)) return null;
+        return feed.Messages.LastOrDefault(m=>m.From==Peer && !m.Owner &&
+            Regex.IsMatch(m.Text,"(?<![a-zA-Z0-9_-])"+Id+"(?![a-zA-Z0-9_-])",RegexOptions.CultureInvariant));
+    }
+    // The user can insert a local summary without sharing titles, projects, URLs or screen names.
+    internal static string WorkspacePrompt(LauncherGroup group)
+    {
+        var plan=group.Workspace??throw new ArgumentException("작업 환경을 선택하세요.");
+        var seats=plan.Seats.OfType<WorkspaceSeat>().ToArray();
+        var displays=seats.Select(s=>s.Frame.Display).Append(plan.Deck?.Frame.Display).OfType<string>().Distinct().Count();
+        return $"작업 환경 배치를 검토해 주세요. 창 {seats.Length}개, 화면 {displays}개, "+
+            $"실행만 하는 항목 {group.Items.Count-seats.Length}개, 그뚠뎃 {(plan.Deck==null?"유지":"함께 배치")}. "+
+            "모니터가 분리될 때 주의할 점과 더 편한 작업 순서를 제안해 주세요.";
+    }
     internal bool Expired(DateTimeOffset now)=>now-Sent>=TimeSpan.FromMinutes(10);
 }
 
@@ -127,10 +174,12 @@ internal sealed partial class LauncherPreferences
     public string? AiDraft { get; set; }
     public List<AigitRequest>? Requests { get; set; }
 
-    internal static void RememberRequest(QuickLauncherStore store,AigitRequest request) => For(store,p=>
+    internal static void RememberRequest(QuickLauncherStore store,AigitRequest request,Action? copy=null) => For(store,p=>
     {
         if(p.Requests?.Any(r=>r.Fingerprint==request.Fingerprint && !r.Expired(request.Sent))==true)
             throw new InvalidOperationException("같은 요청이 이미 있습니다. 응답을 확인하세요.");
+        // Check duplicates before touching the clipboard. A failed copy records no phantom request.
+        copy?.Invoke();
         p.Requests=[..(p.Requests??[]).TakeLast(19),request];
     });
 }

@@ -420,6 +420,20 @@ internal static class GeuttunDeckPressLogicChecks
         {
             calls.Clear();
             Tap(1);
+            view.ResetDeviceContacts();
+            Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
+            Calls();
+            MouseDown(0);
+            view.ResetDeviceContacts();
+            Advance((int)GeuttunDeckView.HoldThreshold.TotalMilliseconds);
+            MouseUp(0);
+            Calls();
+            Check(view.HandleSlotPressKey(8, Key.Enter, ModifierKeys.Shift, repeat: false), "Hold before KVM switch.");
+            view.ResetDeviceContacts();
+            view.HandleSlotPressKeyUp(8, Key.Enter, ModifierKeys.None);
+            Calls();
+            Console.WriteLine("PASS XL USB switch clears pending taps, held buttons and trailing releases.");
+            Tap(1);
             host.Hide();
             Pump();
             Check(view.IsLoaded && !view.IsVisible, "Hiding leaves the XL view loaded.");
