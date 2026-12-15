@@ -1,3 +1,4 @@
+import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 
 const img = (name: string) => `/images/corp/partnership/gddooni/${name}.webp`;
@@ -29,13 +30,21 @@ export interface PartnerWanted {
 }
 
 export type InquiryProduct = { id: string; name: string };
-export const PARTNER_EMAIL = 'support@propig.com';
+export const PARTNER_EMAIL = CORP_CONTACT_EMAIL;
+
+export const PARTNER_SUBJECTS = {
+  business: '[제휴-사업]',
+  advertising: '[제휴-광고]',
+  investment: '[제휴-투자]',
+  sponsorship: '[제휴-후원]',
+} satisfies Record<PartnershipChapterId, string>;
 
 export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: InquiryProduct, extra?: string) {
+  const prefix = partner ? PARTNER_SUBJECTS[partner.id] : '[제휴-기타]';
   const subject = product
-    ? `[그뚠 제휴] ${product.name} 문의`
-    : partner ? `[그뚠상사 제휴] ${partner.label} · ${partner.wanted} 보고 연락드립니다`
-      : '[그뚠상사 제휴] 유형은 몰라도 같이 해보고 싶어요';
+    ? `${prefix} ${product.name} 문의`
+    : partner ? `${prefix} ${partner.wanted} 보고 연락드립니다`
+      : `${prefix} 유형은 몰라도 같이 해보고 싶어요`;
   const body = [
     partner ? '안녕하세요. 그뚠상사 제휴 게시판을 보고 연락드립니다.'
       : '안녕하세요. 아직 제휴의 이름은 못 정했지만 함께 풀고 싶은 문제가 있어 연락드립니다.',

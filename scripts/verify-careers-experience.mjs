@@ -157,8 +157,8 @@ async function inspectApply(browser, viewport) {
       if (this.protocol !== 'mailto:') return click.call(this);
       const mail = new URL(this.href);
       // Keep only the result, never the applicant's draft.
-      window.validCareerMail = mail.pathname === 'support@propig.com'
-        && mail.searchParams.get('subject')?.startsWith('[그뚠상사 지원] 경력직 · ')
+      window.validCareerMail = mail.pathname === 'playzzin@gmail.com'
+        && mail.searchParams.get('subject')?.startsWith('[지원-경력직] 그뚠상사 · ')
         && mail.searchParams.get('body')?.includes('지원 공고: 경력직');
     };
   });

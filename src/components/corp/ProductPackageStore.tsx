@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { RollingNumber, TypeLine, useQuietMotion, useScene } from './motion/Motion';
@@ -206,7 +207,7 @@ function quoteMailto(pkg: ProductPackage, picked: ReadonlySet<string>) {
     '희망 시작 시점:',
     '담당자 이름 / 연락처:',
   ].join('\n');
-  return `mailto:support@propig.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `mailto:${CORP_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 

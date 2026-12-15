@@ -96,7 +96,7 @@ const JOB_ROTATIONS = [-2.5, 2, -1.5, 2.5];
 
 function buildApplicationMailto(draft: CareerApplicationDraft, job: GddooniJob): string {
   const track = getCareerTrack(draft.trackId);
-  const subject = `[그뚠상사 지원] ${job.title} · ${draft.name.trim()}`;
+  const subject = `[지원-${job.title}] 그뚠상사 · ${draft.name.trim()}`;
   const body = [
     '그뚠상사 채용 게시판을 보고 지원합니다.',
     '',

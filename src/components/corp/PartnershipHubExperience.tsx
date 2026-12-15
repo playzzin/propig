@@ -4,6 +4,7 @@ import { Suspense, useCallback, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { CorpGuide } from '@/components/corp/CorpGuide';
 import { useCorpHydrated, useMotionPage } from './motion/Motion';
+import { PartnershipLedger } from './PartnershipLedger';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
 import PartnershipGddooniBoard from './PartnershipGddooniBoard';
 import { Page, PageInner, SkipLink } from './PartnershipHubExperience.styles';
@@ -71,6 +72,7 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
           partner={partner}
           product={product}
         />
+        <PartnershipLedger key={`ledger-${chapter}`} partner={partner} />
         <PartnershipGddooniBoard
           active={partner}
           product={product}

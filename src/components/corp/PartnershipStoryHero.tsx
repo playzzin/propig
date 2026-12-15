@@ -3,6 +3,7 @@
 import { ArrowDownRight, Pause, Play, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useQuietMotion, useScene } from './motion/Motion';
+import { ReceiptScene } from './PartnershipLedger';
 import PartnershipBrief from './PartnershipBrief';
 import type { PartnerWanted, InquiryProduct } from './partnershipGddooni';
 import CompanyGlobalAmbient from './CompanyGlobalAmbient';
@@ -183,7 +184,7 @@ export function PartnershipStoryHero({
                 key={item.id}
                 type="button"
                 aria-pressed={current}
-                aria-controls="partnership-brief"
+                aria-controls="partnership-brief partnership-ledger"
                 style={{ '--chip': item.accent, '--chip-ink': item.ink, '--i': index } as CSSProperties}
                 onClick={() => selectChapter(index)}
               >
@@ -220,6 +221,9 @@ export function PartnershipStoryHero({
           <span key={`reaction-${story.revision}-${story.step}`} className={styles.reaction} aria-hidden="true">{frame.reaction}</span>
           {story.step === LAST_STEP && <span key={`crash-${story.revision}`} className={styles.crashBurst} aria-hidden="true">쾅!</span>}
           {story.revision > 0 && <span key={`wipe-${story.revision}`} className={styles.wipe} aria-hidden="true" />}
+          {chapter.id === 'sponsorship' && story.step === LAST_STEP && !quiet && (
+            <ReceiptScene key={story.revision} afterStory />
+          )}
           <div className={styles.cuts} role="group" aria-label={`${chapter.label} 컷 선택`}>
             {chapter.frames.map((item, index) => (
               <button
@@ -246,6 +250,10 @@ export function PartnershipStoryHero({
             제휴 구함 게시판 보기 <ArrowDownRight size={17} aria-hidden="true" />
           </button>
         </div>
+        <a className={styles.toLedger} href={partner.id === 'sponsorship' && phase === 'end' ? '#sponsor-ending' : '#partnership-ledger'}>
+          {partner.id === 'sponsorship' && phase === 'end' ? '마지막 영수증 보기' : `${partner.label} · 기대 vs 현실 장부`}
+          <ArrowDownRight size={17} aria-hidden="true" />
+        </a>
       </div>
 
       <div className={styles.board} data-phase={phase} ref={boardRef} data-motion-scene>
