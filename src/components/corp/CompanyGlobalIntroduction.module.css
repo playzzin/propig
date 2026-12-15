@@ -477,8 +477,25 @@
 .scene .sceneRegion { color: var(--scene-color); font-size: 12px; font-weight: 850; }
 .scene .sceneCopy h2 { margin-block: 3px 5px; font-size: clamp(18px, 2vw, 26px); font-weight: 850; line-height: 1.16; }
 .scene .sceneDescription { color: #cbdceb; font-size: 13px; line-height: 1.5; word-break: keep-all; }
-.hero .attribution { margin-block-start: 7px; color: #a8c4d6; font-size: 12px; text-align: end; }
-.attribution a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.hero .attribution {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 18px;
+  margin-block-start: 8px;
+  padding: 8px 10px;
+  border: 1px solid #34526f;
+  border-radius: 10px;
+  background: #081b31;
+  color: #d2e4f6;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+  word-break: keep-all;
+}
+.attribution a { white-space: nowrap; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 .hero[data-paused='true'] *,
 .hero[data-paused='true'] *::before,
