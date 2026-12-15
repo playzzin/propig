@@ -314,9 +314,16 @@ internal sealed partial class GeuttunDeckView
 
     internal void ResetPendingPress() => RefreshPressContext(unloading:true);
 
-    private void RefreshPressContext(bool unloading = false)
+    internal void ResetDeviceContacts()
     {
-        var clearContacts = unloading || !XLVisible;
+        if (!XLVisible) return;
+        RefreshPressContext(deviceChange: true);
+        if (Mouse.Captured is Button key && buttons.Contains(key)) key.ReleaseMouseCapture();
+    }
+
+    private void RefreshPressContext(bool unloading = false, bool deviceChange = false)
+    {
+        var clearContacts = unloading || deviceChange || !XLVisible;
         void Invalidate(PressContact? contact)
         {
             if (contact == null || !clearContacts && SamePressSource(contact.Source)) return;
@@ -330,7 +337,8 @@ internal sealed partial class GeuttunDeckView
         if (keyboardHold is { } hold && (clearContacts || !SamePressSource(hold))) keyboardHold = null;
         if (clearContacts)
         {
-            mousePress = spacePress = null;
+            // Consume a trailing WPF Click on release, even if the USB switch kept focus.
+            if (!deviceChange) mousePress = spacePress = null;
             enterPressSlot = null;
             if (touchPress is { } press)
             {
@@ -339,7 +347,7 @@ internal sealed partial class GeuttunDeckView
             }
         }
         foreach (var (slot, pending) in pendingTaps.ToArray())
-            if (unloading || !SamePressSource(pending.Tap.Source)) RemovePendingTap(slot);
+            if (clearContacts || !SamePressSource(pending.Tap.Source)) RemovePendingTap(slot);
         if (sequenceRun is { } run && (unloading || !SamePressSource(run.Source, requireActivePage: false)))
             CancelSequence();
     }

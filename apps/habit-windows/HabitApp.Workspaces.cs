@@ -1,6 +1,5 @@
 using Microsoft.Win32;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using static ProPig.Habits.LauncherTools;
 
@@ -10,6 +9,8 @@ namespace ProPig.Habits;
 internal sealed class WorkspaceReconnect
 {
     internal static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+    internal static bool DeviceChanged(int message, nint code) =>
+        message == 0x0219 && code is 7 or 0x8000 or 0x8004; // nodes changed, arrival or removal
     internal int Generation { get; private set; }
     private int retries;
     internal void Signal() { Generation++; retries=2; }
@@ -26,12 +27,10 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer workspaceDebounce=new() { Interval=WorkspaceReconnect.Settle };
     private readonly WorkspaceReconnect workspaceReconnect=new();
     private bool workspaceSuspended;
-    private ProPigWindow? placedDeck;
-    private WorkspaceFrame? oldDeckFrame, placedFrame;
-    private bool temporaryDeck,oldDeckFolded;
+    private WorkspaceDeckPlacement? activeDeckPlacement;
     private ProPigWindow? WorkspaceDeckWindow => WidgetWindow(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL)) as ProPigWindow;
     internal WorkspaceFrame? CurrentDeckFrame() => WorkspaceDeckWindow is {} w ?
-        WindowsLaunchMonitor.Frame(new WindowInteropHelper(w).Handle,WindowsLaunchMonitor.ReadDisplays()) : null;
+        WorkspaceDeckPlacement.Capture(w, WindowsLaunchMonitor.ReadDisplays()) : null;
 
     internal bool WorkspaceReady(QuickLauncherStore store) => !exiting && !suspendingWidgets && SessionRestored &&
         !editingLayout && !applyingSavedLayout && !ActiveCleanupPending() &&
@@ -121,64 +120,34 @@ internal sealed partial class HabitApp
         catch (Exception e) when (WorkspaceRestore.Recoverable(e)) { /* No automatic retries. */ }
     }
 
-    private bool DeckUnchanged(WorkspaceFrame? live,WindowsLaunchMonitor.Display[] screens)
+    internal WorkspaceDeckPlacement? BeginWorkspaceDeck(QuickLauncherStore store, WorkspaceDeck deck)
     {
-        if (live==null || placedFrame==null) return false;
-        var d=screens.FirstOrDefault(s=>s.Id==placedFrame.Display);
-        return d==null || live.Display==d.Id && live.Show==placedFrame.Show && WorkspaceFrame.Near(live.Fit(d),placedFrame.Fit(d));
+        if (!WorkspaceReady(store) || xlSummon != null) return null;
+        var screens = WindowsLaunchMonitor.ReadDisplays();
+        if (WorkspaceRestore.Target(screens, deck.Frame) == null) return null;
+        var window = WorkspaceDeckWindow;
+        if (window != null && (DeckView(window)?.IsEditing == true || window.IsLayoutLocked)) return null;
+        var placement = new WorkspaceDeckPlacement(window == null ? null : WorkspaceDeckPlacement.Capture(window, screens),
+            window?.IsWidgetCollapsed == true);
+        try { store.LinkedDeck.SelectWorkspacePage(deck); }
+        catch (Exception error) when (WorkspaceRestore.Recoverable(error)) { return null; }
+        var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
+        if (window == null || !window.IsVisible) OpenDesktopWidget(DesktopSurface.GeuttunXL, entry.Label, activate:false, restore:true);
+        window = WorkspaceDeckWindow;
+        if (window == null) return null;
+        DeckView(window)?.ReloadProfiles();
+        return ApplyWorkspaceDeck(store, placement, deck, undo:false, start:true) ? placement : null;
     }
 
-    internal bool PlaceWorkspaceDeck(QuickLauncherStore store,WorkspaceDeck deck,bool first)
+    internal bool ApplyWorkspaceDeck(QuickLauncherStore store, WorkspaceDeckPlacement placement, WorkspaceDeck deck,
+        bool undo, bool start = false)
     {
-        if (!WorkspaceReady(store) || xlSummon!=null) return false;
-        var screens=WindowsLaunchMonitor.ReadDisplays();
-        var target=WorkspaceRestore.Target(screens,deck.Frame);
-        if (target==null) return false;
-        var window=WorkspaceDeckWindow;
-        if (window!=null && (DeckView(window)?.IsEditing==true || window.IsLayoutLocked)) return false;
-        if (first)
-        {
-            if (window?.IsLayoutLocked==true) return false;
-            oldDeckFolded=window?.IsWidgetCollapsed==true;
-            oldDeckFrame=CurrentDeckFrame();
-            var library=store.LinkedDeck;
-            try {library.SelectWorkspacePage(deck);}
-            catch(Exception e) when(WorkspaceRestore.Recoverable(e)) {return false;}
-            var entry=WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-            if (window==null || !window.IsVisible) OpenDesktopWidget(DesktopSurface.GeuttunXL,entry.Label,activate:false,restore:true);
-            window=WorkspaceDeckWindow;
-            if (window==null) return false;
-            DeckView(window)?.ReloadProfiles();
-        }
-        else if (window==null || !window.IsVisible || window!=placedDeck || !DeckUnchanged(CurrentDeckFrame(),screens)) return false;
-        if (window.IsLayoutLocked) return false;
-        placedDeck=window;
-        temporaryDeck=target.Id!=deck.Frame.Display;
-        window.SetWidgetCollapsed(false);
-        placedFrame=temporaryDeck ? new(target.Id,.08,.6,.84,.4,1) : deck.Frame;
-        if (!WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(window).Handle,target,placedFrame)) return false;
-        if(temporaryDeck)
-        {
-            window.SetWidgetCollapsed(true);
-            var size=CurrentDeckFrame();
-            if(size!=null)
-                WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(window).Handle,target,size with
-                    { Display=target.Id,Y=Math.Max(0,1-size.Height-.01) });
-        }
-        placedFrame=CurrentDeckFrame();
-        return placedFrame?.Display==target.Id;
-    }
-
-    internal void UndoWorkspaceDeck()
-    {
-        var screens=WindowsLaunchMonitor.ReadDisplays();
-        if (placedDeck!=null && placedDeck==WorkspaceDeckWindow && !placedDeck.IsLayoutLocked && oldDeckFrame!=null &&
-            DeckUnchanged(CurrentDeckFrame(),screens) && screens.FirstOrDefault(d=>d.Id==oldDeckFrame.Display) is {} target)
-        {
-            placedDeck.SetWidgetCollapsed(false);
-            temporaryDeck=false;
-            WindowsLaunchMonitor.ApplyFrame(new WindowInteropHelper(placedDeck).Handle,target,oldDeckFrame);
-            placedDeck.SetWidgetCollapsed(oldDeckFolded);
-        }
+        if (!WorkspaceReady(store) || xlSummon != null || WorkspaceDeckWindow is not {} window ||
+            DeckView(window)?.IsEditing == true || (!start && activeDeckPlacement != placement)) return false;
+        if (start) activeDeckPlacement = placement;
+        var screens = WindowsLaunchMonitor.ReadDisplays();
+        bool moved = undo ? placement.Undo(window, screens) : placement.Place(window, screens, deck.Frame);
+        if (moved && RememberBounds(window)) SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
+        return moved;
     }
 }

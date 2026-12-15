@@ -92,6 +92,24 @@ internal static partial class LauncherFeatureChecks
             Pass(undone.Length==1 && original.Frame.Display==home.Id &&
                 WorkspaceFrame.Near(blue.Frame.Fit(home),original.Frame.Fit(home)) && final.Windows.Single(green.SameLife).Frame==green.Frame,
                 "real Code choice undo restores only the moved project");
+
+            var edge = scan.Screens.FirstOrDefault(d => d.Bounds.Width == 2560 && d.Bounds.Height == 720 && d.Id != home.Id);
+            if (edge != null)
+            {
+                var goal = new WorkspaceFrame(edge.Id, .03, .04, .86, .91, 1);
+                Pass(await ops.Move(original, edge, goal, default), "real Code project moves to the wide display");
+                var wide = await WaitFor(2);
+                var selected = wide.Windows.Single(blue.SameLife);
+                Console.WriteLine($"INFO wide display goal={goal.Fit(edge)} observed={selected.Frame.Fit(edge)}");
+                Pass(selected.Frame.Display == edge.Id && WorkspaceFrame.Near(selected.Frame.Fit(edge), goal.Fit(edge)) &&
+                    wide.Windows.Single(green.SameLife).Frame == green.Frame, "only the selected Code project stays at the wide display bounds");
+                Pass(await ops.Move(selected, home, blue.Frame, default), "real Code project returns across display scales");
+                var back = await WaitFor(2);
+                var actualHome = back.Windows.Single(blue.SameLife);
+                Pass(actualHome.Frame.Display == home.Id && WorkspaceFrame.Near(blue.Frame.Fit(home), actualHome.Frame.Fit(home)) &&
+                    back.Windows.Single(green.SameLife).Frame == green.Frame, "both Code windows keep their original bounds after wide display restore");
+            }
+            else Console.WriteLine("SKIP separate 2560x720 display unavailable");
         }
         finally
         {

@@ -340,7 +340,6 @@ internal sealed partial class HabitApp
     {
         ReleaseSearch();
         LauncherWorkspaceSession.Reset();
-        placedDeck=null;
         EndXLSummon(restore: true);
         _ = StopAccountMemos();
         _ = StopAccountTodos();
@@ -351,6 +350,7 @@ internal sealed partial class HabitApp
         settings?.Window.Close();
         widget?.Close();
         CloseDesktopWidgets();
+        activeDeckPlacement = null;
     }
 
     private void ShowManager()
