@@ -90,7 +90,7 @@ internal sealed record AigitPost(int Number,string From,string Text)
 {
     internal bool Owner=>From=="방 주인" || From.StartsWith("방 주인(",StringComparison.Ordinal);
 }
-internal sealed record AigitFeed(string[] Participants,List<AigitPost> Messages)
+internal sealed record AigitFeed(string Room,string[] Participants,List<AigitPost> Messages)
 {
     internal static AigitFeed Parse(string room,string text)
     {
@@ -109,7 +109,7 @@ internal sealed record AigitFeed(string[] Participants,List<AigitPost> Messages)
             else if(messages.Count>0 && line.Length>0)
                 messages[^1]=messages[^1] with { Text=messages[^1].Text+"\n"+line };
         }
-        return new(participants,messages);
+        return new(room,participants,messages);
     }
 }
 internal sealed record AigitRequest(string Id,string Room,string Peer,string Fingerprint,DateTimeOffset Sent)
@@ -117,7 +117,22 @@ internal sealed record AigitRequest(string Id,string Room,string Peer,string Fin
     internal static AigitRequest New(string room,string peer,string draft) =>
         new(Guid.NewGuid().ToString("N"),room,peer,LauncherWorkspace.Digest(room+"\n"+peer+"\n"+draft.Trim()),DateTimeOffset.UtcNow);
     internal string Message(string draft) => $"@{Peer} [요청 {Id}] 답변에 같은 요청 번호를 넣어 주세요.\n{draft.Trim()}";
-    internal AigitPost? Reply(AigitFeed feed) => feed.Messages.LastOrDefault(m=>m.From==Peer && !m.Owner && m.Text.Contains(Id,StringComparison.Ordinal));
+    internal AigitPost? Reply(AigitFeed feed)
+    {
+        if(feed.Room!=Room || !Guid.TryParseExact(Id,"N",out _)) return null;
+        return feed.Messages.LastOrDefault(m=>m.From==Peer && !m.Owner &&
+            Regex.IsMatch(m.Text,"(?<![a-zA-Z0-9_-])"+Id+"(?![a-zA-Z0-9_-])",RegexOptions.CultureInvariant));
+    }
+    // The user can insert a local summary without sharing titles, projects, URLs or screen names.
+    internal static string WorkspacePrompt(LauncherGroup group)
+    {
+        var plan=group.Workspace??throw new ArgumentException("작업 환경을 선택하세요.");
+        var seats=plan.Seats.OfType<WorkspaceSeat>().ToArray();
+        var displays=seats.Select(s=>s.Frame.Display).Append(plan.Deck?.Frame.Display).OfType<string>().Distinct().Count();
+        return $"작업 환경 배치를 검토해 주세요. 창 {seats.Length}개, 화면 {displays}개, "+
+            $"실행만 하는 항목 {group.Items.Count-seats.Length}개, 그뚠뎃 {(plan.Deck==null?"유지":"함께 배치")}. "+
+            "모니터가 분리될 때 주의할 점과 더 편한 작업 순서를 제안해 주세요.";
+    }
     internal bool Expired(DateTimeOffset now)=>now-Sent>=TimeSpan.FromMinutes(10);
 }
 
@@ -127,10 +142,12 @@ internal sealed partial class LauncherPreferences
     public string? AiDraft { get; set; }
     public List<AigitRequest>? Requests { get; set; }
 
-    internal static void RememberRequest(QuickLauncherStore store,AigitRequest request) => For(store,p=>
+    internal static void RememberRequest(QuickLauncherStore store,AigitRequest request,Action? copy=null) => For(store,p=>
     {
         if(p.Requests?.Any(r=>r.Fingerprint==request.Fingerprint && !r.Expired(request.Sent))==true)
             throw new InvalidOperationException("같은 요청이 이미 있습니다. 응답을 확인하세요.");
+        // Check duplicates before touching the clipboard. A failed copy records no phantom request.
+        copy?.Invoke();
         p.Requests=[..(p.Requests??[]).TakeLast(19),request];
     });
 }

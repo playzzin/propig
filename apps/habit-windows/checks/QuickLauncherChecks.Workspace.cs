@@ -157,10 +157,15 @@ internal static partial class QuickLauncherChecks
                 try
                 {
                     var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
-                    phrase.Text="청연 개발 환경 열어";
+                    Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="작업 환경"));
+                    Check(phrase.Text=="청연 개발 환경 열어" && sent.Count==1,"use real workspace name without execution");
                     Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
                     Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
+                    Check(Descendants(prompt).OfType<TextBlock>().Any(t=>t.Text.Contains("항목 3개")),"command summary");
+                    prompt.UpdateLayout();
                     GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
+                    phrase.Clear();
+                    Check(!Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true),"edited input clears stale command");
                 }
                 catch
                 {
@@ -173,6 +178,25 @@ internal static partial class QuickLauncherChecks
             verifyJarvis.Task.GetAwaiter().GetResult();
             Check(sent.Count==1,"a suggestion must never execute a command");
             Console.WriteLine("PASS character menu Jarvis text preview without activation");
+            var roomMenu=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="AI 단톡방…");
+            var verifyDraft=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var room=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="AI 단톡방");
+                try
+                {
+                    Click(Descendants(room).OfType<Button>().Single(b=>b.Content?.ToString()=="배치 요약 넣기"));
+                    var draft=Descendants(room).OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="요청 초안");
+                    Check(draft.Text.Contains("창 3개, 화면 1개") && !draft.Text.Contains("청연"),"only counts in local draft");
+                    Click(Descendants(room).OfType<Button>().Single(b=>b.Content?.ToString()=="초안 저장"));
+                    room.UpdateLayout();
+                    GeuttunDeckEditorFlowChecks.Capture(room,"ai-draft.png");
+                }
+                finally {room.Close();}
+            },DispatcherPriority.ApplicationIdle);
+            roomMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyDraft.Task.GetAwaiter().GetResult();
+            Check(LauncherPreferences.For(store).AiDraft?.Contains("창 3개")==true && sent.Count==1,"saved draft without network");
+            Console.WriteLine("PASS WPF local AI workspace draft without connection or send");
             ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(dock,"QuickLauncherEdit-"+workId));
             var editor=Manager(dock,"QuickLauncherGroupName-"+workId);
