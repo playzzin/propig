@@ -1,10 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useState } from 'react';
+import { Suspense, useCallback } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { CorpGuide } from '@/components/corp/CorpGuide';
 import { useCorpHydrated, useMotionPage } from './motion/Motion';
-import { PartnershipLedger } from './PartnershipLedger';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
 import PartnershipGddooniBoard from './PartnershipGddooniBoard';
 import { Page, PageInner, SkipLink } from './PartnershipHubExperience.styles';
@@ -40,13 +39,13 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
   const busy = pending || !hydrated;
   const product = findProductById(productId ?? '');
   const partner = PARTNER_WANTED.find((item) => item.id === chapter) ?? PARTNER_WANTED[0]!;
-  const [storyStart, setStoryStart] = useState(chapter);
   const page = useMotionPage();
 
   const selectChapter = (next: PartnershipChapterId) => {
     if (chapter === next) return;
     const url = new URL(window.location.href);
     url.pathname = '/corp/partnership/' + next;
+    if (url.hash === '#sponsor-ending' && next !== 'sponsorship') url.hash = '';
     window.history.replaceState(null, '', url);
   };
 
@@ -65,21 +64,15 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
       </SkipLink>
       <PageInner>
         <PartnershipStoryHero
-          key={storyStart}
-          initialChapter={storyStart}
           onChapterChange={selectChapter}
           onInquiry={scrollToBoard}
           partner={partner}
           product={product}
         />
-        <PartnershipLedger key={`ledger-${chapter}`} partner={partner} />
         <PartnershipGddooniBoard
           active={partner}
           product={product}
-          onChapterChange={next => {
-            selectChapter(next);
-            setStoryStart(next);
-          }}
+          onChapterChange={selectChapter}
         />
         <CorpGuide page="partnership" />
       </PageInner>

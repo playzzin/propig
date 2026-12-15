@@ -159,7 +159,26 @@ async function verifyViewport(browser, viewport) {
     const ledger = page.locator(`[data-partnership-hub][aria-busy="false"] [data-ledger="${chapter}"]:visible`);
     await ledger.waitFor();
     assert.equal(await ledger.locator('[data-entry]').count(), 6);
-    assert.equal(await ledger.getByRole('img').count(), 6);
+    const player = ledger.locator('#partnership-ledger');
+    const cuts = player.getByRole('group', { name: '장면 선택' }).getByRole('button');
+    assert.equal(await cuts.count(), chapter === 'sponsorship' ? 17 : 16);
+    assert.equal(await player.getAttribute('data-story-status'), 'manual');
+    assert.equal(await ledger.locator('details').getAttribute('open'), null);
+    assert.equal(await ledger.locator('table').isVisible(), false);
+    assert.equal(await ledger.locator('img[src*="/reality/"]').count(), 0);
+    await ledger.locator('summary').click();
+    await ledger.locator('table').waitFor();
+    await ledger.locator('summary').click();
+    await cuts.nth(2).click();
+    await player.locator('[data-current][src$="-hope.webp"]').waitFor();
+    await player.press('ArrowRight');
+    await player.locator('[data-current][src$="-real.webp"]').waitFor();
+    const actual = await player.locator('[data-amount]').textContent();
+    assert.equal(actual, await ledger.locator('tbody').first().locator('td').nth(1).textContent());
+    await player.press('End');
+    assert.equal(await player.getAttribute('data-kind'), chapter === 'sponsorship' ? 'receipt' : 'end');
+    await player.press('Home');
+    assert.equal(await player.getAttribute('data-step'), '0');
     assert.ok(await ledger.getByText(/실제 실적·수익률이 아닙니다/).isVisible());
     for (const draft of [sheetMail, current]) {
       assert.ok(draft.get('subject')?.startsWith(`[제휴-${partnerLabels[chapter].split(' ')[0]}]`));
@@ -186,8 +205,12 @@ async function verifyViewport(browser, viewport) {
   const negotiatedMail = await readSupportMail(mou.getByRole('link', { name: /진짜 제안 보내기/ }));
   assert.match(negotiatedMail.get('body') ?? '', /농담 MOU: 5개 조항 모두 동의/);
   await verifyProductContext(page, `/corp/partnership/sponsorship?product=${productId}`, creEditorNames[productId]);
-  await page.getByRole('img', { name: /후원금 사용 비율: 식대 90%/ }).waitFor();
-  const ending = page.locator('#sponsor-ending:visible');
+  const film = page.locator('[data-ledger="sponsorship"]:visible');
+  await film.locator('#partnership-ledger').press('End');
+  await film.locator('#sponsor-ending').getByText('식대 90%').waitFor();
+  await film.getByRole('img', { name: /영수증 더미/ }).waitFor();
+  await film.locator('summary').click();
+  const ending = film.locator('details[open]');
   for (const item of ['AI 도구 구독', 'OTT 구독', '클라우드 저장공간']) {
     await ending.getByText(item, { exact: true }).waitFor();
   }
