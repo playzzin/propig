@@ -69,7 +69,15 @@ internal static class LauncherActivity
 
     private sealed record Target(string Path,string? File,string? Group,bool Missing,Action<LauncherSignal> Draw,bool Face);
     private static readonly Dictionary<FrameworkElement,Target> Visible=new();
-    private static readonly Dictionary<string,LauncherPreferences> Prefs=new(StringComparer.OrdinalIgnoreCase);
+    // Keep only the two flags a visible badge needs. Drafts and command history stay out of this cache.
+    private static readonly Dictionary<string,(bool Indicators,bool AutoPose)> Prefs=new(StringComparer.OrdinalIgnoreCase);
+    internal static int TrackedCount=>Visible.Count;
+    internal static int CachedProfiles=>Prefs.Count;
+    private static (bool Indicators,bool AutoPose) ReadFlags(QuickLauncherStore store)
+    {
+        var settings=LauncherPreferences.For(store);
+        return (settings.Indicators,settings.AutoPose);
+    }
     private static readonly Dictionary<string,(LauncherSignal State,long Until,string? Group,Action? Open)> Notices=new();
     private static Dictionary<string,bool> apps=new(StringComparer.OrdinalIgnoreCase);
     private static HashSet<string> missing=new(StringComparer.OrdinalIgnoreCase);
@@ -81,7 +89,9 @@ internal static class LauncherActivity
 
     internal static void Update(QuickLauncherStore store)
     {
-        Prefs[store.FilePath]=LauncherPreferences.For(store);
+        if(!Visible.Values.Any(t=>t.Path==store.FilePath)) return;
+        var flags=Prefs[store.FilePath]=ReadFlags(store);
+        if(!flags.AutoPose && !flags.Indicators) Notices.Remove(store.FilePath);
         Sync();
     }
     internal static void Report(string path,LauncherSignal state,string? group=null,Action? open=null)
@@ -106,7 +116,12 @@ internal static class LauncherActivity
         if (!needed || suspended)
         {
             if(timer==null && (added!=null || removing)) { added?.Draw(LauncherSignal.Normal); return; }
-            timer?.Stop();timer=null;
+            if(timer!=null)
+            {
+                timer.Stop();
+                timer.Tick-=Tick;
+                timer=null;
+            }
             high=false;load=new();
             apps.Clear();missing.Clear();
         }
@@ -122,12 +137,26 @@ internal static class LauncherActivity
     private static long lastRead;
     private static async void Tick(object? sender,EventArgs e)
     {
-        if(working || suspended || timer==null) return;
+        if(working || suspended || timer==null || sender!=timer) return;
         Paint();
         if(lastRead!=0 && Environment.TickCount64-lastRead<12000) return;
         lastRead=Environment.TickCount64;
         var keys=Visible.Values.Where(t=>t.File!=null && Prefs[t.Path].Indicators)
             .Select(t=>t.File!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool needsLoad=Visible.Values.Any(t=>t.Face && Prefs[t.Path].AutoPose);
+        void SampleLoad()
+        {
+            high=needsLoad && GetSystemTimes(out var idle,out var kernel,out var user) && load.Sample(idle,kernel+user);
+        }
+        // Web-only profiles and idle character mode have no local executable to scan.
+        if(keys.Count==0)
+        {
+            apps.Clear();
+            missing.Clear();
+            SampleLoad();
+            if(needsLoad) Paint();
+            return;
+        }
         working=true;
         try
         {
@@ -140,10 +169,13 @@ internal static class LauncherActivity
             });
             if(sender!=timer || suspended) return;
             apps=result.windows;missing=result.gone;
-            high=GetSystemTimes(out var idle,out var kernel,out var user) && load.Sample(idle,kernel+user);
+            SampleLoad();
             Paint();
         }
-        catch(Exception ex) when(WorkspaceRestore.Recoverable(ex)) { apps.Clear(); }
+        catch(Exception ex) when(WorkspaceRestore.Recoverable(ex))
+        {
+            if(sender==timer && !suspended) { apps.Clear();missing.Clear();Paint(); }
+        }
         finally { working=false; }
     }
     internal static LauncherSignal Resolve(string? path,bool disconnected,Dictionary<string,bool> active) =>
@@ -189,7 +221,7 @@ internal static class LauncherActivity
                 if(Visible.ContainsKey(element)) return;
                 if(!Prefs.ContainsKey(store.FilePath))
                 {
-                    try { Prefs[store.FilePath]=LauncherPreferences.For(store); }
+                    try { Prefs[store.FilePath]=ReadFlags(store); }
                     catch(Exception e) when(WorkspaceRestore.Recoverable(e)) { Prefs[store.FilePath]=new(); }
                 }
                 if(Visible.Count==0) { SystemEvents.PowerModeChanged+=Power;suspended=false; }

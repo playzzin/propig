@@ -6,6 +6,14 @@ using ProPig.Habits;
 
 internal static partial class LauncherFeatureChecks
 {
+    private static int SoakCycles()
+    {
+        string? value=Environment.GetEnvironmentVariable("PROPIG_SOAK_CYCLES");
+        if(string.IsNullOrEmpty(value)) return 4;
+        return int.TryParse(value,out int count) && count is >=1 and <=960 ? count :
+            throw new ArgumentOutOfRangeException("PROPIG_SOAK_CYCLES","Use 1 to 960 cycles of 30 seconds.");
+    }
+
     private static void Soak()
     {
         if(!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
@@ -26,7 +34,17 @@ internal static partial class LauncherFeatureChecks
         var a=new Window {Content=deck,Width=1050,Height=560,ShowInTaskbar=false};
         var b=new Window {Content=launcher,Width=440,Height=580,ShowInTaskbar=false};
         using var process=Process.GetCurrentProcess();
+        int cycles=SoakCycles();
         var time=Stopwatch.StartNew();
+        long maxGap=0,lastTick=0;
+        int ticks=0;
+        var pulse=new DispatcherTimer(DispatcherPriority.Background) { Interval=TimeSpan.FromMilliseconds(500) };
+        pulse.Tick+=(_,_)=>
+        {
+            long now=time.ElapsedMilliseconds;
+            if(ticks++>0) maxGap=Math.Max(maxGap,now-lastTick);
+            lastTick=now;
+        };
         void Wait(int seconds)
         {
             var frame=new DispatcherFrame();
@@ -38,27 +56,35 @@ internal static partial class LauncherFeatureChecks
         void Measure(string phase)
         {
             process.Refresh();
-            Console.WriteLine($"INFO {phase} t={time.Elapsed.TotalSeconds:F1}s private={process.PrivateMemorySize64/1024}KiB managed={GC.GetTotalMemory(false)/1024}KiB cpu={process.TotalProcessorTime.TotalMilliseconds:F1}ms handles={process.HandleCount}");
+            Console.WriteLine($"INFO {phase} t={time.Elapsed.TotalSeconds:F1}s private={process.PrivateMemorySize64/1024}KiB managed={GC.GetTotalMemory(false)/1024}KiB cpu={process.TotalProcessorTime.TotalMilliseconds:F1}ms handles={process.HandleCount} tracked={LauncherActivity.TrackedCount} profiles={LauncherActivity.CachedProfiles} maxPulseGap={maxGap}ms");
+            Console.Out.Flush();
         }
         try
         {
             a.Show();b.Show();
+            pulse.Start();
             Wait(5);
             Measure("warm");
-            for(int i=0;i<4;i++)
+            var active=LauncherActivity.TrackedCount;
+            if(active<=0) throw new Exception("missing surface registrations");
+            for(int i=0;i<cycles;i++)
             {
                 if(!LauncherActivity.Watching || deck.ActiveLiveTimerCount!=1) throw new Exception("visible timers");
+                int initialTicks=ticks;
                 Wait(20);
+                if(ticks==initialTicks || LauncherActivity.TrackedCount!=active || LauncherActivity.CachedProfiles!=1)
+                    throw new Exception("UI pulse stalled or duplicate tracking");
                 Measure("visible");
                 a.Hide();b.Hide();
                 Wait(10);
                 Measure("hidden");
-                if(LauncherActivity.Watching || deck.ActiveLiveTimerCount!=0) throw new Exception("hidden timers");
+                if(LauncherActivity.Watching || deck.ActiveLiveTimerCount!=0 || LauncherActivity.TrackedCount!=0 ||
+                    LauncherActivity.CachedProfiles!=0) throw new Exception("hidden timers or profile references");
                 a.Show();b.Show();
                 Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
             }
-            Pass(true,"four visible/hidden cycles on a private desktop, deck and launcher watchers stop");
+            Pass(true,$"{cycles} visible/hidden cycles, no duplicate watchers, hidden timers and profile references released, {ticks} pulses");
         }
-        finally {a.Close();b.Close();app.Shutdown();root.Delete(true);}
+        finally {pulse.Stop();a.Close();b.Close();app.Shutdown();root.Delete(true);}
     }
 }

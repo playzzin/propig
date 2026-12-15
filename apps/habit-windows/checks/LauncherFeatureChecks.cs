@@ -7,7 +7,7 @@ internal static partial class LauncherFeatureChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if(args is ["--launcher-soak"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-soak-child",210000);
+        if(args is ["--launcher-soak"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-soak-child",(uint)(60000+SoakCycles()*37500));
         else if(args is ["--launcher-soak-child"]) DesktopLayerChecks.RunSta(Soak);
         else if(args is ["--jarvis"]) Commands().GetAwaiter().GetResult();
         else if(args is ["--geuttun-package"]) DesktopLayerChecks.RunOnFixtureDesktop("--geuttun-package-child",65000);
@@ -37,6 +37,8 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-home-voice"]) HomeVoice().GetAwaiter().GetResult();
         else if(args is ["--launcher-first-use"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-first-use-child");
         else if(args is ["--launcher-first-use-child"]) DesktopLayerChecks.RunSta(QuickLauncherChecks.FirstUse);
+        else if(args is ["--launcher-code-pair"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-code-pair-child",120000);
+        else if(args is ["--launcher-code-pair-child"]) CodePair().GetAwaiter().GetResult();
         else if(args is ["--launcher-native"]) DesktopLayerChecks.RunOnFixtureDesktop("--workspace-native-child",60000);
         else if(args is ["--workspace-native-child"]) NativePair().GetAwaiter().GetResult();
         else if(args is ["--workspace-host",var token] && Guid.TryParseExact(token,"N",out _))
