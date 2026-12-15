@@ -51,7 +51,8 @@ internal static partial class LauncherWorkspaceSession
                     "창 확인",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
             bool placed=false;
             var result=await engine.Restore(group,current,launch,Ask,d=>placed=Host?.PlaceWorkspaceDeck(store,d,true)==true,
-                stop.Token,previous?.Result.Steps);
+                stop.Token,previous?.Result.Steps,progress==null ? null :
+                    (item,seat,scan,windows,open)=>WorkspacePicker.Choose(progress,item,seat,scan,windows,open));
             // A linked deck key can intentionally change its own source page as the last step.
             // Confirm account and revision instead of treating that single transition as cancellation.
             if (!current() && !(placed && Host?.WorkspaceReady(store)==true && !stop.IsCancellationRequested &&

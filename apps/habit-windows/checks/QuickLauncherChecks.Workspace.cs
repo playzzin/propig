@@ -80,6 +80,30 @@ internal static partial class QuickLauncherChecks
             var library=store.LinkedDeck;
             var deck=library.Read();
             var target=new WorkspaceDeck(library.ActiveProfile(deck),deck.ActivePageId,new(screen.Id,.03,.12,.8,.65,1),"제논엣지");
+            var right=screen with { Id="c".PadLeft(32,'0'), Label="3 · 오른쪽",Primary=false,Bounds=new(2560,0,2560,1440),Work=new(2560,0,2560,1400) };
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 창 배치 추가");
+                var aliases=Descendants(picker).OfType<TextBox>().Where(b=>b.ToolTip?.ToString()=="화면 별칭").ToArray();
+                aliases[1].Text="편집 모니터";
+                foreach(var box in Descendants(picker).OfType<ComboBox>().Where(b=>b.ToolTip?.ToString() is "배치 화면" or "그뚠뎃 화면"))
+                    box.SelectedIndex=1;
+                Click(Descendants(picker).OfType<Button>().Single(b=>b.Content?.ToString()=="저장"));
+            },DispatcherPriority.ApplicationIdle);
+            var moved=WorkspacePicker.Show(host,store,work,saved with {Workspace=saved.Workspace! with {Deck=target}},scan with {Screens=[screen,right]});
+            Check(moved?.Plan.Seats[0]?.Alias==right.Label && moved.Plan.Seats[1]?.Alias=="편집 모니터" &&
+                moved.Plan.Deck?.Alias==right.Label,"WPF monitor alias");
+            Console.WriteLine("PASS WPF display picker updates automatic aliases on deck and app only");
+            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="복원할 창 선택");
+                picker.UpdateLayout();
+                GeuttunDeckEditorFlowChecks.Capture(picker,"select-window.png");
+                Click(Descendants(picker).OfType<Button>().Last(b=>b.Content?.ToString()=="이 창 선택"));
+            },DispatcherPriority.ApplicationIdle);
+            var pick=WorkspacePicker.Choose(host,item,saved.Workspace!.Seats[0]!,scan,[scan.Windows[0],scan.Windows[1]],false);
+            Check(pick.Selected==scan.Windows[1] && !pick.Launch,"manual WPF window selection");
+            Console.WriteLine("PASS WPF explicit selection from ambiguous windows");
             var unplugged=saved with { Workspace=saved.Workspace! with { Deck=target } };
             var primary=screen with { Id="b".PadLeft(32,'0') };
             var fallback=new WorkspaceScan([primary],scan.Windows.Select(w=>w with
@@ -114,17 +138,26 @@ internal static partial class QuickLauncherChecks
             var lookup=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()?.StartsWith("자비스")==true);
             Until(()=>lookup.IsVisible);
             mascot.ContextMenu.IsOpen=false;
-            Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            var verifyJarvis=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
             {
                 var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title.StartsWith("자비스"));
-                var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
-                phrase.Text="청연 개발 환경 열어";
-                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
-                Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
-                GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
-                prompt.Close();
+                try
+                {
+                    var phrase=Descendants(prompt).OfType<TextBox>().Single(t=>t.ToolTip?.ToString()=="직접 입력하거나 말하기");
+                    phrase.Text="청연 개발 환경 열어";
+                    Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
+                    Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
+                    GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
+                }
+                catch
+                {
+                    Console.WriteLine("INFO "+string.Join(" / ",Descendants(prompt).OfType<TextBlock>().Select(t=>t.Text)));
+                    throw;
+                }
+                finally { prompt.Close(); }
             },DispatcherPriority.ApplicationIdle);
             lookup.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyJarvis.Task.GetAwaiter().GetResult();
             Check(sent.Count==1,"a suggestion must never execute a command");
             Console.WriteLine("PASS character menu Jarvis text preview without activation");
             ChooseDockMenu(dock, "QuickLauncherLayoutEdit");

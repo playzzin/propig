@@ -16,6 +16,54 @@ internal static class WorkspacePicker
     private static string Label(Screen s) => $"{s.Label}   {s.Bounds.Width}×{s.Bounds.Height}"+
         (s.Bounds is { Width:2560, Height:720 } ? " · 제논엣지" : "");
 
+    private static string DefaultAlias(Screen s) => s.Bounds is { Width:2560,Height:720 } ? "제논엣지" : s.Label;
+    internal static string Alias(string name,Screen target,params Screen[] screens)
+    {
+        bool automatic=string.IsNullOrWhiteSpace(name) || name=="제논엣지" || screens.Any(s=>s.Label==name) ||
+            name.Split(" · ") is [var n,"기본" or "화면" or "왼쪽" or "오른쪽" or "위" or "아래" or
+                "아래 왼쪽" or "아래 오른쪽" or "위 왼쪽" or "위 오른쪽"] && int.TryParse(n,out _);
+        return automatic ? DefaultAlias(target) : name;
+    }
+
+    internal static string Location(WorkspaceWindow w,WorkspaceScan scan)
+    {
+        if (scan.Screens.FirstOrDefault(d=>d.Id==w.Frame.Display) is not {} d) return "연결 대기";
+        var r=w.Frame.Fit(d);
+        var state=w.Frame.Show switch { 2=>"최소화",3=>"최대화",_=>$"{r.Width}×{r.Height}" };
+        return $"{d.Label}   ·   {state}   ·   X {r.X-d.Work.Left}   Y {r.Y-d.Work.Top}";
+    }
+
+    internal static WorkspaceChoice Choose(Window owner,LauncherItem item,WorkspaceSeat seat,WorkspaceScan scan,
+        WorkspaceWindow[] windows,bool allowLaunch)
+    {
+        var dialog=Dialog("복원할 창 선택",520,420,owner);
+        WorkspaceChoice result=new();
+        var skip=Action("건너뛰기",dialog.Close);
+        skip.IsCancel=true;
+        var bar=Row(skip);
+        if (allowLaunch) bar.Children.Add(Action("새 창 요청",()=>{result=new(Launch:true);dialog.Close();}));
+        var body=Body(dialog,bar);
+        body.Children.Add(Heading(item.Title+"  ·  "+seat.Alias+"에 복원"));
+        body.Children.Add(Text(seat.Project is {} path ? "연결한 폴더를 확인해 주세요.  "+path :
+            "제목만으로 구분하기 어려워요. 지금 열려 있는 창의 위치를 확인해 주세요.",true));
+        foreach (var w in windows)
+        {
+            var button=Action("이 창 선택",()=>{ result=new(w);dialog.Close(); },true);
+            var caption=Text(w.Caption);
+            var position=Location(w,scan);
+            var identify=Action("창 보기",()=>WindowsLaunchMonitor.Focus(w));
+            identify.IsEnabled=w.Frame.Show!=2;
+            System.Windows.Automation.AutomationProperties.SetName(button,"이 창 선택 · "+w.Caption+" · "+position);
+            var details=new StackPanel();
+            details.Children.Add(caption);
+            details.Children.Add(Text(position,true));
+            details.Children.Add(Row(identify,button));
+            body.Children.Add(Card(details));
+        }
+        dialog.ShowDialog();
+        return result;
+    }
+
     internal static Definition? Show(Window? owner,QuickLauncherStore store,LauncherState state,LauncherGroup? group,WorkspaceScan scan)
     {
         if (!scan.Complete || scan.Screens.Length==0) throw new InvalidOperationException("화면과 창을 모두 확인할 수 없습니다.");
@@ -92,18 +140,20 @@ internal static class WorkspacePicker
         if (monitor<0) monitor=Array.FindIndex(screens,s=>s.Bounds is {Width:2560,Height:720});
         var deckMonitor=DisplayChoice("그뚠뎃 화면",plan?.Deck?.Frame,Math.Max(0,monitor));
         var deckAlias=Input("화면 별칭",plan?.Deck?.Alias??"",32);
-        void DeckOptions()
+        void TrackAlias(ComboBox chooser,TextBox alias,string? original)
         {
-            deckAlias.IsEnabled=deckMonitor.IsEnabled=pageBox.SelectedIndex>0;
-            if(deckMonitor.SelectedIndex==screens.Length) deckAlias.Text=plan?.Deck?.Alias??"";
-            else if(deckMonitor.SelectedIndex>=0 && string.IsNullOrWhiteSpace(deckAlias.Text))
+            void Update()
             {
-                var screen=screens[deckMonitor.SelectedIndex];
-                deckAlias.Text=screen.Bounds is { Width:2560,Height:720 }?"제논엣지":screen.Label;
+                if (chooser.SelectedIndex==screens.Length) alias.Text=original??"";
+                else if (chooser.SelectedIndex>=0)
+                    alias.Text=Alias(alias.Text,screens[chooser.SelectedIndex],screens);
             }
+            Update();
+            chooser.SelectionChanged+=(_,_)=>{Update();Draw();};
         }
+        void DeckOptions()=>deckAlias.IsEnabled=deckMonitor.IsEnabled=pageBox.SelectedIndex>0;
         pageBox.SelectionChanged+=(_,_)=>{DeckOptions();Draw();};
-        deckMonitor.SelectionChanged+=(_,_)=>{deckAlias.Clear();DeckOptions();Draw();};
+        TrackAlias(deckMonitor,deckAlias,plan?.Deck?.Alias);
         DeckOptions();
         panel.Children.Add(Heading("그뚠뎃  ·  페이지와 화면"));
         panel.Children.Add(Row(pageBox,deckMonitor,deckAlias));
@@ -206,7 +256,7 @@ internal static class WorkspacePicker
             }
             check.Click+=(_,_)=>Draw();
             title.TextChanged+=(_,_)=>Draw();
-            display.SelectionChanged+=(_,_)=>Draw();
+            if (seat!=null) TrackAlias(display,alias,seat.Alias);
         }
         var remaining=scan.Windows.ToList();
         if (group!=null)
@@ -217,17 +267,22 @@ internal static class WorkspacePicker
                 if (seat?.TargetKey!=LauncherWorkspace.Key(item)) seat=null;
                 var found=remaining.Where(w=>LauncherWorkspace.Key(w.Item)==LauncherWorkspace.Key(item) &&
                     (seat==null || w.Identity==seat.Identity)).ToArray();
+                if (seat!=null && scan.Match(item,seat).Window==null)
+                {
+                    if (found.Length>1) seat=seat with {ConfirmWindow=true};
+                    found=[];
+                }
                 if (found.Length==1)
                 {
                     var w=found[0];remaining.Remove(w);
                     if (!Offline(seat?.Frame))
-                        seat=new(LauncherWorkspace.Key(item),w.Identity,w.Frame,seat?.Alias??"",seat?.Project);
+                        seat=new(LauncherWorkspace.Key(item),w.Identity,w.Frame,seat?.Alias??"",seat?.Project,scan.Collides(w));
                 }
                 Add(item,seat,found.Length==1?found[0].Caption:seat==null?"기존 대상 유지 · 실행만":"저장된 배치 유지 · "+seat.Alias,true,plan?.Focus==i);
             }
         foreach(var w in remaining)
-            Add(w.Item,new(LauncherWorkspace.Key(w.Item),w.Identity,w.Frame,screens.First(s=>s.Id==w.Frame.Display).Label),
-                w.Caption,false,false);
+            Add(w.Item,new(LauncherWorkspace.Key(w.Item),w.Identity,w.Frame,DefaultAlias(screens.First(s=>s.Id==w.Frame.Display)),ConfirmWindow:scan.Collides(w)),
+                scan.Collides(w) ? w.Caption+"   ·   "+Location(w,scan)+"   ·   복원 시 확인" : w.Caption,false,false);
         controls.Visibility=Visibility.Collapsed;
         mode.SelectionChanged+=(_,_)=>
         {

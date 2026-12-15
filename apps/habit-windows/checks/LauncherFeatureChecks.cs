@@ -182,6 +182,35 @@ internal static partial class LauncherFeatureChecks
         fake.Windows.Add(Window(0,121));
         var ambiguous=await Run();
         Pass(ambiguous.Steps[0].Failed && launches==1,"workspace indistinguishable windows skipped");
+        var saved=group.Workspace!.Seats[0]!;
+        var collision=saved with { ConfirmWindow=true };
+        var single=new WorkspaceScan(Screens,[Window(0,91)],true);
+        Pass(single.Match(Items[0],collision)==(null,true) &&
+            single.Match(Items[0],saved with {Project=@"D:\개발\청연"})==(null,true) &&
+            !System.Text.Json.JsonSerializer.Serialize(saved).Contains("ConfirmWindow"),
+            "same-name project survivor and unverified root never auto-reused, old seat encoding unchanged");
+        var full=Window(0,91) with {Caption=@"doc - D:\개발\청연 - Visual Studio Code"};
+        full=full with { Identity=LauncherWorkspace.Identity(full.Item,"Test",full.Caption) };
+        var evidence=single with {Windows=[full]};
+        var path=saved with {Project=@"D:\개발\청연",Identity=full.Identity};
+        Pass(evidence.Match(Items[0],path).Window==full &&
+            evidence.Candidates(path with {Project=@"D:\타사\청연"}).Length==0,
+            "explicit VS Code root must match the full path");
+        var other=fake.Windows[0];
+        var picked=await engine.Restore(group,()=>true,Start,_=>throw new Exception(),Deck,default,
+            choose:(_,_,_,options,_)=>new(options.Single(w=>w.Handle==121)));
+        Pass(!picked.Steps[0].Failed && picked.Moves[0].Before.Handle==121 && fake.Windows[0]==other && launches==1,
+            "explicit selection moves only the requested project without another launch");
+        var changed=await engine.Restore(group,()=>true,Start,_=>throw new Exception(),Deck,default,
+            choose:(_,_,_,options,_)=>{
+                fake.Windows[0]=fake.Windows[0] with { Born=DateTime.UtcNow };
+                return new(options.Single(w=>w.Handle==91));
+            });
+        Pass(changed.Steps[0].Failed && changed.Moves.Length==2 && launches==1,
+            "recycled selected handle rejected before move");
+        Pass(WorkspacePicker.Alias("2 · 기본",Screens[2])==Screens[2].Label &&
+            WorkspacePicker.Alias("3 · 오른쪽",Screens[3])=="제논엣지" &&
+            WorkspacePicker.Alias("ERP 검증",Screens[0])=="ERP 검증","monitor alias follows target and keeps custom names");
         var canceled=await engine.Restore(group,()=>true,Start,_=>false,Deck,new CancellationToken(true));
         Pass(canceled.Canceled && !LauncherWorkspaceSession.Busy,"workspace cancellation releases guard");
         foreach (double scale in new[]{1,1.25,1.5,2})

@@ -7,7 +7,7 @@ namespace ProPig.Habits;
 internal static partial class LauncherWorkspaceSession
 {
     internal static LauncherState Repair(QuickLauncherStore store,History h,int index,LauncherItem? item,
-        WorkspaceWindow? window,WindowsLaunchMonitor.Display? display)
+        WorkspaceWindow? window,WindowsLaunchMonitor.Display? display,bool ambiguous=false)
     {
         var group=h.Group;
         var plan=group.Workspace!;
@@ -20,7 +20,7 @@ internal static partial class LauncherWorkspaceSession
         var items=current.Items.ToList();
         WorkspaceSeat?[] seats=[..plan.Seats];
         if(index==-1 && plan.Deck is {} deck && display!=null)
-            plan=plan with { Deck=deck with { Frame=deck.Frame with { Display=display.Id },Alias=display.Label } };
+            plan=plan with { Deck=deck with { Frame=deck.Frame with { Display=display.Id },Alias=WorkspacePicker.Alias(deck.Alias,display) } };
         else if((uint)index<items.Count)
         {
             var previous=items[index];
@@ -31,10 +31,11 @@ internal static partial class LauncherWorkspaceSession
                 items[index]=previous with { Target=replacement.Target };
                 if(window!=null)
                     seat=new(LauncherWorkspace.Key(replacement),window.Identity,seat?.Frame??window.Frame,
-                        seat?.Alias??"",replacement.Target==previous.Target?seat?.Project:null);
+                        seat?.Alias??"",replacement.Target==previous.Target && window.Identity==seat?.Identity ? seat.Project : null,
+                        ambiguous || seat?.ConfirmWindow==true && seat.Identity==window.Identity);
                 else if(replacement.Target!=previous.Target) seat=null;
             }
-            seats[index]=display!=null && seat!=null?seat with {Frame=seat.Frame with {Display=display.Id},Alias=display.Label}:seat;
+            seats[index]=display!=null && seat!=null?seat with {Frame=seat.Frame with {Display=display.Id},Alias=WorkspacePicker.Alias(seat.Alias,display)}:seat;
             plan=plan with { Seats=seats };
         }
         else throw new InvalidOperationException("항목을 다시 선택하세요.");
@@ -69,7 +70,7 @@ internal sealed partial class QuickLauncherView
             var monitor=LauncherTools.Pick("변경할 화면",new[]{"화면 유지"}.Concat(displays.Select(s=>s.Label)));
             panel.Children.Add(Row(Text("배치"),monitor));
             var windows=scan.Windows.Where(w=>w.Item.Action==old?.Action).ToArray();
-            var choice=LauncherTools.Pick("다시 연결할 창",new[]{"현재 연결 유지"}.Concat(windows.Select(w=>w.Caption)));
+            var choice=LauncherTools.Pick("다시 연결할 창",new[]{"현재 연결 유지"}.Concat(windows.Select(w=>w.Caption+" · "+WorkspacePicker.Location(w,scan))));
             var target=Input("실행 경로",old?.Target??"",4096);
             if(old!=null)
             {
@@ -97,7 +98,7 @@ internal sealed partial class QuickLauncherView
             if(old!=null && replacement==null && !string.Equals(old.Target,target.Text.Trim(),StringComparison.Ordinal))
                 { var text=target.Text.Trim(); item=await Task.Run(()=>QuickLauncherStore.FromEntry(new(false,text))); }
             if(!Valid(at) || replacement==null && item==null && display==null) return;
-            Save(at,()=>LauncherWorkspaceSession.Repair(store,h,index,item,replacement,display),
+            Save(at,()=>LauncherWorkspaceSession.Repair(store,h,index,item,replacement,display,replacement!=null && scan.Collides(replacement)),
                 "수정했습니다. 작업 결과에서 실패한 항목만 다시 시도하세요.",group.Id);
             if(Position() is {} saved && saved.Revision==at.Revision+1)
                 WorkspaceDetails(saved,state!.Groups.Single(g=>g.Id==group.Id));
