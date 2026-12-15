@@ -1131,9 +1131,20 @@ internal static partial class WidgetSessionChecks
                 (layoutMemoList && title == GuestMemoTitle);
             if (title != OfflineTodoTitle && !journalFixture && !(account &&
                 title?.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal) == true)) return;
+            var host = view.Parent as WidgetWebHost;
+            var age = Stopwatch.StartNew();
+            long? unloaded = null;
+            view.Unloaded += (_, _) => unloaded = age.ElapsedMilliseconds;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
-                if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
+                if (!ready.IsSuccess)
+                {
+                    if (layoutMemoList && journalFixture && unloaded != null && !view.IsLoaded &&
+                        host?.CanceledByDisposal(ready.InitializationException) == true)
+                        Console.WriteLine($"INFO memo switched to local records, unloaded={unloaded}ms, disposed WebView2 canceled at {age.ElapsedMilliseconds}ms");
+                    else Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}");
+                    return;
+                }
                 var core = view.CoreWebView2;
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
                 core.WebResourceRequested += (_, request) =>

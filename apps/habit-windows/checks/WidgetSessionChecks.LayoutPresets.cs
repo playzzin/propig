@@ -173,6 +173,16 @@ internal static partial class WidgetSessionChecks
             case "layout-memos":
                 Open("clock");
                 Save(MonitorLayout);
+                var abort = new System.Runtime.InteropServices.COMException("aborted", unchecked((int)0x80004004));
+                using (var temporary = new WidgetWebHost("fixture", new Thickness(0), () => Task.CompletedTask))
+                {
+                    Check(!temporary.CanceledByDisposal(abort), "A live controller abort must remain an error.");
+                    temporary.Dispose();
+                    Check(temporary.CanceledByDisposal(abort) &&
+                        !temporary.CanceledByDisposal(new System.Runtime.InteropServices.COMException()) &&
+                        !temporary.CanceledByDisposal(new OperationCanceledException()),
+                        "Only a disposed controller's E_ABORT is expected.");
+                }
                 var listWindow = Open("memo-workspace");
                 OpenLocalRecords(listWindow);
                 var existing = Widgets().ToHashSet();
