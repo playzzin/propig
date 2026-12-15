@@ -465,6 +465,22 @@
 .chapters button[aria-pressed='true'] span { color: #fff; }
 .chapters button:focus-visible { outline: 2px solid #0b1a2e; outline-offset: 2px; }
 
+.toLedger {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 24px;
+  color: #152b42;
+  background: #fff7dc;
+  border: 1px solid #223650;
+  font-size: 14px;
+  font-weight: 850;
+  text-decoration: none;
+}
+.toLedger:is(:hover, :focus-visible) { background: #ffda74; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .play, .primary {
   display: inline-flex;

@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useQuietMotion } from './motion/Motion';
 import styles from './PartnershipStoryHero.module.css';
-import { sponsorshipReceipt, sponsorshipSpending, sponsorshipTotal } from './partnershipStory';
+import { sponsorshipReceipt, spendingShares, sponsorshipTotal } from './partnershipStory';
 
 export const BoardPaused = createContext(false);
 
@@ -39,7 +39,7 @@ function useCountTo(target: number, duration = 1100, delay = 0) {
   return reduced ? target : value;
 }
 
-const sliceOffsets = sponsorshipSpending.map((_, index) => sponsorshipSpending.slice(0, index).reduce((sum, item) => sum + item.share, 0));
+const sliceOffsets = spendingShares.map((_, index) => spendingShares.slice(0, index).reduce((sum, item) => sum + item.share, 0));
 const won = (value: number) => `₩${Math.round(value).toLocaleString('ko-KR')}`;
 const count = (value: number) => Math.round(value).toLocaleString('ko-KR');
 const pick = <T,>(step: number, values: readonly T[]) => values[Math.min(step, values.length - 1)] as T;
@@ -165,16 +165,16 @@ export function InvestmentBoard({ step }: { step: number }) {
 }
 
 export function SponsorshipBoard({ step }: { step: number }) {
-  const balance = useCountTo(pick(step, [0, sponsorshipTotal, 60000, 0]), step === 3 ? 2600 : 1300, 300);
+  const balance = useCountTo(pick(step, [0, sponsorshipTotal, sponsorshipTotal - sponsorshipReceipt[0]![1], 0]), step === 3 ? 2600 : 1300, 300);
   const hearts = useCountTo(pick(step, [128, 342, 342, 342]), 1400, 100);
   const filled = pick(step, [0, 0, 1, 4]);
   return (
     <div className={styles.boardBody}>
       <div className={styles.sponsorGrid}>
         <div className={styles.donut}>
-          <svg viewBox="0 0 120 120" role="img" aria-label="후원금 사용 비율: 식대 90%, 담배값 5%, 생활비 3%, 기타 2%">
+          <svg viewBox="0 0 120 120" role="img" aria-label={`후원금 사용 비율: ${spendingShares.map(item => `${item.label} ${item.share}%`).join(', ')}`}>
             <circle className={styles.donutTrack} cx="60" cy="60" r="46" pathLength={100} />
-            {sponsorshipSpending.map((item, index) => (
+            {spendingShares.map((item, index) => (
               <circle
                 key={item.label}
                 className={styles.donutSlice}
@@ -194,7 +194,7 @@ export function SponsorshipBoard({ step }: { step: number }) {
           </div>
         </div>
         <ul className={styles.legend}>
-          {sponsorshipSpending.map((item, index) => (
+          {spendingShares.map((item, index) => (
             <li key={item.label} data-on={index < filled || undefined} style={{ '--slice': item.color, '--share': `${item.share}%`, '--i': Math.max(0, index - (filled > 1 ? 1 : 0)) } as CSSProperties}>
               <span className={styles.legendDot} aria-hidden="true" />
               <b>{item.label}</b>
@@ -211,7 +211,7 @@ export function SponsorshipBoard({ step }: { step: number }) {
         ))}
         <li className={styles.receiptTotal}><span>합계</span><b>{won(sponsorshipTotal)}</b></li>
       </ol>
-      {step === 1 && <Pop step={step} text="+₩100,000 ♥" at={{ insetInline: 'auto 10%', insetBlock: '10% auto' }} />}
+      {step === 1 && <Pop step={step} text={`+${won(sponsorshipTotal)} ♥`} at={{ insetInline: 'auto 10%', insetBlock: '10% auto' }} />}
       {step === 2 && <Pop step={step} text="식대 90% 🍙" tone="bad" at={{ insetInline: 'auto 8%', insetBlock: '6% auto' }} />}
       <span className={styles.stamp} data-tone="pink" aria-hidden="true">다 씀</span>
       <span className={styles.flashBad} aria-hidden="true" />

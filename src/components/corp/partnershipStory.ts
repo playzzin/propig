@@ -94,36 +94,30 @@ export const PARTNERSHIP_STORY: readonly PartnershipStoryChapter[] = [
       { reaction: '식비가… 90%?!', caption: '계산', alt: '편의점에서 계산기를 두드리며 식비를 계산하는 그뚠이와 넘치는 장바구니', action: 'panLeft', effect: 'calc' },
       { reaction: '그냥… 다 썼습니다.', caption: '완판', alt: '계산대에서 긴 영수증을 우승 깃발처럼 든 그뚠이', action: 'crash', effect: 'receipt' },
     ],
-    punchline: '후원은… 그냥 다 씁니다.',
-    aside: '어디에 썼는지는 숨기지 않아요. 영수증까지 전부 공개.',
+    punchline: '후원은 정말 감사하게, 정말 잘 쓰고 있습니다…',
+    aside: '근데 식대가 90%네요. 마지막 영수증은 아래 장부에 붙여 뒀어요.',
   },
 ];
 
 export const PARTNERSHIP_FRAME_TIMING = [2100, 2100, 2300, 4200] as const;
 
 export const sponsorshipSpending = [
-  { label: '식대', share: 90, color: '#ffcf5a', note: '삼각김밥·제육·치킨·국밥' },
-  { label: '담배값', share: 5, color: '#fb8da1', note: '하루 한 갑의 위로' },
-  { label: '생활비', share: 3, color: '#7dd3fc', note: '전기·통신 보탬' },
-  { label: '기타', share: 2, color: '#b9a4ff', note: '커피 한 잔' },
-] as const;
+  { label: '식대', color: '#ffcf5a', note: '한 해의 식사와 야식', items: [
+    ['식권 60장', 480000], ['국밥 특 20회', 220000], ['편의점 야식', 120000], ['치킨 4회', 80000],
+  ] },
+  { label: '담배값', color: '#fb8da1', note: '담배 10갑', items: [['담배 10갑', 45000]] },
+  { label: '구독료', color: '#7dd3fc', note: 'AI 도구·OTT·클라우드', items: [
+    ['AI 도구 구독', 29000], ['OTT 구독', 13500], ['클라우드 저장공간', 2900],
+  ] },
+  { label: '기타', color: '#b9a4ff', note: '영수증 보관함', items: [['영수증 보관함', 9600]] },
+] satisfies { label: string; color: string; note: string; items: [string, number][] }[];
 
-export const sponsorshipReceipt = [
-  ['삼각김밥·컵라면', 4000],
-  ['제육볶음 정식', 9000],
-  ['김밥·떡볶이', 12300],
-  ['치킨 한 마리', 19000],
-  ['국밥 특', 11000],
-  ['바나나우유·빵', 3000],
-  ['편의점 도시락 2개', 11400],
-  ['짜장·탕수육 세트', 20300],
-  ['담배 1갑', 4500],
-  ['라이터', 500],
-  ['전기·통신비 보탬', 3000],
-  ['아이스 아메리카노', 2000],
-] as const;
-
-export const sponsorshipTotal = 100000;
+export const sponsorshipReceipt = sponsorshipSpending.flatMap(item => item.items);
+export const sponsorshipTotal = sponsorshipReceipt.reduce((sum, [, price]) => sum + price, 0);
+export const spendingShares = sponsorshipSpending.map(item => ({
+  ...item,
+  share: item.items.reduce((sum, [, price]) => sum + price, 0) * 100 / sponsorshipTotal,
+}));
 
 export function storyFramePath(chapter: PartnershipStoryChapter, index: number) {
   return `/images/corp/partnership/story/${chapter.image}-${index + 1}.webp`;

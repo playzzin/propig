@@ -1,3 +1,5 @@
+import { CORP_CONTACT_EMAIL } from './corpContact';
+
 export type CareerTrackId = 'product' | 'creative' | 'operations' | 'open';
 
 export interface CareerTrack {
@@ -25,7 +27,7 @@ export interface CareerFaq {
   answer: string;
 }
 
-export const CAREER_SUPPORT_EMAIL = 'support@propig.com';
+export const CAREER_SUPPORT_EMAIL = CORP_CONTACT_EMAIL;
 
 export const CAREER_TRACKS: readonly CareerTrack[] = [
   {
@@ -178,7 +180,7 @@ export interface CareerApplicationDraft {
 
 export function getCareerApplicationMailto(draft: CareerApplicationDraft): string {
   const track = getCareerTrack(draft.trackId);
-  const subject = `[그뚠 인재풀] ${track.label} · ${draft.name.trim()}`;
+  const subject = `[지원-${track.label}] 그뚠 인재풀 · ${draft.name.trim()}`;
   const body = [
     '그뚠 인재풀 및 협업 제안으로 연락드립니다.',
     '',

@@ -5,8 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 import { findProductById } from './productCatalogData';
-
-const SUPPORT_EMAIL = 'support@propig.com';
+import { PARTNER_EMAIL, PARTNER_SUBJECTS } from './partnershipGddooni';
 
 const CHAPTER_LABELS: Record<PartnershipChapterId, string> = {
   business: '사업 제휴',
@@ -67,8 +66,8 @@ export function PartnershipInquiryComposer({ initialChapter }: { initialChapter:
 
   const productName = findProductById(productId)?.name ?? '';
   const body = useMemo(() => buildInquiryBody(type, fields, productName), [fields, productName, type]);
-  const subject = `[그뚠 제휴] ${productName || CHAPTER_LABELS[type]} 문의`;
-  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const subject = `${PARTNER_SUBJECTS[type]} ${productName || CHAPTER_LABELS[type]} 문의`;
+  const mailto = `mailto:${PARTNER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const readinessFields = [fields.organization, fields.problem, fields.outcome, fields.timingBudget, fields.contact];
   const readyCount = readinessFields.filter((value) => value.trim().length > 0).length;
 
