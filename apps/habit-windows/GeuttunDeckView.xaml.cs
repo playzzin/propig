@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -33,14 +34,19 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        ConfigureOrganization();
         ConfigureFinder();
         ConfigureInspector();
         ConfigureWidgetTab();
         ConfigureXLNavigation();
+        AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
+        {
+            if (!editing && IsLoaded && current() && !appearance.MuteClicks && e.OriginalSource is Button)
+                ClickFeedback?.Invoke();
+        }), handledEventsToo: true);
         ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
         DeckTools.Click += (_, _) => host?.OpenDeckTools(DeckTools);
-        ParkDeck.Click += (_, _) => Park();
         PageMenu.Click += (_, _) => ShowPageMenu();
         GroupParent.Click += (_, _) => LeaveCurrentGroup();
         GroupExit.Click += (_, _) => LeaveCurrentGroup();
@@ -61,12 +67,12 @@ internal sealed partial class GeuttunDeckView : UserControl
             QuickLauncherStore.GroupsChanged += LauncherGroupsChanged;
             GeuttunDeckStore.RoutingChanged += RoutingChanged;
             LoadXL();
-            AttachEdges();
+            AttachHost();
             LoadState();
         };
         Unloaded += (_, _) =>
         {
-            DetachEdges();
+            DetachHost();
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
             GeuttunDeckStore.RoutingChanged -= RoutingChanged;
@@ -130,14 +136,12 @@ internal sealed partial class GeuttunDeckView : UserControl
     private string EmptyCaption(int slot) => editing && Page?.IsGroup == true ? " · 키를 끌어 놓거나 눌러서 추가"
         : slot == addSlot ? " · 빈 자리 · 키 추가" : " · 빈 자리";
     internal void OpenEditor() => SetEditing(true);
+    internal Action? ClickFeedback { get; set; } = GeuttunDeckClickSound.Output;
     internal bool IsEditing => editing;
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {
-        var wasEnabled = appearance.Enabled;
         appearance = placement.Window.Deck ?? new();
-        if (wasEnabled && !appearance.Enabled && host is { IsVisible: true, WindowState: WindowState.Minimized })
-            host.WindowState = WindowState.Normal;
         showLabels = placement.IsVisible("key-labels");
         showPageName = placement.IsVisible("page-name");
         scale = Math.Clamp(placement.ScalePercent, 85, 125) / 100d;
@@ -149,6 +153,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (!current() || editorDialogOpen || editing == value || !value && !FlushInspectorEdit()) return;
         var interrupted = CancelSequence();
         editing = value;
+        pickingKeys = false;
         moving = null;
         if (value) ExpandForInspector();
         else
@@ -177,7 +182,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (CompleteSlotPress(slot) || !current() || RegistrationInProgress || Page == null || !FlushOtherTaps(slot)) return;
             if (IsBackSlot(slot)) LeaveCurrentGroup();
             else if (moving is { } source) Swap(source, slot);
-            else if (editing && Keyboard.Modifiers == ModifierKeys.Control) ToggleKeySelection(slot);
+            else if (editing && (Keyboard.Modifiers == ModifierKeys.Control || pickingKeys && Keyboard.Modifiers == ModifierKeys.None))
+                ToggleKeySelection(slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);
             else if (PressSourceAt(slot) is { } press) ActivateTap(press);
             else EditSlot(slot, focusSearch: Page.Keys.GetValueOrDefault(slot) == null);
@@ -207,6 +213,12 @@ internal sealed partial class GeuttunDeckView : UserControl
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
             if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup, icon: "\uE8B7");
+            if (editing && selectedSlots.Contains(slot) && HasMultiSelection)
+            {
+                AddMenuItem(menu, "선택한 키 복사", CopySelection, icon: "\uE8C8");
+                AddMenuItem(menu, "선택한 키 페이지 이동…", () => ShowMoveKeys(button), icon: "\uE8AB");
+                AddMenuItem(menu, "선택한 키 삭제", () => ClearSelection(), icon: "\uE74D");
+            }
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
                 AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot), icon: "\uE8B7");
             AddRegistrationMenu(menu, slot);
@@ -441,6 +453,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         Previous.IsEnabled = Next.IsEnabled = turn;
         Edit.Content = editing ? "편집 완료" : "키 편집";
         Edit.SetResourceReference(StyleProperty, editing ? "HabitPrimaryButton" : "XlAction");
+        Edit.SetResourceReference(BackgroundProperty, editing ? "HabitMint" : "DeckLauncherSelected");
         AutomationProperties.SetName(Edit, (string)Edit.Content);
         Edit.IsEnabled = PageMenu.IsEnabled = page != null;
         PageMenu.Visibility = editing && page?.IsGroup != true ? Visibility.Visible : Visibility.Collapsed;
@@ -487,7 +500,6 @@ internal sealed partial class GeuttunDeckView : UserControl
         RefreshDragSource();
         RefreshInspector();
         PaintSequenceProgress();
-        RefreshEdges();
     }
 
     private void Step(int delta)

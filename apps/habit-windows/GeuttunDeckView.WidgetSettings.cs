@@ -118,7 +118,9 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintWidgetMode()
     {
-        EditorModes.Visibility = editing && widgetSettings != null ? Visibility.Visible : Visibility.Collapsed;
+        EditorModes.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        KeyMode.Visibility = WidgetMode.Visibility = widgetSettings != null ? Visibility.Visible : Visibility.Collapsed;
+        EditActions.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         XlPager.Visibility = KeyViewport.Visibility = DeckBody.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         WidgetCatalog.Visibility = InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
         UpdateProfileVisibility();

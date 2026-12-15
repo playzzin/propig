@@ -145,7 +145,7 @@ internal sealed partial class GeuttunDeckView
     private void FitInspectorScroll()
     {
         // Keep the toolbar pinned. At short heights the form footer scrolls with the fields.
-        var wholePanel = InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 200;
+        var wholePanel = InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 148;
         InspectorViewport.Style = wholePanel ? (Style)FindResource("HabitScrollViewer") : null;
         InspectorViewport.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (inspector is { } selected)

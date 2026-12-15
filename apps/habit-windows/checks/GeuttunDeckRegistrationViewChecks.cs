@@ -122,9 +122,14 @@ internal static class GeuttunDeckRegistrationViewChecks
                 "붙여넣기를 하면 대상, 동작과 모양이 함께 교체됩니다.");
             Press(undo); Check(Copied(2)==old,"Undo restores the previous binding.");
             store.AddProfile("별개 프로필"); view.ReloadProfiles(); Pump();
-            Paste(2); Check(status.Text.StartsWith('!') && !undo.IsVisible, "References never cross profiles.");
+            Paste(2);
+            Check(store.Read().Pages.Single().Keys.GetValueOrDefault(2) == sourceKey && undo.IsVisible,
+                "Explicit paste crosses profiles in this window without launching a program.");
+            Press(undo);
             store.SelectProfile(referenceProfile); store.SelectPage(page); view.ReloadProfiles(); Pump();
-            Paste(11); Check(status.Text.StartsWith('!') && !undo.IsVisible,"Re-entering the previous profile does not revive a stale reference.");
+            Paste(11); Check(Get(11)==sourceKey && !undo.IsVisible, "Pasting over the same key is a no-op.");
+            Paste(12); Check(Get(12)==sourceKey && undo.IsVisible,"Repeated paste survives a return to the source profile.");
+            Press(undo);
             var alien = new DataObject(); alien.SetData("ProPig.XL.KeyReference.v1", new MemoryStream(new byte[16]), false);
             clip = alien; Paste(9); Check(Get(9)==null && status.Text.StartsWith('!'),"An unrecognised clipboard marker is harmless.");
             clip = Data(DataFormats.UnicodeText, "https://example.test/later"); Paste(9);
@@ -169,7 +174,7 @@ internal static class GeuttunDeckRegistrationViewChecks
     }
     private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
     private static void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);}
-    private sealed class OleProvider(Ole.IDataObject inner) : Ole.IDataObject
+    internal sealed class OleProvider(Ole.IDataObject inner) : Ole.IDataObject
     {
         public void GetData(ref Ole.FORMATETC format, out Ole.STGMEDIUM medium) => inner.GetData(ref format, out medium);
         public void GetDataHere(ref Ole.FORMATETC format, ref Ole.STGMEDIUM medium) => inner.GetDataHere(ref format, ref medium);

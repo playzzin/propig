@@ -60,6 +60,7 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintKeySelection()
     {
+        PaintOrganization();
         var ordinal = 0;
         var count = selectedSlots.Count;
         for (var i = 0; i < buttons.Count; i++)

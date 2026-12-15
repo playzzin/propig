@@ -10,6 +10,7 @@ internal sealed partial class GeuttunDeckView
         MultiApplyColor.Click += (_, _) => ApplySelectionColor();
         MultiClear.Click += (_, _) => ClearSelection();
         MultiCopy.Click += (_, _) => CopySelection();
+        MultiMove.Click += (_, _) => ShowMoveKeys(MultiMove);
         MultiGroup.Click += (_, _) => CreateSelectionGroup();
         MultiIconPicker.Content = GeuttunDeckEditor.IconGallery((Style)FindResource("XlChip"), ApplySelectionIcon, multiple: true);
     }
@@ -27,6 +28,7 @@ internal sealed partial class GeuttunDeckView
         MultiSelectionTitle.Text = $"{selectedSlots.Count}개 선택";
         var count = Page is { } page ? selectedSlots.Count(page.Keys.ContainsKey) : 0;
         var hasKeys = count != 0;
+        MultiMove.IsEnabled = hasKeys;
         MultiClear.Content = hasKeys ? $"{count}개 비우기" : "비우기";
         MultiClear.ToolTip = $"선택 {selectedSlots.Count}개 · 빈칸을 제외하고 {count}개 비우기 (Delete)";
         MultiColor.IsEnabled = MultiApplyColor.IsEnabled = MultiCopy.IsEnabled = MultiClear.IsEnabled = hasKeys;

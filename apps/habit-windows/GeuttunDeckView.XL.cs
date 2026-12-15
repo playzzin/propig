@@ -176,7 +176,6 @@ internal sealed partial class GeuttunDeckView
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (!IsLoaded) return;
-            RefreshEdges(force: true);
             if (!current()) return;
             ReadScreens();
             if (state != null) PaintScreens();

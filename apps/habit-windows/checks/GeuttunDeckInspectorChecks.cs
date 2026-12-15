@@ -64,7 +64,10 @@ internal static class GeuttunDeckInspectorChecks
         {
             Check(view.IsEditing && panel.IsVisible && GeuttunDeckView.GetInspectorSelected(Slot(index)) &&
                 !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
-                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1, "선택한 키를 기존 창의 패널에서 편집합니다.");
+                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1,
+                $"선택한 키를 기존 창의 패널에서 편집합니다. index={index} editing={view.IsEditing} panel={panel.IsVisible} " +
+                $"selected={GeuttunDeckView.GetInspectorSelected(Slot(index))} label={chip.Text} modifiers={Keyboard.Modifiers} " +
+                $"visible={app.Windows.OfType<Window>().Count(w => w.IsVisible)}");
             Check(chip.IsVisible && chip.Text == $"{index + 1}번 키", "편집 패널 상단에서 선택한 키 번호를 확인합니다.");
             var gridRight = viewport.TransformToAncestor(view).Transform(new Point(viewport.ActualWidth, 0)).X;
             var panelLeft = panel.TransformToAncestor(view).Transform(new Point(0, 0)).X;

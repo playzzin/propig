@@ -101,8 +101,8 @@ internal sealed partial class GeuttunDeckView
     internal void ReloadProfiles() { if (current()) LoadState(); }
     internal void ShowProfileStatus(string message) { if (current()) Say(message, message.StartsWith('!')); }
 
-    private bool SingleRow => !editing && !appearance.Classic && ActualWidth >= (CompactVisit ? 332 : 580);
-    private double ProfileWidth => ProfileRail.Visibility != Visibility.Visible ? 0 : CompactVisit ? 135 :
+    private bool SingleRow => !editing && !appearance.Classic && ActualWidth >= 580;
+    private double ProfileWidth => ProfileRail.Visibility != Visibility.Visible ? 0 :
         ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166;
 
     private void UpdateProfileVisibility()
@@ -117,14 +117,14 @@ internal sealed partial class GeuttunDeckView
     {
         FitStatusText();
         // Large horizontal touch panels need larger navigation targets, without changing the key numbers.
-        var touch=!editing && !CompactVisit && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
+        var touch=!editing && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
         double zoom=touch ? Math.Min(1.48,Math.Min(ActualHeight/480,ActualWidth/1450)) : 1;
         if (!touch && !editing && !InWidgetSettings && host?.IsDeckFullscreen == true)
             zoom = Math.Clamp(Math.Min(ActualWidth / 1160, ActualHeight / 680), 1, 2.5);
         if(Math.Abs(Layout.LayoutTransform.Value.M11-zoom)>.01)
             Layout.LayoutTransform=zoom==1 ? System.Windows.Media.Transform.Identity : new System.Windows.Media.ScaleTransform(zoom,zoom);
         MonitorRow.MaxWidth=touch?930:double.PositiveInfinity;
-        if (Gathered && !CompactVisit) FitRunKeys();
+        if (Gathered) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
         UpdateProfileVisibility();
         ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;
@@ -136,11 +136,10 @@ internal sealed partial class GeuttunDeckView
         DeckTools.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.IsEnabled = state != null;
-        FindLabel.Visibility = ActualWidth >= 700 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
-        FindHotkey.Visibility = ActualWidth >= 900 && !CompactVisit ? Visibility.Visible : Visibility.Collapsed;
-        ParkDeck.Visibility = appearance.Enabled && !editing && edgeOpen != null && host?.IsDeckFullscreen != true ? Visibility.Visible : Visibility.Collapsed;
+        FindLabel.Visibility = ActualWidth >= 700 ? Visibility.Visible : Visibility.Collapsed;
+        FindHotkey.Visibility = ActualWidth >= 900 ? Visibility.Visible : Visibility.Collapsed;
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
-        ModelPitch.Visibility = InWidgetSettings || CompactVisit ? Visibility.Collapsed : Visibility.Visible;
+        ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
         DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
         PaintProfiles();
@@ -265,6 +264,12 @@ internal sealed partial class GeuttunDeckView
                 Change(() => store.SelectProfile(id));
             }, selected ? Math.Min(width + icon, 154) : width);
             chip.Tag = id;
+            chip.PreviewMouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                ShowProfileCommands(chip, id);
+            };
+            chip.ToolTip = $"{name} · 오른쪽 클릭으로 프로필 복사·붙여넣기";
             ProfileChips.Children.Add(chip);
             if (selected && hadFocus) chip.Focus();
         }
@@ -345,8 +350,6 @@ internal sealed partial class GeuttunDeckView
         var narrow = ActualWidth < 470 && screenChoices.Length > 4;
         MonitorLabel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         MonitorLabel.Text = ActualWidth < 540 ? "화면" : "실행 화면";
-        ParkLabel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        ParkIcon.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         PaintScreenButtons();
     }
 
@@ -416,6 +419,8 @@ internal sealed partial class GeuttunDeckView
         var id = store.ActiveProfile(snapshot);
         var name = profiles.First(p => p.Id == id).Name;
         var menu = new ContextMenu { PlacementTarget = anchor ?? ProfileMenu, Placement = PlacementMode.Bottom };
+        AddProfileTransfers(menu, id);
+        menu.Items.Add(new Separator());
         AddAutoProfileItems(menu, owner, snapshot, id, name);
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "프로필 추가…", () => EditProfileName(owner, id, "프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles, "\uE710");

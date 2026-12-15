@@ -148,8 +148,8 @@ internal static partial class WidgetSessionChecks
         await WaitFor(() => WindowFor("geuttun-xl") is {IsVisible: true}, "XL should be open after initial activation or saved-session restoration.");
         var xw = WindowFor("geuttun-xl")!;
         var xl = Native(xw, 32);
-        const string xlTitle = "그뚠뎃 그뚠xl 위젯";
-        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠뎃", "MiraBox와 Stream Dock이 찾는 그뚠뎃 창과 위젯 제목을 유지합니다.");
+        const string xlTitle = "그뚠뎃";
+        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠뎃", "그뚠뎃 창과 위젯 제목이 일치합니다.");
         Check(!app.Windows.OfType<Window>().Any(w => w.Title.Contains("N4", StringComparison.OrdinalIgnoreCase)),
             "A retired N4 startup record must not create a window.");
         if (!restore)

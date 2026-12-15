@@ -213,6 +213,20 @@
         <WrapPanel x:Name="EditorModes" Margin="3,0,3,4" Visibility="Collapsed">
             <Button x:Name="KeyMode" Content="키" Style="{DynamicResource XlChip}" AutomationProperties.Name="키 편집 탭"/>
             <Button x:Name="WidgetMode" Content="위젯" Style="{DynamicResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
+            <WrapPanel x:Name="EditActions">
+                <Button x:Name="PickKeys" Content="여러 키 선택" Style="{DynamicResource XlChip}" Margin="10,0,0,0"
+                        ToolTip="키를 차례로 눌러 선택하거나 선택 해제합니다. Ctrl·Shift 클릭도 사용할 수 있어요."/>
+                <Button x:Name="MovePicked" Content="페이지 이동" Style="{DynamicResource XlChip}" Visibility="Collapsed" Margin="4,0,0,0"
+                        ToolTip="선택한 키를 다른 페이지의 빈칸으로 이동 (Ctrl+M)"/>
+                <Button x:Name="ClearPicked" Content="삭제" Style="{DynamicResource XlChip}" Visibility="Collapsed" Margin="4,0,0,0"
+                        ToolTip="선택한 키 삭제 (Delete) · Ctrl+Z로 되돌리기"/>
+                <StackPanel x:Name="ProfileTools" Orientation="Horizontal" Margin="12,0,0,0">
+                    <Button x:Name="ProfileCopy" Content="프로필 복사" Style="{DynamicResource XlChip}" ToolTip="현재 프로필의 페이지와 키 복사 (Ctrl+C)"/>
+                    <Button x:Name="ProfilePaste" Content="붙여넣기" Style="{DynamicResource XlChip}" AutomationProperties.Name="프로필 붙여넣기"
+                            ToolTip="별도 프로필로 붙여넣기 (Ctrl+V)"/>
+                    <Button x:Name="ProfileBatch" Content="프로필 정리" Style="{DynamicResource XlChip}" ToolTip="여러 프로필 복사 · 페이지 이동 · 삭제"/>
+                </StackPanel>
+            </WrapPanel>
         </WrapPanel>
         <DockPanel x:Name="GroupLocation" Margin="3,0,3,3" Visibility="Collapsed">
             <Button x:Name="GroupExit" DockPanel.Dock="Right" Content="‹ 나가기" Style="{DynamicResource XlChip}" AutomationProperties.Name="키 폴더 나가기"/>
@@ -368,6 +382,8 @@
                                             <Button x:Name="MultiGroup" Content="키 폴더로 만들기" Visibility="Collapsed" Style="{DynamicResource XlChip}"/>
                                             <Button x:Name="MultiCopy" Content="복사" Style="{DynamicResource XlChip}"
                                                     AutomationProperties.Name="선택한 키 복사"/>
+                                            <Button x:Name="MultiMove" Content="페이지 이동" Style="{DynamicResource XlChip}"
+                                                    ToolTip="다른 페이지의 빈칸으로 이동 (Ctrl+M)"/>
                                         </WrapPanel>
                                         <TextBlock Text="Ctrl+C 복사 · Ctrl+V 붙여넣기 · Delete 비우기&#x0a;Shift+방향키 범위 선택 · Ctrl+A 전체 선택"
                                                    TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
@@ -399,16 +415,8 @@
             <TextBlock x:Name="ScreenNotice" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,3,0,0" VerticalAlignment="Center"
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel Orientation="Horizontal" Grid.Column="2" Margin="4,0,0,0" VerticalAlignment="Center">
-                <Button x:Name="ParkDeck" Visibility="Collapsed" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
-                        ToolTip="가장자리 탭만 남기고 창 최소화" AutomationProperties.Name="가장자리 탭만 보기">
-                    <Grid>
-                        <TextBlock x:Name="ParkLabel" Text="탭만 보기"/>
-                        <Path x:Name="ParkIcon" Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitText}"
-                              Visibility="Collapsed" StrokeThickness="1.4" Data="M1,1 H15 V15 H1 Z M11,1 V15 M4,5 L7,8 4,11"/>
-                    </Grid>
-                </Button>
                 <Button x:Name="DeckTools" Margin="4,0,0,0" Padding="7,4" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
-                        ToolTip="빠른 설정 · 화면 가장자리 탭" AutomationProperties.Name="덱 빠른 설정">
+                        ToolTip="빠른 설정 · 프로필과 버튼 소리" AutomationProperties.Name="그뚠뎃 빠른 설정">
                     <Path Width="15" Height="14" Stroke="{DynamicResource HabitText}" StrokeThickness="1.4"
                           Stretch="Uniform" Data="M0,3 H4 M8,3 H16 M0,11 H9 M13,11 H16 M4,1 H8 V5 H4 Z M9,9 H13 V13 H9 Z"/>
                 </Button>

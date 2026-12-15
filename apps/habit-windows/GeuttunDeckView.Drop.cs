@@ -112,7 +112,8 @@ internal sealed partial class GeuttunDeckView
     private bool HistoryKeyFocus()
     {
         var focus = Keyboard.FocusedElement;
-        if (ReferenceEquals(focus, this) || focus is Button button && buttons.Contains(button)) return true;
+        if (ReferenceEquals(focus, this) || ProfileTools.IsKeyboardFocusWithin || ProfileChips.IsKeyboardFocusWithin ||
+            EditActions.IsKeyboardFocusWithin || focus is Button button && buttons.Contains(button)) return true;
         var source = focus as DependencyObject;
         if (InWidgetSettings && (WidgetCatalog.IsKeyboardFocusWithin || WidgetMode.IsKeyboardFocused) && !WidgetChoices.IsDropDownOpen) return true;
         return InspectorOwnsInput(source) && InputAncestor<TextBox>(source) is not { IsReadOnly: false, IsUndoEnabled: true } &&
@@ -323,6 +324,12 @@ internal sealed partial class GeuttunDeckView
         {
             var data = source();
             if (data == null) throw new ArgumentException(ClipboardHint);
+            if (data.GetDataPresent(ProfileFormat, false))
+            {
+                resolving = null;
+                PasteProfiles(data);
+                return;
+            }
             if (data.GetDataPresent(BindingFormat, false))
             {
                 OfferCopiedBinding(at, data);
@@ -488,7 +495,8 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshRegistration()
     {
-        if (copiedBinding != null && (state == null || copiedBinding.Profile != store.ActiveProfile(state))) copiedBinding = null;
+        if (state == null || copiedBinding is { } source && !store.Profiles(state).Any(p => p.Id == source.Profile))
+            copiedBinding = null;
         ClearDropHint();
         resolving?.Cancel();
         resolving = null;
@@ -521,6 +529,7 @@ internal sealed partial class GeuttunDeckView
 
     private void EndRegistrationSession()
     {
+        copiedProfiles = null;
         copiedBinding = null;
         HideLayoutNotice();
         RefreshRegistration();

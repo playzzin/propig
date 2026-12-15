@@ -54,6 +54,7 @@ internal sealed partial class GeuttunDeckView
             data.SetData(BindingFormat, new MemoryStream(copy.Token.ToByteArray(), writable: false), autoConvert: false);
             writeClipboard(data);
             if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != profile) return;
+            copiedProfiles = null;
             copiedBinding = copy;
             transfer = new(store.LinkedLauncher, copy.Token,
                 () => ReferenceEquals(copiedBinding, copy) && IsLoaded && current() && state != null &&
@@ -69,10 +70,10 @@ internal sealed partial class GeuttunDeckView
     private void OfferCopiedBinding(RegisterAt at, IDataObject data)
     {
         if (!SameRegistration(at)) return;
-        if (copiedBinding is not {} copy || copy.Profile != at.Profile ||
+        if (copiedBinding is not {} copy || !store.Profiles(state!).Any(p => p.Id == copy.Profile) ||
             !data.TryGetData<MemoryStream>(BindingFormat, false, out var stream) || stream == null || stream.Length != 16 ||
             new Guid(stream.ToArray()) != copy.Token)
-            throw new ArgumentException("이 창의 현재 프로필에서 키를 다시 복사하세요.");
+            throw new ArgumentException("이 그뚠뎃 창에서 키를 다시 복사하세요.");
         if (copy.Groups.Length > 0 && Page?.IsGroup == true)
             throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
         var currentPages = state!.Pages.Where(page => !page.IsGroup).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);

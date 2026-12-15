@@ -61,7 +61,7 @@ internal static partial class WidgetSessionChecks
         var before = File.ReadAllBytes(store.FilePath);
         await Style("gather");
         var shown = keys.Children.OfType<Button>().Where(b => b.IsVisible).ToArray();
-        Check(layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: true, Side: "right" } &&
+        Check(layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: true, MuteClicks: true } &&
             shown.Length == 10 && shown[0] == keys.Children[2] && shown[^1] == keys.Children[19] &&
             before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Gather changes the view, not the slots or account.");
         Check(Visuals<Viewbox>(keys).Count(v => v.IsVisible && AutomationProperties.GetAutomationId(v) == "DeckAddHere") == 1,
@@ -153,7 +153,7 @@ internal static partial class WidgetSessionChecks
             store.Read().Pages.Single(p => p.Id == tools).Keys[7].Title == "변경된 자료",
             "A stale search cannot switch page, dispatch or edit a replacement key.");
         await Style("icons");
-        Check(layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: false, Side: "right" } &&
+        Check(layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: false, MuteClicks: true } &&
             keys.Children.OfType<Button>().All(b => b.IsVisible), "Leaving gather retains the selected edge.");
         var picker = (Popup)deck.FindName("GridPicker");
         Click(Find("ModelPitch"));
@@ -164,7 +164,7 @@ internal static partial class WidgetSessionChecks
         before = File.ReadAllBytes(store.FilePath);
         Click(gather);
         await Idle();
-        Check(!picker.IsOpen && layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: true, Side: "right" } &&
+        Check(!picker.IsOpen && layout.ReadOrUpdate().Placement("geuttun-xl").Window.Deck is { Gather: true, MuteClicks: true } &&
             before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Toolbar and character use the same presentation preference.");
         await Style("icons");
         Click(gather);

@@ -309,6 +309,60 @@ internal static class GeuttunDeckSelectionChecks
             Check(Saved(second)[0] == shortcut && Saved(second)[9] == link && runs == 0,
                 "Narrow block paste works across pages and no key executes during the test.");
             Console.WriteLine("PASS XL selection resets on page, profile and edit exit, with narrow keyboard actions and zero key execution.");
+            host.Width = 1070; host.Height = 665; Pump();
+            Press(Find<Button>("PickKeys"));
+            Pick(0); Pick(9); Selection(0,9);
+            Check(Find<Button>("ClearPicked").IsVisible && Find<Button>("MovePicked").IsVisible, "Touch selection has direct actions.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "deck-pick-keys.png");
+            var move = Find<Button>("MovePicked");
+            Press(move);
+            var target = move.ContextMenu!.Items.OfType<MenuItem>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == "MoveTo-" + first);
+            target.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, target));
+            move.ContextMenu!.IsOpen = false; Pump();
+            Check(store.Read().ActivePageId == first && !Saved(second).ContainsKey(0) && !Saved(second).ContainsKey(9) &&
+                Saved(second)[11] == unchanged, "Move only the selected keys, leaving every other binding alone.");
+            Press(Find<Button>("UndoNotice"));
+            Check(Saved(second)[0] == shortcut && Saved(second)[9] == link, "One undo restores the entire move.");
+            Console.WriteLine("PASS Multi-pick with plain clicks, move to another page, preserve occupied keys and one-step undo.");
+            var copyProfile = Find<Button>("ProfileCopy");
+            Press(copyProfile);
+            Check(clipboard?.GetFormats(false) is ["ProPig.Deck.ProfileReference.v1"] &&
+                clipboard.TryGetData<MemoryStream>("ProPig.Deck.ProfileReference.v1", false, out var stamp) && stamp?.Length == 16,
+                "Profile data stays out of the clipboard.");
+            clipboard = new DataObject(new GeuttunDeckRegistrationViewChecks.OleProvider(
+                (System.Runtime.InteropServices.ComTypes.IDataObject)clipboard!));
+            var beforeProfiles = store.Profiles(store.Read()).Count;
+            Press(Find<Button>("ProfilePaste"));
+            var profilePaste = store.Read();
+            Check(store.Profiles(profilePaste).Count == beforeProfiles + 1 && store.ActiveProfile(profilePaste) != originalProfile &&
+                profilePaste.Pages.All(page => page.Id != first && page.Id != second) && profilePaste.Pages.Any(page => page.Keys.Values.Contains(link)),
+                "One tap pastes a new independent profile, including its keys.");
+            Press(Find<Button>("UndoNotice"));
+            Check(store.Profiles(store.Read()).Count == beforeProfiles, "Profile paste can be undone.");
+            copyProfile.Focus();
+            Check(GeuttunDeckInspectorChecks.SendKey(copyProfile,Key.C,ModifierKeys.Control) &&
+                GeuttunDeckInspectorChecks.SendKey(copyProfile,Key.V,ModifierKeys.Control), "Profile shortcuts in edit mode.");
+            Pump();
+            Check(store.Profiles(store.Read()).Count == beforeProfiles + 1, "Ctrl+V only pastes once.");
+            var batch = Find<Button>("ProfileBatch");
+            Press(batch);
+            var select = batch.ContextMenu!.Items.OfType<MenuItem>().Where(m=>m.IsCheckable).ToArray();
+            foreach (var item in select.Take(2))
+            {
+                item.IsChecked = true;
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item));
+            }
+            Pump();
+            Check(select.Length == 3 && batch.ContextMenu.Items.OfType<MenuItem>().Single(m=>Equals(m.Header,"페이지 이동")).Items.Count == 1,
+                "The organizer excludes the two selected profiles from the destination list.");
+            GeuttunDeckEditorFlowChecks.Capture(batch.ContextMenu, "deck-organize.png");
+            batch.ContextMenu.IsOpen = false;
+            Pump();
+            GeuttunDeckEditorFlowChecks.Capture(host,"deck-profiles.png");
+            Check(runs == 0, "Editing never launches the copied item.");
+            Console.WriteLine("PASS Profile clipboard buttons, Ctrl+C/V, undo, profile checklist and destination exclusion.");
+            GeuttunDeckOrganizeChecks.Run(root.FullName);
         }
         finally
         {
