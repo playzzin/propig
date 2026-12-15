@@ -893,6 +893,14 @@ async function verifyCompanyIntroduction(page, viewportName) {
   await assertMapScope('korea');
   await assertSelectedRegion('seoul');
 
+  const credits = hero.locator('p').filter({ hasText: '경계 및 권역 편집' });
+  assert.equal(await credits.locator('a').count(), 3);
+  assert.ok(await credits.evaluate((element) => {
+    const background = getComputedStyle(element).backgroundColor;
+    return background.startsWith('rgb(') && element.scrollWidth <= element.clientWidth
+      && Array.from(element.querySelectorAll('a')).every((link) => link.getClientRects().length === 1);
+  }), `${viewportName} map credits need a solid backdrop and unclipped links`);
+
   const worldButton = hero.locator('button[data-map-select="world"]');
   await worldButton.press('Enter');
   await assertMapScope('world');
@@ -1138,6 +1146,66 @@ async function verifyCompanyRouteNavigation(context, viewport) {
   }
 }
 
+async function verifyCorpSharing(browser) {
+  const site = 'https://propig-63524.web.app';
+  const page = await browser.newPage();
+  try {
+    const read = async (route) => {
+      const response = await page.request.get(new URL(route, baseUrl).href);
+      assert.equal(response.status(), 200, route);
+      return response.text();
+    };
+    // Inspect the response as a crawler would, before hydration.
+    const readTags = async (route) => page.evaluate((html) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return {
+        title: doc.title,
+        canonical: doc.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+        ...Object.fromEntries(Array.from(doc.querySelectorAll('meta'), (el) => [
+          el.getAttribute('property') || el.name, el.content,
+        ])),
+      };
+    }, await read(route));
+    const robots = await read('/robots.txt');
+    assert.match(robots, /^Allow: \/corp\/$/m);
+    assert.match(robots, /^Disallow: \/$/m);
+    assert.ok(robots.includes(`Sitemap: ${site}/sitemap.xml`));
+    const sitemap = await read('/sitemap.xml');
+    const urls = await page.evaluate((xml) => {
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      return Array.from(doc.querySelectorAll('loc'), (el) => el.textContent);
+    }, sitemap);
+    assert.equal(new Set(urls).size, 11);
+    assert.equal(urls.length, 11);
+    for (const url of urls) {
+      const route = new URL(url).pathname;
+      assert.equal(url, site + route);
+      assert.match(route, /^\/corp(\/|$)/);
+      assert.notEqual(route, '/corp/company/business-area');
+      const tags = await readTags(route);
+      assert.equal(tags.canonical, url);
+      assert.ok(tags.title && tags.description, route);
+      assert.equal(tags['og:url'], url);
+      assert.equal(tags['og:title'], tags.title, route);
+      assert.equal(tags['og:description'], tags.description, route);
+      assert.equal(tags['og:image'], site + '/images/corp/og/geuttun-og.jpg', route);
+      assert.equal(tags['twitter:image'], tags['og:image'], route);
+      assert.equal(tags['twitter:card'], 'summary_large_image', route);
+    }
+
+    const legacy = '/corp/company/business-area';
+    const destination = '/corp/company/product-introduction';
+    const redirect = await readTags(legacy);
+    assert.equal(redirect.canonical, site + destination);
+    assert.match(redirect.robots, /noindex/);
+    const productUrl = new URL(destination, baseUrl).href;
+    await page.goto(new URL(legacy, baseUrl).href, { waitUntil: 'commit' });
+    await page.waitForURL(productUrl, { waitUntil: 'domcontentloaded' });
+  } finally {
+    await page.close();
+  }
+}
+
 await mkdir(screenshotDir, { recursive: true });
 await assertServerAvailable(new URL('/corp', baseUrl).toString());
 
@@ -1148,6 +1216,7 @@ const browser = await chromium.launch({
 });
 
 try {
+  await verifyCorpSharing(browser);
   for (const viewport of viewports) {
     const context = await browser.newContext({
       viewport: { width: viewport.width, height: viewport.height },
