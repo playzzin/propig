@@ -2,8 +2,47 @@ using ProPig.Habits;
 
 internal static partial class LauncherFeatureChecks
 {
+    // Deliberately opt in. Only headers are requested and no names, identifiers or text go to logs.
+    private static async Task RoomsReadOnly()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(42));
+        var list = await AigitClient.Call("aigit_rooms", new { }, deadline.Token);
+        var rooms = AigitRoom.Parse(list);
+        Pass(rooms.Length != 0 || list.Trim() == "방이 없습니다", "installed AIGIT returned a readable room list");
+        if (rooms.Length == 0) { Console.WriteLine("SKIP no active room header"); return; }
+        var id = rooms[0].Id;
+        var text = await AigitClient.Call("aigit_read", new { room = id, after = int.MaxValue, wait_seconds = 0 }, deadline.Token);
+        var feed = AigitFeed.Parse(id, text);
+        Pass(feed.Room == id && feed.Messages.Count == 0, "connected room header parsed without requesting chat history");
+    }
+
+    private static async Task PipeChecks()
+    {
+        const string notice = """{"jsonrpc":"2.0","method":"notifications/message"}""" + "\n";
+        static string Reply(int id, string value) => "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"name\":\"" + value + "\"}}\n";
+        static AigitClient.Replies Pipe(string contents) => new(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(contents)));
+        var title = new string('한', 1800);
+        var read = Pipe(notice + Reply(1, "에이지트") + notice + Reply(2, title));
+        Pass((await read.Read(1, default)).GetProperty("name").GetString() == "에이지트" &&
+            (await read.Read(2, default)).GetProperty("name").GetString() == title,
+            "AIGIT notifications, batched replies and Korean split between pipe reads");
+        foreach (var bad in new[] { Reply(2, "wrong"), Reply(1, "cut").TrimEnd(), new string('x', 524289),
+            string.Concat(Enumerable.Repeat(notice, 33)) + Reply(1, "noise"),
+            """{"jsonrpc":"2.0","id":1,"result":{"isError":true}}""" + "\n" })
+        {
+            try { await Pipe(bad).Read(1, default); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Accepted a mismatched, truncated, oversized or failed reply.");
+        }
+        Pass(true, "AIGIT rejects mismatched, incomplete, oversized and error replies");
+        try { await Pipe(Reply(1, "stale")).Read(1, new CancellationToken(true)); }
+        catch (OperationCanceledException) { Pass(true, "AIGIT cancellation discards buffered output"); return; }
+        throw new InvalidOperationException("Ignored cancellation.");
+    }
+
     private static void Rooms()
     {
+        PipeChecks().GetAwaiter().GetResult();
         var dir=Directory.CreateTempSubdirectory();
         try
         {

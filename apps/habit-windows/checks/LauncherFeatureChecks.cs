@@ -35,6 +35,7 @@ internal static partial class LauncherFeatureChecks
         else if(args is ["--launcher-activity"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-activity-child",65000);
         else if(args is ["--launcher-activity-child"]) DesktopLayerChecks.RunSta(Activity);
         else if(args is ["--launcher-aigit"]) Rooms();
+        else if(args is ["--launcher-aigit-readonly"]) RoomsReadOnly().GetAwaiter().GetResult();
         else if(args is ["--launcher-share"]) Share();
         else if(args is ["--launcher-home-voice"]) HomeVoice().GetAwaiter().GetResult();
         else if(args is ["--launcher-first-use"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-first-use-child");

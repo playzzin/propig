@@ -104,7 +104,10 @@ internal sealed partial class QuickLauncherView
             if(!Ready() || token.IsCancellationRequested) return;
             rooms.ItemsSource=AigitRoom.Parse(value);
             if(rooms.Items.Count>0) rooms.SelectedIndex=0;
-            status.Text=$"방 {rooms.Items.Count}개 · 읽을 방을 고르세요.";
+            status.Text = rooms.Items.Count == 0
+                ? value.Trim() == "방이 없습니다" ? "연결됨 · 열린 방이 없습니다. 초안은 이 PC에 저장할 수 있어요."
+                    : "방 목록 형식을 확인하지 못했어요. 에이지트에서 확인하세요."
+                : $"방 {rooms.Items.Count}개 · 읽을 방을 고르세요.";
         }));
         connect.ToolTip="설치된 에이지트의 로컬 연결 모듈 실행\n"+AigitClient.Module;
         body.Children.Add(Row(connect,rooms,Action("읽기 · 새로고침",()=>_ = Execute(Read)),Action("중단",()=>pending?.Cancel())));

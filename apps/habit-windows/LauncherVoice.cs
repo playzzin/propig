@@ -84,9 +84,28 @@ internal sealed partial class QuickLauncherView
         body.Children.Add(Heading(engine?"자비스   ·   현재 프로필":"버튼 이름과 별칭 찾기"));
         var samples=Row(Text("예시",true));
         var find=Action("찾기",()=>{},true);
+        bool canListen = false;
         find.IsDefault=true;
         find.Click+=async (_,_)=>await FindAsync(null);
         body.Children.Add(Row(phrase,find,mic,cancel));
+        var speechHint = Text("한국어 음성 지원을 확인하고 있어요.", true, 12);
+        body.Children.Add(speechHint);
+        dialog.Loaded += async (_, _) =>
+        {
+            var supported = await Task.Run(LauncherDeviceCheck.SupportsKorean);
+            if (!dialog.IsVisible || !Valid(at)) return;
+            canListen = supported != false && (engine || groups.Length > 0);
+            mic.IsEnabled = canListen && live == null;
+            speechHint.Text = supported switch
+            {
+                false => "이 PC에는 한국어 명령 인식이 없어요. 이름을 입력하거나 아래 예시를 선택하세요.",
+                null => "한국어 지원을 확인할 수 없어요. 직접 입력하거나 말하기를 시도하세요.",
+                _ => canListen ? "" : "먼저 런처에 버튼을 등록하세요."
+            };
+            speechHint.Visibility = speechHint.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+            mic.ToolTip = canListen ? "누른 뒤 한 번만 듣습니다." : speechHint.Text;
+            ToolTipService.SetShowOnDisabled(mic, true);
+        };
         void Example(string title,string command)
         {
             var b=Action(title,()=>{ if(live==null) {phrase.Text=command;phrase.Focus();phrase.SelectAll();} });
@@ -181,7 +200,7 @@ internal sealed partial class QuickLauncherView
                 },true));
                 list.Children.Add(Card(candidate));
             }
-            finally {live=null;samples.IsEnabled=find.IsEnabled=mic.IsEnabled=true;cancel.IsEnabled=false;}
+            finally {live=null;samples.IsEnabled=find.IsEnabled=true;mic.IsEnabled=canListen;cancel.IsEnabled=false;}
         }
         void Find(SpeechRecognitionConfidence confidence)
         {
@@ -212,11 +231,11 @@ internal sealed partial class QuickLauncherView
             }
         }
         phrase.TextChanged+=(_,_)=>{list.Children.Clear();message.Text="찾은 항목을 직접 눌러야 실행됩니다.";};
-        mic.IsEnabled=engine || groups.Length>0;
+        mic.IsEnabled=false;
         cancel.Click+=(_,_)=>live?.Cancel();
         mic.Click+=async (_,_) =>
         {
-            if(live!=null || !Valid(at)) return;
+            if(!canListen || live!=null || !Valid(at)) return;
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             live=timeout;
             phrase.IsReadOnly=true;
@@ -236,7 +255,7 @@ internal sealed partial class QuickLauncherView
             catch(OperationCanceledException) { message.Text="음성 인식을 중단했습니다."; }
             catch(Exception e) when(e is not OutOfMemoryException)
             { message.Text="마이크 권한 또는 한국어 음성 인식을 확인하세요. 직접 입력할 수도 있습니다."; }
-            finally { live=null;phrase.IsReadOnly=false;samples.IsEnabled=find.IsEnabled=mic.IsEnabled=true;cancel.IsEnabled=false; }
+            finally { live=null;phrase.IsReadOnly=false;samples.IsEnabled=find.IsEnabled=true;mic.IsEnabled=canListen;cancel.IsEnabled=false; }
         };
         dialog.Closed+=(_,_)=>live?.Cancel();
         dialog.ShowDialog();

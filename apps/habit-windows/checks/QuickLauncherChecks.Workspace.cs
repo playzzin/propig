@@ -162,6 +162,11 @@ internal static partial class QuickLauncherChecks
                     Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="찾기"));
                     Until(()=>Descendants(prompt).OfType<Button>().Any(b=>b.Content?.ToString()?.Contains("청연 개발")==true));
                     Check(Descendants(prompt).OfType<TextBlock>().Any(t=>t.Text.Contains("항목 3개")),"command summary");
+                    var mic=Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="눌러서 말하기");
+                    Until(()=>mic.ToolTip!=null);
+                    if (LauncherDeviceCheck.SupportsKorean() == false)
+                        Check(!mic.IsEnabled && Descendants(prompt).OfType<TextBlock>().Any(t=>t.Text.Contains("한국어 명령 인식")),
+                            "Text search cannot re-enable an unsupported microphone.");
                     prompt.UpdateLayout();
                     GeuttunDeckEditorFlowChecks.Capture(prompt,"jarvis.png");
                     phrase.Clear();
@@ -197,6 +202,25 @@ internal static partial class QuickLauncherChecks
             verifyDraft.Task.GetAwaiter().GetResult();
             Check(LauncherPreferences.For(store).AiDraft?.Contains("창 3개")==true && sent.Count==1,"saved draft without network");
             Console.WriteLine("PASS WPF local AI workspace draft without connection or send");
+            var devicesMenu=commands.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="화면 · 장치 점검…");
+            var verifyDevices=Dispatcher.CurrentDispatcher.InvokeAsync(()=>
+            {
+                var devices=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="화면 · 장치 점검");
+                try
+                {
+                    var test=Descendants(devices).OfType<Button>().Single(b=>b.Content?.ToString()=="노브 입력 확인");
+                    Click(test);
+                }
+                finally { if (devices.IsVisible) devices.Close(); }
+            },DispatcherPriority.ApplicationIdle);
+            devicesMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            verifyDevices.Task.GetAwaiter().GetResult();
+            var config=Manager(dock,"QuickLauncherKnobToggle");
+            Check(Find<Expander>(config,"QuickLauncherKnob").IsExpanded && !store.ReadAppearance().KnobEnabled,
+                "device check opens the input helper without enabling global hotkeys");
+            CloseManager(dock);
+            Pump();
+            Console.WriteLine("PASS character menu diagnostics opens the knob helper without registration");
             ChooseDockMenu(dock, "QuickLauncherLayoutEdit");
             Click(Find<ButtonBase>(dock,"QuickLauncherEdit-"+workId));
             var editor=Manager(dock,"QuickLauncherGroupName-"+workId);

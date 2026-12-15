@@ -19,19 +19,55 @@ internal sealed class AigitClient
         return Directory.Exists(root)?Directory.EnumerateDirectories(root,"node-v*-win-x64")
             .OrderDescending().Select(dir=>Path.Combine(dir,"node.exe")).FirstOrDefault(File.Exists):null;
     }
-    private static async Task<string> Line(Stream source,CancellationToken token)
+    // Notifications and more than one reply can share a pipe read. Keep the unread suffix
+    // for the next message and bound total bytes per response, including notifications.
+    internal sealed class Replies(Stream source)
     {
-        var output=new MemoryStream();
-        var buffer=new byte[4096];
-        while(output.Length<512*1024)
+        private readonly byte[] buffer = new byte[4096];
+        private int first, end;
+
+        internal async Task<JsonElement> Read(int id, CancellationToken token)
         {
-            int count=await source.ReadAsync(buffer,token);
-            if(count==0) break;
-            int end=Array.IndexOf(buffer,(byte)10,0,count);
-            output.Write(buffer,0,end<0?count:end);
-            if(end>=0) return Encoding.UTF8.GetString(output.ToArray());
+            using var line = new MemoryStream();
+            int remaining = 512 * 1024;
+            int notifications = 0;
+            while (remaining > 0 && notifications <= 32)
+            {
+                token.ThrowIfCancellationRequested();
+                if (first == end)
+                {
+                    first = 0;
+                    end = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                    if (end == 0) break;
+                }
+                int newline = Array.IndexOf(buffer, (byte)10, first, end - first);
+                int count = (newline < 0 ? end : newline) - first;
+                remaining -= count + (newline < 0 ? 0 : 1);
+                if (remaining < 0) break;
+                line.Write(buffer, first, count);
+                first += count;
+                if (newline < 0) continue;
+                first++;
+                using var message = JsonDocument.Parse(line.GetBuffer().AsMemory(0, (int)line.Length));
+                var root = message.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("jsonrpc", out var rpc) ||
+                    rpc.ValueKind != JsonValueKind.String || rpc.GetString() != "2.0") break;
+                if (!root.TryGetProperty("id", out var seq) && root.TryGetProperty("method", out var method) &&
+                    method.ValueKind == JsonValueKind.String && method.GetString()!.StartsWith("notifications/", StringComparison.Ordinal))
+                {
+                    notifications++;
+                    line.SetLength(0);
+                    continue;
+                }
+                if (seq.ValueKind != JsonValueKind.Number || !seq.TryGetInt32(out int n) || n != id ||
+                    root.TryGetProperty("error", out _) || !root.TryGetProperty("result", out var response) ||
+                    response.ValueKind != JsonValueKind.Object ||
+                    response.TryGetProperty("isError", out var error) && error.ValueKind != JsonValueKind.False)
+                    throw new InvalidDataException("에이지트 설정에서 연결 상태와 방 권한을 확인하세요.");
+                return response.Clone();
+            }
+            throw new InvalidDataException("에이지트 응답 크기 또는 형식을 확인해 주세요.");
         }
-        throw new InvalidDataException("에이지트 응답 크기 또는 형식을 확인해 주세요.");
     }
 
     internal static async Task<string> Call(string tool,object input,CancellationToken stop)
@@ -54,16 +90,12 @@ internal sealed class AigitClient
         {
             client.ErrorDataReceived+=(_,_)=>{};
             client.BeginErrorReadLine();
+            var replies = new Replies(client.StandardOutput.BaseStream);
             async Task<JsonElement> Request(int id,string method,object args)
             {
                 string json=JsonSerializer.Serialize(new {jsonrpc="2.0",id,method,@params=args});
                 await client.StandardInput.WriteLineAsync(json.AsMemory(),token);
-                using var message=JsonDocument.Parse(await Line(client.StandardOutput.BaseStream,token));
-                var root=message.RootElement;
-                if(!root.TryGetProperty("id",out var seq)||seq.GetInt32()!=id||!root.TryGetProperty("result",out var response)||
-                    response.TryGetProperty("isError",out var error) && error.GetBoolean())
-                    throw new InvalidDataException("에이지트 설정에서 연결 상태와 방 권한을 확인하세요.");
-                return response.Clone();
+                return await replies.Read(id, token);
             }
             var hello=await Request(1,"initialize",new {protocolVersion="2025-06-18",capabilities=new {},clientInfo=new {name="Geuttun",version="1"}});
             if(hello.GetProperty("serverInfo").GetProperty("name").GetString()!="aigit") throw new InvalidDataException();
