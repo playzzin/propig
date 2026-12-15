@@ -2,6 +2,8 @@
 
 import styled from 'styled-components';
 import type { CorpPageDefinition } from '@/constants/corpPages';
+import { CorpGuide } from '@/components/corp/CorpGuide';
+import { useMotionPage } from './motion/Motion';
 import CareersGddooniBoard from './CareersGddooniBoard';
 
 interface CareersJobsExperienceProps {
@@ -9,9 +11,11 @@ interface CareersJobsExperienceProps {
 }
 
 export function CareersJobsExperience({ page: _page }: CareersJobsExperienceProps) {
+  const page = useMotionPage();
   return (
-    <Page id="content-area" aria-labelledby="careers-title">
+    <Page ref={page} id="content-area" aria-labelledby="careers-title">
       <CareersGddooniBoard />
+      <CorpGuide page="jobs" />
     </Page>
   );
 }

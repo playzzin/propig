@@ -57,11 +57,11 @@ function Hall({ hallRef, started, walkers, phase, play, arrived, name }: {
         <div className={styles.door}><i /></div>
         {started && phase === 'enter' && Array.from({ length: walkers }, (_, i) => (
           <div key={i} className={styles.march} style={{ '--n': i } as Style}>
-            <StaffSprite src="commute" ms={600} size="var(--walker)" play={play} />
+            <StaffSprite src="commute" repeat ms={2050} size="var(--walker)" play={play} />
           </div>
         ))}
         {phase === 'late' && <div className={styles.runner}>
-          <StaffSprite src="run" ms={380} size={93} play={play} />
+          <StaffSprite src="run" ms={1340} size={93} play={play} />
         </div>}
         {phase !== 'enter' && phase !== 'late' && <div className={styles.cue}>
           <span>{phase === 'call' ? (name ? name + '!' : '마지막 대답은?') :
@@ -166,7 +166,7 @@ export function StaffRollCall() {
     grid.current?.querySelectorAll('button')[Math.min(count - 1, Math.max(0, next))]?.focus();
   };
   return (
-    <section ref={ref} aria-labelledby="staff-roll-title" className={styles.roll}>
+    <section ref={ref} id="staff-roll" tabIndex={-1} aria-labelledby="staff-roll-title" className={styles.roll}>
       <header className={common.sectionHead}>
         <p>MORNING ROLL CALL</p>
         <h2 id="staff-roll-title">아침 점호 · AI 팀장 {TEAM_PEOPLE.length}명</h2>

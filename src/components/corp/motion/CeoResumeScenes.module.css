@@ -75,12 +75,12 @@
 .card.card .screen strong { display: flex; align-items: baseline; gap: calc(var(--u) * 0.4); color: #8ff7b8; font-size: clamp(16px, calc(var(--u) * 8), 34px); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; text-shadow: 0 0 calc(var(--u) * 1.4) #33ff99aa; }
 .card.card .unit { font-size: 0.42em; }
 .card.card .maxTag { position: absolute; top: calc(var(--u) * 1.2); right: calc(var(--u) * 2); padding: 0 calc(var(--u) * 1); border-radius: calc(var(--u) * 0.6); background-color: #e0353b; color: #fff; font-size: clamp(8px, calc(var(--u) * 2.4), 11px); font-weight: 950; opacity: 0; }
-.card.card .screen[data-max] .maxTag { animation: blink 700ms steps(2, end) infinite; }
+.card.card .screen[data-max] .maxTag { animation: blink 2400ms steps(2, end) infinite; }
 .card.card .screen[data-max] strong { animation: freeze 300ms ease-out both; }
 .card.card .platform { position: absolute; z-index: 1; bottom: calc(var(--u) * 8); left: calc(var(--u) * 8); width: calc(var(--u) * 40); height: calc(var(--u) * 4); border-radius: calc(var(--u) * 1); background-color: #d6dde6; box-shadow: inset 0 calc(var(--u) * -1) 0 #9aa6b4, 0 calc(var(--u) * 0.6) 0 #6b7686; }
 .card.card .weigher { position: absolute; z-index: 2; bottom: calc(var(--u) * 10); left: calc(var(--u) * 6); width: calc(var(--u) * 44); animation: stepOn 600ms cubic-bezier(0.3, 1.4, 0.5, 1) both; }
-.card.card .weigher[data-mood='happy'] { animation: hop 520ms ease-in-out infinite alternate; }
-.card.card .drip { position: absolute; top: 8%; left: var(--x); width: 10%; max-width: none !important; height: auto; opacity: 0; animation: drip 1400ms var(--d) ease-in infinite; }
+.card.card .weigher[data-mood='happy'] { animation: hop 2300ms ease-in-out infinite alternate; }
+.card.card .drip { position: absolute; top: 8%; left: var(--x); width: 10%; max-width: none !important; height: auto; opacity: 0; animation: drip 2400ms var(--d) ease-in infinite; }
 .card.card .cheer { top: calc(var(--u) * 6); left: calc(var(--u) * 4); max-width: calc(var(--u) * 46); background-color: #ffd36e; color: #3a2206; animation: pop 460ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .card.card .cheer[data-awk] { background-color: #e6e9ef; color: #4b5563; }
 .card.card .nurse { position: absolute; z-index: 3; right: calc(var(--u) * -4); bottom: calc(var(--u) * 6); width: calc(var(--u) * 40); animation: slideFromRight 600ms cubic-bezier(0.3, 1.2, 0.5, 1) both; }
@@ -89,14 +89,14 @@
 
 /* ───────── 성격 1: 든든한 체구, 빠른 도망 ───────── */
 .card.card .hero { position: absolute; z-index: 3; bottom: calc(var(--u) * 8); left: calc(var(--u) * 4); width: calc(var(--u) * 50); }
-.card.card .stage[data-phase='proud'] .hero { animation: puff 1400ms ease-in-out infinite alternate; transform-origin: 50% 100%; }
-.card.card .stage[data-phase='alarm'] .hero { animation: tremble 110ms steps(2, end) infinite; }
+.card.card .stage[data-phase='proud'] .hero { animation: puff 2400ms ease-in-out infinite alternate; transform-origin: 50% 100%; }
+.card.card .stage[data-phase='alarm'] .hero { animation: tremble 160ms steps(2, end) 2 alternate; }
 .card.card .stage[data-phase='flee'] .hero { animation: dash 850ms cubic-bezier(0.6, 0, 0.9, 0.4) both; }
 .card.card .stage[data-phase='hide'] .hero { opacity: 0; }
 .card.card .alarm { position: absolute; top: -4%; right: 8%; width: 13%; max-width: none !important; height: auto; animation: pop 320ms cubic-bezier(0.2, 1.8, 0.4, 1) both; }
-.card.card .alert { position: absolute; z-index: 6; top: calc(var(--u) * 4); left: calc(var(--u) * 6); padding: calc(var(--u) * 0.8) calc(var(--u) * 2.2); border-radius: 999px; background-color: #e0353b; color: #fff; font-size: clamp(11px, calc(var(--u) * 4), 16px); font-weight: 950; animation: blink 360ms steps(2, end) infinite; }
+.card.card .alert { position: absolute; z-index: 6; top: calc(var(--u) * 4); left: calc(var(--u) * 6); padding: calc(var(--u) * 0.8) calc(var(--u) * 2.2); border-radius: 999px; background-color: #e0353b; color: #fff; font-size: clamp(11px, calc(var(--u) * 4), 16px); font-weight: 950; animation: blink 2400ms steps(2, end) infinite; }
 .card.card .speed { position: absolute; z-index: 2; bottom: calc(var(--u) * 16); left: 0; width: calc(var(--u) * 70); height: calc(var(--u) * 30); }
-.card.card .speed i { position: absolute; left: 0; height: calc(var(--u) * 0.8); border-radius: 999px; background-color: #ffffffaa; animation: streak 380ms linear infinite; }
+.card.card .speed i { position: absolute; left: 0; height: calc(var(--u) * 0.8); border-radius: 999px; background-color: #ffffffaa; animation: streak 2200ms linear infinite; }
 .card.card .speed i:nth-child(1) { top: 10%; width: 50%; }
 .card.card .speed i:nth-child(2) { top: 35%; width: 70%; animation-delay: 90ms; }
 .card.card .speed i:nth-child(3) { top: 60%; width: 45%; animation-delay: 180ms; }
@@ -126,7 +126,7 @@
 .card.card .say[data-shock]::after { border-top-color: #ffd36e; }
 .card.card .faceWrap { display: block; width: calc(var(--u) * 28); margin-top: calc(var(--u) * -1); }
 .card.card .faceWrap[data-shake] { animation: jolt 500ms ease-out both; }
-.card.card .question { position: absolute; bottom: calc(var(--u) * 16); right: 0; width: calc(var(--u) * 7); max-width: none !important; height: auto; opacity: 0; animation: qFloat 1600ms var(--d) ease-out infinite; }
+.card.card .question { position: absolute; bottom: calc(var(--u) * 16); right: 0; width: calc(var(--u) * 7); max-width: none !important; height: auto; opacity: 0; animation: qFloat 2400ms var(--d) ease-out infinite; }
 .card.card .worker { position: absolute; z-index: 2; bottom: 0; left: calc(var(--u) * 2); width: calc(var(--u) * 40); }
 .card.card .meter { position: absolute; z-index: 3; top: calc(var(--u) * 45); right: calc(var(--u) * 4); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: calc(var(--u) * 0.6) calc(var(--u) * 1.6); width: calc(var(--u) * 50); color: #3a2206; }
 .card.card .meter em { font-size: clamp(9px, calc(var(--u) * 3), 12px); font-style: normal; font-weight: 850; }
@@ -143,15 +143,15 @@
 .card.card .bars i { flex: 1; height: var(--h); border-radius: calc(var(--u) * 0.6) calc(var(--u) * 0.6) 0 0; background-color: #3b82f6; transform-origin: bottom; transform: scaleY(0); }
 .card.card .result[data-on] .bars i { animation: grow 600ms calc(var(--i) * 140ms + 400ms) cubic-bezier(0.3, 1.4, 0.5, 1) forwards; }
 .card.card .stars { color: #f59e0b; font-size: clamp(10px, calc(var(--u) * 3.4), 14px); letter-spacing: 0.1em; }
-.card.card .sparkle { position: absolute; top: calc(var(--u) * -3); right: calc(var(--u) * -2); width: calc(var(--u) * 8); max-width: none !important; height: auto; animation: twinkle 1400ms ease-in-out infinite; }
+.card.card .sparkle { position: absolute; top: calc(var(--u) * -3); right: calc(var(--u) * -2); width: calc(var(--u) * 8); max-width: none !important; height: auto; animation: twinkle 2600ms ease-in-out infinite; }
 .card.card .pattern { position: absolute; z-index: 6; top: calc(var(--u) * 36); left: calc(var(--u) * 4); padding: calc(var(--u) * 0.6) calc(var(--u) * 1.8); border: calc(var(--u) * 0.5) solid #e0353b; border-radius: calc(var(--u) * 1); background-color: #fff8e7e6; color: #c0262d; font-size: clamp(11px, calc(var(--u) * 4), 16px); font-weight: 950; white-space: nowrap; rotate: -8deg; animation: stamp 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both; }
 
 /* ───────── 경력: 능력자인가? 아니. ───────── */
 .card.card.card[data-wide] .stage { aspect-ratio: 16 / 9; }
-.card.card .juggler { position: absolute; z-index: 2; bottom: calc(var(--u) * 6); left: 50%; width: calc(var(--u) * 34); translate: -50% 0; animation: juggle 900ms ease-in-out infinite alternate; }
+.card.card .juggler { position: absolute; z-index: 2; bottom: calc(var(--u) * 6); left: 50%; width: calc(var(--u) * 34); translate: -50% 0; animation: juggle 2200ms ease-in-out infinite alternate; }
 .card.card .juggler img { display: block; width: 100%; max-width: none !important; height: auto; }
 .card.card .jobs { position: absolute; z-index: 3; inset: calc(var(--u) * 3) calc(var(--u) * 3) calc(var(--u) * 9); }
-.card.card .job { position: absolute; top: var(--y); left: var(--x); display: grid; justify-items: center; gap: calc(var(--u) * 0.3); padding: calc(var(--u) * 0.8) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 1.4); background-color: #fff; box-shadow: 0 calc(var(--u) * 0.5) calc(var(--u) * 1.2) #0003; color: #182d4c; font-size: clamp(10px, calc(var(--u) * 2.2), 15px); font-weight: 900; white-space: nowrap; animation: pop 420ms calc(var(--i) * 180ms + 200ms) cubic-bezier(0.2, 1.6, 0.4, 1) both, bob 1800ms calc(var(--i) * 200ms + 800ms) ease-in-out infinite alternate; transition: background-color 300ms ease, color 300ms ease, filter 300ms ease; }
+.card.card .job { position: absolute; top: var(--y); left: var(--x); display: grid; justify-items: center; gap: calc(var(--u) * 0.3); padding: calc(var(--u) * 0.8) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 1.4); background-color: #fff; box-shadow: 0 calc(var(--u) * 0.5) calc(var(--u) * 1.2) #0003; color: #182d4c; font-size: clamp(10px, calc(var(--u) * 2.2), 15px); font-weight: 900; white-space: nowrap; animation: pop 420ms calc(var(--i) * 180ms + 200ms) cubic-bezier(0.2, 1.6, 0.4, 1) both, bob 2400ms calc(var(--i) * 200ms + 800ms) ease-in-out infinite alternate; transition: background-color 300ms ease, color 300ms ease, filter 300ms ease; }
 .card.card .job em { display: none; font-size: 0.82em; font-style: normal; font-weight: 950; }
 .card.card .stage[data-career='2'] .job,
 .card.card .stage[data-career='3'] .job { background-color: #d9dde5; color: #6b7280; }
@@ -165,7 +165,7 @@
 .card.card .ability,
 .card.card .nope { position: absolute; z-index: 6; top: calc(var(--u) * 4); left: 50%; font-weight: 950; letter-spacing: -0.04em; white-space: nowrap; opacity: 0; translate: -50% 0; }
 .card.card .ability { color: #ffd36e; font-size: clamp(18px, calc(var(--u) * 5.6), 40px); text-shadow: 0 calc(var(--u) * 0.4) 0 #6b3511, 0 0 calc(var(--u) * 2.4) #ffb84d; }
-.card.card .stage[data-career='1'] .ability { animation: pop 520ms cubic-bezier(0.2, 1.6, 0.4, 1) both, glowText 1400ms 500ms ease-in-out infinite alternate; }
+.card.card .stage[data-career='1'] .ability { animation: pop 520ms cubic-bezier(0.2, 1.6, 0.4, 1) both, glowText 2600ms 500ms ease-in-out infinite alternate; }
 .card.card .stage[data-career='2'] .ability { opacity: 0.5; text-decoration: line-through #e0353b calc(var(--u) * 0.6); }
 .card.card .nope { top: calc(var(--u) * 12); padding: calc(var(--u) * 0.4) calc(var(--u) * 2.4); border: calc(var(--u) * 0.6) solid #e0353b; border-radius: calc(var(--u) * 1.2); background-color: #fff8e7; color: #c0262d; font-size: clamp(18px, calc(var(--u) * 5.2), 36px); rotate: -8deg; }
 .card.card .stage[data-career='2'] .nope { animation: stamp 420ms 200ms cubic-bezier(0.2, 1.4, 0.4, 1) both; }

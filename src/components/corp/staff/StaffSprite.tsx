@@ -76,10 +76,10 @@ export function useStaffPreload(ref: RefObject<HTMLElement | null>, ...ids: stri
       const inView = bounds && entry.boundingClientRect.top < bounds.bottom && entry.boundingClientRect.bottom > bounds.top;
       for (const name of names.split(' ')) {
         const first = firstActions.has(name);
-        preload(asset(name, true), first ? 'high' : 'auto');
+        preload(asset(name, true), inView ? 'auto' : 'low');
         if (animate) preload(asset(name), first && inView ? 'high' : 'low');
       }
-    }, { root: element.closest('main'), rootMargin: '400px 0px' });
+    }, { root: element.closest('main'), rootMargin: '240px 0px' });
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref, names, animate]);
@@ -90,6 +90,7 @@ type Props = {
   thumb?: string;
   frames?: number;
   ms?: number;
+  repeat?: boolean;
   seq?: 'loop' | 'hold1' | 'hold3' | 'tail';
   play: boolean;
   priority?: boolean;
@@ -152,7 +153,7 @@ export function StaffSpriteProvider({ children }: { children: ReactNode }) {
   return <Budget.Provider value={quiet ? null : pool}>{children}</Budget.Provider>;
 }
 
-function Reel({ src, thumb, play, priority = false, frames = 4, ms = 780, seq = 'loop', size = 96, flip, className }: Props) {
+function Reel({ src, thumb, play, priority = false, frames = 4, ms = 1200, repeat = false, seq = 'loop', size = 96, flip, className }: Props) {
   const pool = useContext(Budget);
   const holder = useRef<HTMLSpanElement>(null);
   const granted = useRef(false);
@@ -171,22 +172,28 @@ function Reel({ src, thumb, play, priority = false, frames = 4, ms = 780, seq = 
   const decodeStrip = useCallback((image: HTMLImageElement | null) => {
     if (!image) return;
     let mounted = true;
-    void image.decode().then(() => {
-      if (mounted) setDecoded(true);
-    }, () => { /* Keep the still if the strip fails. */ });
+    // A lazy image can reject decode() before the browser starts its request.
+    const reveal = () => {
+      void image.decode().then(() => {
+        if (mounted) setDecoded(true);
+      }, () => { /* Keep the still if the strip fails. */ });
+    };
+    if (image.complete && image.naturalWidth) reveal();
+    else image.addEventListener('load', reveal, { once: true });
     return () => {
       mounted = false;
+      image.removeEventListener('load', reveal);
       setDecoded(false);
     };
   }, []);
   const still = asset(thumb ?? src, true);
   return (
     <span ref={holder} aria-hidden="true" data-staff-sprite={src} data-playing={active && decoded || undefined}
-      data-seq={seq} data-flip={flip || undefined} className={`${styles.sprite} ${className ?? ''}`}
-      style={{ width: size, '--frames': frames, '--cycle': `${ms}ms` } as Style}>
+      data-seq={seq} data-repeat={repeat || undefined} data-flip={flip || undefined} className={`${styles.sprite} ${className ?? ''}`}
+      style={{ width: size, '--frames': frames, '--cycle': `${repeat ? Math.max(2000, ms) : ms}ms` } as Style}>
       <img className={styles.still} draggable={false} alt="" src={still} loading="lazy" decoding="async" />
       {active && <img key={src} ref={decodeStrip} className={styles.strip}
-        draggable={false} alt="" fetchPriority="high" src={asset(src)} decoding="async" />}
+        draggable={false} alt="" loading="lazy" src={asset(src)} decoding="async" />}
     </span>
   );
 }

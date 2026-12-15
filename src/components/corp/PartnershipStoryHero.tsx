@@ -1,11 +1,15 @@
 'use client';
 
-import { ArrowDownRight, Mail, Pause, Play, RotateCcw } from 'lucide-react';
+import { ArrowDownRight, Pause, Play, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useQuietMotion, useScene } from './motion/Motion';
+import PartnershipBrief from './PartnershipBrief';
+import type { PartnerWanted, InquiryProduct } from './partnershipGddooni';
 import CompanyGlobalAmbient from './CompanyGlobalAmbient';
 import {
   AdvertisingBoard,
   BusinessBoard,
+  BoardPaused,
   InvestmentBoard,
   SponsorshipBoard,
 } from './PartnershipStoryBoards';
@@ -74,22 +78,22 @@ export function PartnershipStoryHero({
   initialChapter,
   onChapterChange,
   onInquiry,
-  mailHref,
-  partnerLabel,
-  productName,
+  partner,
+  product,
 }: {
   initialChapter: PartnershipStoryId;
   onChapterChange: (id: PartnershipStoryId) => void;
   onInquiry: () => void;
-  mailHref: string;
-  partnerLabel: string;
-  productName?: string;
+  partner: PartnerWanted;
+  product?: InquiryProduct;
 }) {
   const firstIndex = Math.max(0, PARTNERSHIP_STORY.findIndex(chapter => chapter.id === initialChapter));
   const [story, setStory] = useState<StoryState>({ index: firstIndex, step: 0, status: 'ready', revision: 0 });
-  const heroRef = useRef<HTMLElement>(null);
+  const { ref: stageRef, visible } = useScene<HTMLDivElement>(0.12);
+  const { ref: boardRef, visible: boardVisible } = useScene<HTMLDivElement>();
+  const quiet = useQuietMotion();
   const autoStarted = useRef(false);
-  const [offscreen, setOffscreen] = useState(false);
+  const offscreen = !visible && !boardVisible;
   const chapter = PARTNERSHIP_STORY[story.index] ?? PARTNERSHIP_STORY[0]!;
   const Board = boards[chapter.id];
   const frame = chapter.frames[story.step] ?? chapter.frames[0];
@@ -111,48 +115,36 @@ export function PartnershipStoryHero({
   }, [story, offscreen]);
 
   useEffect(() => {
-    const hero = heroRef.current;
-    if (!hero || !('IntersectionObserver' in window)) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let ratio = 0;
-    const update = () => {
-      setOffscreen(document.hidden || ratio < 0.12);
-      if (!document.hidden && ratio >= 0.35 && !reduced.matches && !autoStarted.current) {
+    if (offscreen) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (quiet) {
+        setStory(current => current.status === 'playing' || current.status === 'single'
+          ? { ...current, status: 'paused' } : current);
+      } else if (!autoStarted.current) {
         autoStarted.current = true;
-        setStory(current => (current.status === 'ready' && current.step === 0
-          ? { ...current, status: 'playing', revision: current.revision + 1 }
-          : current));
+        setStory(current => current.status === 'ready' && current.step === 0
+          ? { ...current, status: 'playing' } : current);
       }
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      ratio = entry?.intersectionRatio ?? 0;
-      update();
-    }, { threshold: [0, 0.12, 0.35] });
-    observer.observe(hero);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, []);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [quiet, offscreen]);
 
   function selectChapter(index: number) {
     autoStarted.current = true;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setStory(current => ({ index, step: 0, status: reduced ? 'ready' : 'single', revision: current.revision + 1 }));
+    setStory(current => ({ index, step: 0, status: quiet ? 'ready' : 'single', revision: current.revision + 1 }));
     onChapterChange(PARTNERSHIP_STORY[index]!.id);
   }
 
   function selectStep(step: number) {
     autoStarted.current = true;
-    setStory(current => ({ ...current, step, status: current.status === 'playing' || current.status === 'paused' ? 'paused' : 'ready' }));
+    setStory(current => ({ ...current, step, status: 'ready' }));
   }
 
   function togglePlay() {
     autoStarted.current = true;
     setStory(current => {
       if (current.status === 'playing' || current.status === 'single') return { ...current, status: 'paused' };
-      if (current.status === 'paused') return { ...current, status: 'playing' };
+      if (current.status === 'paused' || (current.status === 'ready' && current.step < LAST_STEP)) return { ...current, status: 'playing' };
       const from = current.status === 'complete' ? 0 : current.index;
       return { index: from, step: 0, status: 'playing', revision: current.revision + 1 };
     });
@@ -160,12 +152,12 @@ export function PartnershipStoryHero({
 
   const playing = story.status === 'playing';
   const running = playing || story.status === 'single';
-  const playLabel = running ? '일시정지' : story.status === 'paused' ? '이어 보기' : complete ? '다시 보기' : '스토리 재생';
+  const resume = story.status === 'paused' || (story.status === 'ready' && story.step > 0 && story.step < LAST_STEP);
+  const playLabel = running ? '일시정지' : resume ? '이어 보기' : complete ? '다시 보기' : '스토리 재생';
   const PlayIcon = running ? Pause : complete ? RotateCcw : Play;
 
   return (
     <section
-      ref={heroRef}
       className={styles.hero}
       aria-labelledby="partnership-hub-title"
       data-story-chapter={chapter.id}
@@ -176,16 +168,38 @@ export function PartnershipStoryHero({
     >
       <CompanyGlobalAmbient accent={chapter.accent} time="day" />
 
-      <div className={styles.intro}>
+      <div className={styles.intro} data-motion-scene>
         <p className={styles.kicker}>SIMPLYPIG · 제휴하기</p>
         <h1 id="partnership-hub-title" className={styles.title} aria-label="같이 해볼까요? 망해도 웃으면서.">
           <span className={styles.titleLine} aria-hidden="true"><Letters text="같이 해볼까요?" /></span>{' '}
           <span className={styles.titleHot} aria-hidden="true"><Letters text="망해도 웃으면서." offset={8} /></span>
         </h1>
-        <p className={styles.lead}>사업·광고·투자·후원, 그뚠이가 먼저 열심히 다 해봤습니다. 결과는… 직접 보세요.</p>
+        <p className={styles.lead}>사업·광고·투자·후원 중 하나를 골라 보세요. 제안은 이메일로 받습니다.</p>
+        <div className={styles.chapters} role="group" aria-label="제휴 분야">
+          {PARTNERSHIP_STORY.map((item, index) => {
+            const current = item.id === partner.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={current}
+                aria-controls="partnership-brief"
+                style={{ '--chip': item.accent, '--chip-ink': item.ink, '--i': index } as CSSProperties}
+                onClick={() => selectChapter(index)}
+              >
+                <span>{item.number}</span>
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
+      <PartnershipBrief partner={partner} product={product} />
+
+      <div className={styles.story} ref={stageRef} data-motion-scene>
         <div className={styles.stage} data-step={story.step}>
-          {chapter.frames.map((item, index) => (
+          {chapter.frames.map((item, index) => index === 0 || (visible && index <= story.step + 1) || story.step === index ? (
             <img
               key={`${chapter.id}-${index}`}
               className={styles.frame}
@@ -194,16 +208,18 @@ export function PartnershipStoryHero({
               src={storyFramePath(chapter, index)}
               alt={story.step === index ? item.alt : ''}
               aria-hidden={story.step === index ? undefined : true}
+              loading={index === 0 ? 'eager' : 'lazy'}
+              fetchPriority={index === 0 ? 'high' : 'auto'}
               decoding="async"
             />
-          ))}
+          ) : null)}
           <FrameEffect key={`${story.revision}-${chapter.id}-${story.step}`} effect={frame.effect} />
           <span key={`cut-${story.revision}-${story.step}`} className={styles.badge} aria-hidden="true">
             {chapter.label} · 컷 {story.step + 1}/4 · {frame.caption}
           </span>
           <span key={`reaction-${story.revision}-${story.step}`} className={styles.reaction} aria-hidden="true">{frame.reaction}</span>
           {story.step === LAST_STEP && <span key={`crash-${story.revision}`} className={styles.crashBurst} aria-hidden="true">쾅!</span>}
-          <span key={`wipe-${story.revision}`} className={styles.wipe} aria-hidden="true" />
+          {story.revision > 0 && <span key={`wipe-${story.revision}`} className={styles.wipe} aria-hidden="true" />}
           <div className={styles.cuts} role="group" aria-label={`${chapter.label} 컷 선택`}>
             {chapter.frames.map((item, index) => (
               <button
@@ -222,26 +238,6 @@ export function PartnershipStoryHero({
           </div>
         </div>
 
-        <div className={styles.chapters} role="group" aria-label="제휴 스토리 장면">
-          {PARTNERSHIP_STORY.map((item, index) => {
-            const current = index === story.index;
-            const done = (playing || story.status === 'paused' || complete) && (index < story.index || complete);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={current}
-                data-done={done || undefined}
-                style={{ '--chip': item.accent, '--chip-ink': item.ink, '--i': index } as CSSProperties}
-                onClick={() => selectChapter(index)}
-              >
-                <span>{item.number}</span>
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
         <div className={styles.actions}>
           <button type="button" className={styles.play} onClick={togglePlay}>
             <PlayIcon size={16} aria-hidden="true" /> {playLabel}
@@ -249,11 +245,10 @@ export function PartnershipStoryHero({
           <button type="button" className={styles.primary} onClick={onInquiry}>
             제휴 구함 게시판 보기 <ArrowDownRight size={17} aria-hidden="true" />
           </button>
-          <a className={styles.mail} href={mailHref}>{productName ? productName + ' 문의' : partnerLabel + ' 문의'} <Mail size={16} aria-hidden="true" /></a>
         </div>
       </div>
 
-      <div className={styles.board} data-phase={phase}>
+      <div className={styles.board} data-phase={phase} ref={boardRef} data-motion-scene>
         <div className={styles.boardHeader}>
           <p>{complete ? '그뚠이의 제휴 결산' : chapter.boardTitle}</p>
           <span>{complete ? 'FINAL' : `${chapter.number} / 04`}</span>
@@ -275,11 +270,13 @@ export function PartnershipStoryHero({
             </div>
           ) : (
             <div key={`${chapter.id}-${story.revision}`} className={styles.boardScene} data-board={chapter.id} data-phase={phase} data-step={story.step}>
-              <Board step={story.step} />
+              <BoardPaused.Provider value={!boardVisible || story.status === 'paused'}>
+                <Board step={story.step} />
+              </BoardPaused.Provider>
             </div>
           )}
         </div>
-        <div className={styles.caption} aria-live="polite">
+        <div className={styles.caption} aria-live={running ? 'off' : 'polite'}>
           {complete ? (
             <div key="final-caption" className={styles.captionCopy}>
               <p className={styles.captionTag}>결산 · 농담 반 진담 반</p>

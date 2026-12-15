@@ -13,18 +13,6 @@ import {
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
-export function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return reduced;
-}
-
 const SLOT_LINES = [
   '축하합니다! 열정 풀코스 당첨.',
   '이 정도면 업계 평균… 의 반의반.',
@@ -297,7 +285,7 @@ export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResu
         </div>
         {ending ? (
           <div key={`ending-${spin?.key}`} className={styles.ending} style={{ '--c': ending.tone } as Style} role="status">
-            <img src={ending.image} alt="" />
+            <img loading="lazy" src={ending.image} alt="" />
             <div>
               <strong>{ending.title}</strong>
               <p>{ending.text}</p>

@@ -2,11 +2,12 @@
 
 import { Suspense, useCallback, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useCorpHydrated } from './motion/Motion';
+import { CorpGuide } from '@/components/corp/CorpGuide';
+import { useCorpHydrated, useMotionPage } from './motion/Motion';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
 import PartnershipGddooniBoard from './PartnershipGddooniBoard';
 import { Page, PageInner, SkipLink } from './PartnershipHubExperience.styles';
-import { PARTNER_WANTED, getPartnerInquiry } from './partnershipGddooni';
+import { PARTNER_WANTED } from './partnershipGddooni';
 import { findProductById } from './productCatalogData';
 
 export type PartnershipChapterId = 'business' | 'advertising' | 'investment' | 'sponsorship';
@@ -39,7 +40,7 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
   const product = findProductById(productId ?? '');
   const partner = PARTNER_WANTED.find((item) => item.id === chapter) ?? PARTNER_WANTED[0]!;
   const [storyStart, setStoryStart] = useState(chapter);
-  const [showSheet] = useState(chapter !== 'business' || !!product);
+  const page = useMotionPage();
 
   const selectChapter = (next: PartnershipChapterId) => {
     if (chapter === next) return;
@@ -57,7 +58,7 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
   }, []);
 
   return (
-    <Page id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub inert={busy} aria-busy={busy}>
+    <Page ref={page} id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub inert={busy} aria-busy={busy}>
       <SkipLink href="#partnership-board" onClick={(event) => { event.preventDefault(); scrollToBoard(); }}>
         제휴 구함 게시판으로 건너뛰기
       </SkipLink>
@@ -67,19 +68,18 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
           initialChapter={storyStart}
           onChapterChange={selectChapter}
           onInquiry={scrollToBoard}
-          mailHref={getPartnerInquiry(partner, product).href}
-          partnerLabel={partner.label}
-          productName={product?.name}
+          partner={partner}
+          product={product}
         />
         <PartnershipGddooniBoard
           active={partner}
-          scrollOnLoad={!busy && showSheet}
           product={product}
           onChapterChange={next => {
             selectChapter(next);
             setStoryStart(next);
           }}
         />
+        <CorpGuide page="partnership" />
       </PageInner>
     </Page>
   );

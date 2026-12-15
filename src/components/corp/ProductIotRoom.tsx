@@ -5,6 +5,7 @@ import {
   AirVent, Armchair, BatteryFull, Blinds, Bot, Cctv, Check, Clapperboard, Fan, Flame, Focus, Gamepad2, House, LampCeiling, LampDesk, MapPin, Mic, Minus, Monitor,
   MoonStar, PartyPopper, Play, Plus, PowerOff, Projector, Refrigerator, ShieldAlert, Signal, Siren, Smartphone, Speaker, Sunrise, Tv, Wifi, Wind, type LucideIcon,
 } from 'lucide-react';
+import { useScene } from './motion/Motion';
 import styles from './ProductIotRoom.module.css';
 import {
   IOT_DEFAULT_CONTROLS, IOT_DEVICES, IOT_MEDIA, IOT_SPOTS, LIGHT_NAMES, deviceStatus, devicePower, iotSceneMs, iotStateAt, isDeviceOn,
@@ -136,6 +137,7 @@ type Props = {
 };
 
 export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotion, onInteract, onResume, onPlayScene }: Props) {
+  const { ref: frame, visible } = useScene<HTMLDivElement>();
   const [manual, setManual] = useState<Manual | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -197,7 +199,7 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
     window.clearTimeout(timer.current);
     if (target && !next.away && react && react.pose !== 'sleep') {
       const walking = Math.abs(target.x - next.spot.x) + Math.abs(target.y - next.spot.y) > 4;
-      if (walking) {
+      if (walking && !reducedMotion) {
         setManual({ ...next, pose: 'walk', spot: target, facing: target.x < next.spot.x ? 'left' : 'right', line: null, phase: 'walk' });
         timer.current = window.setTimeout(() => setManual(current => current && current.count === next.count ? { ...current, pose: react.pose, line: react.line, phase: 'react' } : current), 1250);
       } else setManual({ ...next, spot: target, pose: react.pose, line: react.line });
@@ -266,34 +268,44 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
 
   return (
     <figure className={styles.film} data-iot-scene={scene.id} data-room={view.room} data-key={key} data-light={c.light} data-ac={c.ac} data-tv={c.tv}
-      data-manual={view.manual} data-away={view.away} data-outside={view.outside ?? 'none'} data-vacuum={view.vacuum}
+      data-manual={view.manual} data-live={visible && !reducedMotion} data-away={view.away} data-outside={view.outside ?? 'none'} data-vacuum={view.vacuum}
       data-recliner={c.recliner} data-siren={view.siren} data-alarm={view.alarm} data-nv={view.nightVision}
       {...Object.fromEntries(IOT_DEVICES.map(({ id }) => [`data-on-${id}`, isDeviceOn(id, c)]))}
       aria-label={`${scene.label} · ${scene.title}`}>
       <div className={styles.screen}>
-        <div className={styles.frame} style={vars}>
+        <div ref={frame} data-motion-scene className={styles.frame} style={vars}>
           <div className={styles.world}>
             <div className={styles.rooms}>
               {ROOM_KEYS.filter(room => room !== 'nightOpen').map(room => (
-                <img key={room} className={styles.room} src={IOT_MEDIA.rooms[room]} alt="" draggable={false} data-visible={room === key} />
+                <img
+                  key={room}
+                  className={styles.room}
+                  src={IOT_MEDIA.rooms[room]}
+                  alt=""
+                  draggable={false}
+                  loading={room === key ? 'eager' : 'lazy'}
+                  fetchPriority={room === key ? 'high' : 'low'}
+                  decoding="async"
+                  data-visible={room === key}
+                />
               ))}
               <span className={styles.coolLight} aria-hidden="true" />
               <span className={styles.cinemaDim} aria-hidden="true" />
             </div>
             <span className={styles.glass} style={box(IOT_SPOTS.glass)} aria-hidden="true">
-              <img src={view.room === 'day' ? IOT_MEDIA.rooms.dayOpen : IOT_MEDIA.rooms.nightOpen} alt="" draggable={false} style={crop(IOT_SPOTS.glass)} />
+              <img src={view.room === 'day' ? IOT_MEDIA.rooms.dayOpen : IOT_MEDIA.rooms.nightOpen} alt="" draggable={false} loading="lazy" decoding="async" style={crop(IOT_SPOTS.glass)} />
             </span>
 
             <span className={styles.screenCover} style={box(IOT_SPOTS.tv)} aria-hidden="true" />
             {IOT_SPOTS.monitors.map((spot, index) => <span key={`cover-${index}`} className={styles.monitorCover} style={box(spot)} aria-hidden="true" />)}
             {IOT_SPOTS.monitors.map((spot, index) => (
               <span key={`monitor-${index}`} className={styles.monitorScreen} style={{ ...box(spot), '--delay': `${index * 0.18}s` } as CSSProperties} aria-hidden="true">
-                <img src={IOT_MEDIA.monitor} alt="" draggable={false} style={{ objectPosition: `${index * 50}% 50%` }} />
+                <img src={IOT_MEDIA.monitor} alt="" draggable={false} loading="lazy" decoding="async" style={{ objectPosition: `${index * 50}% 50%` }} />
               </span>
             ))}
             <span className={styles.tvScreen} style={box(IOT_SPOTS.tv)} aria-hidden="true">
-              <img className={styles.tvMovie} src={IOT_MEDIA.tv.movie} alt="" draggable={false} />
-              <img className={styles.tvGame} src={IOT_MEDIA.tv.game} alt="" draggable={false} />
+              <img className={styles.tvMovie} src={IOT_MEDIA.tv.movie} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" />
+              <img className={styles.tvGame} src={IOT_MEDIA.tv.game} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" />
               <i className={styles.tvFlash} key={c.tv} />
             </span>
 
@@ -301,10 +313,10 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
             <span className={styles.screenSpill} aria-hidden="true" />
             <span className={styles.projScreen} style={box(IOT_SPOTS.screen)} aria-hidden="true">
               <i className={styles.screenCase} />
-              <span className={styles.screenCloth}><img src={IOT_MEDIA.cinema} alt="" draggable={false} /></span>
+              <span className={styles.screenCloth}><img src={IOT_MEDIA.cinema} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" /></span>
             </span>
             <span className={styles.beam} aria-hidden="true" />
-            <img className={styles.projector} src={IOT_MEDIA.projector} alt="" draggable={false} style={point(IOT_SPOTS.projector)} />
+            <img className={styles.projector} src={IOT_MEDIA.projector} alt="" draggable={false} loading="lazy" decoding="async" style={point(IOT_SPOTS.projector)} />
             <span className={styles.floorHeat} aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>
             <span className={styles.acFlow} style={point(IOT_SPOTS.ac)} aria-hidden="true"><i /><i /><i /><i /></span>
             <span className={styles.ventFlow} style={point(IOT_SPOTS.vent)} aria-hidden="true"><i /><i /><i /></span>
@@ -315,15 +327,15 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
             <span className={styles.cameraScan} style={point(IOT_SPOTS.camera)} aria-hidden="true"><i /></span>
 
             <span className={styles.recliner} style={{ left: `${IOT_SPOTS.recliner.x}%`, top: `${IOT_SPOTS.recliner.y}%`, width: `${IOT_SPOTS.recliner.w}%` }} aria-hidden="true">
-              <img className={styles.reclinerUp} src={IOT_MEDIA.recliner.up} alt="" draggable={false} />
-              <img className={styles.reclinerDown} src={IOT_MEDIA.recliner.recline} alt="" draggable={false} />
-              <img className={styles.reclinerBed} src={IOT_MEDIA.recliner.bed} alt="" draggable={false} />
-              <img className={styles.reclinerGddooni} src={c.recliner === 'bed' ? IOT_MEDIA.recliner.sleep : IOT_MEDIA.recliner.gddooni} alt="" draggable={false}
+              <img className={styles.reclinerUp} src={IOT_MEDIA.recliner.up} alt="" draggable={false} loading="lazy" decoding="async" />
+              <img className={styles.reclinerDown} src={IOT_MEDIA.recliner.recline} alt="" draggable={false} loading="lazy" decoding="async" />
+              <img className={styles.reclinerBed} src={IOT_MEDIA.recliner.bed} alt="" draggable={false} loading="lazy" decoding="async" />
+              <img className={styles.reclinerGddooni} src={c.recliner === 'bed' ? IOT_MEDIA.recliner.sleep : IOT_MEDIA.recliner.gddooni} alt="" draggable={false} loading="lazy" decoding="async"
                 data-visible={view.pose === 'recliner' && !view.away && c.recliner !== 'up'} key={c.recliner} />
             </span>
 
             <span className={styles.vacuum} data-mode={view.vacuum} style={{ '--vx': `${IOT_SPOTS.vacuum.x}%`, '--vy': `${IOT_SPOTS.vacuum.y}%` } as CSSProperties} aria-hidden="true">
-              <img src={IOT_MEDIA.vacuum} alt="" draggable={false} />
+              <img src={IOT_MEDIA.vacuum} alt="" draggable={false} loading="lazy" decoding="async" />
             </span>
 
             <svg className={styles.wires} viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
@@ -342,12 +354,12 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
 
             {view.mom && (
               <span className={styles.mom} style={{ left: `${view.momSpot.x}%`, top: `${view.momSpot.y}%` }} data-pose={view.mom}>
-                <img key={view.mom} src={IOT_MEDIA.mom[view.mom]} alt="" draggable={false} />
+                <img key={view.mom} src={IOT_MEDIA.mom[view.mom]} alt="" draggable={false} loading="lazy" decoding="async" />
               </span>
             )}
             {view.police && (
               <span className={styles.police} data-move={view.police}>
-                <img src={IOT_MEDIA.police} alt="" draggable={false} />
+                <img src={IOT_MEDIA.police} alt="" draggable={false} loading="lazy" decoding="async" />
               </span>
             )}
             {view.momSay && (
@@ -357,7 +369,7 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
             {view.policeSay && <p key={view.policeSay} className={`${styles.bubble} ${styles.policeBubble}`} style={{ left: '16%', top: '50%' }}>{view.policeSay}</p>}
             {!view.away && view.pose !== 'recliner' && (
               <span className={styles.gddooni} style={{ left: `${view.spot.x}%`, top: `${view.spot.y}%`, width: `${poseWidth}%` }} data-pose={view.pose} data-facing={view.facing}>
-                <img key={`${view.pose}-${view.count}`} src={IOT_MEDIA.poses[view.pose]} alt="" draggable={false} />
+                <img key={`${view.pose}-${view.count}`} src={IOT_MEDIA.poses[view.pose]} alt="" draggable={false} loading="lazy" decoding="async" />
               </span>
             )}
             {view.gddooni && !view.away && !view.outside && (
@@ -388,8 +400,8 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
           <div className={styles.alarmFlash} aria-hidden="true" />
 
           <div className={styles.outsideLayer} aria-hidden={!view.outside}>
-            <img className={styles.outsideImage} src={IOT_MEDIA.outside.subway} alt="" draggable={false} data-visible={view.outside === 'subway'} />
-            <img className={styles.outsideImage} src={IOT_MEDIA.outside.beach} alt="" draggable={false} data-visible={view.outside === 'beach'} />
+            <img className={styles.outsideImage} src={IOT_MEDIA.outside.subway} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" data-visible={view.outside === 'subway'} />
+            <img className={styles.outsideImage} src={IOT_MEDIA.outside.beach} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" data-visible={view.outside === 'beach'} />
             {view.outside && (
               <>
                 <p className={styles.outsideTag}><MapPin size={13} aria-hidden="true" />{OUTSIDE_INFO[view.outside].label}</p>
@@ -409,7 +421,7 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
             {view.alert && <p key={view.alert} className={styles.alert} role="status"><Siren size={15} aria-hidden="true" />{view.alert}</p>}
             {view.away && !view.outside && (
               <p className={styles.pip}>
-                <img src={IOT_MEDIA.outside[view.pip]} alt="" draggable={false} />
+                <img src={IOT_MEDIA.outside[view.pip]} alt="" draggable={false} loading="lazy" decoding="async" />
                 <span><b>그뚠이 · 외출 중</b><small>{OUTSIDE_INFO[view.pip].label}</small></span>
               </p>
             )}

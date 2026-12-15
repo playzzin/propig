@@ -58,11 +58,11 @@
   stroke: var(--c);
   stroke-width: 2;
   stroke-dasharray: 5 5;
-  animation: dash 700ms linear infinite;
+  animation: dash 2100ms linear infinite;
 }
 /* 그물 공유선: 열 가닥을 다 깔아 두고, 지금 보내는 업체의 두 가닥만 밝힌다 */
 .stage[data-scene='crew'] .edges line[data-kind='buildPeer'],
-.stage[data-scene='material'] .edges line[data-kind='rentPeer'] { opacity: 0.3; animation: dash 700ms linear infinite, peerGlow var(--t) var(--d) ease-in-out infinite; }
+.stage[data-scene='material'] .edges line[data-kind='rentPeer'] { opacity: 0.3; animation: dash 2100ms linear infinite, peerGlow var(--t) var(--d) ease-in-out infinite; }
 
 /* ---------- nodes ---------- */
 .groupLabel {
@@ -152,12 +152,12 @@
   font-style: normal;
   font-weight: 950;
   white-space: nowrap;
-  animation: erpPop 480ms 200ms cubic-bezier(0.2, 1.8, 0.4, 1) both, badgeBlink 1400ms 900ms ease-in-out infinite;
+  animation: erpPop 480ms 200ms cubic-bezier(0.2, 1.8, 0.4, 1) both, badgeBlink 2600ms 900ms ease-in-out infinite;
 }
 .node[data-investor] .nodeIcon { border-color: var(--invest); box-shadow: 0 0 calc(var(--u) * 2) #fbbf24aa; }
 .investors { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--u) * 0.3); grid-column: 1 / -1; }
 .investors i { padding: 1px calc(var(--u) * 0.5); border-radius: 999px; background: #fff7d6; color: #8a6a1f; font-size: calc(var(--u) * 0.68); font-style: normal; font-weight: 900; animation: moneyIn 420ms 1300ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
-.node[data-active] .nodeIcon { animation: nodePulse 1600ms calc(var(--i, 0) * 200ms) ease-in-out infinite; }
+.node[data-active] .nodeIcon { animation: nodePulse 2400ms calc(var(--i, 0) * 200ms) ease-in-out infinite; }
 .node b { color: #fff; font-size: calc(var(--u) * 0.88); font-weight: 900; white-space: nowrap; }
 .node small { padding: 0 calc(var(--u) * 0.45); border-radius: 999px; background: var(--c, var(--req)); color: #0b1530; font-size: calc(var(--u) * 0.62); font-weight: 900; white-space: nowrap; }
 
@@ -262,7 +262,7 @@
   font-size: calc(var(--u) * 0.85);
   font-weight: 950;
   white-space: nowrap;
-  animation: badgeBlink 1400ms ease-in-out infinite;
+  animation: badgeBlink 2600ms ease-in-out infinite;
 }
 .stage[data-scene='equity'] .hubBadge { background: #ff6f9f; color: #fff; scale: 1.15; }
 
@@ -358,7 +358,7 @@
 .balance i[data-side='a'] { width: var(--a); background: #34d399; animation: toHalfA 1400ms calc(var(--i) * 700ms + 900ms) ease-in-out both; }
 .balance i[data-side='b'] { width: var(--b); background: #fbbf24; animation: toHalfB 1400ms calc(var(--i) * 700ms + 900ms) ease-in-out both; }
 .panelFoot { margin-top: calc(var(--u) * 0.2); padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5); border-radius: calc(var(--u) * 0.5); background: #17243b; color: #fff; font-size: calc(var(--u) * 0.75); font-weight: 900; text-align: center; animation: fadeUp 400ms 1900ms ease-out both; }
-.panelFoot[data-invest] { background: #ff6f9f; animation: fadeUp 400ms 900ms ease-out both, badgeBlink 1400ms 1400ms ease-in-out infinite; }
+.panelFoot[data-invest] { background: #ff6f9f; animation: fadeUp 400ms 900ms ease-out both, badgeBlink 2600ms 1400ms ease-in-out infinite; }
 
 .stage[data-layout='narrow'] .reqPanel, .stage[data-layout='narrow'] .dataPanel { top: 62%; width: 47.5%; }
 .stage[data-layout='narrow'] .reqPanel { left: 1.5%; }

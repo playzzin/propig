@@ -6,6 +6,7 @@ import {
   GraduationCap, HardHat, HeartHandshake, Rocket, TrainFront, UsersRound,
   type LucideIcon,
 } from 'lucide-react';
+import { GddooniReaction } from './CorpGuide';
 import styled from 'styled-components';
 import {
   CEO_HISTORY_BIRTH_YEAR,
@@ -16,6 +17,13 @@ import {
   type CeoHistoryChapter,
   type CeoHistoryIcon,
 } from './ceoHistoryData';
+
+const moments: Record<string, [string, string]> = {
+  birth: ['heart', 'heart'], 'teens-early': ['cry', 'drop'], 'teens-late': ['think', 'question'],
+  'twenties-early': ['run', 'dust'], 'twenties-late': ['shock', 'bang'],
+  'thirties-early': ['fighting', 'flame'], 'thirties-late': ['hello', 'note'],
+  'forties-early': ['work', 'bulb'], next: ['dance', 'star'],
+};
 
 type MilestoneMotionState = 'inview' | 'past' | 'upcoming';
 type HistoryStyle = CSSProperties & {
@@ -322,6 +330,7 @@ export function CompanyHistoryExperience({
           <span className="history-rail-head" aria-hidden="true" />
           {items.map((item, index) => {
             const Icon = HISTORY_ICONS[item.icon];
+            const moment = moments[item.id];
             const isActive = activeIndex === index;
             const motionState = motionStates[index] ?? 'upcoming';
             const style: HistoryStyle = { '--history-accent': item.accent, '--history-accent-2': item.accent2 };
@@ -347,7 +356,8 @@ export function CompanyHistoryExperience({
                       <span className="history-phase">{item.phase}</span>
                       <span className="history-period">{getPeriod(item)} <span aria-hidden="true">·</span> {getAgeLabel(item)}{item.planned ? ' · 예정' : ''}</span>
                     </div>
-                    <span className="history-card-icon" aria-hidden="true"><Icon size={25} strokeWidth={1.8} /></span>
+                    {embedded && moment ? <GddooniReaction pose={moment[0]} item={moment[1]} size={60} />
+                      : <span className="history-card-icon" aria-hidden="true"><Icon size={25} strokeWidth={1.8} /></span>}
                   </div>
                   <h3 id={`history-title-${item.id}`}>{item.title}</h3>
                   <p className="history-card-body">{item.body}</p>
@@ -432,7 +442,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   .history-start:hover svg { transform: translateY(3px); }
 
   .history-year-window { padding: 22px; border: 1px solid #ffffff16; border-radius: 24px; background: #ffffff04; animation: history-intro 650ms 100ms ease-out both; }
-  .history-preview-heading { display: flex; justify-content: space-between; gap: 12px; color: #a5b4c6; font-size: 10px; font-weight: 750; }
+  .history-preview-heading { display: flex; justify-content: space-between; gap: 12px; color: #a5b4c6; font-size: 12px; font-weight: 750; }
   .history-preview-current { min-height: 160px; padding-top: 20px; animation: history-label-in 280ms ease-out both; }
   .history-preview-number { display: block; font-size: 46px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--active-history-accent); }
   .history-preview-number small { color: #8091a7; font-size: 16px; }
@@ -445,12 +455,12 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   .history-chart-dot { fill: #172536; stroke: var(--dot-color); stroke-width: 2; opacity: .6; transition: fill .25s, opacity .25s, r .25s; }
   .history-chart-dot.is-active { fill: var(--dot-color); opacity: 1; }
   .history-chart-dot.is-current { r: 6px; stroke: #f8fafc; }
-  .history-chart-years { display: flex; justify-content: space-between; gap: 8px; color: #a6b4c5; font-size: 10px; font-weight: 650; }
+  .history-chart-years { display: flex; justify-content: space-between; gap: 8px; color: #a6b4c5; font-size: 12px; font-weight: 650; }
   .history-preview-caption { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid #ffffff12; color: #9bacc0; font-size: 12px; line-height: 1.7; }
 
   .history-chapters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 40px; }
   .history-chapters button { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 10px 14px; border: 1px solid #a0b3ca20; border-radius: 10px; background: #ffffff03; color: #c3cedb; font-size: 13px; font-weight: 700; text-align: left; transition: border-color .2s, color .2s, background .2s; }
-  .history-chapters button > span { flex: 0 0 auto; color: #71869f; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .history-chapters button > span { flex: 0 0 auto; color: #71869f; font-size: 12px; font-variant-numeric: tabular-nums; }
   .history-chapters button:hover, .history-chapters button[aria-current='step'] { color: #f8fafc; border-color: color-mix(in srgb, var(--active-history-accent) 50%, #a0b3ca20); background: color-mix(in srgb, var(--active-history-accent) 8%, transparent); }
   .history-chapters button[aria-current='step'] > span { color: var(--active-history-accent); }
   .history-period-note { margin: 14px 0 0; color: #8e9fb6; font-size: 12px; line-height: 1.7; }
@@ -484,7 +494,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   .history-milestone.is-active .history-card { border-color: color-mix(in srgb, var(--history-accent) 65%, #9fb0c027); box-shadow: 0 18px 44px #00000024, 0 0 26px color-mix(in srgb, var(--history-accent) 6%, transparent); }
   .history-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .history-card-top > div { min-width: 0; }
-  .history-chapter-label { display: block; color: var(--history-accent); font-size: 10px; font-weight: 800; }
+  .history-chapter-label { display: block; color: var(--history-accent); font-size: 12px; font-weight: 800; }
   .history-phase { display: block; margin-top: 8px; color: #f8fafc; font-size: 27px; font-weight: 850; line-height: 1.3; word-break: keep-all; }
   .history-period { display: block; margin-top: 9px; color: #9fb2c9; font-size: 12px; line-height: 1.7; font-variant-numeric: tabular-nums; }
   .history-period > span { margin: 0 3px; }
@@ -498,7 +508,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   }
   .history-card-quote > span { display: block; height: 24px; color: var(--history-accent); font-family: Georgia, serif; font-size: 38px; font-weight: 400; line-height: 1; }
   .history-points { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
-  .history-points li { max-width: 100%; padding: 5px 9px; border: 1px solid #98aec41c; border-radius: 6px; color: #a6b8cd; background: #ffffff03; font-size: 11px; line-height: 1.65; word-break: keep-all; }
+  .history-points li { max-width: 100%; padding: 5px 9px; border: 1px solid #98aec41c; border-radius: 6px; color: #a6b8cd; background: #ffffff03; font-size: 12px; line-height: 1.65; word-break: keep-all; }
   .history-milestone-button { scroll-margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #9fb2c91c; border-radius: 0; color: #9fb2c9; background: transparent; font-size: 12px; text-align: left; }
   .history-milestone-button:hover, .history-milestone-button[aria-pressed='true'] { color: var(--history-accent); }
   .history-milestone-button svg { transition: transform .2s; }
@@ -506,7 +516,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
 
   .history-ending { display: flex; flex-direction: column; align-items: center; margin-top: 60px; padding: 38px 16px 0; border-top: 1px solid #9fb2c926; text-align: center; }
   .history-ending > svg { color: #7dd3fc; }
-  .history-ending > span { margin-top: 16px; color: #9ab2ca; font-size: 10px; font-weight: 750; }
+  .history-ending > span { margin-top: 16px; color: #9ab2ca; font-size: 12px; font-weight: 750; }
   .history-ending strong { margin-top: 12px; font-size: 28px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
   .history-ending p { margin: 12px 0 0; color: #9fb2c9; font-size: 14px; line-height: 1.9; }
 
@@ -542,7 +552,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
     .history-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 28px; }
     .history-chapters button { gap: 8px; padding: 9px 10px; font-size: 12px; }
     .history-chapters button:last-child { grid-column: 1 / -1; }
-    .history-period-note { font-size: 11px; }
+    .history-period-note { font-size: 12px; }
     .history-timeline { margin-top: 32px; }
     .history-rail, .history-rail-progress, .history-rail-head { left: 8px; }
     .history-milestone, .history-milestone.is-left, .history-milestone.is-right { width: calc(100% - 30px); margin-left: 30px; }
@@ -555,7 +565,7 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
     .history-card-icon { flex-basis: 35px; width: 35px; height: 35px; border-radius: 10px; }
     .history-card-icon svg { width: 21px; height: 21px; }
     .history-phase { font-size: 22px; }
-    .history-period { font-size: 11px; }
+    .history-period { font-size: 12px; }
     .history-card h3 { margin-top: 20px; font-size: 20px; }
     .history-card-body { font-size: 14px; line-height: 1.9; }
     .history-card-quote { margin: 20px 0 16px; padding-left: 12px; font-size: 14px; }

@@ -30,7 +30,7 @@ function Conveyor() {
     <span className={s.factory}>
       <Settings className={s.wheel} /><Settings className={s.gear} />
       <span className={s.belt}><i /></span>
-      <span className={s.document}><img src={itemSrc('paper')} alt="" /><b>승인</b></span>
+      <span className={s.document}><img loading="lazy" decoding="async" src={itemSrc('paper')} alt="" /><b>승인</b></span>
       <Stamp className={s.press} />
     </span>
   );
@@ -54,7 +54,7 @@ function Editing() {
         <span><i /><i /><i /></span>
         <Scissors />
       </span>
-      <img className={s.bulb} src={itemSrc('bulb')} alt="" />
+      <img loading="lazy" decoding="async" className={s.bulb} src={itemSrc('bulb')} alt="" />
     </>
   );
 }
@@ -65,7 +65,7 @@ function Campaign() {
       <span className={s.chart}><i /><i /><i /><i /></span>
       <Megaphone className={s.horn} />
       {[-12, 8, 21].map((dx, i) =>
-        <img key={dx} src={itemSrc('heart')} className={s.like} alt="" style={{ '--dx': dx + 'px', '--n': i } as Style} />
+        <img loading="lazy" decoding="async" key={dx} src={itemSrc('heart')} className={s.like} alt="" style={{ '--dx': dx + 'px', '--n': i } as Style} />
       )}
     </>
   );
@@ -110,8 +110,8 @@ function Service({ onAnswer }: { onAnswer: () => void }) {
 function Finances() {
   return (
     <>
-      {[0, 1, 2].map(i => <img key={i} src={itemSrc('coin')} alt="" className={s.coin} style={{ '--n': i } as Style} />)}
-      <img className={s.moth} src={itemSrc('moth')} alt="" />
+      {[0, 1, 2].map(i => <img loading="lazy" decoding="async" key={i} src={itemSrc('coin')} alt="" className={s.coin} style={{ '--n': i } as Style} />)}
+      <img loading="lazy" decoding="async" className={s.moth} src={itemSrc('moth')} alt="" />
       <span className={s.calculator}>
         <span><b>9,000<br />7,000<br />3,000<br />1,000<br />0</b></span>
         <i /><i /><i /><i /><i /><i /><i /><i /><i />
@@ -126,10 +126,10 @@ function Passes({ face }: { face: number }) {
       {[0, 1, 2].map(i => (
         <span className={s.pass} key={i} style={{ '--n': i } as Style}>
           <Face name="" photoIndex={face} size={22} />
-          <b>AI · 0{i + 1}</b>
+          <b>0{i + 1}</b>
         </span>
       ))}
-      <img src={itemSrc('heart')} alt="" />
+      <img loading="lazy" decoding="async" src={itemSrc('heart')} alt="" />
     </span>
   );
 }
@@ -160,7 +160,7 @@ function Performance({ division, enabled, visible }: { division: Division; enabl
       }}>
       <span className={s.actor}>
         <StaffSprite src={bow ? 'bow' : scenes[id].actor} size="100%" play={playing && visible}
-          ms={bow ? 1300 : 920} seq={bow ? 'hold3' : 'loop'} />
+          ms={bow ? 1300 : 2350} seq={bow ? 'hold3' : 'loop'} />
       </span>
       {id === 'development' && <Terminal />}
       {id === 'automation' && <Conveyor />}
@@ -218,7 +218,7 @@ function DivisionCard({ division, flipped, quiet, toggle }: CardProps) {
         <div className={s.back} aria-hidden={!flipped}>
           <b>{label} 팀 목록</b>
           <ul id={id + '-teams'}>{teams.map(team => <li key={team.name}>{team.name}</li>)}</ul>
-          <small>전원 그뚠이 얼굴 · 회식은 1인분</small>
+          <small>회식은 1인분</small>
         </div>
       </div>
       <button type="button" className={s.turn} aria-label={label + (flipped ? ' 앞면 보기' : ' 팀 목록 보기')}
@@ -235,7 +235,7 @@ export function DivisionScenes() {
   const quiet = useQuietMotion();
   const selected = DIVISIONS.find(division => division.id === flipped);
   return (
-    <section className={s.divisions} aria-labelledby="staff-div-title">
+    <section className={s.divisions} id="staff-div" tabIndex={-1} aria-labelledby="staff-div-title">
       <header className={common.sectionHead}>
         <p>10 DIVISIONS</p>
         <h2 id="staff-div-title">부서는 10개, 부서장 얼굴은 1개</h2>

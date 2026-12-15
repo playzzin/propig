@@ -65,7 +65,7 @@
 .chips button { border-radius: 30px; }
 .chips button[aria-pressed=true] { background-color: var(--neon); border-color: var(--neon); color: var(--ink); }
 .chips button:hover, .toolbar button:enabled:hover { border-color: #fff; }
-.grid { display: grid; grid-template-columns: repeat(20,minmax(0,1fr)); gap: 6px; margin: 18px 0 0; padding: 0; list-style: none; }
+.grid { display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); gap: 6px; margin: 18px 0 0; padding: 0; list-style: none; }
 .grid li { min-width: 0; }
 .grid button {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -79,12 +79,12 @@
   background: center / contain no-repeat url('/images/corp/staff/gddooni/motion/thumb/face-clone.webp');
 }
 .grid .photo:not([data-loaded]) img { visibility: hidden; }
-.grid b { max-width: 100%; font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid b { max-width: 100%; font-size: 12px; line-height: 12px; overflow-wrap: anywhere; }
 .grid [data-called] button { background-color: #143344; border-color: var(--neon); }
 .grid button:is(:focus-visible,:hover) { z-index: 3; border-color: var(--accent); transform: translateY(-3px) scale(1.1); }
 .grid li:not([data-here]) button { background: #10182d; border-style: dashed; }
 .grid[data-phase=enter] .photo { animation: appear .32s ease-out both; }
-.grid .reply { position: absolute; z-index: 1; bottom: 5%; border-radius: 12px; animation: appear .15s both; }
+.grid .reply { position: absolute; z-index: 1; bottom: 5%; max-width: 65px; border-radius: 12px; animation: appear .15s both; }
 .grid .photo[data-loaded] + .reply:not([data-playing]),
 .grid button:has(.reply[data-playing]) .photo,
 .grid .photo:not([data-loaded]):has(+ .reply),
@@ -93,7 +93,7 @@
 .grid .reply { opacity: 1 !important; }
 .arrival, .bubble {
   position: absolute; z-index: 2; border: 2px solid #0a171d; background-color: #8ff4c4; padding: 1px 4px;
-  border-radius: 5px; color: #031b22; font-size: 11px; font-weight: 950; font-style: normal;
+  border-radius: 5px; color: #031b22; font-size: 12px; font-weight: 950; font-style: normal;
 }
 .arrival { bottom: 3px; opacity: 0; animation: stamp .65s both; }
 .bubble { top: -15px; right: -4px; background-color: var(--yellow); border-radius: 9px 9px 9px 0; animation: appear .18s both; }
@@ -120,9 +120,7 @@
 }
 .cardRole { font-size: 13px; font-weight: 850; color: #645641; margin: 0; }
 @media (max-width: 1040px) {
-  .grid { grid-template-columns: repeat(10,minmax(0,1fr)); }
   .grid .photo { --size: 40px; }
-  .grid .reply { max-width: 65px; }
 }
 @media (max-width: 720px) {
   .hall { grid-template-columns: 1fr; --interval: .58s; }
@@ -135,13 +133,12 @@
   .toolbar p { order: 3; width: 100%; font-size: 13px; line-height: 22px; }
   .chips { gap: 4px; }
   .chips button { padding-inline: 9px; font-size: 12px; }
-  .grid { grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
-  .grid button { height: clamp(44px,12vw,63px); padding: 0; }
+  .grid { gap: 4px; }
+  .grid button { padding: 0; }
   .grid .photo { --size: min(38px,10vw); }
-  .grid b { display: none; }
+  .grid b { font-family: 'Arial Narrow', sans-serif; }
   .grid .reply { max-width: 60px; bottom: 0; }
 }
-@media (max-width: 350px) { .grid { grid-template-columns: repeat(6,minmax(0,1fr)); } }
 .dossierBackdrop { position: fixed; inset: 0; margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; padding: 16px; overflow: auto; background-color: #05070dcc; animation: fadeIn 200ms ease-out both; }
 .dossierBackdrop[open] { display: grid; place-items: center; }
 .dossierBackdrop::backdrop { background: transparent; }

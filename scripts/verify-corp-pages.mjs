@@ -425,7 +425,8 @@ async function verifyCeoProfileSwitch(page, viewportName) {
   assert.deepEqual(await tabs.getByRole('tab').evaluateAll((items) => items.map((item) => item.querySelector('strong')?.textContent)),
     ['대표인사말', '대표이력서', '창업배경', '대표통계', '연혁도'], `${viewportName} CEO tab order changed`);
   assert.equal(await tabs.getByRole('tab', { name: /대표인사말/ }).getAttribute('aria-selected'), 'true');
-  const greeting = page.locator('section[aria-label="대표인사말"]');
+  const greeting = page.locator('section[aria-label="대표인사말"]:visible');
+  await page.waitForFunction(() => document.querySelectorAll('#ceo-document-panel').length === 1);
   const stage = greeting.locator('[data-act]');
   await stage.scrollIntoViewIfNeeded();
   await greeting.locator('[data-act="opening"][data-playing="true"]').waitFor();
@@ -590,7 +591,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
     oldSections: element.querySelectorAll('[data-company-statistics], #company-next-step-title, iframe').length,
   }));
   assert.deepEqual(structure, {
-    sections: ['page-trail', 'company-introduction-hero', 'company-brands', 'dashboard2-operating'],
+    sections: ['page-trail', 'company-introduction-hero', 'company-overview', 'company-brands', 'dashboard2-operating', 'corp-guide'],
     overflow: false,
     videos: 0,
     oldSections: 0,
@@ -627,6 +628,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.equal(await scenes.first().getAttribute('aria-pressed'), 'true');
   await network.getByRole('button', { name: '이전 장면', exact: true }).press('Enter');
   assert.equal(await scenes.last().getAttribute('aria-pressed'), 'true');
+  assert.equal(await brandDetail.getByRole('link', { name: '제휴/투자 문의' }).getAttribute('href'), '/corp/partnership/investment');
   const pitch = brandDetail.locator('[aria-labelledby="company-brand-pitch-title"]');
   assert.ok(await pitch.getByText('투자 유치 계획', { exact: true }).isVisible());
   assert.deepEqual(await pitch.locator('[aria-label="자본금 구성"] li em').allTextContents(), Array(4).fill('지분 25%'));
@@ -951,7 +953,7 @@ async function verifyProductShowcase(page, viewportName) {
     overflow: main.scrollWidth > main.clientWidth + 1,
     nestedMain: main.querySelectorAll('main').length,
   }));
-  assert.deepEqual(structure.sections, ['product-business-panorama', 'product-catalog']);
+  assert.deepEqual(structure.sections, ['product-business-panorama', 'product-catalog', 'corp-guide']);
   assert.equal(structure.overflow, false, `${viewportName} product introduction overflow`);
   assert.equal(structure.nestedMain, 0);
   const reel = page.locator('#product-business-panorama');
@@ -1176,6 +1178,23 @@ try {
 
       await scrollPageToTop(page);
       await waitForVisualReady(page, spec);
+      if (spec.slug !== 'corp-home') {
+        await page.waitForFunction(() => document.querySelectorAll('main#content-area').length === 1);
+        assert.equal(await page.locator('h1').count(), 1, spec.slug + ' has one page title');
+        assert.equal(await page.locator('main :is(h1,h2,h3)').first().evaluate(node => node.tagName), 'H1');
+        assert.equal(await page.locator('#corp-guide a').count(), 3);
+      }
+      if (spec.slug === 'ceo-intro') {
+        // Keep separate pixel checks for the new profile and the stage below it.
+        await captureVerifiedScreenshot(page, {
+          screenshotPath: path.join(screenshotDir, `ceo-profile-${viewport.name}.png`),
+          minSize: viewport.isMobile ? 8_000 : 12_000,
+          viewportName: viewport.name,
+          slug: 'ceo-profile',
+          probe: { label: 'representative', selector: '#ceo-document-title', text: '그뚠 대표' },
+        });
+        await page.locator('[data-act="opening"]').evaluate(stage => stage.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      }
       const screenshotPath = path.join(screenshotDir, `${spec.slug}-${viewport.name}.png`);
       await captureVerifiedScreenshot(page, {
         screenshotPath,

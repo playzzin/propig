@@ -8,7 +8,7 @@ import styles from './FindHumanGame.module.css';
 
 const recordKey = 'corp.staff.find-human.best-ms.v1';
 const rounds = [
-  { count: 16, columns: 4, speed: 1060, line: '이 정도면 출근부 없이도 되겠는데요?' },
+  { count: 16, columns: 4, speed: 2000, line: '이 정도면 출근부 없이도 되겠는데요?' },
   { count: 36, columns: 6, speed: 2070, line: '다음은 전 직원입니다. 사람은 땀이 납니다.' },
   { count: 101, columns: 12, speed: 2700, line: '' },
 ];
@@ -88,7 +88,7 @@ const Field = memo(function Field({ index, cols, answer, playing, visible, hint,
             onClick={() => select(i)} onFocus={() => setTarget(i)} onKeyDown={event => navigate(event, i)}>
             <StaffSprite priority={human} src={human ? 'face-human' : 'face-clone'} size="100%" seq="hold1"
               thumb={human && playing && !quiet ? 'face-clone' : undefined}
-              ms={human ? speed : 1700} play={playing && visible && !wrong && (human || flash)} />
+              repeat ms={human ? speed : 2200} play={playing && visible && !wrong && (human || flash)} />
             {playing && misses.at(-1) === i && <i aria-hidden="true">저는 AI입니다</i>}
           </button>
         );
@@ -165,7 +165,7 @@ export function FindHumanGame() {
   }, [playing, cols, count]);
 
   return (
-    <section ref={ref} aria-labelledby="staff-game-title">
+    <section ref={ref} id="staff-game" tabIndex={-1} aria-labelledby="staff-game-title">
       <header className={common.sectionHead}>
         <p>FIND THE HUMAN</p>
         <h2 id="staff-game-title">직원 101명 중 진짜 사람은 누구?</h2>
