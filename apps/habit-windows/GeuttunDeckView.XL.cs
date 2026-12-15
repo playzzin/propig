@@ -42,7 +42,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -72,11 +72,8 @@ internal sealed partial class GeuttunDeckView
             if (!choosingXL && state != null && XlProfiles.SelectedItem is ComboBoxItem { Tag: string id } && store.ActiveProfile(state) != id)
                 Change(() => store.SelectProfile(id));
         };
-        MonitorChoices.SelectionChanged += (_, _) =>
-        {
-            if (!choosingXL && MonitorChoices.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: ScreenChoice target })
-                SelectScreen(target);
-        };
+        MonitorSpace.SizeChanged += (_, e) => { if (e.WidthChanged && IsLoaded) PaintScreenButtons(); };
+        XlPager.SizeChanged += (_, e) => { if (e.WidthChanged && IsLoaded && SingleRow) PaintPages(); };
         XlPager.PreviewMouseWheel += (_, e) => WheelXL(e, true);
         MonitorRow.PreviewMouseWheel += (_, e) => WheelXL(e, false);
         PreviewKeyDown += (_, e) =>
@@ -188,7 +185,7 @@ internal sealed partial class GeuttunDeckView
 
     private void WheelXL(MouseWheelEventArgs args, bool pages)
     {
-        if (args.Handled || args.Delta == 0 || Pages.IsDropDownOpen || MonitorChoices.IsDropDownOpen || state == null) return;
+        if (args.Handled || args.Delta == 0 || Pages.IsDropDownOpen || state == null) return;
         if (wheelPages != pages) { wheelPages = pages; wheelDelta = 0; }
         if (Math.Sign(wheelDelta) != Math.Sign(args.Delta)) wheelDelta = 0;
         wheelDelta += args.Delta;
@@ -199,7 +196,7 @@ internal sealed partial class GeuttunDeckView
         if (pages) Step(delta);
         else
         {
-            var choices = ScreenChoices().Where(x => !x.Missing).ToArray();
+            var choices = screenChoices;
             if (choices.Length < 2) return;
             var index = Array.FindIndex(choices, x => string.Equals(x.Id, state.SelectedMonitorId, StringComparison.OrdinalIgnoreCase));
             SelectScreen(choices[(Math.Max(0, index) + delta + choices.Length) % choices.Length]);

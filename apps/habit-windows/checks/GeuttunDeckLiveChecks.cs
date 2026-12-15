@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
@@ -202,15 +203,19 @@ internal static partial class WidgetSessionChecks
             ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
-        var screen = (ComboBox)xl.FindName("MonitorChoices");
-        if (screen.Items.Count > 1)
+        var screen = (UniformGrid)xl.FindName("MonitorChips");
+        Check(screen.IsVisible && screen.Children.Count > 0 && xl.FindName("MonitorChoices") == null,
+            "The launch destination is selectable directly from buttons.");
+        if (screen.Children.Count > 1)
         {
+            var firstDisplay = (Button)screen.Children[1];
             if (!restore)
             {
-                screen.SelectedIndex = 1;
+                ClickButton(firstDisplay);
                 Check(xs.Read().SelectedMonitorId != null, "Choosing a real screen persists its stable identity.");
             }
-            else Check(screen.SelectedIndex == 1 && xs.Read().SelectedMonitorId != null,
+            else Check(AutomationProperties.GetItemStatus(firstDisplay) == "선택됨" &&
+                AutomationProperties.GetAutomationId(firstDisplay) == "GeuttunXLMonitor-" + xs.Read().SelectedMonitorId,
                 "XL restores the selected launch screen after a process restart.");
         }
         if (!restore)

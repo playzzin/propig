@@ -380,24 +380,33 @@
             </GroupBox>
         </Grid>
         <Grid x:Name="MonitorRow" Grid.Row="4" Margin="11,7,5,2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Border Grid.ColumnSpan="4" IsHitTestVisible="False" CornerRadius="15" Margin="-10,-2,-4,-2"
+            <Border Grid.RowSpan="2" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="15" Margin="-10,-2,-4,-2"
                     Background="{DynamicResource DeckLauncherSlot}"/>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="앱을 열 화면">
                 <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.4" Data="M1,2 H17 V12 H1 Z M9,12 V16 M5,16 H13"/>
                 <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
             </StackPanel>
-            <UniformGrid x:Name="MonitorChips" Grid.Column="1" Rows="1" HorizontalAlignment="Left" AutomationProperties.Name="그뚠뎃 실행 화면"/>
-            <ComboBox x:Name="MonitorChoices" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch" MinHeight="24"
-                      Style="{DynamicResource XlList}" Background="{DynamicResource DeckLauncherSlot}" AutomationProperties.Name="실행 화면 선택"/>
-            <TextBlock x:Name="ScreenNotice" Grid.Column="2" Text="! 화면 분리됨" Margin="5,0,1,0" VerticalAlignment="Center"
+            <Grid x:Name="MonitorSpace" Grid.Column="1">
+                <UniformGrid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
+                             KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="그뚠뎃 실행 화면"/>
+            </Grid>
+            <TextBlock x:Name="ScreenNotice" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,3,0,0" VerticalAlignment="Center"
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-            <StackPanel Orientation="Horizontal" Grid.Column="3" Margin="5,0,0,0">
-                <Button x:Name="ParkDeck" Content="탭만 보기" Visibility="Collapsed" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
-                        ToolTip="가장자리 탭만 남기고 창 최소화" AutomationProperties.Name="가장자리 탭만 보기"/>
+            <StackPanel Orientation="Horizontal" Grid.Column="2" Margin="4,0,0,0" VerticalAlignment="Center">
+                <Button x:Name="ParkDeck" Visibility="Collapsed" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
+                        ToolTip="가장자리 탭만 남기고 창 최소화" AutomationProperties.Name="가장자리 탭만 보기">
+                    <Grid>
+                        <TextBlock x:Name="ParkLabel" Text="탭만 보기"/>
+                        <Path x:Name="ParkIcon" Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitText}"
+                              Visibility="Collapsed" StrokeThickness="1.4" Data="M1,1 H15 V15 H1 Z M11,1 V15 M4,5 L7,8 4,11"/>
+                    </Grid>
+                </Button>
                 <Button x:Name="DeckTools" Margin="4,0,0,0" Padding="7,4" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
                         ToolTip="빠른 설정 · 화면 가장자리 탭" AutomationProperties.Name="덱 빠른 설정">
                     <Path Width="15" Height="14" Stroke="{DynamicResource HabitText}" StrokeThickness="1.4"

@@ -20,6 +20,7 @@ internal static partial class WidgetSessionChecks
         var store = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
         var home = store.Read().ActivePageId;
         var apps = store.AddPage("웹앱").ActivePageId;
+        store.AddPage("웹앱 2");
         var shopping = store.AddPage("쇼핑").ActivePageId;
         var labels = new[] { "가격 비교", "관심 상품", "장보기", "할인", "주문", "배송", "쿠폰", "중고 거래", "후기" };
         var icons = new[] { "star", "note", "clock", "grid" };
@@ -58,6 +59,22 @@ internal static partial class WidgetSessionChecks
             Check(Pixels(work).Contains(Pixels(full)) && Pixels(full).Contains(Pixels(thin)) && thin.Width == 2 &&
                 (side ? Pixels(full).Right == 0 : Pixels(full).Left == -2560), $"DPI {scale} {align} {side}: {work}, {thin}, {full} / {Pixels(work)}, {Pixels(thin)}, {Pixels(full)}");
         }
+        var profileRail = (DockPanel)deck.FindName("ProfileRail");
+        Check(!profileRail.IsVisible && ((StackPanel)deck.FindName("ProfileChips")).Children.Count == 0 &&
+            ((Grid)deck.FindName("XlPager")).Margin.Left == 0 &&
+            ((UniformGrid)deck.FindName("PageChips")).Children.Count == GeuttunDeckStore.VisiblePages(store.Read()).Count,
+            "With one profile the categories take the full header without a blank profile slot.");
+        Press(Id(await Settings(), "DeckProfiles"));
+        await Idle();
+        var profiles = Control("ProfileMenu").ContextMenu;
+        Check(profiles is { IsOpen: true, IsVisible: true } && profiles.PlacementTarget == Control("DeckTools") &&
+            profiles.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "프로필 추가…") && m.IsEnabled) &&
+            profiles.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "이전 배치 복원…")),
+            "The visible quick settings button anchors profile management, including add and restore.");
+        profiles!.IsOpen = false;
+        await Idle();
+        Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Browsing profiles never rewrites the only profile.");
+        Console.WriteLine("PASS One profile leaves the header to categories and keeps add and restore in quick settings.");
         var settings = await Settings();
         Press(Id(settings, "DeckStyle-classic"));
         await Idle();
@@ -105,6 +122,16 @@ internal static partial class WidgetSessionChecks
             packed[0] == keys.Children[2] && packed[8] == keys.Children[18] && packed[9] == keys.Children[19] &&
             store.Read().Pages.Single(p => p.Id == shopping).Keys[18].Title == labels[8],
             "The side panel packs nine sparse keys and one free slot without changing indices.");
+        var monitors = (UniformGrid)deck.FindName("MonitorChips");
+        var categories = (UniformGrid)deck.FindName("PageChips");
+        Check(categories.IsVisible && categories.Children.Count == 5 && !((ComboBox)deck.FindName("Pages")).IsVisible &&
+            categories.Children.OfType<Button>().All(b => b.IsVisible && b.ActualWidth >= 36) &&
+            AutomationProperties.GetItemStatus(Id(categories, "GeuttunXLPage-" + shopping)) == "선택됨",
+            "The compact single-profile visit exposes five direct categories, including the active shopping page.");
+        Check(!profileRail.IsVisible && monitors.IsVisible && monitors.Children.Count > 0 &&
+            monitors.Children.OfType<Button>().All(b => b.IsVisible && b.ActualWidth >= 28 &&
+                new Rect(window.RenderSize).Contains(b.TransformToAncestor(window).TransformBounds(new Rect(b.RenderSize)))),
+            "Every launch display is a direct button even during an edge visit.");
         GeuttunDeckEditorFlowChecks.Capture(window, "deck-shopping.png");
         var visit = window.WidgetBounds;
         var shoppingBytes = File.ReadAllBytes(store.FilePath);
