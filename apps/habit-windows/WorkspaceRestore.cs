@@ -4,7 +4,7 @@ using Screen = ProPig.Habits.WindowsLaunchMonitor.Display;
 namespace ProPig.Habits;
 
 internal record WorkspaceStep(int Index, string Name, string Status, bool Failed=false, bool Requested=false, bool OnlyPlace=false);
-internal record WorkspaceMove(WorkspaceWindow Before, WorkspaceWindow After, WorkspaceFrame Home, bool Existing);
+internal record WorkspaceMove(WorkspaceWindow Before, WorkspaceWindow After, WorkspaceFrame Home, bool Existing, bool Pending=false);
 internal record WorkspaceResult(WorkspaceStep[] Steps, WorkspaceMove[] Moves, bool Canceled)
 {
     internal LauncherRunResult Summary()
@@ -205,14 +205,29 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
             if (!current() || token.IsCancellationRequested) break;
             var live=scan.Windows.FirstOrDefault(w=>move.After.SameLife(w));
             var home=undo?move.Before.Frame:move.Home;
-            if (live==null || undo && !move.Existing || Target(scan.Screens,home) is not {} screen) continue;
+            if (undo && !move.Existing) continue;
+            if (live==null || Target(scan.Screens,home) is not {} screen)
+            {
+                if(!undo) next.Add(move with {Pending=true});
+                continue;
+            }
             var last=scan.Screens.FirstOrDefault(s=>s.Id==move.After.Frame.Display);
-            if (last!=null && (live.Frame.Display!=last.Id || live.Frame.Show!=move.After.Frame.Show ||
-                !WorkspaceFrame.Near(live.Frame.Fit(last),move.After.Frame.Fit(last)))) continue;
             var frame=home with { Display=screen.Id };
-            if (live.Frame.Display==screen.Id && live.Frame.Show==frame.Show && WorkspaceFrame.Near(live.Frame.Fit(screen),frame.Fit(screen)) ||
-                await ops.Move(live,screen,frame,token))
-                next.Add(move with { After=live with { Frame=WorkspaceFrame.Capture(screen,frame.Fit(screen),frame.Show,frame.RestoreMax) } });
+            bool there=live.Frame.Display==screen.Id && live.Frame.Show==frame.Show &&
+                WorkspaceFrame.Near(live.Frame.Fit(screen),frame.Fit(screen));
+            // Windows may already have moved a window home before the debounce elapsed.
+            // Keep its original undo position without pulling back manually moved windows.
+            if ((undo || !there) && last!=null && (live.Frame.Display!=last.Id || live.Frame.Show!=move.After.Frame.Show ||
+                !WorkspaceFrame.Near(live.Frame.Fit(last),move.After.Frame.Fit(last)))) continue;
+            bool applied=there;
+            if (!applied)
+            {
+                try { applied=await ops.Move(live,screen,frame,token); }
+                catch(Exception e) when(!undo && Recoverable(e)) { /* Retry only the same live window. */ }
+            }
+            if (applied)
+                next.Add(move with { Pending=false,After=live with { Frame=WorkspaceFrame.Capture(screen,frame.Fit(screen),frame.Show,frame.RestoreMax) } });
+            else if (!undo) next.Add(move with {Pending=true});
         }
         return next.ToArray();
     }

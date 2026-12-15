@@ -115,10 +115,11 @@ internal static partial class LauncherWorkspaceSession
         dialog.ShowDialog();
     }
 
-    internal static async Task Rearrange(QuickLauncherStore store,bool undo,Func<bool> current,bool automatic=false)
+    internal static async Task<bool> Rearrange(QuickLauncherStore store,bool undo,Func<bool> current,bool automatic=false)
     {
-        if (Busy || last is not {} h || h.Path!=store.FilePath || !current() ||
-            automatic && !h.Group.Workspace!.Reconnect) return;
+        if (Busy) return false;
+        if (last is not {} h || h.Path!=store.FilePath || automatic && !h.Group.Workspace!.Reconnect) return true;
+        if (!current()) return false;
         using var stop=new CancellationTokenSource();
         session=stop;
         try
@@ -126,21 +127,24 @@ internal static partial class LauncherWorkspaceSession
             bool Valid() => current() && !stop.IsCancellationRequested && last==h &&
                 store.LinkedProfile(h.Profile) is {} profile && profile.Groups.FirstOrDefault(g=>g.Id==h.Group.Id) is {} g &&
                 LauncherWorkspace.Signature(g)==LauncherWorkspace.Signature(h.Group);
-            if (!Valid()) return;
+            if (!Valid()) return true;
             var moved=await new WorkspaceRestore(new()).Reflow(h.Result.Moves,undo,Valid,stop.Token);
-            if (!Valid()) return;
+            if (!Valid()) return true;
+            bool settled=!moved.Any(m=>m.Pending);
             if (h.Group.Workspace!.Deck is {} d)
             {
                 if (undo) Host?.UndoWorkspaceDeck();
-                else Host?.PlaceWorkspaceDeck(store,d,false);
+                else settled &= Host?.PlaceWorkspaceDeck(store,d,false)==true;
             }
             last=undo ? null : h with { Result=h.Result with { Moves=moved } };
             if (undo) MessageBox.Show($"기존 창 {moved.Length}개를 되돌렸습니다. 새 앱과 직접 이동한 창은 그대로 유지합니다.","배치 되돌리기");
+            return settled;
         }
         catch(Exception e) when (WorkspaceRestore.Recoverable(e)||e is OperationCanceledException)
         {
             if (!automatic && !stop.IsCancellationRequested && current())
                 MessageBox.Show("창이나 화면 목록을 확인하지 못했습니다. 연결이 안정되면 다시 시도하세요.","작업 환경");
+            return false;
         }
         finally { session=null; }
     }

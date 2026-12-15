@@ -88,6 +88,11 @@ internal static partial class QuickLauncherChecks
                     }
                 }
                 CloseManager(view);Pump();
+                Check(view.HandleKnob(1) && Selected(0),"KVM preselection");
+                view.ResetPendingDial(TimeSpan.FromSeconds(2));
+                Check(!Selected(0) && !view.HandleKnob(1) && !view.HandleKnob(0) && started.IsEmpty,
+                    "display switch drains both queued rotations and presses");
+                view.ResetPendingDial(TimeSpan.Zero);
                 Check(view.HandleKnob(0) && started.IsEmpty && view.HandleKnob(1) && Selected(0) &&
                     view.HandleKnob(1) && Selected(2),"Select only populated groups. A cold press never opens anything.");
                 for (int i=0;i<20;i++) Check(view.HandleKnob(1),"All turn events handled.");

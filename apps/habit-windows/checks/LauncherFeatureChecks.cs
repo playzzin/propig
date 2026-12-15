@@ -67,6 +67,12 @@ internal static partial class LauncherFeatureChecks
     }
     private static void Workspaces()
     {
+        var burst=new WorkspaceReconnect();
+        burst.Signal();
+        int stale=burst.Generation;
+        for(int i=0;i<30;i++) burst.Signal();
+        Pass(!burst.Retry(stale) && burst.Retry(burst.Generation) && burst.Retry(burst.Generation) &&
+            !burst.Retry(burst.Generation),"KVM burst prevents stale refresh and stops after two retries");
         var basis=new WorkspaceFrame(Screens[1].Id,.1,.15,.4,.5,3,true);
         Pass(new WorkspaceZones(0,25,75,50).At(0,basis)==basis,"current layout retains maximization and bounds");
         foreach(var d in new[]{Display(4,-3840,0,3840,2160),Display(5,0,0,2560,720),Display(6,-1707,-961,1707,961)})
@@ -172,6 +178,16 @@ internal static partial class LauncherFeatureChecks
         await engine.Reflow(degraded.Moves,false,()=>true,default);
         Pass(fake.Windows[0].Frame.Display==Screens[0].Id && degraded.Steps.Count(x=>x.Failed)==3 && launches==0,
             "workspace disconnect, temporary placement and return without launches");
+        var booting=fake.Windows[0];
+        fake.Windows.RemoveAt(0);
+        var returned=await engine.Reflow(degraded.Moves,false,()=>true,default);
+        Pass(returned.Length==3 && returned.Single(m=>m.Pending).Before.Handle==booting.Handle,
+            "KVM transient window absence retains only the missing placement as pending");
+        fake.Windows.Insert(0,booting);
+        var ready=await engine.Reflow(returned,false,()=>true,default);
+        Pass(ready.Length==3 && !ready.Any(m=>m.Pending) && ready[0].Before==degraded.Moves[0].Before &&
+            (await engine.Reflow(ready,true,()=>true,default)).Length==3 && launches==0,
+            "OS auto-return and transient window recovery keep undo history, no launches");
         fake.Windows.RemoveAt(3);
         fake.Missing=true;
         var missing=await Run();

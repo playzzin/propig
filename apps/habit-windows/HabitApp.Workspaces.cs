@@ -6,9 +6,25 @@ using static ProPig.Habits.LauncherTools;
 
 namespace ProPig.Habits;
 
+// Only the latest burst can retry. A disconnected KVM must not leave a polling loop behind.
+internal sealed class WorkspaceReconnect
+{
+    internal int Generation { get; private set; }
+    private int retries;
+    internal void Signal() { Generation++; retries=2; }
+    internal bool Retry(int generation)
+    {
+        if(generation!=Generation || retries==0) return false;
+        retries--;
+        return true;
+    }
+}
+
 internal sealed partial class HabitApp
 {
     private readonly DispatcherTimer workspaceDebounce=new() { Interval=TimeSpan.FromSeconds(2) };
+    private readonly WorkspaceReconnect workspaceReconnect=new();
+    private bool workspaceSuspended;
     private ProPigWindow? placedDeck;
     private WorkspaceFrame? oldDeckFrame, placedFrame;
     private bool temporaryDeck,oldDeckFolded;
@@ -31,6 +47,8 @@ internal sealed partial class HabitApp
     {
         ReleaseSearch();
         workspaceDebounce.Stop();
+        workspaceDebounce.Tick-=WorkspaceStable;
+        workspaceReconnect.Signal();
         SystemEvents.DisplaySettingsChanged-=DisplaysChanged;
         SystemEvents.PowerModeChanged-=PowerChanged;
         if (LauncherWorkspaceSession.Host!=this) return;
@@ -43,24 +61,34 @@ internal sealed partial class HabitApp
         main.Dispatcher.InvokeAsync(()=>
         {
             if(exiting) return;
-            searchLauncher?.ResetPendingDial();
-            if(WorkspaceDeckWindow is {} window) DeckView(window)?.ResetPendingPress();
-            if(e.Mode==PowerModes.Suspend) LauncherWorkspaceSession.CancelActive();
-            else DisplaysChanged(sender,e);
+            workspaceSuspended=e.Mode==PowerModes.Suspend;
+            QueueWorkspaceRefresh();
+            if(workspaceSuspended) LauncherWorkspaceSession.CancelActive();
         },DispatcherPriority.Send);
     }
-    private void DisplaysChanged(object? sender,EventArgs e) => main.Dispatcher.InvokeAsync(()=>
+    private void DisplaysChanged(object? sender,EventArgs e) =>
+        main.Dispatcher.InvokeAsync(QueueWorkspaceRefresh,DispatcherPriority.Send);
+
+    private void QueueWorkspaceRefresh()
     {
-        if (exiting) return;
+        if(exiting || LauncherWorkspaceSession.Host!=this) return;
+        workspaceReconnect.Signal();
         workspaceDebounce.Stop();
-        workspaceDebounce.Start();
-    });
-    private void WorkspaceStable(object? sender,EventArgs e)
+        searchLauncher?.ResetPendingDial(workspaceDebounce.Interval);
+        if(WorkspaceDeckWindow is {} window) DeckView(window)?.ResetPendingPress();
+        if(!workspaceSuspended) workspaceDebounce.Start();
+    }
+
+    private async void WorkspaceStable(object? sender,EventArgs e)
     {
-        if (LauncherWorkspaceSession.Busy) return;
         workspaceDebounce.Stop();
+        int generation=workspaceReconnect.Generation;
+        bool Current()=>!exiting && !workspaceSuspended && LauncherWorkspaceSession.Host==this &&
+            generation==workspaceReconnect.Generation;
+        if(!Current()) return;
         var store=new QuickLauncherStore(firebase.DataDirectory,firebase.Uid);
-        _=LauncherWorkspaceSession.Rearrange(store,false,()=>WorkspaceReady(store),automatic:true);
+        if(await LauncherWorkspaceSession.Rearrange(store,false,()=>Current() && WorkspaceReady(store),automatic:true)) return;
+        if(Current() && workspaceReconnect.Retry(generation)) workspaceDebounce.Start();
     }
 
     private async Task ResumeOnce()
