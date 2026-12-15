@@ -11,7 +11,10 @@ internal static class WorkspacePicker
     internal sealed record Definition(string Name,List<LauncherItem> Items,LauncherWorkspace Plan,bool Connect);
     private sealed record Choice(LauncherItem Item,CheckBox Include,ComboBox Monitor,TextBox Alias,
         TextBox Title,WorkspaceSeat? Seat,RadioButton Focus,StackPanel Panel)
-    { public string? Project { get; set; }=Seat?.Project; }
+    {
+        public string? Project { get; set; }=Seat?.Project;
+        public Action<int,int>? Render { get; set; }
+    }
 
     private static string Label(Screen s) => $"{s.Label}   {s.Bounds.Width}×{s.Bounds.Height}"+
         (s.Bounds is { Width:2560, Height:720 } ? " · 제논엣지" : "");
@@ -70,8 +73,14 @@ internal static class WorkspacePicker
         var dialog=Dialog(group==null?"현재 작업 환경 저장":"현재 창 배치 추가",750,716,owner);
         var save=Action("저장",()=>dialog.DialogResult=true,true);
         var info=Text("",true);
+        var footer=Row(info);
         var connect=Check("저장 후 그뚠뎃에 연결");
-        var panel=Body(dialog,Row(info,connect,Action("취소",dialog.Close),save));
+        var rightActions=Row(connect,Action("취소",dialog.Close),save);
+        var bottom=new DockPanel();
+        DockPanel.SetDock(rightActions,Dock.Right);
+        bottom.Children.Add(rightActions);
+        bottom.Children.Add(footer);
+        var panel=Body(dialog,bottom);
         var plan=group?.Workspace;
         var name=Input("작업 이름",group?.Name??"내 작업 환경",GeuttunDeckTargets.LabelLimit);
         name.Width=193;
@@ -79,9 +88,9 @@ internal static class WorkspacePicker
         var profiles=state.Profiles.ToArray();
         var profile=Pick("복원할 런처 프로필",profiles.Select(p=>p.Name),Math.Max(0,Array.FindIndex(profiles,
             p=>p.Id==(plan?.SwitchTo??state.ActiveProfileId))));
-        panel.Children.Add(Heading("작업 버튼"));
+        var nameLabel=Heading("작업 버튼");
         icon.MinWidth=67;
-        panel.Children.Add(Row(icon,name,Text("복원할 프로필",true),profile));
+        panel.Children.Add(Row(nameLabel,icon,name,Text("복원할 프로필",true),profile));
         var screens=scan.Screens;
         int Index(string? id) => Array.FindIndex(screens,d=>d.Id==id);
         // A disconnected destination is not an instruction to save the temporary primary-screen position.
@@ -123,9 +132,32 @@ internal static class WorkspacePicker
         panel.Children.Add(Card(preview));
         var rows=new List<Choice>();
         var list=new StackPanel();
-        var status=Text("창을 골라 순서와 화면을 정하세요. 문서 내용과 대화는 저장하지 않습니다.",true,12);
-        panel.Children.Add(Heading("복원할 창"));
-        panel.Children.Add(status);
+        var query=Input("앱 이름 또는 창 제목 검색");
+        query.Width=186;
+        var selectedOnly=Check("선택한 창만");
+        var status=Text("",true,12);
+        var clear=Action("초기화",()=>{ query.Clear();selectedOnly.IsChecked=false;query.Focus(); });
+        panel.Children.Add(Row(Heading("복원할 창"),Text("검색",true),query,selectedOnly,clear,status));
+        query.TextChanged+=(_,_)=>Filter();
+        selectedOnly.Checked+=(_,_)=>Filter();
+        selectedOnly.Unchecked+=(_,_)=>Filter();
+        void Filter()
+        {
+            int visible=0;
+            foreach (var c in rows)
+            {
+                bool chosen=c.Include.IsChecked==true;
+                var term=query.Text.Trim();
+                bool show=chosen || selectedOnly.IsChecked!=true &&
+                    (c.Title.Text.Contains(term,StringComparison.OrdinalIgnoreCase) ||
+                        c.Include.ToolTip?.ToString()?.Contains(term,StringComparison.OrdinalIgnoreCase)==true);
+                if (c.Panel.Parent is Border host) host.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                if(show) visible++;
+            }
+            clear.IsEnabled=query.Text.Length>0 || selectedOnly.IsChecked==true;
+            query.IsEnabled=selectedOnly.IsChecked!=true;
+            status.Text=visible==0?"표시할 창이 없어요":$"{visible} / {rows.Count} 표시";
+        }
         panel.Children.Add(list);
         var deckStore=store.LinkedDeck;
         var deck=deckStore.Read();
@@ -163,6 +195,8 @@ internal static class WorkspacePicker
         {
             var chosen=rows.Where(c=>c.Include.IsChecked==true).ToArray();
             int count=chosen.Length;
+            foreach (var c in rows) c.Render?.Invoke(Array.IndexOf(chosen,c),count);
+            Filter();
             var zones=Zones();
             bool over=chosen.Where(c=>c.Seat!=null && c.Monitor.SelectedIndex<screens.Length).GroupBy(c=>c.Monitor.SelectedIndex).Any(g=>g.Count()>zones.Capacity);
             split.Text=zones.Mode switch {
@@ -172,7 +206,7 @@ internal static class WorkspacePicker
             save.IsEnabled=!over && count is >0 and <=QuickLauncherStore.MaxItems && GeuttunDeckTargets.ValidLabel(name.Text.Trim()) &&
                 chosen.All(c=>GeuttunDeckTargets.ValidLabel(c.Title.Text.Trim()) && (c.Seat==null||c.Monitor.SelectedIndex>=0));
             info.Text=over ? $"화면당 창 {zones.Capacity}개까지 선택하세요." : count>QuickLauncherStore.MaxItems ? $"한도 초과 · {count-QuickLauncherStore.MaxItems}개를 빼 주세요." :
-                $"창 {count} / {QuickLauncherStore.MaxItems}   ·   선택한 순서대로 실행";
+                $"선택 {count} / {QuickLauncherStore.MaxItems}   ·   위에서부터 실행";
             legend.Text=count==0?"아래 목록에서 창을 선택하세요.":string.Join("    ",chosen.Select((c,i)=>$"{i+1}   {c.Title.Text}"));
             map.Children.Clear();
             int x=screens.Min(s=>s.Bounds.Left),y=screens.Min(s=>s.Bounds.Top);
@@ -218,11 +252,22 @@ internal static class WorkspacePicker
         }
         void Add(LauncherItem item,WorkspaceSeat? seat,string caption,bool keep,bool focused)
         {
-            var section=new StackPanel { Margin=new(0,3,0,5) };
+            var section=new StackPanel();
             var check=Check("",keep);
             check.IsEnabled=!keep;
+            check.ToolTip=caption;
+            var indexText=Text("",false,15);
+            indexText.FontWeight=FontWeights.SemiBold;
+            indexText.MinWidth=18;
+            var brief=Text(caption);
+            brief.TextTrimming=TextTrimming.CharacterEllipsis;
+            brief.TextWrapping=TextWrapping.NoWrap;
+            brief.MaxWidth=490;
+            brief.ToolTip=caption;
+            brief.Cursor=System.Windows.Input.Cursors.Hand;
+            brief.MouseLeftButtonUp+=(_,e)=>{if(!keep) {check.IsChecked=true; Draw();e.Handled=true;} };
             var title=Input("항목 이름",item.Title,GeuttunDeckTargets.LabelLimit);
-            title.Width=142;
+            title.Width=130;
             var display=DisplayChoice("배치 화면",seat?.Frame,-1);
             display.IsEnabled=seat!=null;
             var alias=Input("화면 별칭",seat?.Alias??"",32);
@@ -234,27 +279,50 @@ internal static class WorkspacePicker
             System.Windows.Automation.AutomationProperties.SetName(check,"복원할 창 선택 · "+caption);
             var c=new Choice(item,check,display,alias,title,seat,focus,section);
             rows.Add(c);
+            var detail=Text(caption,true,12);
+            detail.ToolTip=caption;
+            var secondary=new StackPanel();
             void Move(int by)
             {
                 int index=rows.IndexOf(c);
-                if ((uint)(index+by)>=rows.Count) return;
-                rows.RemoveAt(index);rows.Insert(index+by,c);Refresh();
+                int next=index+by;
+                while ((uint)next<rows.Count && rows[next].Include.IsChecked!=true) next+=by;
+                if ((uint)next>=rows.Count) return;
+                (rows[index],rows[next])=(rows[next],rows[index]);
+                Refresh();
+                c.Panel.BringIntoView();
             }
             var up=Action("↑",()=>Move(-1));up.ToolTip="먼저 실행";
             var down=Action("↓",()=>Move(1));down.ToolTip="나중에 실행";
-            section.Children.Add(Row(check,title,display,alias,focus,up,down));
-            section.Children.Add(Text("   "+caption,true,11));
+            System.Windows.Automation.AutomationProperties.SetName(up,caption+" 먼저 실행");
+            System.Windows.Automation.AutomationProperties.SetName(down,caption+" 나중에 실행");
+            var tools=Row(indexText,title,display,alias,focus,up,down);
+            section.Children.Add(Row(check,brief,tools));
+            secondary.Children.Add(detail);
+            section.Children.Add(secondary);
+            c.Render=(index,count)=>
+            {
+                bool on=index>=0;
+                indexText.Text=(index+1).ToString();
+                tools.Visibility=secondary.Visibility=on?Visibility.Visible:Visibility.Collapsed;
+                brief.Visibility=on?Visibility.Collapsed:Visibility.Visible;
+                detail.Visibility=title.Text==caption?Visibility.Collapsed:Visibility.Visible;
+                up.IsEnabled=index>0;
+                down.IsEnabled=on && index<count-1;
+                if(c.Panel.Parent is Border host)
+                    host.SetResourceReference(Border.BorderBrushProperty,on?"HabitMint":"HabitLine");
+            };
             if (seat!=null && item.Action=="app" && System.IO.Path.GetFileName(item.Target).Equals("Code.exe",StringComparison.OrdinalIgnoreCase))
             {
                 var path=Text(c.Project??"프로젝트 폴더를 직접 연결하면 새 창에서 엽니다.",true,11);
-                section.Children.Add(Row(Action("프로젝트 폴더",()=>
+                secondary.Children.Add(Row(Action("프로젝트 폴더",()=>
                 {
                     var pick=new Microsoft.Win32.OpenFolderDialog();
                     if (pick.ShowDialog(dialog)!=true || !GeuttunDeckDropTargets.IsLocalShape(pick.FolderName)) return;
                     c.Project=path.Text=pick.FolderName;
                 }),path,Action("해제",()=>{ c.Project=null; path.Text="폴더 연결 없음"; })));
             }
-            check.Click+=(_,_)=>Draw();
+            check.Click+=(_,_)=>{ if(check.IsChecked!=true) focus.IsChecked=false; Draw(); };
             title.TextChanged+=(_,_)=>Draw();
             if (seat!=null) TrackAlias(display,alias,seat.Alias);
         }

@@ -59,11 +59,24 @@ internal static partial class QuickLauncherChecks
             Dispatcher.CurrentDispatcher.InvokeAsync(()=>
             {
                 var picker=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="현재 작업 환경 저장");
-                foreach(var select in Descendants(picker).OfType<CheckBox>().Where(b=>b.Content?.ToString()=="").ToArray())
+                var search=Descendants(picker).OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="앱 이름 또는 창 제목 검색");
+                var checks=Descendants(picker).OfType<CheckBox>().Where(b=>b.Content?.ToString()=="").ToArray();
+                search.Text="erp";
+                picker.UpdateLayout();
+                Check(checks.Count(b=>b.IsVisible)==1 && checks[1].IsVisible,"filter window titles");
+                search.Clear();
+                foreach(var select in checks)
                 {
                     select.IsChecked=true;
                     select.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 }
+                var only=Descendants(picker).OfType<CheckBox>().Single(b=>b.Content?.ToString()=="선택한 창만");
+                only.IsChecked=true;
+                Check(!search.IsEnabled && checks.All(b=>b.IsChecked==true),"selected-only mode keeps selections");
+                only.IsChecked=false;
+                Click(Descendants(picker).OfType<Button>().First(b=>b.ToolTip?.ToString()=="나중에 실행"));
+                Check(Descendants(picker).OfType<CheckBox>().First(b=>b.Content?.ToString()=="")==checks[1],"move a selected row");
+                Click(Descendants(picker).OfType<Button>().First(b=>b.ToolTip?.ToString()=="나중에 실행"));
                 Descendants(picker).OfType<TextBox>().First(b=>b.Text=="내 작업 환경").Text="청연 개발";
                 Descendants(picker).OfType<ComboBox>().Single(b=>b.ToolTip?.ToString()=="창 배치").SelectedIndex=2;
                 picker.UpdateLayout();
@@ -73,7 +86,7 @@ internal static partial class QuickLauncherChecks
             var selected=WorkspacePicker.Show(host,store,store.Read(),null,scan);
             Check(selected?.Plan.Seats.Select(x=>x!.Frame.Width).SequenceEqual([.25,.5,.25])==true && selected.Plan.Seats.All(x=>x!.Frame.Show==1) && store.Read().Groups.Count==1 && sent.Count==1,
                 "review before persistence");
-            Console.WriteLine("PASS workspace picker visible, no side effects until confirmed");
+            Console.WriteLine("PASS workspace search, selected-only, reorder, no side effects until confirmed");
             var work=store.SaveWorkspace(store.Read().Revision,null,2,selected!.Name,selected.Items,selected.Plan);
             var workId=work.Groups.Single(g=>g.Slot==2).Id;
             var saved=work.Groups.Single(g=>g.Id==workId);
@@ -168,6 +181,11 @@ internal static partial class QuickLauncherChecks
             {
                 var prompt=app.Windows.OfType<ProPigWindow>().Single(w=>w.Title=="그뚠뎃에 연결");
                 var tile=Descendants(prompt).OfType<Button>().First(b=>b.IsEnabled && b.ToolTip?.ToString()=="빈 키");
+                Click(Descendants(prompt).OfType<Button>().Single(b=>b.Content?.ToString()=="첫 빈 키"));
+                Check(tile.Content?.ToString()?.StartsWith("✓ ")==true && !store.LinkedDeck.UsesLauncherGroup(work.ActiveProfileId+"/"+workId),
+                    "first free key is preview only");
+                Click(Descendants(prompt).OfType<Button>().Last(b=>b.ToolTip?.ToString()=="빈 키"));
+                Check(tile.Content?.ToString()?.StartsWith("✓ ")==false,"only one selected key");
                 Click(tile);
                 prompt.UpdateLayout();
                 GeuttunDeckEditorFlowChecks.Capture(prompt,"workspace-link.png");
@@ -175,7 +193,7 @@ internal static partial class QuickLauncherChecks
             },DispatcherPriority.ApplicationIdle);
             Click(link);
             Check(store.LinkedDeck.UsesLauncherGroup(work.ActiveProfileId+"/"+workId) && sent.Count==1,"key linked from editor");
-            Console.WriteLine("PASS WPF picker to deck preview and actual registration without running a key");
+            Console.WriteLine("PASS WPF first vacant key, reselection and registration without running a key");
         }
         finally {host.Close();app.Shutdown();root.Delete(true);}
     }
