@@ -65,6 +65,7 @@ export default function CompanyGlobalStoryStage({ pose, reaction, badge }: { pos
           width={width}
           height={height}
           unoptimized
+          fetchPriority={pose === 'room' ? 'high' : 'auto'}
           loading="eager"
         />
         {actionArtwork && !isFlight && (

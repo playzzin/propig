@@ -98,7 +98,7 @@ function Celebration({ prize, phase, play, advance }: {
       </div>
       <div className={s.shower}>
         {Array.from({ length: 18 }, (_, i) =>
-          <img key={i} alt="" src={itemSrc(confetti[i % 3])} width="24" height="24"
+          <img loading="lazy" decoding="async" key={i} alt="" src={itemSrc(confetti[i % 3])} width="24" height="24"
             style={{ '--n': i, '--x': (i * 37) % 96 + '%', '--dx': (i % 2 ? 1 : -1) * (i % 5 + 1) * 9 + 'px' } as Style} />
         )}
       </div>
@@ -164,12 +164,12 @@ export function AwardCeremony() {
   };
 
   return (
-    <section className={s.award} aria-labelledby="staff-award-title" data-phase={phase}>
+    <section className={s.award} id="staff-award" tabIndex={-1} aria-labelledby="staff-award-title" data-phase={phase}>
       <div className={s.layout}>
         <header className={common.sectionHead}>
           <p>EMPLOYEE OF THE MONTH</p>
           <h2 id="staff-award-title">이달의 사원 뽑기</h2>
-          <span>후보 {candidates.length}명. 레버를 당겨 이달의 주인공을 뽑아 보세요.</span>
+          <span>후보 명함 {candidates.length}장. 레버를 당겨 이달의 주인공을 뽑아 보세요.</span>
         </header>
         <figure className={s.photo}>
           <img src={img('staff-award')} loading="lazy" alt="그뚠이가 정장 입은 그뚠이 분신에게 트로피를 주며 함께 우는 장면" />

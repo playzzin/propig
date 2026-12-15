@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { GddooniReaction } from '../CorpGuide';
 import { useEffect, useId, useRef } from 'react';
 import { useQuietMotion, useScene } from './Motion';
 import styles from './WorkRoute.module.css';
@@ -35,7 +36,7 @@ function WorkDrawing({ step }: { step: number }) {
   );
 }
 
-type Step = { title: string; description: string };
+type Step = { title: string; description: string; example: string; pose: string; item: string };
 
 export function WorkRoute({ steps }: { steps: readonly Step[] }) {
   const maskId = useId();
@@ -151,14 +152,14 @@ export function WorkRoute({ steps }: { steps: readonly Step[] }) {
         <path ref={route} mask={`url(#${maskId})`} stroke="#be812f" strokeWidth="3" strokeDasharray="3 8" strokeLinecap="round" fill="none" />
       </svg>
       <ol>
-        {steps.map(({ title, description }, index) => <li key={title}>
-          <WorkDrawing step={index} />
-          <h3>{title}</h3><p>{description}</p>
+        {steps.map(({ title, description, example, pose, item }, index) => <li key={title}>
+          <div className={styles.sketch}><WorkDrawing step={index} /><GddooniReaction pose={pose} item={item} size={66} /></div>
+          <h3>{title}</h3><p>{description}</p><p className={styles.example}>{example}</p>
         </li>)}
       </ol>
       <span className={styles.walker} ref={walker} aria-hidden="true">
-        <img src="/images/corp/products/iot/gddooni-walk.webp" alt="" />
-        <img src="/images/corp/products/iot/gddooni-remote.webp" alt="" />
+        <img loading="lazy" src="/images/corp/products/iot/gddooni-walk.webp" alt="" />
+        <img loading="lazy" src="/images/corp/products/iot/gddooni-remote.webp" alt="" />
       </span>
       <Link ref={finish} href="/corp/partnership/business" className={styles.contact}>사업 제휴 문의 <span data-motion-arrow aria-hidden="true">↗</span></Link>
     </div>

@@ -20,12 +20,13 @@
 .sprite[data-playing] > .still { visibility: hidden; }
 .sprite[data-playing] > .strip {
   visibility: visible;
-  animation: reel var(--cycle) steps(var(--frames)) infinite;
+  animation: reel var(--cycle) steps(var(--frames), jump-none) both;
 }
+.sprite[data-playing][data-repeat] > .strip { animation-iteration-count: infinite; }
 .sprite[data-playing][data-seq='hold1'] > .strip { animation-name: hold1; animation-timing-function: step-end; }
 .sprite[data-playing][data-seq='hold3'] > .strip { animation-name: hold3; animation-timing-function: step-end; }
 .sprite[data-playing][data-seq='tail'] > .strip { animation-name: tail; animation-timing-function: step-end; }
-@keyframes reel { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@keyframes reel { from { transform: translateX(0); } to { transform: translateX(calc(100% / var(--frames) - 100%)); } }
 @keyframes hold1 {
   0% { transform: translateX(0); } 46% { transform: translateX(-25%); }
   62% { transform: translateX(-50%); } 82%, 100% { transform: translateX(-75%); }

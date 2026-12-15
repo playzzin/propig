@@ -1,6 +1,7 @@
 'use client';
 
 import { Coins, Heart, Lightbulb, Megaphone, X } from 'lucide-react';
+import { CorpGuide, GddooniReaction } from './CorpGuide';
 import { WorkRoute } from './motion/WorkRoute';
 import { PageTrail, RollingNumber, useMotionPage, useQuietMotion } from './motion/Motion';
 import Image from 'next/image';
@@ -31,6 +32,9 @@ type Brand = {
   id: string;
   name: string;
   category: string;
+  brief: string;
+  pose: string;
+  item: string;
   image: string;
   status: string;
   tone: 'live' | 'dev' | 'free' | 'solo';
@@ -50,6 +54,8 @@ const statusIcons = { live: Coins, dev: Megaphone, free: Heart, solo: Lightbulb 
 const brands: readonly Brand[] = [
   {
     id: 'cyeng',
+    brief: '작업일지부터 인력 정산까지 한곳에',
+    pose: 'work', item: 'coin',
     name: 'CYENG 청연 ERP',
     category: '현장 ERP',
     image: `${artwork}/cyeng.webp`,
@@ -66,6 +72,8 @@ const brands: readonly Brand[] = [
   },
   {
     id: 'jeonguk',
+    brief: '건설사와 임대사, 시공사의 견적 연결',
+    pose: 'fighting', item: 'flame',
     name: '전국시스템',
     category: '전국시스템 플랫폼',
     image: `${artwork}/jeonguk.webp`,
@@ -116,11 +124,13 @@ const brands: readonly Brand[] = [
       timeline: [['1년차', '개발', '플랫폼 · ERP · 업무자동화 구축'], ['2년차', '무료 운영', '업계 사용자 확보'], ['3년차부터', '수익화 · 배당', '수익을 지분대로 25%씩']],
       note: '투자 모집 단계의 계획이며, 세부 조건은 참여사와 협의해 확정합니다.',
     },
-    href: '/corp/partnership/business',
-    link: '투자 · 제휴 문의',
+    href: '/corp/partnership/investment',
+    link: '제휴/투자 문의',
   },
   {
     id: 'geuttun',
+    brief: '바탕화면에서 일정과 기기를 한 번에',
+    pose: 'wallet', item: 'moth',
     name: '그뚠앱',
     category: 'PC 위젯 · AI 비서',
     image: `${artwork}/geuttun-app.webp`,
@@ -136,6 +146,8 @@ const brands: readonly Brand[] = [
   },
   {
     id: 'geuttun-story',
+    brief: '그뚠이의 일상을 웹툰과 이모티콘으로',
+    pose: 'lol', item: 'heart',
     name: '그뚠스토리',
     category: '캐릭터 브랜드',
     image: `${artwork}/geuttun-story.webp`,
@@ -199,9 +211,9 @@ function BrandPitch({ pitch }: { pitch: Pitch }) {
 }
 
 const workSteps = [
-  { title: '현장을 먼저 봅니다', description: '누가 언제 기록을 남기고, 어디서 같은 일을 반복하는지 살핍니다.' },
-  { title: '작게 만들고 확인합니다', description: '작업일지와 위젯처럼 매일 쓰는 화면부터 만들어 사용 흐름을 확인합니다.' },
-  { title: '운영에 맞춰 다듬습니다', description: '실제로 쓰면서 발견한 불편을 반영해 기록과 확인에 드는 수고를 줄입니다.' },
+  { title: '현장을 먼저 봅니다', pose: 'think', item: 'question', example: '청연 ERP · 일지와 출근부에 두 번 적는 항목 찾기', description: '누가 언제 기록을 남기고, 어디서 같은 일을 반복하는지 살핍니다.' },
+  { title: '작게 만들고 확인합니다', pose: 'ok', item: 'bulb', example: '청연 ERP · 하루치 인원으로 작업일지 입력해 보기', description: '작업일지와 위젯처럼 매일 쓰는 화면부터 만들어 사용 흐름을 확인합니다.' },
+  { title: '운영에 맞춰 다듬습니다', pose: 'dance', item: 'star', example: '청연 ERP · 일지에서 월별 인력 합계까지 이어 보기', description: '실제로 쓰면서 발견한 불편을 반영해 기록과 확인에 드는 수고를 줄입니다.' },
 ] as const;
 
 export default function CompanyIntroductionExperience() {
@@ -241,6 +253,28 @@ export default function CompanyIntroductionExperience() {
     <main ref={page} id="content-area" aria-label="회사소개" className={styles.page}>
       <PageTrail />
       <CompanyGlobalIntroduction />
+      <section id="company-overview" aria-labelledby="overview-title" className={styles.overview} tabIndex={-1}>
+        <h2 id="overview-title">SIMPLYPIG 한눈에</h2>
+        <p>현장에서 반복하는 일은 도구로 줄이고, 사장님이 겪은 시행착오는 이야기로 남깁니다.</p>
+        <div className={styles.shortcuts}>
+          {brands.map(brand => (
+            <button type="button" key={brand.id} data-tone={brand.tone} onClick={event => {
+              selectedCard.current = event.currentTarget;
+              origin.current = null;
+              setSelectedBrand(brand);
+              requestAnimationFrame(() => {
+                detail.current?.focus({ preventScroll: true });
+                detail.current?.scrollIntoView({ block: 'start', behavior: quiet ? 'instant' : 'smooth' });
+              });
+            }}>
+              <GddooniReaction pose={brand.pose} item={brand.item} size={60} />
+              <span>{brand.status}</span>
+              <strong>{brand.name.replace('CYENG ', '')} <i aria-hidden="true">↘</i></strong>
+              <small>{brand.brief}</small>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section tabIndex={-1} id="company-brands" aria-labelledby="company-brands-title" className={styles.brands}>
         <div className={styles.brandsHead}>
@@ -316,8 +350,8 @@ export default function CompanyIntroductionExperience() {
                 {selectedBrand.meta.map(([label, value]) => <span key={label}>{label} <b>{value}</b></span>)}
               </p>
               <div className={styles.brandLinks}>
-                <Link data-motion-scene href="/corp/partnership/business" className={styles.investLink}><Coins size={18} aria-hidden="true" />{selectedBrand.tone === 'live' ? '투자하고 확장시키기' : '투자하고 상용화시키기'} <span data-motion-arrow aria-hidden="true">↗</span></Link>
-                <Link href={selectedBrand.href} className={styles.textLink}>{selectedBrand.link} <span data-motion-arrow aria-hidden="true">↗</span></Link>
+                <Link data-motion-scene href="/corp/partnership/investment" className={styles.investLink}><Coins size={18} aria-hidden="true" />{selectedBrand.pitch ? selectedBrand.link : selectedBrand.tone === 'live' ? '투자하고 확장시키기' : '투자하고 상용화시키기'} <span data-motion-arrow aria-hidden="true">↗</span></Link>
+                {!selectedBrand.pitch && <Link href={selectedBrand.href} className={styles.textLink}>{selectedBrand.link} <span data-motion-arrow aria-hidden="true">↗</span></Link>}
               </div>
             </div>
           )}
@@ -328,6 +362,7 @@ export default function CompanyIntroductionExperience() {
         <h2 id="company-work-title">일하는 방식</h2>
         <WorkRoute steps={workSteps} />
       </section>
+      <CorpGuide page="company" />
     </main>
   );
 }

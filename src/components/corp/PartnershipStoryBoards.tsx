@@ -1,24 +1,24 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useQuietMotion } from './motion/Motion';
 import styles from './PartnershipStoryHero.module.css';
 import { sponsorshipReceipt, sponsorshipSpending, sponsorshipTotal } from './partnershipStory';
 
+export const BoardPaused = createContext(false);
+
 function useCountTo(target: number, duration = 1100, delay = 0) {
+  const paused = useContext(BoardPaused);
+  const reduced = useQuietMotion();
   const [value, setValue] = useState(0);
   const valueRef = useRef(0);
 
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (paused || reduced) return;
     const from = valueRef.current;
     let frame = 0;
     let begin = 0;
     const timer = window.setTimeout(() => {
-      if (reduced) {
-        valueRef.current = target;
-        setValue(target);
-        return;
-      }
       const tick = (now: number) => {
         if (!begin) begin = now;
         const progress = Math.min(1, (now - begin) / duration);
@@ -34,9 +34,9 @@ function useCountTo(target: number, duration = 1100, delay = 0) {
       window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
     };
-  }, [target, duration, delay]);
+  }, [target, duration, delay, paused, reduced]);
 
-  return value;
+  return reduced ? target : value;
 }
 
 const sliceOffsets = sponsorshipSpending.map((_, index) => sponsorshipSpending.slice(0, index).reduce((sum, item) => sum + item.share, 0));

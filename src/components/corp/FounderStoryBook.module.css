@@ -158,9 +158,9 @@
   /* 처음 한 번 넘기기 전까지 맨 위 책장이 살짝 들썩인다 */
   .root[data-hint][data-view='spread'] .leaf[data-top] { animation: peek 3.8s 1.4s var(--ease) infinite; }
   .root[data-hint][data-view='single'] .leaf[data-top] { animation: peekSingle 3.8s 1.4s var(--ease) infinite; }
-  .root[data-hint] .leaf[data-top] .corner::before { animation: cornerPulse 1.9s 0.4s ease-in-out infinite; }
+  .root[data-hint] .leaf[data-top] .corner::before { animation: cornerPulse 2800ms 0.4s ease-in-out infinite; }
   .root:not([data-closed]) .ribbon { animation: ribbonSway 5s 1.2s ease-in-out infinite; }
-  .coverHint svg { animation: hintNudge 1.6s ease-in-out infinite; }
+  .coverHint svg { animation: hintNudge 2400ms ease-in-out infinite; }
   .leaf[data-top] .introArt, .leaf[data-under] .introArt { animation: artPop 620ms 380ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
   .leaf[data-under] .introNo { animation: numberIn 700ms 260ms var(--ease) both; }
   .leaf[data-under] .introRule { animation: ruleIn 520ms 520ms var(--ease) both; transform-origin: left; }

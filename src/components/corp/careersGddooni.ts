@@ -2,7 +2,7 @@ import type { CareerTrackId } from '@/constants/careersExperience';
 
 export type GddooniJobId = 'rookie' | 'career' | 'tech' | 'girlfriend';
 
-export type BoardReturn = { job: GddooniJobId; photo: number; top: number; road: boolean };
+export type BoardReturn = { job: GddooniJobId; photo: number; top: number; road: boolean; brief?: boolean };
 
 // After reloading the application page the router can replace history.state
 // before the board mounts. Keep just the Back event's board details until then.

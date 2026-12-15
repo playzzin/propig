@@ -29,6 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { OfferSummary } from './ProductBrief';
 import styles from './ProductPackageStore.module.css';
 import { PRODUCT_CATEGORIES, type ProductCategoryId } from './productCatalogData';
 import {
@@ -190,7 +191,7 @@ function totals(pkg: ProductPackage, picked: ReadonlySet<string>) {
 function quoteMailto(pkg: ProductPackage, picked: ReadonlySet<string>) {
   const { once, monthly } = totals(pkg, picked);
   const chosen = pkg.options.filter((o) => picked.has(o.id));
-  const subject = `[PRO PIG 패키지 구매 상담] ${pkg.name}`;
+  const subject = `[그뚠 패키지 구매 상담] ${pkg.name}`;
   const body = [
     '안녕하세요. 제품구매 페이지에서 아래 패키지 견적을 요청합니다.',
     '',
@@ -273,6 +274,8 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
   const closeRef = useRef<HTMLButtonElement>(null);
   const { once, monthly } = totals(pkg, picked);
   const dialog = useRef<HTMLDialogElement>(null);
+  const drawer = useRef<HTMLDivElement>(null);
+  const scene = useRef<HTMLElement>(null);
   const carton = useRef<HTMLSpanElement>(null);
   const courier = useRef<HTMLSpanElement>(null);
   const [wrapping, setWrapping] = useState(false);
@@ -290,7 +293,15 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
     const element = dialog.current;
     element?.showModal();
     closeRef.current?.focus({ preventScroll: true });
-    return () => element?.close();
+    // A modal dialog sits in the top layer, outside the page observer's scrollport.
+    const observer = new IntersectionObserver(([entry]) => {
+      entry.target.toggleAttribute('data-motion-paused', !entry.isIntersecting);
+    }, { root: drawer.current });
+    if (scene.current) observer.observe(scene.current);
+    return () => {
+      observer.disconnect();
+      element?.close();
+    };
   }, []);
 
   const toggle = (id: string, button: HTMLButtonElement) => {
@@ -308,13 +319,14 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
     const dx = start.left + 24 - end.left - end.width / 2;
     const dy = start.top + start.height / 2 - end.top - end.height / 2;
     parcel.getAnimations().forEach(animation => animation.cancel());
+    box.getAnimations().forEach(animation => animation.cancel());
     parcel.animate([
       { transform: `translate(${dx}px,${dy}px) scale(.45)`, opacity: 0 },
       { transform: `translate(${dx * .67}px,${dy - 54}px) rotate(-18deg)`, opacity: 1, offset: .33 },
       { transform: `translate(${dx * .25}px,${dy * .63 - 44}px) rotate(12deg)`, opacity: 1, offset: .64 },
       { transform: 'translateY(-12px) scale(.7)', opacity: 1, offset: .9 },
       { transform: 'scale(.18)', opacity: 0 },
-    ], { duration: 530, direction: adding ? 'normal' : 'reverse', easing: 'ease-in-out' });
+    ], { duration: 530, direction: adding ? 'normal' : 'reverse', easing: 'cubic-bezier(.2,.8,.2,1)' });
     box.animate([
       { scale: '1' }, { scale: '1.16 .76' }, { scale: '.93 1.14' }, { scale: '1' },
     ], { duration: 340, delay: adding ? 430 : 0, easing: 'ease-out' });
@@ -326,12 +338,15 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
       <button type="button" tabIndex={-1} className={styles.backdrop} aria-label="패키지 상세 닫기" onClick={onClose} />
       <div className={styles.drawerPanel} style={{ '--c': pkg.accent } as Style}>
         <header className={styles.drawerBar}>
+          <span className={styles.pointer} aria-hidden="true">
+            <img src="/images/corp/products/global/ddunddun-point.webp" width={80} height={80} alt="" loading="lazy" decoding="async" />
+          </span>
           <h2 id="package-drawer-title">{pkg.name}</h2>
           <button ref={closeRef} type="button" className={styles.close} onClick={onClose} aria-label="닫기"><X aria-hidden="true" /></button>
         </header>
-        <div className={styles.drawer} role="region" aria-label="패키지 상세" tabIndex={0}>
+        <div ref={drawer} className={styles.drawer} role="region" aria-label="패키지 상세" tabIndex={0}>
         <header className={styles.dHero}>
-          <figure className={styles.dFigure}>
+          <figure ref={scene} className={styles.dFigure}>
             <LayeredScene layers={pkg.layers} alt={`${pkg.name} 패키지 구성 이미지`} />
           </figure>
           <div className={styles.dTitle}>
@@ -425,7 +440,7 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
   // 마우스가 없는 기기(휴대폰·태블릿)는 카드가 화면 가운데쯤 오면 자동화 연출을 대신 재생한다.
   useEffect(() => {
     const grid = gridRef.current;
-    if (!grid || typeof IntersectionObserver === 'undefined') return undefined;
+    if (quiet || !grid || typeof IntersectionObserver === 'undefined') return undefined;
     if (!window.matchMedia('(hover: none)').matches) return undefined;
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -435,8 +450,11 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
       }
     }, { root: grid.closest('main'), threshold: 0.65 });
     grid.querySelectorAll('li').forEach((li) => io.observe(li));
-    return () => io.disconnect();
-  }, [filter]);
+    return () => {
+      io.disconnect();
+      grid.querySelectorAll<HTMLElement>('[data-live]').forEach(item => delete item.dataset.live);
+    };
+  }, [filter, quiet]);
 
   const close = useCallback(() => {
     setOpenId(null);
@@ -453,7 +471,7 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
       <header data-motion-scene className={styles.hero}>
         <div className={styles.heroCopy}>
           <span className={styles.kicker}><ShoppingCart aria-hidden="true" />PACKAGE STORE</span>
-          <h1 id="product-catalog-title">제품구매</h1>
+          <h2 id="product-catalog-title">제품구매</h2>
           <p>바로 고를 수 있는 패키지 {PRODUCT_PACKAGES.length}종. 시작가는 VAT 별도이며, 옵션을 고르고 상담한 뒤 견적을 확정합니다.</p>
           <ul className={styles.stats}>
             <li><b>{PRODUCT_PACKAGES.length}</b><span>판매 패키지</span></li>
@@ -474,7 +492,7 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
         ))}
       </div>
 
-      <p className={styles.hoverHint} role="status"><MousePointer2 aria-hidden="true" />{visible.length}개 패키지 · 카드를 열어 옵션을 고르고 견적이나 상담을 요청하세요.</p>
+      <p className={styles.hoverHint} data-motion-scene role="status"><MousePointer2 aria-hidden="true" />{visible.length}개 패키지 · 카드를 열어 옵션을 고르고 견적이나 상담을 요청하세요.</p>
 
       <ul ref={gridRef} className={styles.grid}>
         {visible.map((pkg, i) => {
@@ -502,17 +520,15 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
                     <span className={styles.period}><Clock3 aria-hidden="true" />{pkg.period}</span>
                   </span>
                   <span className={styles.cardName}>{pkg.name}</span>
-                  <span className={styles.cardLine}><b>추천 대상</b> {pkg.target}</span>
-                  <span className={styles.cardLine}>{pkg.tagline}</span>
-                  <span className={styles.cardIncludes}>
-                    {pkg.includes.slice(0, 3).map(({ Icon, title }) => (
-                      <span key={title}><Icon aria-hidden="true" />{title}</span>
-                    ))}
-                    <span className={styles.more}>+ {pkg.includes.length - 3}가지 더</span>
-                  </span>
+                  <OfferSummary
+                    category={pkg.category}
+                    target={pkg.target}
+                    outcome={pkg.outcome}
+                    contents={pkg.includes.slice(0, 3).map(item => item.title).join(' / ') + ' 등 ' + pkg.includes.length + '종'}
+                  />
                   <span className={styles.cardFoot}>
-                    <span className={styles.price}><small>시작가</small><b>{priceLabel(pkg)}~</b></span>
-                    <span className={styles.cardCta}>구성 보기<ArrowRight aria-hidden="true" /></span>
+                    <span className={styles.price}><small>시작가 · VAT 별도</small><b>{priceLabel(pkg)}</b></span>
+                    <span className={styles.cardCta}>옵션·견적 보기<ArrowRight aria-hidden="true" /></span>
                   </span>
                 </span>
               </button>

@@ -69,7 +69,7 @@ async function verifyProductContext(page, inquiryPath, productName) {
   await page.locator('[data-partnership-hub][aria-busy="false"]').waitFor();
   const contact = page.getByRole('link', { name: `${productName} 문의`, exact: true });
   const mail = await readSupportMail(contact);
-  assert.equal(mail.get('subject'), `[PRO PIG 제휴] ${productName} 문의`);
+  assert.equal(mail.get('subject'), `[그뚠 제휴] ${productName} 문의`);
   assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${productName}`));
   assert.ok(mail.get('body')?.includes(`제품 ID: ${new URL(inquiryPath, baseUrl).searchParams.get('product')}`));
   return contact;
@@ -99,7 +99,7 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
       const detail = catalogPage.getByRole('dialog', { name: productName, exact: true });
       await detail.waitFor();
       const quote = await readSupportMail(detail.getByRole('link', { name: '견적서 메일로 받기', exact: true }));
-      assert.equal(quote.get('subject'), `[PRO PIG 패키지 구매 상담] ${productName}`);
+      assert.equal(quote.get('subject'), `[그뚠 패키지 구매 상담] ${productName}`);
       assert.ok(quote.get('body')?.includes(`패키지: ${productName}`));
       assert.ok(quote.get('body')?.includes(`제품 ID: ${id}`));
       const href = await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href');
