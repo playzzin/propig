@@ -1,11 +1,11 @@
 {
-  "name": "propig",
-  "short_name": "propig",
-  "description": "자기관리 대시보드와 목표 실행 워크스페이스",
+  "name": "그뚠",
+  "short_name": "그뚠",
+  "description": "방구석에서 세계로. 그뚠이의 회사 SIMPLYPIG",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1976d2",
+  "background_color": "#0b1226",
+  "theme_color": "#0b1226",
   "orientation": "portrait-primary",
   "icons": [
     {
@@ -52,8 +52,8 @@
     }
   ],
   "categories": [
-    "productivity",
-    "utilities"
+    "business",
+    "productivity"
   ],
   "lang": "ko",
   "scope": "/",

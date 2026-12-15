@@ -497,46 +497,48 @@
 .stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { top: calc(var(--u) * 1.5); left: calc(var(--u) * -1.7); }
 .stage[data-layout='narrow'] .reqSeal { width: max(26px, calc(var(--u) * 3)); height: max(26px, calc(var(--u) * 3)); white-space: nowrap; }
 .stage[data-layout='narrow'] .corp i { flex-shrink: 0; width: max(24px, calc(var(--u) * 2.2)); height: max(24px, calc(var(--u) * 2.2)); white-space: nowrap; }
-.stage[data-layout='narrow'] .groupLabel { font-size: max(10px, calc(var(--u) * 1)); }
-.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { font-size: max(8px, calc(var(--u) * 0.6)); }
-.stage[data-layout='narrow'] .node[data-erp] .nodeIcon::after { font-size: max(8px, calc(var(--u) * 0.6)); }
-.stage[data-layout='narrow'] .investTag { font-size: max(9px, calc(var(--u) * 0.65)); }
-.stage[data-layout='narrow'] .investors i { font-size: max(9px, calc(var(--u) * 0.68)); }
-.stage[data-layout='narrow'] .node b { font-size: max(10px, calc(var(--u) * 0.72)); }
-.stage[data-layout='narrow'] .partner b { font-size: max(8.5px, calc(var(--u) * 0.62)); }
-.stage[data-layout='narrow'] .hubLabel { font-size: max(10.5px, calc(var(--u) * 0.95)); }
-.stage[data-layout='narrow'] .hubBadge { font-size: max(10px, calc(var(--u) * 0.85)); }
-.stage[data-layout='narrow'] .packet { font-size: max(10px, calc(var(--u) * 0.85)); }
-.stage[data-layout='narrow'] .packet[data-label] { font-size: max(9.5px, calc(var(--u) * 0.78)); }
-.stage[data-layout='narrow'] .panelHead b { font-size: max(10.5px, calc(var(--u) * 1.1)); }
-.stage[data-layout='narrow'] .panelHead em { font-size: max(9px, calc(var(--u) * 0.7)); }
-.stage[data-layout='narrow'] .kv { font-size: max(9px, calc(var(--u) * 0.82)); }
-.stage[data-layout='narrow'] .reqSeal { font-size: max(8.5px, calc(var(--u) * 0.8)); }
-.stage[data-layout='narrow'] .quote > span { font-size: max(9px, calc(var(--u) * 0.8)); }
-.stage[data-layout='narrow'] .quote[data-best] em::after { font-size: max(8px, calc(var(--u) * 0.6)); }
-.stage[data-layout='narrow'] .help small { font-size: max(8.5px, calc(var(--u) * 0.68)); }
-.stage[data-layout='narrow'] .help b { font-size: max(9.5px, calc(var(--u) * 0.88)); }
-.stage[data-layout='narrow'] .help em { font-size: max(8.5px, calc(var(--u) * 0.75)); }
-.stage[data-layout='narrow'] .share > span:first-child { font-size: max(9px, calc(var(--u) * 0.78)); }
-.stage[data-layout='narrow'] .panelFoot { font-size: max(9px, calc(var(--u) * 0.75)); }
-.stage[data-layout='narrow'] .erpRow b { font-size: max(9.5px, calc(var(--u) * 0.85)); }
-.stage[data-layout='narrow'] .erpRow small { font-size: max(8.5px, calc(var(--u) * 0.66)); }
-.stage[data-layout='narrow'] .team { font-size: max(9.5px, calc(var(--u) * 0.8)); }
-.stage[data-layout='narrow'] .team small { font-size: max(8.5px, calc(var(--u) * 0.64)); }
-.stage[data-layout='narrow'] .autoDoc { font-size: max(9px, calc(var(--u) * 0.78)); }
-.stage[data-layout='narrow'] .rank { font-size: max(9px, calc(var(--u) * 0.8)); }
-.stage[data-layout='narrow'] .year > b { font-size: max(9.5px, calc(var(--u) * 0.85)); }
-.stage[data-layout='narrow'] .year em { font-size: max(9.5px, calc(var(--u) * 0.85)); }
-.stage[data-layout='narrow'] .year small { font-size: max(8.5px, calc(var(--u) * 0.65)); }
-.stage[data-layout='narrow'] .flow i { font-size: max(9px, calc(var(--u) * 0.8)); }
-.stage[data-layout='narrow'] .flow em { font-size: max(9.5px, calc(var(--u) * 0.9)); }
-.stage[data-layout='narrow'] .corp i { font-size: max(8.5px, calc(var(--u) * 0.62)); }
-.stage[data-layout='narrow'] .corp b { font-size: max(10.5px, calc(var(--u) * 1.15)); }
-.stage[data-layout='narrow'] .equityCenter small { font-size: max(9px, calc(var(--u) * 0.6)); }
-.stage[data-layout='narrow'] .equityLegend > span { font-size: max(9px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .groupLabel { font-size: max(11px, calc(var(--u) * 1)); }
+.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .node[data-erp] .nodeIcon::after { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .investTag { font-size: max(10.5px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .investors i { font-size: max(10.5px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .node b { font-size: max(11px, calc(var(--u) * 0.72)); }
+.stage[data-layout='narrow'] .partner b { font-size: max(10px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .hubLabel { font-size: max(11.5px, calc(var(--u) * 0.95)); }
+.stage[data-layout='narrow'] .hubBadge { font-size: max(11px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet { font-size: max(11px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet[data-label] { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelHead b { font-size: max(11.5px, calc(var(--u) * 1.1)); }
+.stage[data-layout='narrow'] .panelHead em { font-size: max(10.5px, calc(var(--u) * 0.7)); }
+.stage[data-layout='narrow'] .kv { font-size: max(10.5px, calc(var(--u) * 0.82)); }
+.stage[data-layout='narrow'] .reqSeal { font-size: max(10px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote > span { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote[data-best] em::after { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .help small { font-size: max(10px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .help b { font-size: max(10.5px, calc(var(--u) * 0.88)); }
+.stage[data-layout='narrow'] .help em { font-size: max(10px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .share > span:first-child { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelFoot { font-size: max(10.5px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .erpRow b { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .erpRow small { font-size: max(10px, calc(var(--u) * 0.66)); }
+.stage[data-layout='narrow'] .team { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .team small { font-size: max(10px, calc(var(--u) * 0.64)); }
+.stage[data-layout='narrow'] .autoDoc { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .rank { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .year > b { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year em { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year small { font-size: max(10px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .flow i { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .flow em { font-size: max(10.5px, calc(var(--u) * 0.9)); }
+.stage[data-layout='narrow'] .corp i { font-size: max(10px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .corp b { font-size: max(11.5px, calc(var(--u) * 1.15)); }
+.stage[data-layout='narrow'] .equityCenter small { font-size: max(10.5px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .equityLegend > span { font-size: max(10.5px, calc(var(--u) * 0.78)); }
 
 @media (prefers-reduced-motion: reduce) {
   .motion *, .motion *::before, .motion *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .packets { display: none; }
   .stage[data-scene='crew'] .edges line[data-kind='buildPeer'], .stage[data-scene='material'] .edges line[data-kind='rentPeer'] { opacity: 0.9; }
 }
+
+.stage[data-layout='narrow'] .kv small { font-size: 10px; color: #685e48; }
