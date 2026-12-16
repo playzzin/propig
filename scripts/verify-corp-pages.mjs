@@ -18,12 +18,12 @@ const pageSpecs = [
   {
     slug: 'corp-home',
     path: '/corp',
-    requiredTexts: ['그뚠상사입니다', '그뚠상사 실시간 상황판', '어느 층으로 모실까요?'],
+    requiredTexts: ['그뚠엔터입니다', '그뚠엔터 실시간 상황판', '어느 층으로 모실까요?'],
     visualReadySelector: '#corp-home-title',
     screenshotProbe: { label: 'company lobby', selector: 'img[src$="/home-lobby.webp"]', minLuminanceRange: 35 },
     targets: [
-      { label: 'hero heading', selector: '#corp-home-title', text: '그뚠상사입니다', minWidth: 140, minHeight: 18 },
-      { label: 'live dashboard', selector: '#corp-home-dash-title', text: '그뚠상사 실시간 상황판', minWidth: 150, minHeight: 28 },
+      { label: 'hero heading', selector: '#corp-home-title', text: '그뚠엔터입니다', minWidth: 140, minHeight: 18 },
+      { label: 'live dashboard', selector: '#corp-home-dash-title', text: '그뚠엔터 실시간 상황판', minWidth: 150, minHeight: 28 },
       { label: 'floor guide', selector: '#corp-home-floors-title', text: '어느 층으로 모실까요?', minWidth: 130, minHeight: 28 },
     ],
   },

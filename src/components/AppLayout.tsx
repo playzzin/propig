@@ -7,6 +7,7 @@ import { getCorpPageByPath } from '@/constants/corpPages';
 import { isDashboardStyleCorpPath } from '@/constants/dashboardStyleCorpRoutes';
 import { MENU_PAGE_OPTIONS } from '@/constants/menuPages';
 import { getSiteMenuPlacement } from '@/constants/menuSettingsContract';
+import { DEFAULT_SITE_HOME_MENU_ITEMS, SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useMenuContext } from '@/contexts/MenuContext';
 import type { MenuItem } from '@/types/menu';
 import DynamicFavicon from './DynamicFavicon';
@@ -76,14 +77,14 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
 
   if (pathname === '/corp') {
     return {
-      title: '기업 사이트 홈',
+      title: `${SITE_MODE_NAMES.corp} 홈`,
       description: '회사소개, 제휴, 채용 콘텐츠를 관리합니다.',
     };
   }
 
   if (pathname === '/blog' || pathname.startsWith('/blog/')) {
     return {
-      title: '블로그 대시보드',
+      title: DEFAULT_SITE_HOME_MENU_ITEMS.blog.text,
       description: '글감 수집부터 기획과 미디어 준비까지, 블로그 작업 흐름을 한곳에서 시작합니다.',
     };
   }
@@ -265,7 +266,9 @@ export function AppLayout({ children }: AppLayoutProps) {
   const pathname = usePathname();
   const { currentSite, filteredMenu, siteData } = useMenuContext();
   const dashboardBrand = useDashboardBrand();
-  const siteName = currentSite === 'shop' ? dashboardBrand : siteData[currentSite]?.name || currentSite.toUpperCase();
+  const siteName = currentSite === 'shop' && dashboardBrand === '그뚠뎃'
+    ? dashboardBrand
+    : siteData[currentSite]?.name || currentSite.toUpperCase();
   const menuPlacement = getSiteMenuPlacement(currentSite, siteData[currentSite]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);

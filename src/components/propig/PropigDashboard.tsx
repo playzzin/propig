@@ -4,6 +4,7 @@ import { SiteAppDownload } from '@/components/site-home/SiteAppDownload';
 import dynamic from 'next/dynamic';
 import { getDashboardPlatform, publishMobileWidget, requestMobileWidgetPin } from '@/app/propig/_lib/mobileDashboardWidget';
 import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useDashboardLayout } from '@/app/propig/_lib/dashboardPreferences';
 
 import Link from 'next/link';
@@ -1972,7 +1973,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
             <CalendarDays size={15} />
             {dateLabel}
           </DateText>
-          <PageTitle>{brand}</PageTitle>
+          <PageTitle>{brand === '그뚠웹' ? SITE_MODE_NAMES.shop : brand}</PageTitle>
           <DashboardTagline>내 대시보드에 필요한 위젯을 골라 배치하세요.</DashboardTagline>
           <HeroSummary>
             <span>{heroStatus}</span>

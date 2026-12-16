@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 export const SITE_ORIGIN = 'https://propig-63524.web.app';
 export const SITE_BRAND = '그뚠';
@@ -11,7 +12,7 @@ interface CorpPageMeta {
 
 const CORP_PAGE_META: Record<string, CorpPageMeta> = {
   '/corp': {
-    title: SITE_BRAND,
+    title: SITE_MODE_NAMES.corp,
     description: SITE_DESCRIPTION,
   },
   '/corp/company/introduction': {
@@ -58,7 +59,12 @@ const CORP_PAGE_META: Record<string, CorpPageMeta> = {
 
 export const CORP_PAGE_PATHS = Object.keys(CORP_PAGE_META);
 
-export function siteMetadata(title = SITE_BRAND, description = SITE_DESCRIPTION, path?: string): Metadata {
+export function siteMetadata({
+  siteName = SITE_BRAND,
+  title = siteName,
+  description = SITE_DESCRIPTION,
+  path,
+}: Partial<CorpPageMeta> & { siteName?: string; path?: string } = {}): Metadata {
   const images = [{
     url: '/images/corp/og/geuttun-og.jpg',
     width: 1200,
@@ -71,7 +77,7 @@ export function siteMetadata(title = SITE_BRAND, description = SITE_DESCRIPTION,
     description,
     openGraph: {
       type: 'website',
-      siteName: SITE_BRAND,
+      siteName,
       locale: 'ko_KR',
       url: path,
       title,
@@ -86,9 +92,9 @@ export function corpMetadata(path: string): Metadata {
   const meta = CORP_PAGE_META[path];
   if (!meta) return siteMetadata();
 
-  const title = meta.title === SITE_BRAND ? SITE_BRAND : `${meta.title} | ${SITE_BRAND}`;
+  const title = path === '/corp' ? meta.title : `${meta.title} | ${SITE_MODE_NAMES.corp}`;
   return {
-    ...siteMetadata(title, meta.description, path),
+    ...siteMetadata({ siteName: SITE_MODE_NAMES.corp, title, description: meta.description, path }),
     alternates: { canonical: path },
   };
 }

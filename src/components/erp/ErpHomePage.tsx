@@ -43,6 +43,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import styled, { keyframes } from 'styled-components';
 import { getSwitchableSiteEntries } from '@/constants/accountMenu';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { CORP_PAGE_DEFINITIONS } from '@/constants/corpPages';
 import { isPropigStoreAppOn, isPropigStoreAppOnWeb, PROPIG_AVAILABLE_STORE_APPS, PROPIG_STORE_APPS } from '@/constants/propigStore';
 import { useAuth } from '@/contexts/AuthContext';
@@ -260,7 +261,7 @@ const coreModules: ModuleItem[] = [
 
 const businessModules: ModuleItem[] = [
   {
-    title: '기업 사이트',
+    title: SITE_MODE_NAMES.corp,
     summary: '회사소개, 기술, 사업 영역, 구성원 소개 콘텐츠를 검토합니다.',
     href: '/corp',
     status: '브랜드',
@@ -269,7 +270,7 @@ const businessModules: ModuleItem[] = [
     icon: Building2,
   },
   {
-    title: 'propig 대시보드',
+    title: `${SITE_MODE_NAMES.shop} 대시보드`,
     summary: '메모, 습관, 할 일을 개인 업무 흐름으로 연결합니다.',
     href: '/propig',
     status: '업무',
@@ -615,7 +616,7 @@ function createStoreCommandItems(): CommandItem[] {
     title: app.title,
     description: app.summary,
     href: app.path ?? '/propig/store',
-    source: app.status === 'available' ? 'propig 앱' : '출시 예정',
+    source: app.status === 'available' ? SITE_MODE_NAMES.shop : '출시 예정',
     group: 'workflow',
     keywords: [app.id, app.title, app.shortTitle, app.summary, app.description, app.badge, app.path ?? ''],
     tone: app.status === 'available' ? 'amber' : 'teal',
@@ -880,7 +881,7 @@ function createWorkQueue(params: {
   }
 
   if (params.registryError) {
-    queue.push({ label: 'propig 앱 레지스트리 연결 상태를 점검하세요.', owner: 'Product', due: '오늘', tone: 'rose' });
+    queue.push({ label: `${SITE_MODE_NAMES.shop} 등록 프로그램의 연결 상태를 점검하세요.`, owner: 'Product', due: '오늘', tone: 'rose' });
   }
 
   if (params.activityStatus === 'error') {
@@ -898,7 +899,7 @@ function createWorkQueue(params: {
   }
 
   if (params.installedAppCount < params.availableAppCount) {
-    queue.push({ label: 'propig 스토어에서 필요한 업무 앱을 추가해 개인 대시보드를 완성하세요.', owner: 'Workflow', due: '이번 주', tone: 'amber' });
+    queue.push({ label: `${SITE_MODE_NAMES.shop} 상점에서 필요한 프로그램을 추가해 개인 대시보드를 완성하세요.`, owner: 'Workflow', due: '이번 주', tone: 'amber' });
   }
 
   if (queue.length === 0) {
@@ -1054,7 +1055,7 @@ export default function ErpHomePage() {
       {
         label: '업무 흐름',
         value: appRegistry.isLoading ? '확인 중' : `${installedAppCount}/${availableAppCount}`,
-        detail: 'propig 등록 앱 상태',
+        detail: `${SITE_MODE_NAMES.shop} 등록 프로그램 상태`,
         tone: 'amber',
         icon: Activity,
       },
@@ -1084,7 +1085,7 @@ export default function ErpHomePage() {
         icon: Database,
       },
       {
-        label: 'propig 앱',
+        label: SITE_MODE_NAMES.shop,
         value: appRegistry.isLoading ? '확인 중' : `${installedAppCount}/${availableAppCount}`,
         tone: appRegistry.error ? 'rose' : 'blue',
         icon: Sparkles,
@@ -1111,17 +1112,17 @@ export default function ErpHomePage() {
     if (!currentUser) {
       return {
         title: '게스트 미리보기',
-        detail: '공개 기업 메뉴와 로컬 propig 앱 상태만 먼저 보여줍니다. 로그인하면 관리자 지표와 개인 등록 정보가 동기화됩니다.',
+        detail: `${SITE_MODE_NAMES.corp} 공개 메뉴와 이 기기의 ${SITE_MODE_NAMES.shop} 상태를 보여줍니다. 로그인하면 관리자 지표와 개인 등록 정보가 동기화됩니다.`,
         tone: 'blue',
       };
     }
 
     return {
       title: currentUser.email ?? currentUser.displayName ?? '로그인 사용자',
-      detail: `${userRole} 권한으로 ${currentSite} 사이트 흐름을 보고 있습니다.`,
+      detail: `${userRole} 권한으로 ${siteData[currentSite]?.name || currentSite} 사이트 흐름을 보고 있습니다.`,
       tone: 'green',
     };
-  }, [authLoading, currentSite, currentUser, userRole]);
+  }, [authLoading, currentSite, currentUser, siteData, userRole]);
 
   const activityLogsQuery = useQuery<ActivityLogsResponse, Error>({
     queryKey: [HOME_ACTIVITY_LOGS_QUERY_KEY, currentUser?.uid ?? 'anonymous'],

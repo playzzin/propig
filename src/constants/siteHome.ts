@@ -1,6 +1,21 @@
 import type { MenuItem, SiteDataType } from '@/types/menu';
 import { getSwitchableSiteEntries } from '@/constants/accountMenu';
 
+export const SITE_MODE_NAMES = {
+  corp: '그뚠엔터',
+  blog: '그뚠스토리',
+  shop: '그뚠앱',
+} as const;
+
+// Older menu snapshots contain the original labels. Keep names chosen by an administrator.
+export function resolveSiteModeName(siteId: string, name: string): string {
+  const trimmed = name.trim();
+  if (siteId === 'corp' && /^(기업 관리|그냥\s*[돼되]지)$/.test(trimmed)) return SITE_MODE_NAMES.corp;
+  if (siteId === 'blog' && trimmed === '블로그') return SITE_MODE_NAMES.blog;
+  if (siteId === 'shop' && /^(propig|프로피그)$/i.test(trimmed)) return SITE_MODE_NAMES.shop;
+  return trimmed;
+}
+
 export const DEFAULT_SITE_HOME_PATHS: Record<string, string> = {
   admin: '/admin',
   blog: '/blog',
@@ -20,7 +35,7 @@ export const DEFAULT_SITE_HOME_MENU_ITEMS: Record<string, MenuItem> = {
   },
   blog: {
     id: 'blog-home',
-    text: '블로그 대시보드',
+    text: `${SITE_MODE_NAMES.blog} 대시보드`,
     path: DEFAULT_SITE_HOME_PATHS.blog,
     icon: 'pen-nib',
     type: 'link',

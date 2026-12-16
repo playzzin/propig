@@ -26,12 +26,10 @@ async function waitForHandler(page, button) {
   } finally { await buttonHandle.dispose(); }
 }
 
-async function switchMode(page, mobile, name, pathname, heading) {
+async function switchMode(page, mobile, label, pathname, heading) {
   const login = page.getByRole('button', { name: '로그인', exact: true });
   await waitForHandler(page, login);
   await login.click();
-  // The public configuration can replace the default corporate label while the dialog is open.
-  const label = pathname === '/corp' ? `(?:${name}|그냥돼지)` : name;
   const mode = page.getByRole('radio', { name: new RegExp(`^${label}(?:\\s|$)`) })
     .and(page.locator(`input[name="login-site-mode"][value="${pathname.slice(1)}"]`));
   await mode.check();
@@ -53,8 +51,8 @@ async function switchMode(page, mobile, name, pathname, heading) {
         const titleReady = pathname === '/corp'
           ? document.querySelector('header .header-title-block h1')?.textContent === heading
             && h1?.id === 'corp-home-title'
-            && h1.getAttribute('aria-label') === '어서 오세요, 그뚠상사입니다'
-            && h1.textContent.replace(/\s/g, '') === '어서오세요,그뚠상사입니다'
+            && h1.getAttribute('aria-label') === '어서 오세요, 그뚠엔터입니다'
+            && h1.textContent.replace(/\s/g, '') === '어서오세요,그뚠엔터입니다'
             && main.querySelector('[data-open] a[href="/corp/company/product-introduction#product-catalog"]')
           : h1?.textContent === heading;
         const ready = matched && titleReady && main.getBoundingClientRect().height > 0;
@@ -105,9 +103,9 @@ try {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         await page.goto(`${baseUrl}/blog`, { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '블로그 작업 대시보드', exact: true }).waitFor();
+        await page.getByRole('heading', { name: '그뚠스토리 작업 대시보드', exact: true }).waitFor();
         for (let run = 0; run <= warmRuns; run += 1) {
-          const measurement = await switchMode(page, mobile, '기업 관리', '/corp', '기업 사이트 홈');
+          const measurement = await switchMode(page, mobile, '그뚠엔터', '/corp', '그뚠엔터 홈');
           const result = { viewport: mobile ? 'mobile' : 'desktop', sample: sample + 1, cache: run === 0 ? 'cold' : 'warm', ...measurement };
           results.push(result);
           console.log(JSON.stringify(result));
@@ -123,7 +121,7 @@ try {
           assert.ok(await main.evaluate(element =>
             Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2
           ), 'home scroll owner must reach its endpoint');
-          if (run < warmRuns) await switchMode(page, mobile, '블로그', '/blog', '블로그 작업 대시보드');
+          if (run < warmRuns) await switchMode(page, mobile, '그뚠스토리', '/blog', '그뚠스토리 작업 대시보드');
         }
         assert.deepEqual(errors, [], 'browser runtime errors');
       } finally { await context.close(); }

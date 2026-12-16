@@ -17,11 +17,24 @@ try {
       const response=await page.goto(`${base}/${route}`,{waitUntil:'domcontentloaded'});
       assert.equal(response.status(),200);
       console.log('CHECK', width, route);
-    await page.getByRole('heading').first().waitFor();
+      await page.getByRole('heading').first().waitFor();
+      const siteName={corp:'그뚠엔터',blog:'그뚠스토리',propig:'그뚠앱'}[route];
+      if(siteName) {
+        assert.ok((await page.title()).startsWith(siteName), route+' title');
+        assert.equal(await page.locator('meta[property="og:site_name"]').getAttribute('content'),siteName);
+        await page.locator('.sidebar-brand[aria-label="'+siteName+' 홈"]').waitFor({state:'attached'});
+        if(width===390) {
+          const brand=page.locator('.mobile-brand-link span');
+          assert.equal(await brand.innerText(),siteName);
+          assert.ok(await brand.evaluate(el=>el.clientWidth>0 && el.scrollWidth<=el.clientWidth+1),route+' mobile title fits');
+        }
+      }
       if(route==='admin') {
         await page.getByRole('heading',{name:'로그인이 필요합니다',exact:true}).waitFor();
         assert.equal(await page.getByRole('heading',{name:'관리 사이트 홈',exact:true}).count(),0);
-        assert.equal(await page.getByRole('link',{name:'기업 사이트',exact:true}).count(),1);
+        for (const name of ['그뚠엔터','그뚠스토리','그뚠앱']) {
+          assert.equal(await page.getByRole('navigation',{name:'공개 사이트로 이동'}).getByRole('link',{name,exact:true}).count(),1);
+        }
       }
       if(route==='propig') {
         const progress=page.getByRole('progressbar',{name:'오늘 루틴 진행률'});

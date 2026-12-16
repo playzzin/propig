@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { SiteAppDownload } from '@/components/site-home/SiteAppDownload';
 import Link from 'next/link';
 import { SiteHomePage } from '@/components/site-home/SiteHomePage';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { ADMIN_HOME_CONTENT } from '@/constants/siteHomeContent';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCurrentUserAccess } from '@/hooks/useCurrentUserAccess';
@@ -54,9 +55,9 @@ export default function AdminHomePage() {
         {!currentUser && !isConfigured && <p role="status">현재 로그인 연결을 사용할 수 없습니다. 공개 사이트를 이용해주세요.</p>}
         {loginError && <p role="alert">{loginError}</p>}
         <nav aria-label="공개 사이트로 이동" style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
-          <Link href="/corp" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>기업 사이트</Link>
-          <Link href="/blog" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>블로그</Link>
-          <Link href="/propig" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>propig 홈</Link>
+          <Link href="/corp" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{SITE_MODE_NAMES.corp}</Link>
+          <Link href="/blog" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{SITE_MODE_NAMES.blog}</Link>
+          <Link href="/propig" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{SITE_MODE_NAMES.shop}</Link>
         </nav>
       </div>
     </section>
