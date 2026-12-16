@@ -6,8 +6,9 @@ using System.Buffers;
 
 internal sealed class ActivityMonitor
 {
-    // Only the counts, time stamps and the state codes in Summary leave this process.
-    internal record Signal(string State, long At, long Since=0);
+    internal record Signal(string State, long At, long Since=0, string Project="", string Title="", string Phase="");
+    internal record Provider(Summary Status, Signal[] Tasks);
+    internal record Snapshot(long Now,Provider Codex,Provider Claude,Provider Gemini);
     internal record Summary(string State, int Running, int Approval, int Input, long? Since, long? Last,
         long? Finished, int? Open);
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -16,7 +17,7 @@ internal sealed class ActivityMonitor
     private static readonly string GeminiDir = Path.Combine(Home,".gemini");
     private readonly object gate = new();
     private long next;
-    private object? cached;
+    private Snapshot? cached;
     private static readonly Summary Unavailable = new("unknown",0,0,0,null,null,null,null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static bool LocalError(Exception e) => e is IOException or UnauthorizedAccessException or
@@ -25,17 +26,39 @@ internal sealed class ActivityMonitor
 
     internal object Read()
     {
+        // The approvals panel still receives only counts, state and timestamps.
+        var s=Tasks();
+        return new {now=s.Now,codex=s.Codex.Status,claude=s.Claude.Status,gemini=s.Gemini.Status};
+    }
+
+    internal Snapshot Tasks()
+    {
         lock (gate)
         {
             long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if(cached!=null && now<next && next-now<=2500)return cached;
-            Summary Sample(Func<long,Summary> source)
+            Provider Sample(Func<long,Provider> source)
             {
-                try {return source(now);} catch(Exception ex) when(LocalError(ex)){return Unavailable;}
+                try {return source(now);} catch(Exception ex) when(LocalError(ex)){return new(Unavailable,[]);}
             }
             next=now+2400;
-            return cached=new {now,codex=Sample(Codex),claude=Sample(Claude),gemini=Sample(Gemini)};
+            return cached=new(now,Sample(Codex),Sample(Claude),Sample(Gemini));
         }
+    }
+
+    internal static Provider Board(IEnumerable<Signal> signals,long now,int? open=null)
+    {
+        var rows=signals.Where(s=>s.At>0&&s.At<=now+60_000).OrderByDescending(s=>s.At).ToArray();
+        var status=Aggregate(rows,now,open);
+        static int Priority(Signal s)=>s.State switch {
+            "approval"=>0,"input"=>1,"working"=>2,"stale"=>3,_=>4
+        };
+        // Keep every waiting/running task. Historical items are explicitly labelled
+        // and bounded, including the most recent named task when newer ones lack a title.
+        var active=rows.Where(r=>Priority(r)<4).OrderBy(Priority);
+        var recent=rows.Where(r=>Priority(r)==4&&now-r.At<30L*24*60*Minute)
+            .Where(r=>r.Title!=""||r.Project!=""||now-r.At<=10*Minute).Take(8);
+        return new(status,[..active,..recent]);
     }
 
     internal static Summary Aggregate(IEnumerable<Signal> signals,long now,int? open=null)
@@ -66,15 +89,16 @@ internal sealed class ActivityMonitor
         foreach(var p in pp)p.Dispose();
         return pp.Length!=0;
     }
-    private Summary Codex(long now)
+    private Provider Codex(long now)
     {
-        if(!Directory.Exists(CodexDir))return Unavailable;
+        if(!Directory.Exists(CodexDir))return new(Unavailable,[]);
         var recent = new DirectoryInfo(CodexDir).EnumerateFiles("rollout-*.jsonl",
             new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=4,IgnoreInaccessible=true,
                                    AttributesToSkip=FileAttributes.ReparsePoint})
             .OrderByDescending(f=>f.LastWriteTimeUtc).Take(48).ToArray();
         var rows=new List<Signal>();
         bool live=Live("codex");
+        var labels=CodexLabels();
         foreach(var f in recent)
         {
             long updated=new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds();
@@ -91,6 +115,11 @@ internal sealed class ActivityMonitor
                 }catch(Exception e)when(LocalError(e)){continue;}
             }
             if(memo.Status is not Signal current || memo.Subagent)continue;
+            string stem=Path.GetFileNameWithoutExtension(f.Name);
+            if(stem.Length>=36&&labels.TryGetValue(stem[^36..],out var label)){
+                if(label.Archived)continue;
+                current=current with {Project=label.Project,Title=label.Title};
+            }
             if(current.State is "working" or "approval" or "input"){
                 if(!live)continue;
                 long age=now-updated;
@@ -99,7 +128,21 @@ internal sealed class ActivityMonitor
             }else rows.Add(current);
         }
         if(rollouts.Count>72)rollouts.Clear();
-        return Aggregate(rows,now);
+        return Board(rows,now);
+    }
+
+    private sealed record CodexLabel(string Project,string Title,bool Archived);
+    private static Dictionary<string,CodexLabel> CodexLabels()
+    {
+        var labels=new Dictionary<string,CodexLabel>(StringComparer.OrdinalIgnoreCase);
+        // Codex "title" can be the entire first user prompt. Only read "name".
+        const string sql="SELECT id,cwd,name,archived FROM threads ORDER BY updated_at_ms DESC LIMIT 192";
+        try{
+            Query(Path.Combine(Home,".codex","state_5.sqlite"),sql,row=>{
+                labels[Text(row,0)]=new(TaskLabels.Project(Text(row,1)),TaskLabels.Title(Text(row,2)),sqlite3_column_int64(row,3)!=0);
+            });
+        }catch(Exception e)when(LocalError(e)){}
+        return labels;
     }
 
     private static bool IsChild(FileStream file)
@@ -118,8 +161,11 @@ internal sealed class ActivityMonitor
         const int block=128*1024, overlap=512;
         long floor=Math.Max(0,Math.Max(end-24L*1024*1024,previous-overlap));
         long continued=0;
-        Signal? Resolve(Signal? signal)=>continued>0 && signal?.State is "approval" or "input"
-            ? new("working",continued,continued):signal;
+        string phase="";
+        Signal? Resolve(Signal? signal){
+            if(continued>0&&signal?.State is "approval" or "input")signal=new("working",continued,continued);
+            return phase!=""&&signal?.State=="working"?signal with {Phase=phase}:signal;
+        }
         var buf=ArrayPool<byte>.Shared.Rent(block+overlap+1);
         try {
             for(long stop=end;stop>floor;){
@@ -134,6 +180,7 @@ internal sealed class ActivityMonitor
                     if(at==0 && start!=0)break;
                     if(at<length){
                         var head=bytes.Slice(at,Math.Min(overlap,length-at));
+                        if(phase==""&&start+at>=previous)phase=TaskLabels.Phase(head);
                         if(head.StartsWith("{\"timestamp\":"u8) && head.IndexOf("\"event_msg\""u8)>=0 &&
                            Edge(head) is Signal s){
                             if(s.State!="progress")return Resolve(s);
@@ -182,12 +229,46 @@ internal sealed class ActivityMonitor
     }
 
     private sealed record ClaudeSession(int Pid,string? SessionId,long StartedAt,long ProcStart,
-        string? Kind,string? Status,long UpdatedAt,long StatusUpdatedAt);
+        string? Kind,string? Status,long UpdatedAt,long StatusUpdatedAt,string? Cwd,string? Name);
+    private sealed record DesktopSession(string? RecordKind,string? CliSessionId,string? Title,string? TitleSource,
+        string? Cwd,string? OriginCwd,bool IsArchived,long LastActivityAt);
+    private sealed record DesktopFile(long Stamp,long Size,Signal? Entry,string? Id);
+    private readonly Dictionary<string,DesktopFile> desktops=new();
+    private Dictionary<string,Signal> ClaudeDesktop()
+    {
+        var result=new Dictionary<string,Signal>(StringComparer.OrdinalIgnoreCase);
+        var root=new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Claude","claude-code-sessions"));
+        if(!root.Exists)return result;
+        if(desktops.Count>80)desktops.Clear();
+        try{
+            foreach(var file in root.EnumerateFiles("local_*.json",new EnumerationOptions{
+                RecurseSubdirectories=true,MaxRecursionDepth=2,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint
+            }).OrderByDescending(f=>f.LastWriteTimeUtc).Take(48)){
+                try{
+                    if(file.Length>2*1024*1024)continue;
+                    if(!desktops.TryGetValue(file.FullName,out var hit)||hit.Stamp!=file.LastWriteTimeUtc.Ticks||hit.Size!=file.Length){
+                        using var stream=OpenRead(file.FullName);
+                        var d=JsonSerializer.Deserialize<DesktopSession>(stream,Json);
+                        Signal? entry=null;
+                        if(d is {RecordKind:"ccd",IsArchived:false,LastActivityAt:>0}&&Guid.TryParse(d.CliSessionId,out _)){
+                            string title=d.TitleSource is "auto" or "tool" or "user" or "manual"?TaskLabels.Title(d.Title):"";
+                            entry=new("idle",d.LastActivityAt,0,TaskLabels.Project(d.OriginCwd??d.Cwd),title);
+                        }
+                        desktops[file.FullName]=hit=new(file.LastWriteTimeUtc.Ticks,file.Length,entry,d?.CliSessionId);
+                    }
+                    if(hit.Entry!=null&&hit.Id!=null)result.TryAdd(hit.Id,hit.Entry);
+                }catch(Exception e)when(LocalError(e)){}
+            }
+        }catch(Exception e)when(LocalError(e)){}
+        return result;
+    }
     private readonly Dictionary<string,(long Tick,bool End)> claudeEnds=new();
-    private Summary Claude(long now)
+    private Provider Claude(long now)
     {
         string dir=Path.Combine(ClaudeDir,"sessions");
-        if(!Directory.Exists(dir))return Unavailable;
+        var desktop=ClaudeDesktop();
+        if(!Directory.Exists(dir))return desktop.Count==0?new(Unavailable,[]):Board(desktop.Values,now,0);
         var signals=new List<Signal>();
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(string path in Directory.EnumerateFiles(dir,"*.json").Take(160)){
@@ -205,11 +286,15 @@ internal sealed class ActivityMonitor
                 if(at<=0)at=s.StartedAt;
                 string state=ClaudeState(s.Status);
                 if(state=="idle" && Ended(session,at))state="done";
-                signals.Add(new(state,at,at));
+                desktop.Remove(session,out var saved);
+                string name=TaskLabels.Title(s.Name);
+                string cwd=TaskLabels.Project(s.Cwd);
+                signals.Add(new(state,at,at,cwd!=""?cwd:saved?.Project??"",name!=""?name:saved?.Title??"",
+                    state=="working"&&s.Status=="thinking"?"analysis":""));
             } catch(Exception ex)when(LocalError(ex)){ }
         }
         if(claudeEnds.Count>96)claudeEnds.Clear();
-        return Aggregate(signals,now,signals.Count);
+        return Board(signals.Concat(desktop.Values),now,signals.Count);
     }
 
     internal static string ClaudeState(string? status)=>status?.ToLowerInvariant() switch {
@@ -280,7 +365,7 @@ internal sealed class ActivityMonitor
         return assistant ? end&&!error&&Math.Abs(at-stamp)<=120_000 : null;
     }
 
-    private Summary Gemini(long now)
+    private Provider Gemini(long now)
     {
         var rows=new List<Signal>();
         bool valid=false;
@@ -291,38 +376,47 @@ internal sealed class ActivityMonitor
                 if(ReadAntigravity(file,now,rows))valid=true;
             }catch(Exception e)when(LocalError(e)){}
         }
-        return !valid?Unavailable:Aggregate(rows,now);
+        return !valid?new(Unavailable,[]):Board(rows,now);
     }
 
-    // The inbox is local. Select only lifecycle metadata, without titles, previews or message bodies.
+    // Local named tasks only. Do not select preview or raw_summary.
     private static bool ReadAntigravity(string file,long now,List<Signal> output)
     {
         const string sql="""
             SELECT status, not_fully_idle, killed,
                    CAST(strftime('%s',last_modified_time) AS INTEGER),
-                   CAST(strftime('%s',last_user_input_time) AS INTEGER)
+                   CAST(strftime('%s',last_user_input_time) AS INTEGER),
+                   title, workspace_uris
             FROM conversation_summaries
             WHERE nesting_depth=0 AND status IS NOT NULL AND status<>''
             ORDER BY last_modified_time DESC LIMIT 48
             """;
+        return Query(file,sql,statement=>{
+            string raw=Text(statement,0);
+            bool pending=sqlite3_column_int64(statement,1)!=0, killed=sqlite3_column_int64(statement,2)!=0;
+            long last=sqlite3_column_int64(statement,3)*1000L,first=sqlite3_column_int64(statement,4)*1000L;
+            if(last<=0 || last>now+60_000)return;
+            string state=GeminiState(raw,pending,killed);
+            if(state is "working" or "approval" or "input" && now-last>20*Minute){
+                if(now-last>60*Minute)return;
+                state="stale";
+            }
+            output.Add(new(state,last,first>0 && first<=last && last-first<=24*3600_000L ? first:0,
+                TaskLabels.Workspace(Text(statement,6)),TaskLabels.Title(Text(statement,5))));
+        });
+    }
+
+    private static string Text(nint statement,int column)=>Marshal.PtrToStringUTF8(sqlite3_column_text(statement,column))??"";
+    private static bool Query(string file,string sql,Action<nint> read)
+    {
+        if(!File.Exists(file))return false;
         nint db=0,statement=0;
         try {
             const int readOnly=1;
             if(sqlite3_open_v2(file,out db,readOnly,0)!=0)return false;
             if(sqlite3_prepare_v2(db,sql,-1,out statement,0)!=0)return false;
             int rc;
-            while((rc=sqlite3_step(statement))==100){
-                string raw=Marshal.PtrToStringUTF8(sqlite3_column_text(statement,0))??"";
-                bool pending=sqlite3_column_int64(statement,1)!=0, killed=sqlite3_column_int64(statement,2)!=0;
-                long last=sqlite3_column_int64(statement,3)*1000L,first=sqlite3_column_int64(statement,4)*1000L;
-                if(last<=0 || last>now+60_000)continue;
-                string state=GeminiState(raw,pending,killed);
-                if(state is "working" or "approval" or "input" && now-last>20*Minute){
-                    if(now-last>60*Minute)continue;
-                    state="stale";
-                }
-                output.Add(new(state,last,first>0 && first<=last && last-first<=24*3600_000L ? first:0));
-            }
+            while((rc=sqlite3_step(statement))==100)read(statement);
             return rc==101;
         } finally {
             if(statement!=0)sqlite3_finalize(statement);

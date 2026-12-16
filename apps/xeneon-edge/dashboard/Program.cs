@@ -270,6 +270,10 @@ sealed class DashboardWindow:Form
             core.Settings.AreDefaultContextMenusEnabled=false;
             core.Settings.IsSwipeNavigationEnabled=false;
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
+            var taskWindows=new TaskWindows(
+                ()=>ready&&!parked&&!IsDisposed&&Visible&&page==5&&shownPage==5,
+                ()=>IsHandleCreated&&TaskWindows.GetForegroundWindow()==Handle);
+            core.FrameCreated+=(_,e)=>taskWindows.Attach(e.Frame);
             core.NavigationStarting+=(_,e)=>{
                 if(ready||(!e.Uri.StartsWith("data:text/html",StringComparison.OrdinalIgnoreCase)&&e.Uri!="about:blank"))e.Cancel=true;
             };

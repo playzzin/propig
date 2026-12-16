@@ -3,6 +3,16 @@ using static QuotaMonitor;
 using System.Runtime.Versioning;
 [assembly: SupportedOSPlatform("windows")]
 
+if (args is ["--tasks"])
+{
+    var board=new ActivityMonitor().Tasks();
+    foreach(var (app,provider) in new[]{("codex",board.Codex),("claude",board.Claude),("antigravity",board.Gemini)}){
+        Console.WriteLine($"{app} {provider.Status.State} running={provider.Status.Running} rows={provider.Tasks.Length} projects={provider.Tasks.Count(t=>t.Project!="")} named={provider.Tasks.Count(t=>t.Title!="")}");
+        foreach(var t in provider.Tasks.Take(2))Console.WriteLine($"  {t.State} {t.Phase} project={t.Project.Length>0} title={t.Title.Length>0} age={(board.Now-t.At)/1000}s");
+    }
+    return;
+}
+
 if (args is ["--live"])
 {
     // Explicit, read-only provider probe. No account IDs, raw responses or CLI diagnostics.
@@ -129,3 +139,4 @@ try
 }
 finally { dir.Delete(true); }
 Console.WriteLine($"PASS {checks} quota cases");
+ActivityChecks.Run();

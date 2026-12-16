@@ -4,69 +4,79 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>제논 엣지 · AI 작업 상태</title>
+<title>제논 엣지 · AI 실시간 작업</title>
 <style>
 *{box-sizing:border-box}
-:root{background:#000;color:#f6f9ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
-body{margin:0;display:grid;place-items:center;height:100vh;overflow:hidden}
-main{container-type:size;width:min(100vw,121vh);height:min(82.64vw,100vh)}
-button{font:inherit;color:inherit;padding:0;background:none;border:0;cursor:pointer;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-button:focus-visible{outline:2px solid var(--accent,#b5d5ff);outline-offset:-3px}
-button:active{background:#0f1419}
+:root{background:#000;color:#f5f8ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{margin:0;height:100dvh;overflow:hidden}
+main{width:100%;height:100%;container-type:size}
+#list,#detail,#toast{--u:min(1cqw,1.135cqh);letter-spacing:-.035em;line-height:1.25}
+button{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid var(--accent,#b2ccff);outline-offset:-3px}
+button:active{background:#121a22}
 [hidden]{display:none!important}
-#list{display:grid;height:100%;grid-template-rows:repeat(3,minmax(0,1fr))}
-.row{display:grid;grid-template-columns:19.7cqw 1fr;align-items:center;column-gap:3.3cqw;padding:0 3.8cqw 0 2.7cqw;white-space:nowrap}
-.row+.row{border-top:max(1px,.17cqw) solid #252b33}
-.icon{position:relative;width:100%;aspect-ratio:1;display:grid;place-items:center;color:var(--accent);border-radius:50%;background:var(--tint)}
-.ring{position:absolute;inset:0;width:100%;height:100%;stroke-width:3.6;stroke:#242d35;fill:none}
-.track{stroke:var(--light);stroke-linecap:round;display:none}
-[data-state="working"] .track{display:block;stroke-dasharray:28 22;transform-origin:center;animation:cycle 3s linear infinite}
-[data-state="approval"] .track,[data-state="input"] .track,[data-state="done"] .track,[data-state="error"] .track{display:block}
-@keyframes cycle{to{transform:rotate(360deg)}}
-.mark{height:60%;width:60%;fill:currentColor}
-.group{display:grid;gap:2.4cqw;min-width:0}
-.top,.bottom,header,.detailLine,footer{display:flex;align-items:center;justify-content:space-between;gap:1cqw;line-height:1.13}
-strong{color:var(--accent);letter-spacing:-.035em;font-size:7.1cqw;font-weight:720}
-[data-state]{--light:#afbdcc;--bg:#18202a}
-[data-state="working"]{--light:#69edaf;--bg:#0c2820}
-[data-state="approval"],[data-state="input"]{--light:#ffcc72;--bg:#332409}
-[data-state="done"]{--light:#89c8ff;--bg:#11263a}
-[data-state="error"],[data-state="stopped"]{--light:#ff9587;--bg:#311912}
-[data-state="stale"]{--light:#f4c183;--bg:#2c2418}
-.badge{display:flex;align-items:center;gap:1.6cqw;background:var(--bg);color:var(--light);font-weight:700;font-size:4.84cqw;letter-spacing:-.03em;border-radius:2cqw;padding:1.65cqw 2.6cqw;line-height:1.08}
-.badge:before{content:"";height:2.1cqw;width:2.1cqw;border-radius:50%;background:currentColor;flex:none}
-[data-state="done"] .badge:before{background:none;width:2.6cqw;height:1.4cqw;transform:translateY(-.4cqw) rotate(-45deg);border-radius:0;border:solid currentColor;border-width:0 0 .76cqw .76cqw}
-.bottom{font-size:4.49cqw;font-weight:500;color:#b4c1cd;letter-spacing:-.02em}
-.bottom b{font-weight:640;font-size:5.15cqw;color:#e8eef6;letter-spacing:-.025em}
-.bottom b.long{font-size:4.72cqw}
-#detail{height:100%;display:flex;flex-direction:column;gap:2cqw;padding:2cqw 3.3cqw}
-header{padding-bottom:2.3cqw;border-bottom:1px solid #292f36}
-#source{font-size:4.3cqw;color:#bac5d0;margin:0 auto 0 1cqw}
-#back{font-size:4.6cqw;font-weight:600;padding:2.4cqw 2.6cqw;background:#181f27;border-radius:2cqw}
-#facts{display:flex;flex:1;flex-direction:column;justify-content:space-evenly;gap:1.1cqw}
-.detailLine{font-size:5cqw;color:#bfd0dc}
-.detailLine b{color:#f5f8fb;font-size:5.55cqw;font-weight:620}
-.detailLine:first-child b{color:var(--light)}
-footer{font-size:4.05cqw;color:#9cadbd;padding:2.5cqw 0 1cqw;border-top:1px solid #252b33}
-@media(prefers-reduced-motion:reduce){.track{animation:none!important}}
+#list{display:grid;grid-template-rows:repeat(3,minmax(0,1fr));height:100%}
+.card{position:relative;min-width:0;white-space:nowrap}
+.card+.card,.task+.task{border-top:max(1px,.17cqw) solid #282f38}
+.jump,.task{display:flex;flex-direction:column;align-items:stretch;justify-content:space-evenly;gap:.5cqh;width:100%;height:100%;padding:1cqh 3.4cqw}
+.top,.meta,.tag,.project,.action,.more,header,footer,.brand,.name{display:flex;align-items:center;gap:1.5cqw;min-width:0}
+.top,.meta,header,footer{justify-content:space-between}
+.brand{color:var(--accent);font-size:calc(5.8 * var(--u));line-height:1.36;letter-spacing:-.04em;font-weight:700}
+.mark{width:calc(6 * var(--u));height:calc(6 * var(--u));fill:currentColor;flex:none}
+[data-state]{--dot:#aabbcd;--shade:#17202b}
+[data-state=working]{--dot:#64e6b2;--shade:#09251b}
+[data-state=approval],[data-state=input],[data-state=stale]{--dot:#ffd485;--shade:#32240e}
+[data-state=done]{--dot:#94cfff;--shade:#102538}
+[data-state=error],[data-state=stopped]{--dot:#ff9e90;--shade:#351816}
+.tag{margin-left:auto;gap:1.1cqw;font-size:calc(3.6 * var(--u));font-weight:650;color:var(--dot);background:var(--shade);border-radius:1.2cqw;padding:.65cqh 1.45cqw}
+.tag:before{content:"";height:1.25cqw;width:1.25cqw;border-radius:100%;background:currentColor}
+[data-state=working] .tag:before{animation:pulse 1.9s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.4}}
+.stamp{font-size:calc(3.5 * var(--u));font-weight:550;color:#b5c2d2;letter-spacing:-.02em}
+.name{font-size:calc(4.55 * var(--u));font-weight:640;line-height:1.36;letter-spacing:-.04em}
+.name small{color:#adbed2;font-size:calc(3.45 * var(--u));font-weight:550;flex:none}
+.name span,.project span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta,.action,footer{color:#b6c6d9;font-size:calc(3.65 * var(--u));font-weight:550}
+.jump .meta{padding-right:23.5cqw}
+.project,.action{gap:1.1cqw}
+.project svg,.action svg,.more svg{width:calc(3.95 * var(--u));height:calc(3.95 * var(--u));fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.action{color:var(--accent);flex:none;font-weight:630}
+.more{position:absolute;right:2.65cqw;bottom:2.2cqh;justify-content:center;gap:.8cqw;height:7.75cqh;width:21.2cqw;font-size:calc(3.55 * var(--u));color:#d9e4f2;border-radius:1.5cqw;background:#131b25;font-weight:600}
+.more:active,#back:active{background:#263343}
+.more svg{width:calc(3.1 * var(--u))}
+#detail{height:100%;display:flex;flex-direction:column;padding:0 2.5cqw}
+header,footer{padding:2.1cqh 1cqw;flex:none}
+header{border-bottom:1px solid #2a333e}
+#back{font-size:calc(3.85 * var(--u));font-weight:620;background:#19232f;border-radius:1.7cqw;padding:1.8cqh 3cqw}
+#counts{font-size:calc(3.55 * var(--u));color:#bac9dc}
+#records{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#40586c #0b1017;touch-action:pan-y}
+.task{padding:2.4cqh 1cqw;gap:1.1cqh;white-space:nowrap;height:auto}
+.task .tag{margin:0}
+.task .name{display:block;white-space:normal;overflow-wrap:anywhere;font-size:calc(4.3 * var(--u))}
+.task:active{background:#151d26}
+.empty{margin:6cqh 2.7cqw;color:#b2c1d3;font-size:calc(4.1 * var(--u))}
+footer{font-size:calc(3.25 * var(--u));border-top:1px solid #2a333e}
+#toast{position:fixed;bottom:3cqh;left:50%;transform:translateX(-50%);background:#162331f7;color:#fff;max-width:94cqw;width:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(3.95 * var(--u));font-weight:630;padding:1.8cqh 3.1cqw;border-radius:1.7cqw;box-shadow:0 0 0 1px #405468,0 0 3cqh #0009;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.tag:before{animation:none!important}}
 </style>
 </head>
 <body>
 <main>
-<div id="list" aria-label="AI 작업 상태"></div>
+<div id="list" aria-label="AI 실시간 작업"></div>
 <section id="detail" hidden>
-<header><strong></strong><span id="source"></span><button id="back">‹ 전체</button></header>
-<div id="facts"></div>
-<footer><span id="check"></span><span>한국 시간</span></footer>
+<header><strong class="brand"></strong><span id="counts"></span><button id="back">‹ 전체</button></header>
+<div id="records"></div>
+<footer><span id="hint"></span><span id="check"></span></footer>
 </section>
+<div id="toast" role="status" hidden></div>
 </main>
 <script>
 const services=[
- {id:'codex',label:'GPT',source:'Codex',accent:'#47dfbb',tint:'#061e19',
+ {id:'codex',label:'Codex',accent:'#47dfbb',
   logo:'<g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round"><path d="m5 6 5.5 6-5.5 6M12 18h7"/></g>'},
- {id:'claude',label:'Claude',source:'Code',accent:'#ff9b74',tint:'#22130e',
+ {id:'claude',label:'Claude',accent:'#ff9b74',
   logo:Array.from({length:12},(_,n)=>'<path d="M11.4 12 10.6 1.6 13 .9l-.2 11.1Z" transform="rotate('+(n*30+13)+' 12 12)"/>').join('')+'<circle cx="12" cy="12" r="2.5"/>'},
- {id:'gemini',label:'Gemini',source:'Antigravity',accent:'#8eb7ff',tint:'#0c182d',
+ {id:'gemini',label:'Antigravity',accent:'#8eb7ff',
   logo:'<defs><linearGradient id="star" x2="1" y2="1"><stop stop-color="#d5b1fc"/><stop offset=".5" stop-color="#80baff"/><stop offset="1" stop-color="#5285ff"/></linearGradient></defs><path fill="url(#star)" d="M12 0Q13.7 10.3 24 12Q13.7 13.7 12 24Q10.3 13.7 0 12Q10.3 10.3 12 0"/>'}
 ];
 const $=s=>document.querySelector(s),list=$('#list'),detail=$('#detail');
@@ -78,85 +88,185 @@ const time=(stamp,seconds=false)=>{
  const date=d.toISOString().slice(0,10)===new Date(Date.now()+32400000).toISOString().slice(0,10)?'':pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+' ';
  return date+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+(seconds?':'+pad(d.getUTCSeconds()):'');
 };
-function elapsed(since){
- const secs=Math.max(0,Math.floor((Date.now()-since)/1000));
- if(secs>=3600)return Math.floor(secs/3600)+'시간 '+pad(Math.floor(secs/60)%60)+'분';
- return Math.floor(secs/60)+'분 '+pad(secs%60)+'초';
+const bridge=window.chrome?.webview,rows=$('#records');
+const phases={edit:'코드 수정 중',analysis:'분석 중',review:'확인 중',tool:'도구 실행 중',build:'빌드 중',test:'테스트 중'};
+const active=t=>['working','approval','input'].includes(t?.state);
+const label=t=>t.state==='working'&&phases[t.phase]||names[t.state]||names.unknown;
+function stamp(t){
+ if(!t)return '';
+ if(!active(t)||!t.since)return t.at?time(t.at):'';
+ const sec=Math.max(0,Math.floor((Date.now()-t.since)/1000));
+ return (sec>=3600?Math.floor(sec/3600)+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
 }
-const count=x=>x.state==='approval'?x.approval:x.state==='input'?x.input:x.state==='working'?x.running:0;
-function badge(x){const n=count(x);return (n>1?n+'개 ':'')+(names[x.state]||'확인 불가')}
-let data=null,failed=false,selected=null,returnTimer;
-for(const s of services){
- const button=document.createElement('button');button.className='row';
- button.style.setProperty('--accent',s.accent);button.style.setProperty('--tint',s.tint);
- button.innerHTML='<div class="icon"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="track" cx="50" cy="50" r="47" pathLength="100" /></svg><svg class="mark" viewBox="0 0 24 24" aria-hidden="true">'+s.logo+'</svg></div><div class="group"><div class="top"><strong>'+s.label+'</strong><span class="badge"></span></div><div class="bottom"><span></span><b></b></div></div>';
- button.addEventListener('click',()=>show(s));list.append(button);s.button=button;
+const folder='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm1 3h16"/></svg>';
+const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>';
+const chevron='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+const bottom='<span class="meta"><span class="project">'+folder+'<span></span></span><span class="action"><span></span>'+arrow+'</span></span>';
+const badge='<span class="tag"></span><span class="stamp"></span>';
+let data,failed=false,selected,chooser,pending,backTimer,timeout,toastTimer,lastList='',pressed=false;
+const targets=new Map();
+const fresh=()=>data&&Math.abs(Date.now()-data.now)<12000;
+const board=s=>fresh()?data[s.id]:{status:{state:failed||data?'offline':'starting'},tasks:[]};
+const action=s=>{
+ const w=targets.get(s.id);
+ if(!w)return bridge?'창 확인 중':'작업 보기';
+ return w.count?w.active?'보고 있는 창':w.count>1?'창 선택':'창 이동':w.canOpen?'앱 열기':'열린 창 없음';
+};
+function notice(text,ms=2700){
+ clearTimeout(toastTimer);
+ const box=$('#toast');box.textContent=text;box.hidden=false;
+ toastTimer=setTimeout(()=>box.hidden=true,ms);
 }
-function summary(x){
- if(x.state==='working'&&x.since)return [x.running>1?'최장 진행 시간':'진행 시간',elapsed(x.since)];
- if(x.state==='working')return ['최근 활동',time(x.last,true)];
- if(x.state==='approval'||x.state==='input'){
-  if(x.running)return ['다른 작업',x.running+'개 진행 중'];
-  return x.since?['대기 시간',elapsed(x.since)]:['최근 활동',time(x.last)];
+function set(node,selector,value){
+ const el=node.querySelector(selector);
+ if(el.textContent!==value)el.textContent=value;
+}
+function probe(){bridge?.postMessage({action:'probe'})}
+function finish(){clearTimeout(timeout);pending=null;probe()}
+function go(e,s,t,choice){
+ if(!e.isTrusted||pending)return;
+ const w=targets.get(s.id);
+ if(!w||(!w.count&&!w.canOpen)){
+  if(!bridge&&!selected)show(s);
+  else notice(!bridge?'제논엣지에서 창을 열 수 있어요':w?'열린 창을 찾지 못했어요':'창을 확인하고 있어요');
+  probe();return;
  }
- if(x.state==='offline')return ['상태 연결','재시도 중'];
- if(x.state==='starting')return ['상태 조회','…'];
- if(x.state==='unknown')return ['상태 정보','없음'];
- if(x.finished&&x.finished>=x.last)return ['최근 완료',time(x.finished)];
- if(x.last)return [x.state==='stopped'?'중단 시각':'마지막 활동',time(x.last)];
- return ['진행 중인 작업','없음'];
+ const method=choice?'choose':w.count?'focus':'open';
+ pending={s,t};
+ bridge.postMessage({action:method,app:s.id,project:t?.project||'',title:t?.title||'',choice});
+ notice(s.label+(method==='open'?' 여는 중…':' 창으로 이동 중…'),10500);
+ timeout=setTimeout(()=>{finish();notice('창 전환을 확인하지 못했어요')},11000);
+}
+bridge?.addEventListener('message',e=>{
+ const m=e.data;
+ if(m?.type==='windows'){
+  for(const w of m.apps)targets.set(w.app,w);
+  render();return;
+ }
+ if(!pending||m?.app&&m.app!==pending.s.id)return;
+ const {s,t}=pending;
+ if(m.type==='choices'){
+  finish();$('#toast').hidden=true;show(s,{t,options:m.options});return;
+ }
+ if(m.type!=='result')return;
+ finish();
+ if(m.status==='focused'){back();notice(s.label+' 창으로 이동했어요',2300)}
+ else{
+  if(chooser)show(s);
+  notice(m.status==='changed'?'열린 창이 바뀌었어요. 다시 눌러 주세요':m.status==='missing'?'앱 설치를 확인해 주세요':'창 전환을 확인하지 못했어요');
+ }
+});
+for(const s of services){
+ const card=document.createElement('article');
+ s.card=card;card.className='card';card.dataset.provider=s.id;card.style.setProperty('--accent',s.accent);
+ // Only static artwork and product names go into HTML. Task labels are always text nodes.
+ card.innerHTML='<button class="jump"><span class="top"><strong class="brand"><svg aria-hidden="true" class="mark" viewBox="0 0 24 24">'+s.logo+'</svg>'+s.label+'</strong>'+badge+'</span><span class="name"><small>최근</small><span></span></span>'+bottom+'</button><button class="more"><span></span>'+chevron+'</button>';
+ const jump=card.querySelector('.jump'),more=card.querySelector('.more');
+ jump.onclick=e=>go(e,s,s.current);
+ more.onclick=()=>show(s);
+ list.append(card);
+}
+function fill(node,s,t){
+ set(node,'.tag',label(t));set(node,'.stamp',stamp(t));
+ set(node,'.project span',t.project||'프로젝트 미지정');
+ set(node,'.action span',action(s));
+ node.querySelector('.action svg').toggleAttribute('hidden',!bridge||action(s)==='열린 창 없음');
+}
+function primary(s,b){
+ // Keep the same running project visible as other sessions post updates.
+ const same=b.tasks.find(t=>active(t)&&t.state===b.status.state&&t.project===s.current?.project&&t.title===s.current?.title&&t.since===s.current?.since);
+ if(same)return same;
+ if(b.status.state==='idle')return b.tasks.find(t=>t.title)||b.tasks[0];
+ return b.tasks.find(t=>t.state===b.status.state)||b.tasks[0];
+}
+function paint(s){
+ const b=board(s),x=b.status;
+ const card=s.card,shown=primary(s,b);
+ const t=shown?{...shown,state:x.state}:{state:x.state};
+ s.current=shown;
+ const count=b.tasks.filter(active).length;
+ const title=t.title||(active(t)?'이름 없는 작업':shown?'이름 없는 기록':x.state==='starting'?'작업 확인 중':x.state==='offline'?'모니터 연결 대기':x.state==='unknown'?'상태를 확인할 수 없어요':'최근 작업 없음');
+ card.dataset.state=t.state;
+ fill(card,s,t);
+ card.querySelector('.name small').hidden=!shown||x.state!=='idle';
+ if(!shown)set(card,'.project span',x.state==='offline'?'다시 연결하는 중':'이 PC');
+ set(card,'.name span',title);
+ set(card,'.more span',count?'작업 '+count:b.tasks.length?'기록 '+b.tasks.length:'상세');
+ card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s),label(t),t.project,t.title].filter(Boolean).join(' · '));
+ card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+b.tasks.length+'개');
+}
+function paintDetail(s){
+ const b=board(s),tasks=b.tasks,options=chooser?.options;
+ const count=tasks.filter(active).length;
+ set(detail,'#counts',options?'창 선택':count?'진행·대기 '+count+'개':'최근 기록');
+ set(detail,'#hint',options?'이동할 창을 선택하세요':'누르면 앱 창으로 이동');
+ set(detail,'#check',fresh()?'갱신 '+time(data.now,true):'연결 대기');
+ const key=JSON.stringify([s.id,options||tasks.map(t=>[t.state,t.title,t.project,t.since,active(t)?0:t.at])]);
+ if(lastList!==key){
+  lastList=key;
+  const top=rows.scrollTop;
+  rows.replaceChildren();
+  for(const r of (options||tasks)){
+   const node=document.createElement('button');
+   node.className='task';
+   if(options){
+    node.innerHTML='<span class="name"></span><span class="meta"></span>';
+    set(node,'.name',s.label+' · 창 '+r.index);
+    set(node,'.meta',[r.title?'작업명 일치':r.project?'프로젝트 일치':'',r.minimized?'최소화됨':'열려 있음'].filter(Boolean).join(' · '));
+    node.onclick=e=>go(e,s,chooser.t,r.key);
+   }else{
+    node.innerHTML='<span class="top">'+badge+'</span><span class="name"></span>'+bottom;
+    node.dataset.state=r.state;
+    set(node,'.name',r.title||'이름 없는 작업');
+    node.onclick=e=>go(e,s,r);
+   }
+   rows.append(node);
+  }
+  if(!rows.children.length){
+   const empty=document.createElement('p');empty.className='empty';empty.textContent=fresh()?'표시할 작업이 없습니다.':'작업 기록을 확인하고 있습니다.';rows.append(empty);
+  }
+  rows.scrollTop=top;
+ }
+ if(!options)tasks.forEach((t,i)=>fill(rows.children[i],s,t));
 }
 function render(){
- const fresh=data&&Math.abs(Date.now()-data.now)<12000;
- for(const s of services){
-  const x=fresh?data[s.id]:{state:failed||data?'offline':'starting'};
-  const row=s.button, [k,v]=summary(x);
-  if(row.dataset.state!==x.state)row.dataset.state=x.state;
-  row.querySelector('.badge').textContent=badge(x);
-  row.querySelector('.bottom span').textContent=k;
-  const text=row.querySelector('.bottom b');
-  text.textContent=v;text.classList.toggle('long',v.length>=10);
-  if(s!==selected)continue;
-  detail.dataset.state=x.state;
-  const lines=[['현재 상태',badge(x)]];
-  if(fresh && x.state!=='unknown'){
-   lines.push(['진행 중',x.running+'개'],['승인 대기 · 입력 대기',x.approval+'개 · '+x.input+'개']);
-   if(x.since)lines.push([x.state==='working'?'작업 시작':'대기 시작',time(x.since,true)]);
-   if(x.finished)lines.push(['최근 완료',time(x.finished,true)]);
-   else if(x.last)lines.push(['마지막 활동',time(x.last,true)]);
-   if(x.open!=null&&lines.length<5)lines.push(['열린 세션',x.open+'개']);
-  }else lines.push([k,v]);
-  const facts=$('#facts');
-  while(facts.children.length>lines.length)facts.lastChild.remove();
-  lines.forEach(([label,value],i)=>{
-   let line=facts.children[i];
-   if(!line){line=document.createElement('div');line.className='detailLine';line.innerHTML='<span></span><b></b>';facts.append(line)}
-   line.firstChild.textContent=label;line.lastChild.textContent=value;
-  });
-  $('#check').textContent='상태 확인 '+time(data?.now,true);
- }
+ if(pressed)return;
+ for(const s of services)paint(s);
+ if(selected)paintDetail(selected);
 }
-function show(s){
- selected=s;list.hidden=true;detail.hidden=false;
- detail.style.setProperty('--accent',s.accent);
- $('#detail strong').textContent=s.label;$('#source').textContent=s.source;
- clearTimeout(returnTimer);returnTimer=setTimeout(back,15000);render();
+function delayBack(){clearTimeout(backTimer);backTimer=setTimeout(back,30000)}
+function show(s,choice=null){
+ selected=s;chooser=choice;list.hidden=true;detail.hidden=false;
+ detail.style.setProperty('--accent',s.accent);set(detail,'.brand',s.label);
+ lastList='';rows.scrollTop=0;delayBack();render();
 }
-function back(){clearTimeout(returnTimer);selected=null;detail.hidden=true;list.hidden=false;render()}
+function back(){clearTimeout(backTimer);selected=null;chooser=null;detail.hidden=true;list.hidden=false;render()}
 $('#back').onclick=back;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
-async function poll(){
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3500);
- try{
-  const res=await fetch('/activity/data',{headers:{'X-Edge-Widget':'activity'},cache:'no-store',signal:controller.signal});
-  if(!res.ok)throw Error();
-  const result=await res.json();
-  if(!Number.isFinite(result.now)||Math.abs(Date.now()-result.now)>10000||services.some(s=>!result[s.id]))throw Error();
-  data=result;failed=false;
- }catch(e){failed=true}
- finally{clearTimeout(timeout);setTimeout(poll,3000);render()}
+document.addEventListener('pointerdown',()=>{pressed=true;if(selected)delayBack()});
+for(const k of ['pointerup','pointercancel','blur'])window.addEventListener(k,()=>{pressed=false});
+rows.addEventListener('scroll',()=>{if(selected)delayBack()},{passive:true});
+function receive(next){
+ if(!Number.isFinite(next.now)||Math.abs(Date.now()-next.now)>10000||services.some(s=>!next[s.id]?.status||!Array.isArray(next[s.id].tasks)))throw Error();
+ if(fresh()&&!pending){
+  for(const s of services){
+   const before=data[s.id].tasks;
+   const done=next[s.id].tasks.find(t=>['done','error'].includes(t.state)&&t.at>=data.now-4000&&before.some(p=>active(p)&&p.title===t.title&&p.project===t.project));
+   if(done){notice([s.label,done.title||done.project, label(done)].filter(Boolean).join(' · '));break}
+  }
+ }
+ data=next;failed=false;
 }
-render();poll();setInterval(render,1000);
+async function poll(){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
+ try{
+  const res=await fetch('/activity/tasks',{headers:{'X-Edge-Widget':'tasks'},cache:'no-store',signal:controller.signal});
+  if(!res.ok)throw Error();
+  receive(await res.json());
+ }catch{failed=true}
+ finally{clearTimeout(timer);setTimeout(poll,3000);render();probe()}
+}
+render();poll();probe();setInterval(render,1000);
 </script>
 </body>
 </html>

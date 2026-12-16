@@ -49,6 +49,15 @@ app.MapGet("/activity/data", (HttpContext ctx) => {
     ctx.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
     return Results.Json(activity.Read());
 });
+app.MapGet("/activity/tasks", (HttpContext ctx) => {
+    // The parent is a data: WebView document. Same-frame fetches can be
+    // classified as cross-site, so require a non-simple header and deny CORS.
+    if (ctx.Request.Headers["X-Edge-Widget"] != "tasks" ||
+        (ctx.Request.Headers.Origin.Count>0 && ctx.Request.Headers.Origin != "http://127.0.0.1:17835"))
+        return Results.NotFound();
+    ctx.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
+    return Results.Json(activity.Tasks());
+});
 app.MapGet("/usage", () => Results.Text(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"usage.html")),"text/html; charset=utf-8"));
 app.MapGet("/usage/data", (HttpContext ctx) => {
     if (ctx.Request.Headers["X-Edge-Widget"] != "usage") return Results.NotFound();
