@@ -207,7 +207,7 @@ internal sealed partial class QuickLauncherView
 
     private void ReadDockAppearance()
     {
-        try { SetDockAppearance(store.ReadAppearance()); }
+        try { SetDockAppearance(store.ReadAppearance(rememberedPages)); }
         catch (Exception error) when (Expected(error))
         {
             SetDockAppearance(new());

@@ -37,6 +37,7 @@ internal static partial class QuickLauncherChecks
         else if (args is ["--quick-launcher-skins"]) RunSkins();
         else if (args is ["--quick-launcher-layouts"]) RunLayouts();
         else if (args is ["--quick-launcher-layouts-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, layouts: true));
+        else if (args is ["--quick-launcher-strips-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, strips: true));
         else if (args is ["--quick-launcher-skins-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, skins: true));
         else if (args is ["--quick-launcher-child"]) DesktopLayerChecks.RunSta(() => RunChild(false));
         else if (args is ["--quick-launcher-dock-child"]) DesktopLayerChecks.RunSta(() => RunChild(true));
@@ -64,7 +65,14 @@ internal static partial class QuickLauncherChecks
     private static void RunSkins() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-skins-child");
     private static void RunLayouts()
     {
-        DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
+        // The 14 native strip windows have independent fixtures. Time them separately
+        // so delays in the profile/shape suite cannot consume the strip watchdog.
+        foreach (var fixture in new[] { "--quick-launcher-layouts-child", "--quick-launcher-strips-child" })
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            DesktopLayerChecks.RunOnFixtureDesktop(fixture, 90_000);
+            Console.WriteLine($"INFO {fixture} completed in {timer.ElapsedMilliseconds} ms.");
+        }
         RunKnob();
     }
 
@@ -84,7 +92,7 @@ internal static partial class QuickLauncherChecks
         finally { exclusive.ReleaseMutex(); }
     }
 
-    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false, bool shortcuts = false, bool clipboard = false, bool library = false)
+    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false, bool shortcuts = false, bool clipboard = false, bool library = false, bool strips = false)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "The launcher window requires a private desktop.");
         var fixture = Directory.CreateTempSubdirectory("propig-quick-launcher-");
@@ -101,6 +109,7 @@ internal static partial class QuickLauncherChecks
             if (clipboard) { CheckClipboard(fixture.FullName); return; }
             if (shortcuts) { CheckShortcutDrops(fixture.FullName); return; }
             if (knobOnly) { CheckKnob(fixture.FullName); return; }
+            if (strips) { CheckCompactStrips(fixture.FullName); return; }
             if (layouts)
             {
                 CheckProfiles(fixture.FullName);

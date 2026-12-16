@@ -173,7 +173,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         else if (value && state != null) EditingHint();
     }
 
-    private void EditingHint() => Say("끌어서 이동 · Ctrl+끌기로 빈칸에 복사 · Shift+클릭으로 범위 선택 · Ctrl+A 전체 선택");
+    private const string EditingHelp = "끌어서 이동 · Ctrl+끌기로 빈칸에 복사 · Shift+클릭으로 범위 선택 · Ctrl+A 전체 선택";
+    private void EditingHint() => Say(EditingHelp);
 
     private Button CreateSlot(int slot)
     {
@@ -442,11 +443,32 @@ internal sealed partial class GeuttunDeckView : UserControl
         });
     }
 
+    private double inlineStatusWidth;
+
+    private void FitActionStatus()
+    {
+        // Keep warnings, pending moves and multi-line progress at full width. The narrow
+        // layout keeps the original two rows so it never obscures the last key or Retry.
+        bool both = LayoutNotice.Visibility == Visibility.Visible && Footer.Visibility == Visibility.Visible;
+        bool inline = inlineStatusWidth > 0 && !both && !feedbackWarning && moving == null &&
+            !RegistrationInProgress && SequenceProgress == null;
+        Grid.SetColumn(ActionStatus, inline ? 1 : 0);
+        Grid.SetColumnSpan(ActionStatus, inline ? 1 : 3);
+        Grid.SetRow(ActionStatus, inline ? 0 : 2);
+        ActionStatus.Width = inline ? inlineStatusWidth : double.NaN;
+        ActionStatus.HorizontalAlignment = inline ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+        if (Feedback.ToolTip is EditingHelp)
+            Feedback.Text = inline ? "끌어서 이동 · Ctrl+끌기로 복사" : EditingHelp;
+        LayoutNotice.Margin = new Thickness(3, inline ? 0 : 3, 3, 0);
+        Footer.Margin = new Thickness(3, inline ? 0 : 4, 3, 0);
+    }
+
     private void SyncFooter()
     {
         var priority = feedbackWarning || moving != null || launching || RegistrationInProgress || SequenceProgress != null;
         Footer.Visibility = Feedback.Text.Length > 0 && (priority || LayoutNotice.Visibility != Visibility.Visible)
             ? Visibility.Visible : Visibility.Collapsed;
+        FitActionStatus();
     }
 
     private void Display()

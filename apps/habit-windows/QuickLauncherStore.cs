@@ -408,9 +408,59 @@ internal sealed partial class QuickLauncherStore
         public int Version { get; set; } = 1;
         public LauncherAppearance? Value { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? ConfirmedGroups { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, int>? PageStarts { get; set; }
+        [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
     }
 
-    internal LauncherAppearance ReadAppearance() => Appearance(null);
+    internal LauncherAppearance ReadAppearance() => ReadAppearance(null);
+    internal LauncherAppearance ReadAppearance(Dictionary<string, int>? remembered)
+    {
+        var saved = AccessAppearance();
+        if (remembered != null && saved.PageStarts is { Count: <= MaxProfiles } starts)
+            foreach (var (id, slot) in starts)
+                if ((id == DefaultProfileId || Guid.TryParseExact(id, "N", out _)) && slot is > 0 and < MaxGroups)
+                    remembered.TryAdd(id, slot);
+        return CompatibleAppearance(saved.Value) ?? new();
+    }
+
+    // View state belongs to the local appearance, never the shared button definitions.
+    // Keep the first logical slot so a different number of rows can still reveal it.
+    internal void SavePageStart(LauncherState current, int slot)
+    {
+        if (slot is < 0 or >= MaxGroups) throw new ArgumentOutOfRangeException(nameof(slot));
+        var id = current.ActiveProfileId;
+        string[]? full = null;
+        HashSet<string>? expired = null;
+        bool Save(AppearanceFile saved)
+        {
+            if ((saved.PageStarts?.GetValueOrDefault(id) ?? 0) == slot) return false;
+            var starts = saved.PageStarts ??= new();
+            if (slot != 0 && starts.Count >= MaxProfiles && !starts.ContainsKey(id))
+            {
+                if (expired == null)
+                {
+                    full = starts.Keys.ToArray();
+                    return false;
+                }
+                foreach (var stale in expired) starts.Remove(stale);
+                if (starts.Count >= MaxProfiles) throw new InvalidOperationException(Stale);
+            }
+            if (slot == 0) starts.Remove(id);
+            else starts[id] = slot;
+            if (starts.Count == 0) saved.PageStarts = null;
+            return true;
+        }
+        AccessAppearance(Save);
+        if (full == null) return;
+        // An older window can be missing newly created profiles. Only reclaim space
+        // at capacity, with a fresh profile list and without nesting the file locks.
+        var latest = Read();
+        if (latest.Revision != current.Revision || latest.ActiveProfileId != id)
+            throw new InvalidOperationException(Stale);
+        expired = full.Except(latest.Profiles.Select(profile => profile.Id)).ToHashSet();
+        AccessAppearance(Save);
+    }
+
     internal LauncherAppearance SaveAppearance(LauncherAppearance value)
     {
         var compatible = CompatibleAppearance(value);
@@ -427,6 +477,19 @@ internal sealed partial class QuickLauncherStore
 
     private LauncherAppearance Appearance(LauncherAppearance? change, bool? folded = null)
     {
+        var saved = AccessAppearance(state =>
+        {
+            var previous = state.Value ?? new();
+            var next = (change ?? previous) with { Folded = folded ?? previous.Folded };
+            if (CompatibleAppearance(previous) == CompatibleAppearance(next)) return false;
+            state.Value = next;
+            return true;
+        });
+        return CompatibleAppearance(saved.Value) ?? new();
+    }
+
+    private AppearanceFile AccessAppearance(Func<AppearanceFile, bool>? update = null)
+    {
         var path = AppearancePath;
         var info = new FileInfo(path);
         if (info.Exists && info.Length > 8192) throw new InvalidDataException("빠른 실행 모양 설정 파일이 너무 큽니다.");
@@ -434,20 +497,12 @@ internal sealed partial class QuickLauncherStore
         var changed = false;
         try
         {
-            var saved = file.ReadOrUpdate(() => new(),
-                change == null && folded == null ? null : state =>
-                {
-                    var previous = state.Value ?? new();
-                    var next = (change ?? previous) with { Folded = folded ?? previous.Folded };
-                    changed = CompatibleAppearance(previous) != CompatibleAppearance(next);
-                    if (changed) state.Value = next;
-                },
+            return file.ReadOrUpdate(() => new(), update == null ? null : state => changed = update(state),
                 inspect: state =>
                 {
                     if (state.Version != 1 || state.Value != null && !ValidAppearance(CompatibleAppearance(state.Value)))
                         throw new InvalidDataException("빠른 실행 모양 설정의 형식과 버전을 확인해 주세요.");
                 }, shouldWrite: () => changed);
-            return CompatibleAppearance(saved.Value) ?? new();
         }
         catch (JsonException error) { throw new InvalidDataException("빠른 실행 모양 설정을 읽을 수 없습니다.", error); }
     }

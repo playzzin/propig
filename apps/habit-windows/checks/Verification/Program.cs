@@ -10,7 +10,7 @@ namespace Geuttun.Verify;
 // sign-in, listens on the installed app's activation channel or adds shortcuts.
 internal static class Program
 {
-    private const string Edition = "20261217-b48";
+    private const string Edition = "20261217-r3";
     private const string Channel = "geuttun-verification-" + Edition;
     private const string Title = "그뚠뎃 · 검증용";
 

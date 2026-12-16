@@ -43,6 +43,7 @@ internal static partial class QuickLauncherChecks
         try
         {
             if (touchOnly) { CheckTouchLauncher(temp.FullName); return; }
+            CheckPageReturn(temp.FullName);
             CheckCrossWindowHistory(temp.FullName);
             CheckTransactions(temp.FullName);
             CheckInterruptedGroup(temp.FullName);
@@ -223,6 +224,88 @@ internal static partial class QuickLauncherChecks
             CheckLockedDraft(dock, store, original[0].Id);
         }
         finally { host.Close(); app.Shutdown(); temp.Delete(true); }
+    }
+
+    private static void CheckPageReturn(string root)
+    {
+        const string scope = "page-return";
+        var store = new QuickLauncherStore(root, scope);
+        var doc = store.Read();
+        var first = doc.ActiveProfileId;
+        LauncherState Fill(LauncherState current)
+        {
+            for (int i = 0; i < 10; i++)
+                current = store.Add(current.Revision, null, $"버튼 {i + 1}", [Web($"https://example.org/page/{i}")]);
+            return current;
+        }
+        doc = Fill(doc);
+        var older = doc;
+        var profilePath = store.FilePath;
+        var appearance = QuickLauncherStore.AppearancePathFor(root, scope);
+        store.SaveAppearance(new(ShowNames: true));
+        var extra = JsonNode.Parse(File.ReadAllText(appearance))!.AsObject();
+        extra["NextTheme"] = 7;
+        File.WriteAllText(appearance, extra.ToJsonString());
+        void Open(int expected, params Key[] keys)
+        {
+            var before = File.ReadAllBytes(profilePath);
+            var host = new Window { Width = 390, Height = 640, ShowInTaskbar = false };
+            var fresh = new QuickLauncherStore(root, scope);
+            using var dock = new QuickLauncherView(fresh, () => host.IsVisible,
+                _ => throw new InvalidOperationException("Paging invoked a shortcut."),
+                _ => throw new InvalidOperationException("Paging activated an app."));
+            dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { });
+            try
+            {
+                host.Content = dock;
+                host.Show(); host.Activate(); Pump();
+                string wanted = "QuickLauncherRun-" + fresh.Read().Groups[expected].Id;
+                Check(Locate<ButtonBase>(dock, wanted) is { IsVisible: true }, $"Expected saved launcher slot {expected + 1}.");
+                foreach (var action in keys)
+                {
+                    Check(GeuttunDeckInspectorChecks.SendKey(host, action), "Manual launcher page switch.");
+                    Pump();
+                }
+            }
+            finally { host.Close(); Pump(); }
+            Check(File.ReadAllBytes(profilePath).SequenceEqual(before), "Reading and paging do not change profile bytes.");
+        }
+        Open(0, Key.PageDown);
+        Open(4);
+        doc = Fill(store.AddProfile(doc.Revision, "프로젝트"));
+        var second = doc.ActiveProfileId;
+        Open(0, Key.PageDown, Key.PageDown);
+        doc = store.SelectProfile(doc.Revision, first);
+        Open(4);
+        doc = store.SetButtonCount(doc.Revision, 3);
+        Open(4, Key.PageUp);
+        Open(0);
+        doc = store.SelectProfile(doc.Revision, second);
+        Open(8);
+        Check(store.ReadAppearance().ShowNames && JsonNode.Parse(File.ReadAllText(appearance))!["NextTheme"]!.GetValue<int>() == 7,
+            "Appearance and unknown fields survive page changes.");
+        var intact = File.ReadAllBytes(appearance);
+        using (File.Open(appearance, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Open(8, Key.PageUp);
+        Check(File.ReadAllBytes(appearance).SequenceEqual(intact), "Locked preferences remain untouched.");
+        Open(8);
+        store.SavePageStart(older, 4);
+        var remembered = new Dictionary<string, int>();
+        store.ReadAppearance(remembered);
+        Check(remembered.GetValueOrDefault(second) == 8 && remembered.GetValueOrDefault(first) == 4,
+            "Paging in an older window must not erase a newer profile's position.");
+        var full = JsonNode.Parse(File.ReadAllText(appearance))!.AsObject();
+        var positions = new JsonObject { [second] = 8 };
+        while (positions.Count < QuickLauncherStore.MaxProfiles) positions[Guid.NewGuid().ToString("N")] = 2;
+        full["PageStarts"] = positions;
+        File.WriteAllText(appearance, full.ToJsonString());
+        doc = store.SelectProfile(doc.Revision, first);
+        store.SavePageStart(doc, 6);
+        remembered.Clear();
+        store.ReadAppearance(remembered);
+        Check(remembered.Count == 2 && remembered[second] == 8 && remembered[first] == 6,
+            "Reclaim inactive positions only when the preferences are full.");
+        Console.WriteLine("PASS launcher remembers a manually selected page by profile across reopen and row changes, preserving locked and unknown settings.");
     }
 
     private static void CheckLockedDraft(QuickLauncherView dock, QuickLauncherStore store, string id)

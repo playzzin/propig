@@ -112,6 +112,10 @@ internal sealed partial class GeuttunDeckView
     private bool HistoryKeyFocus()
     {
         var focus = Keyboard.FocusedElement;
+        // Following a key to another page and returning via a tab should not lose the last
+        // edit. Open pickers and text inputs retain their own keyboard handling.
+        if (XlPager.IsKeyboardFocusWithin && !IsXLDropDownOpen && !InWidgetSettings &&
+            (PageChips.IsKeyboardFocusWithin || focus == Previous || focus == Next || focus == Pages)) return true;
         if (ReferenceEquals(focus, this) || ProfileTools.IsKeyboardFocusWithin || ProfileChips.IsKeyboardFocusWithin ||
             EditActions.IsKeyboardFocusWithin || focus is Button button && buttons.Contains(button)) return true;
         var source = focus as DependencyObject;
@@ -125,6 +129,12 @@ internal sealed partial class GeuttunDeckView
 
     private void WireRegistration(Button button, int slot)
     {
+        // WPF does not focus a button on a right click. Esc must not leave Delete
+        // targeting a previously focused shortcut when the menu is dismissed.
+        button.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            if (!e.Handled && !editing && !InWidgetSettings && CanUseLayoutHistory()) button.Focus();
+        };
         bool Focused() => current() && IsLoaded && ReferenceEquals(Keyboard.FocusedElement, button);
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {

@@ -301,7 +301,6 @@ internal static partial class QuickLauncherChecks
         CheckLauncherInteraction(root);
         CheckLayoutConfig(root);
         CheckAppSwitching(root);
-        CheckCompactStrips(root);
     }
 
     private static void CheckProfileHubs(string root)

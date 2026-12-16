@@ -106,7 +106,28 @@ internal sealed partial class GeuttunDeckView
         ? SingleProfile && ActualWidth >= 620
         : ActualWidth >= 580 || SingleProfile && ActualWidth >= 360);
     private double ProfileWidth => ProfileRail.Visibility != Visibility.Visible ? 0 :
-        ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166;
+        (ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166)
+        + Math.Max(touchTarget - 27, 0) + Math.Max(touchTarget - 25, 0);
+
+    private double touchTarget;
+    private (Control Control, double Width, double Height)[]? regularTargets;
+
+    private void FitTouchTargets(double target)
+    {
+        if (target == touchTarget) return;
+        // Fixed-width profile and settings controls can still be smaller than a fingertip
+        // after scaling the surrounding grid. Restore their normal minima off the panel.
+        regularTargets ??= new Control[] { XlProfiles, ProfileMenu, NewProfile, FindKey, Edit, ModelPitch,
+                DeckTools, UndoNotice, Pages, Previous, Next, PageMenu }
+            .Select(control => (control, control.MinWidth, control.MinHeight)).ToArray();
+        foreach (var (control, width, height) in regularTargets)
+        {
+            control.MinWidth = Math.Max(width, target);
+            control.MinHeight = Math.Max(height, target);
+        }
+        touchTarget = target;
+        screenButtons = null;
+    }
 
     private void UpdateProfileVisibility()
     {
@@ -121,13 +142,20 @@ internal sealed partial class GeuttunDeckView
         FitStatusText();
         FitWelcome();
         // Large horizontal touch panels need larger navigation targets, without changing the key numbers.
-        var touch=!editing && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
-        double zoom=touch ? Math.Min(1.48,Math.Min(ActualHeight/480,ActualWidth/1450)) : 1;
+        var touch = !editing && !InWidgetSettings && ActualHeight >= 300 && ActualWidth >= 1200 && ActualWidth >= 2.65 * ActualHeight;
+        double zoom = touch ? Math.Clamp(Math.Min(ActualHeight / 480, ActualWidth / 1450), 1, 1.48) : 1;
         if (!touch && !editing && !InWidgetSettings && host?.IsDeckFullscreen == true)
             zoom = Math.Clamp(Math.Min(ActualWidth / 1160, ActualHeight / 680), 1, 2.5);
         if(Math.Abs(Layout.LayoutTransform.Value.M11-zoom)>.01)
             Layout.LayoutTransform=zoom==1 ? System.Windows.Media.Transform.Identity : new System.Windows.Media.ScaleTransform(zoom,zoom);
-        MonitorRow.MaxWidth=touch?930:double.PositiveInfinity;
+        FitTouchTargets(touch ? Math.Ceiling(45 / Layout.LayoutTransform.Value.M11) : 0);
+        MonitorRow.MaxWidth = touch ? 1200 : double.PositiveInfinity;
+        // The 200% setting on a 720-pixel panel leaves 360 DIPs. Trim decorative gaps
+        // first, keeping five complete rows and both sets of touch controls usable.
+        bool shortPanel = touch && ActualHeight < 400;
+        Layout.Margin = shortPanel ? new Thickness(8, 2, 8, 3) : new Thickness(8, 3, 8, 6);
+        XlHeader.Margin = shortPanel ? new Thickness(5, 1, 5, 2) : new Thickness(5, 2, 5, 5);
+        MonitorRow.Margin = shortPanel ? new Thickness(11, 4, 5, 1) : new Thickness(11, 7, 5, 2);
         if (Gathered) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
         UpdateProfileVisibility();
@@ -145,7 +173,7 @@ internal sealed partial class GeuttunDeckView
         GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
-        DeckBody.Margin = new Thickness(ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
+        DeckBody.Margin = new Thickness(shortPanel || ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
         PaintProfiles();
         PaintPages();
         PaintScreens();
@@ -158,6 +186,11 @@ internal sealed partial class GeuttunDeckView
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             FontWeight = selected ? FontWeights.Bold : FontWeights.Normal };
         var chip = new Button { Style = (Style)FindResource("XlNavigation"), ToolTip = name, MaxWidth = maxWidth };
+        if (touchTarget > 0)
+        {
+            chip.MinHeight = touchTarget;
+            chip.MinWidth = Math.Min(maxWidth, touchTarget);
+        }
         if (monitor && selected)
         {
             // Keep the same hit target and caption width, including in high contrast.
@@ -239,10 +272,10 @@ internal sealed partial class GeuttunDeckView
         bool add = !SingleRow && room >= 160 && profiles.Count < GeuttunDeckStore.MaxProfiles;
         NewProfile.IsEnabled = add;
         NewProfile.Visibility = add ? Visibility.Visible : Visibility.Collapsed;
-        room = Math.Max(0, room - (add ? 60 : 30));
+        room = Math.Max(0, room - (add ? 2 : 1) * (Math.Max(27, touchTarget) + 3));
         bool overflow = profiles.Count > 1 && room < profiles.Count * 90;
         XlProfiles.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
-        if (overflow) room = Math.Max(0, room - 29);
+        if (overflow) room = Math.Max(0, room - Math.Max(25, touchTarget) - 4);
         int count = overflow ? Math.Clamp((int)(room / 90), 1, profiles.Count) : profiles.Count;
         int start = Math.Clamp(index - count / 2, 0, profiles.Count - count);
         // The active chip also carries an 18 DIP profile icon. Reserve its space before sharing the rest.
@@ -356,6 +389,16 @@ internal sealed partial class GeuttunDeckView
         double width = MonitorSpace.ActualWidth;
         if (width <= 0) return;
         var choices = screenChoices;
+        // Reserve a stable space for the receipt before a command starts. Do not shrink
+        // screen targets or turn full screen names into numbers just to show a receipt.
+        var minimum = width / choices.Length >= 90 ? 90 : 44;
+        var space = Math.Min(314, Math.Floor(width - minimum * choices.Length));
+        // Leave room for the longest built-in direction, e.g. “5 · 아래 오른쪽”.
+        if (minimum == 90 && space >= 178)
+            space = Math.Max(178, Math.Min(space, Math.Floor(width - 100 * choices.Length)));
+        inlineStatusWidth = space >= 178 ? space : 0;
+        FitActionStatus();
+        width -= inlineStatusWidth;
         int perRow = Math.Clamp((int)(width / 32), 1, choices.Length);
         int rows = (choices.Length + perRow - 1) / perRow;
         int columns = (choices.Length + rows - 1) / rows;
@@ -376,9 +419,9 @@ internal sealed partial class GeuttunDeckView
             var caption = compact && screen.Id != null ? i.ToString() : screen.Label;
             var chip = Chip(caption, $"실행 화면 {description}", "GeuttunXLMonitor-" + (screen.Id ?? "auto"), selected,
                 () => SelectScreen(screen), 110);
-            chip.Padding = new Thickness(compact ? 1 : 5, 3, compact ? 1 : 5, 3);
+            chip.Padding = new Thickness(compact ? 1 : 2, 3, compact ? 1 : 2, 3);
             chip.Margin = new Thickness(1, rows > 1 ? 1 : 0, 1, rows > 1 ? 1 : 0);
-            chip.MinHeight = 28;
+            chip.MinHeight = Math.Max(28, touchTarget);
             MonitorChips.Children.Add(chip);
             if (selected) selectedButton = chip;
         }

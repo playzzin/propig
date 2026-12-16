@@ -165,7 +165,7 @@
             <DockPanel x:Name="ProfileRail" Grid.Column="1" LastChildFill="False">
                 <StackPanel x:Name="ProfileChips" Orientation="Horizontal" VerticalAlignment="Center"
                             AutomationProperties.Name="그뚠뎃 프로필" KeyboardNavigation.DirectionalNavigation="Contained"/>
-                <ComboBox x:Name="XlProfiles" Style="{DynamicResource XlList}" Background="{DynamicResource DeckLauncherSlot}" Width="25" MinHeight="26"
+                <ComboBox x:Name="XlProfiles" Tag="ArrowOnly" Style="{DynamicResource XlList}" Background="{DynamicResource DeckLauncherSlot}" Width="25" MinHeight="26"
                           Visibility="Collapsed" Margin="0,0,4,0" VerticalAlignment="Center" MaxDropDownHeight="300"
                           AutomationProperties.Name="그뚠뎃 프로필 전체 목록" ToolTip="모든 프로필 보기"/>
                 <Button x:Name="NewProfile" Content="＋" Width="27" FontSize="15" Padding="0" Style="{DynamicResource XlNavigation}"
@@ -436,7 +436,7 @@
         </Grid>
         <Grid x:Name="MonitorRow" Grid.Row="4" Margin="11,7,5,2">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
@@ -460,8 +460,7 @@
                           Stretch="Uniform" Data="M0,3 H4 M8,3 H16 M0,11 H9 M13,11 H16 M4,1 H8 V5 H4 Z M9,9 H13 V13 H9 Z"/>
                 </Button>
             </StackPanel>
-        </Grid>
-        <StackPanel Grid.Row="5">
+        <StackPanel x:Name="ActionStatus" Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Center">
         <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
             <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{DynamicResource XlChip}"
                     AutomationProperties.Name="실행 취소"/>
@@ -475,6 +474,7 @@
                        FontSize="12" Foreground="{DynamicResource HabitMuted}" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
         </StackPanel>
+        </Grid>
         <Border x:Name="ReadProblem" Visibility="Collapsed" Grid.RowSpan="6" Margin="0,2"
                 Background="{DynamicResource HabitWidgetSurface}" CornerRadius="12">
             <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"

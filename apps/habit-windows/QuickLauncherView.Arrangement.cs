@@ -187,6 +187,18 @@ internal sealed partial class QuickLauncherView
         int relative=old>=0 ? old%CountPerPage : 0;
         dockPage=page; RenderDock();
         if((refocus||old>=0) && slotFocus.TryGetValue(page*CountPerPage+Math.Min(relative,slotFocus.Count-1),out var first)) first.Focus();
+        // Only a deliberate page change becomes the next starting point. Automatic
+        // reveals, keyboard focus recovery and display reflow stay local to this view.
+        if (state is { } current && Live && shownProfile == current.ActiveProfileId)
+        {
+            var slot = dockPage * CountPerPage;
+            rememberedPages[current.ActiveProfileId] = slot;
+            try { store.SavePageStart(current, slot); }
+            catch (Exception error) when (Expected(error))
+            {
+                Say("페이지를 열었어요. 다시 열 때 표시할 위치는 저장하지 못했어요.", true);
+            }
+        }
         return true;
     }
 

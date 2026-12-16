@@ -113,7 +113,13 @@ internal sealed partial class Preview
         var nextProfile = FindButton(dock, "QuickLauncherProfileNext") ?? throw new InvalidOperationException("No next profile.");
         nextProfile.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextProfile));
         Drain();
-        if (store.LinkedLauncher.Read().Groups.Count != 6) throw new InvalidOperationException("No overflow profile.");
+        var overflow = store.LinkedLauncher.Read();
+        if (overflow.Groups.Count != 6) throw new InvalidOperationException("No overflow profile.");
+        var lastKey = "QuickLauncherRun-" + overflow.Groups[^1].Id;
+        var nextPage = FindButton(dock, "QuickLauncherPageNext") ?? throw new InvalidOperationException("No next page.");
+        nextPage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextPage));
+        Drain();
+        if (FindButton(dock, lastKey) == null) throw new InvalidOperationException("The next page did not appear.");
         var another = dock.WidgetBounds.Size;
         dock.Close();
         Drain();
@@ -121,6 +127,7 @@ internal sealed partial class Preview
         Drain();
         if (dock == null || launcher == null) throw new InvalidOperationException("No overflow dock.");
         CheckSize(another, dock.WidgetBounds.Size);
+        if (FindButton(dock, lastKey) == null) throw new InvalidOperationException("The last button page did not reopen.");
         Capture(dock, "verification-reopened.png");
         var previous = FindButton(dock, "QuickLauncherProfilePrevious") is { IsVisible: true } back
             ? back : FindButton(dock, "QuickLauncherProfileNext");
@@ -172,6 +179,7 @@ internal sealed partial class Preview
         next.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, next));
         drain();
         var shortcuts = store.LinkedLauncher.FilePath;
+        var lastKey = "QuickLauncherRun-" + store.LinkedLauncher.Read().Groups[^1].Id;
         var bytes = File.ReadAllBytes(shortcuts);
         foreach (var screen in screens)
         {
@@ -187,6 +195,7 @@ internal sealed partial class Preview
             ShowLauncher();
             drain();
             if (dock == null || ProPigWindow.GetMonitor(dock) != screen.Handle || !dock.LauncherTouchSize ||
+                FindButton(dock, lastKey) == null ||
                 Math.Abs(VisualTreeHelper.GetDpi(dock).DpiScaleX - screen.Scale) > .01)
                 throw new InvalidOperationException($"Launcher restored at the wrong scale or display on {label}.");
             var actual = ProPigWindow.WidgetScreenBounds(dock);
@@ -196,7 +205,7 @@ internal sealed partial class Preview
                 Math.Abs(actual.Height - expected.Height * screen.Scale) > 1.5 ||
                 !bytes.SequenceEqual(File.ReadAllBytes(shortcuts)))
                 throw new InvalidOperationException($"Launcher position, size or shortcuts changed on {label}.");
-            Console.WriteLine($"PASS {label} move, save, close and reopen with the same size, location, zoom and profile.");
+            Console.WriteLine($"PASS {label} move, save, close and reopen with the same size, location, zoom, profile and last page.");
         }
     }
 }

@@ -10,6 +10,7 @@ internal static partial class LauncherFeatureChecks
     private static void DeckDisplay()
     {
         if(!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+        HabitApp.EnablePerMonitorDpi();
         var root=Directory.CreateTempSubdirectory();
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -34,7 +35,13 @@ internal static partial class LauncherFeatureChecks
             new[]{"#325677","#265D52","#554478","#805445"}[i%4],new[]{"note","folder","globe","chart"}[i%4]));
         for (int i = 24; i < 32; ++i)
             store.SetKey(page, i, new($"자료 {i + 1}", "web", $"https://example.invalid/{i}", "#275D6A", "globe"));
-        var view=new GeuttunDeckView(store,()=>true,_=>throw new InvalidOperationException());
+        var original = store.ActiveProfile(store.Read());
+        store.AddProfile("내 작업");
+        store.SelectProfile(original);
+        var displays = Enumerable.Range(1, 6).Select(n =>
+            new WindowsLaunchMonitor.Display(n.ToString("D32"), "test" + n, $"{n} · 화면", n, n == 2)).ToArray();
+        var view=new GeuttunDeckView(store,()=>true,_=>throw new InvalidOperationException(),
+            new GeuttunDeckLauncher(new WindowsLaunchMonitor(() => displays), _ => throw new InvalidOperationException()));
         var host=new Window {Title="그뚠xl",WindowStyle=WindowStyle.None,ShowInTaskbar=false,Width=900,Height=600,
             Content=new Viewbox {Child=view,Stretch=System.Windows.Media.Stretch.Uniform}};
         try
@@ -49,6 +56,7 @@ internal static partial class LauncherFeatureChecks
                 keys.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
                 $"2560x720 WPF touch render {keys.Length} keys, smallest {keys.Min(b=>b.ActualWidth):F0}x{keys.Min(b=>b.ActualHeight):F0}");
             VerifyTouchGrid(view, 8, 4);
+            VerifyTouchCommands(view);
             foreach (var (width,height) in new[]{(2048,576),(1707,480),(1463,411),(1280,360),(3840,2160)})
             {
                 view.Width=width;
@@ -57,6 +65,7 @@ internal static partial class LauncherFeatureChecks
                 Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
                 var visible=((UniformGrid)view.FindName("Keys")).Children.OfType<Button>().Where(b=>b.IsVisible).ToArray();
                 VerifyTouchGrid(view, 8, 4);
+                if (width != 3840) VerifyTouchCommands(view);
                 Pass(visible.Length==keys.Length && visible.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
                     $"{width}x{height} logical desktop, {visible.Length} accessible targets, min {visible.Min(b=>b.ActualWidth):F0}x{visible.Min(b=>b.ActualHeight):F0}");
                 if(width==1707) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled.png");
@@ -70,12 +79,33 @@ internal static partial class LauncherFeatureChecks
             host.UpdateLayout();
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             VerifyTouchGrid(view, 10, 5);
+            VerifyTouchCommands(view);
             GeuttunDeckEditorFlowChecks.Capture(view, "deck-50-scaled-200.png");
             host.Hide();
             Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
             Pass(view.ActiveLiveTimerCount==0,"hidden time/volume keys stop sampling");
         }
         finally {host.Close();app.Shutdown();root.Delete(true);}
+    }
+
+    private static void VerifyTouchCommands(GeuttunDeckView deck)
+    {
+        var tools = new[] { "XlProfiles", "ProfileMenu", "FindKey", "ModelPitch", "Edit", "DeckTools" }
+            .Select(name => (Control)deck.FindName(name)).ToList();
+        foreach (var name in new[] { "ProfileChips", "PageChips", "MonitorChips" })
+            tools.AddRange(((Panel)deck.FindName(name)).Children.OfType<Button>());
+        var boxes = new List<Rect>();
+        foreach (var button in tools)
+        {
+            var area = button.TransformToAncestor(deck).TransformBounds(new Rect(button.RenderSize));
+            var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+            if (!button.IsVisible || area.Width < 44 || area.Height < 44 || !new Rect(deck.RenderSize).Contains(area) ||
+                boxes.Any(b => Rect.Intersect(b, area) is { Width: > .01, Height: > .01 }) ||
+                deck.InputHitTest(center) is not DependencyObject hit || hit != button && !button.IsAncestorOf(hit))
+                throw new InvalidOperationException($"Touch command {button.Name} ({System.Windows.Automation.AutomationProperties.GetName(button)}) at {deck.RenderSize}, area {area}.");
+            boxes.Add(area);
+        }
+        Pass(boxes.Count >= 16, $"touch commands at {deck.RenderSize}, {boxes.Count} center hits, min {boxes.Min(b => b.Width):F1}x{boxes.Min(b => b.Height):F1} DIP");
     }
 
     private static void VerifyTouchGrid(GeuttunDeckView deck, int columns, int rows)

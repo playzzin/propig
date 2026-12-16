@@ -16,6 +16,9 @@ internal static partial class GeuttunDeckEditorFlowChecks
     {
         if (!child) { DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child"); return; }
         Check(DesktopLayerChecks.OnFixtureDesktop(),"Private fixture desktop required.");
+        // Match both app entry points before WPF creates the first HWND. Otherwise a system-DPI
+        // fixture reports the primary scale even on a 100% touch display.
+        HabitApp.EnablePerMonitorDpi();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
