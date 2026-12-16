@@ -529,6 +529,7 @@ export default function CompanyGlobalIntroduction() {
             </button>
             <div className={styles.jumpLinks}>
               <a href="#company-overview" className={styles.brandsLink}>네 브랜드 <span aria-hidden="true">↓</span></a>
+              <a href="#company-goals" className={styles.brandsLink}>목표 <span aria-hidden="true">↓</span></a>
               <a href="#dashboard2-operating" className={styles.brandsLink}>일하는 방식 <span aria-hidden="true">↓</span></a>
             </div>
           </div>
