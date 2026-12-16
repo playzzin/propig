@@ -495,7 +495,8 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshRegistration()
     {
-        if (state == null || copiedBinding is { } source && !store.Profiles(state).Any(p => p.Id == source.Profile))
+        if (state == null || copiedBinding is { } source && !store.Profiles(state).Any(p => p.Id == source.Profile) ||
+            copiedBinding?.Cut is { } cut && !store.SourceKeyMatches(state, cut.Profile, cut.PageId, cut.Slot, cut.Key))
             copiedBinding = null;
         ClearDropHint();
         resolving?.Cancel();

@@ -51,8 +51,9 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshDragSource()
     {
-        var slot = dragging is { } drag && state != null && Page?.Id == drag.Origin.PageId &&
-            store.ActiveProfile(state) == drag.Origin.Profile ? drag.Origin.Slot : -1;
+        var origin = dragging?.Origin ?? copiedBinding?.Cut;
+        var slot = origin != null && state != null && Page?.Id == origin.PageId &&
+            store.SourceKeyMatches(state, origin.Profile, origin.PageId, origin.Slot, origin.Key) ? origin.Slot : -1;
         for (var i = 0; i < buttons.Count; i++)
             if (GetKeyDragSource(buttons[i]) != (i == slot))
             {

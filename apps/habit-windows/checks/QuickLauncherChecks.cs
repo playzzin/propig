@@ -82,7 +82,12 @@ internal static partial class QuickLauncherChecks
             });
             _ = new WidgetThemeResources(app);
             if (library) { CheckProgramLibrary(fixture.FullName); return; }
-            if (clipboard) { CheckClipboard(fixture.FullName); return; }
+            if (clipboard)
+            {
+                CheckClipboard(fixture.FullName);
+                CheckNormalShortcuts(fixture.FullName);
+                return;
+            }
             if (shortcuts) { CheckShortcutDrops(fixture.FullName); return; }
             if (knobOnly) { CheckKnob(fixture.FullName); return; }
             if (layouts)

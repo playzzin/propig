@@ -53,12 +53,24 @@ internal sealed partial class QuickLauncherView
         Save(at,()=>store.MoveTo(at.Revision,source,slot),$"{slot+1}번 칸으로 옮겼습니다.",source);
         return true;
     }
-    private void AddMoveMark(Grid surface,bool selected)
+    private Border? cutMark;
+
+    private void PaintCutMark()
+    {
+        if (cutMark?.Parent is Grid previous) previous.Children.Remove(cutMark);
+        cutMark = null;
+        if (editingLayout || clip?.Button is not { Move: true } cut || cut.Profile != state?.ActiveProfileId ||
+            !dockButtons.TryGetValue(cut.Group.Id, out var button) || button.Content is not Grid art) return;
+        cutMark = Identify(AddMoveMark(art, true), "QuickLauncherCutSource", "이동할 바로가기");
+    }
+
+    private Border AddMoveMark(Grid surface,bool selected)
     {
         var icon=GlyphLabel("\uE72A",7.5);icon.Foreground=selected?Colors.SheetInk:Colors.Dim;
         var grip=new Border { Width=13,Height=9,Child=icon,IsHitTestVisible=false,CornerRadius=new(3),Margin=new(0,0,0,1),
             HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,
             Background=selected?Accent:Colors.Sheet,BorderBrush=Colors.Edge,BorderThickness=new(.65) };
         surface.Children.Add(grip);
+        return grip;
     }
 }

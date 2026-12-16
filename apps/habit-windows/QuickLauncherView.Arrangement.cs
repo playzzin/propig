@@ -199,10 +199,26 @@ internal sealed partial class QuickLauncherView
 
     private void AttachSlotKeys(Button button,int slot)
     {
+        LauncherSlotShortcuts.Attach(button, () => editingLayout, keepDrag: true);
         KeyboardNavigation.SetDirectionalNavigation(button,KeyboardNavigationMode.Contained);
         button.PreviewKeyDown+=(_,e)=>
         {
-            if(e.Handled || busy || dockFolded || !Live || Keyboard.Modifiers!=ModifierKeys.None) return;
+            if(e.Handled || busy || dockFolded || !Live) return;
+            if (e.Key == Key.ImeProcessed && Keyboard.Modifiers == ModifierKeys.Control && button.IsKeyboardFocused &&
+                e.ImeProcessedKey is Key.C or Key.V or Key.X)
+            {
+                e.Handled = HandleTransferKey(e.ImeProcessedKey, button, e.IsRepeat);
+                return;
+            }
+            if (Keyboard.Modifiers!=ModifierKeys.None) return;
+            if (!editingLayout && e.Key == Key.Escape && clip?.Button is { Move: true })
+            {
+                e.Handled = true;
+                clip = null;
+                PaintCutMark();
+                Say("이동을 취소했어요.");
+                return;
+            }
             int first=dockPage*CountPerPage;
             int dest;
             if(e.Key==Key.Home) dest=first;
@@ -417,6 +433,7 @@ internal sealed partial class QuickLauncherView
             else {var empty=EmptySlot(at,slot,cell);host.Children.Add(empty);slotFocus[slot]=empty;}
             dockList.Children.Add(host);
         }
+        PaintCutMark();
         ArrangeDockArt(); PaintLayoutMode(); ReportRows();
     }
 
@@ -490,7 +507,8 @@ internal sealed partial class QuickLauncherView
             content.Children.Add(fit);
         }
         AddFaceFocus(button,content,cell); button.Content=content;
-        AutomationProperties.SetHelpText(button,"이 칸에 바로가기를 등록합니다. Enter 또는 Ctrl+V도 사용할 수 있습니다.");
+        if (!editingLayout) button.ToolTip = text + "\n" + LauncherSlotShortcuts.VacancyHint;
+        AutomationProperties.SetHelpText(button,"Enter로 바로가기를 등록합니다. " + LauncherSlotShortcuts.VacancyHint);
         if(editingLayout && moveSource!=null)
         {
             AutomationProperties.SetName(button,$"{absolute+1}번 빈칸에 선택한 바로가기 놓기");

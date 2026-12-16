@@ -25,6 +25,7 @@ internal sealed partial class QuickLauncherView
         writeClipboard(data);
         if (!Valid(at)) return;
         clip = next;
+        PaintCutMark();
         transfer = next.Button is { Move: false } copied
             ? new(store, new Guid(next.Ticket), () => ReferenceEquals(clip, next) && Valid(at) &&
                 state?.ActiveProfileId == copied.Profile && store.Read().Revision == at.Revision,

@@ -41,7 +41,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         ConfigureXLNavigation();
         AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
         {
-            if (!editing && IsLoaded && current() && !appearance.MuteClicks && e.OriginalSource is Button)
+            if (!e.Handled && !editing && IsLoaded && current() && !appearance.MuteClicks && e.OriginalSource is Button)
                 ClickFeedback?.Invoke();
         }), handledEventsToo: true);
         ConfigureRegistration();
@@ -176,6 +176,13 @@ internal sealed partial class GeuttunDeckView : UserControl
     {
         var button = new SlotButton { Tag = slot, Style = (Style)FindResource("XlSlot") };
         AutomationProperties.SetAutomationId(button, $"GeuttunDeckSlot{slot + 1}");
+        LauncherSlotShortcuts.Attach(button, () => editing);
+        button.GotKeyboardFocus += (_, _) =>
+        {
+            if (!editing && copiedBinding?.Cut is { } cut && Page is { } page &&
+                !page.Keys.ContainsKey(slot) && !IsBackSlot(slot) && !IsSequenceRunning)
+                Say($"Ctrl+V로 ‘{cut.Key.Title}’ 키를 {SlotName(slot)}로 이동 · Esc 취소");
+        };
         WirePressLogic(button, slot);
         button.Click += (_, _) =>
         {
@@ -188,6 +195,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             else if (PressSourceAt(slot) is { } press) ActivateTap(press);
             else EditSlot(slot, focusSearch: Page.Keys.GetValueOrDefault(slot) == null);
         };
+        Action? cutFromMenu = null;
         var menu = new ContextMenu();
         button.ContextMenu = menu;
         Action? clearFromMenu = null;
@@ -221,6 +229,16 @@ internal sealed partial class GeuttunDeckView : UserControl
             }
             if (editing && Page?.Keys.GetValueOrDefault(slot)?.Action == "group")
                 AddMenuItem(menu, "키 폴더 열어 편집", () => OpenSelectedGroup(slot), icon: "\uE8B7");
+            if (!editing && Page?.Keys.ContainsKey(slot) == true)
+            {
+                var opened = revision;
+                cutFromMenu = () =>
+                {
+                    if (revision == opened) CutBinding(slot);
+                    else Say("! 배치가 바뀌었습니다. 이동할 키를 다시 선택해 주세요.", warning: true);
+                };
+                AddMenuItem(menu, "키 이동 준비 (Ctrl+X)", cutFromMenu, icon: "\uE8C6");
+            }
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)
             {
@@ -233,6 +251,16 @@ internal sealed partial class GeuttunDeckView : UserControl
                 AddMenuItem(menu, "비우기 (Delete)", clearFromMenu, icon: "\uE74D");
                 AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot), icon: "\uE8AB");
             }
+        };
+        menu.Closed += (_, _) => cutFromMenu = null;
+        menu.PreviewKeyDown += (_, e) =>
+        {
+            if ((e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key) != Key.X ||
+                Keyboard.Modifiers != ModifierKeys.Control || cutFromMenu is not { } cut) return;
+            e.Handled = true;
+            if (e.IsRepeat) return;
+            menu.IsOpen = false;
+            cut();
         };
         WidgetFlyout.Attach(menu);
         button.PreviewMouseLeftButtonDown += (_, e) =>
@@ -485,11 +513,12 @@ internal sealed partial class GeuttunDeckView : UserControl
             button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
                 (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
                 (warning == null ? "" : " · " + warning) +
-                (key == null || key.Action == "none" ? "\n파일·폴더·링크 끌어놓기 · Ctrl+V 붙여넣기" : "");
+                (key == null || key.Action == "none" ? "\n파일·폴더·링크 끌어놓기 · Ctrl+V 붙여넣기" : "") +
+                (editing ? "" : "\n" + (key == null ? LauncherSlotShortcuts.VacancyHint : LauncherSlotShortcuts.Hint));
             var help = "우클릭 또는 F2로 키를 편집합니다. 파일·폴더·링크 또는 단축키를 놓아 등록하고 Ctrl+C로 복사, Ctrl+V로 붙여넣습니다." + gestures;
             AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning
-                : help + " " + warning);
+                : (key == null ? LauncherSlotShortcuts.VacancyHint : LauncherSlotShortcuts.Hint) + ". " + help + " " + warning);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" :
                 "WidgetFlatEdge");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;

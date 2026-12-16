@@ -66,8 +66,13 @@ internal sealed partial class GeuttunDeckView
         var at = RegistrationAt(changes[0].Slot, GeuttunDeckBatchKind.Edit);
         var label = changes.Length == 1 ? null : $"키 {changes.Length}개 비우기";
         var before = state;
+        var restoreFocus = Gathered && slot is int focused && buttons[focused].IsKeyboardFocused;
         if (CommitSlotChanges(at, changes, restoring: false, label: label))
+        {
+            // A collapsed cell cannot receive Ctrl+Z. Prefer the visible add cell to another live key.
+            if (restoreFocus && packedFree >= 0) buttons[packedFree].Focus();
             ShowLayoutNotice(RemovedGroupsNotice(before, state) ?? (changes.Length == 1 ? "비웠어요" : $"키 {changes.Length}개를 비웠어요"));
+        }
     }
 
     private void ApplySelectionColor()

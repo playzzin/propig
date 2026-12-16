@@ -195,6 +195,36 @@ internal sealed partial class GeuttunDeckStore
             .Select(p => new MoveTarget(p.Id, p.Name, Vacancies(state, p, reserved))).ToArray();
     }
 
+    // Cut only publishes a ticket. Validate both ends against the same saved layout on paste,
+    // including a hidden legacy binding which may look like a vacancy in the grid.
+    internal GeuttunDeckState MoveKeyToVacancy(string profile, string from, int slot, GeuttunDeckKey expected, string to, int destination)
+    {
+        List<ReservedDeckKey> reserved = [];
+        return EditLayout(state =>
+        {
+            if (state.ActivePageId != to || !SourceKeyMatches(state, profile, from, slot, expected))
+                throw new InvalidOperationException(Changed);
+            var source = Page(state, from);
+            var target = Page(state, to);
+            CheckWritableSlot(source, slot);
+            CheckWritableSlot(target, destination);
+            if (target.IsGroup && expected.Action == "group")
+                throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
+            if (!Vacancies(state, target, reserved).Contains(destination))
+                throw new InvalidOperationException("다른 빈칸을 선택해 주세요. 원래 키는 그대로 있어요.");
+            RelocateKey(source, slot, target, destination, reserved);
+            return "키 이동";
+        }, protectedSlots: reserved);
+    }
+
+    private static void RelocateKey(GeuttunDeckPage source, int slot, GeuttunDeckPage target, int next, List<ReservedDeckKey> reserved)
+    {
+        var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
+        if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
+        target.Keys.Add(next, source.Keys[slot]);
+        source.Keys.Remove(slot);
+    }
+
     internal GeuttunDeckState MoveKeys(string profile, string from, string to, IReadOnlyDictionary<int, GeuttunDeckKey> expected,
         MoveTarget? preview = null)
     {
@@ -213,14 +243,8 @@ internal sealed partial class GeuttunDeckStore
             if (free.Length < expected.Count)
                 throw new InvalidOperationException($"‘{target.Name}’ 빈칸 {free.Length}개 · {expected.Count}개가 필요해요. 이동하지 않았습니다.");
             int index = 0;
-            foreach (var (slot, key) in expected.OrderBy(pair => pair.Key))
-            {
-                int next = free[index++];
-                var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
-                if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
-                source.Keys.Remove(slot);
-                target.Keys.Add(next, key);
-            }
+            foreach (var slot in expected.Keys.Order())
+                RelocateKey(source, slot, target, free[index++], reserved);
             state.ActivePageId = target.Id;
             return $"키 {expected.Count}개 페이지 이동";
         }, protectedSlots: reserved);

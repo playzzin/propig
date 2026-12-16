@@ -10,7 +10,7 @@ internal sealed partial class GeuttunDeckView
     private ProgramTransfer? transfer;
     private readonly record struct CopiedKey(int Row, int Column, GeuttunDeckKey Key);
     private sealed record CopiedBinding(Guid Token, string Profile, CopiedKey[] Keys, int Rows, int Columns, bool IsBlock,
-        GeuttunDeckPage[] Groups);
+        GeuttunDeckPage[] Groups, Move? Cut);
     private readonly Action<IDataObject> writeClipboard;
     private CopiedBinding? copiedBinding;
 
@@ -24,7 +24,13 @@ internal sealed partial class GeuttunDeckView
     }
 
     // Place only a random reference on the Windows clipboard. Only explicit paste can request an in-process copy.
-    private void CopyBindings(int[] slots, bool isBlock)
+    private void CutBinding(int slot)
+    {
+        if (!editing && !InWidgetSettings && !editorDialogOpen && !IsBackSlot(slot))
+            CopyBindings([slot], isBlock: false, cut: true);
+    }
+
+    private void CopyBindings(int[] slots, bool isBlock, bool cut = false)
     {
         if (!IsLoaded || !current() || launching || RegistrationInProgress || !FlushInspectorEdit() || state == null || Page is not { } page) return;
         var occupied = slots.Where(page.Keys.ContainsKey).ToArray();
@@ -50,18 +56,22 @@ internal sealed partial class GeuttunDeckView
             var keys = occupied.Select(slot => new CopiedKey(slot / columns - top, slot % columns - left, page.Keys[slot])).ToArray();
             var targets = keys.Where(entry => entry.Key.Action == "group").Select(entry => entry.Key.Target).ToHashSet();
             var groups = saved.Pages.Where(group => targets.Contains(group.Id)).Select(group => group with { Keys = new(group.Keys) }).ToArray();
-            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock, groups);
+            var copy = new CopiedBinding(Guid.NewGuid(), profile, keys, height, width, isBlock, groups,
+                cut ? new Move(profile, page.Id, occupied.Single(), keys[0].Key) : null);
             var data = new DataObject();
             data.SetData(BindingFormat, new MemoryStream(copy.Token.ToByteArray(), writable: false), autoConvert: false);
             writeClipboard(data);
             if (!IsLoaded || !current() || state == null || store.ActiveProfile(state) != profile) return;
             copiedProfiles = null;
             copiedBinding = copy;
-            transfer = new(store.LinkedLauncher, copy.Token,
+            transfer = cut ? null : new(store.LinkedLauncher, copy.Token,
                 () => ReferenceEquals(copiedBinding, copy) && IsLoaded && current() && state != null &&
                     store.ActiveProfile(state) == profile,
                 items: () => keys.Select(item => ProgramTransfer.AsButton(item.Key)).ToArray());
-            Say(isBlock ? $"✓ 키 {keys.Length}개 복사됨 · 왼쪽 위에 놓을 키를 선택하고 Ctrl+V를 누르세요."
+            RefreshDragSource();
+            if (!editing) HideLayoutNotice();
+            Say(cut ? $"‘{keys[0].Key.Title}’ 이동 준비 · 빈칸을 Ctrl+클릭한 뒤 Ctrl+V · Esc 취소"
+                : isBlock ? $"✓ 키 {keys.Length}개 복사됨 · 왼쪽 위에 놓을 키를 선택하고 Ctrl+V를 누르세요."
                 : $"✓ ‘{keys[0].Key.Title}’ 복사됨 · 키나 런처 빈칸에서 Ctrl+V");
         }
         catch (ExternalException) { Say("! 클립보드를 사용할 수 없습니다. 잠시 후 다시 복사하세요.", warning: true); }
@@ -75,6 +85,26 @@ internal sealed partial class GeuttunDeckView
             !data.TryGetData<MemoryStream>(BindingFormat, false, out var stream) || stream == null || stream.Length != 16 ||
             new Guid(stream.ToArray()) != copy.Token)
             throw new ArgumentException("이 그뚠뎃 창에서 키를 다시 복사하세요.");
+        if (copy.Cut is { } source)
+        {
+            if (!SameRegistration(at) || !ReferenceEquals(copiedBinding, copy)) return;
+            if (at.Profile != source.Profile)
+                throw new InvalidOperationException("같은 프로필의 빈칸으로 이동하세요. 다른 프로필에는 Ctrl+C로 복사할 수 있어요.");
+            if (at.Keys.ContainsKey(at.Slot))
+                throw new InvalidOperationException("빈칸을 선택한 뒤 Ctrl+V를 누르세요. 원래 키는 그대로 있어요.");
+            try
+            {
+                state = store.MoveKeyToVacancy(source.Profile, source.PageId, source.Slot, source.Key, at.Page, at.Slot);
+                copiedBinding = null;
+                moving = null;
+                Display();
+                FollowPlacedKey(at.Slot);
+                Say("", announce: false);
+                ShowLayoutNotice($"‘{source.Key.Title}’ 키를 {SlotName(at.Slot)}로 옮겼어요");
+            }
+            catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
+            return;
+        }
         if (copy.Groups.Length > 0 && Page?.IsGroup == true)
             throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
         var currentPages = state!.Pages.Where(page => !page.IsGroup).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);

@@ -158,6 +158,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         StopAppSwitch();
         rememberedPages.Clear();
         clip = null;
+        PaintCutMark();
         lastEdit = null;
         lifetime++;
         ClearLayoutEditing(); CloseDockWindows();
