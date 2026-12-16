@@ -347,7 +347,7 @@ internal sealed partial class GeuttunDeckView
             Say("… 등록할 키 확인 중");
             var keys = await ResolveEntries(entries, pending.Token);
             if (!SameRegistration(at) || pending.IsCancellationRequested) return;
-            var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys);
+            var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys, Page?.Unavailable ?? 0);
             if (OfferRegistration(at, changes) && kind == GeuttunDeckBatchKind.Registration)
                 FollowPlacedKey(changes[0].Slot);
         }

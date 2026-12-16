@@ -16,6 +16,17 @@ internal static partial class QuickLauncherChecks
     private static void CheckProfiles(string root)
     {
         CheckBackupProfiles(root);
+        var damaged = new QuickLauncherStore(root, "layout-damaged-backup");
+        SeedDock(damaged, 2);
+        var previous = File.ReadAllBytes(damaged.FilePath);
+        var damagedCopy = Path.Combine(Directory.CreateDirectory(GeuttunDeckSnapshots.FolderFor(damaged.FilePath)).FullName,
+            "groups.json.v1.bak");
+        const string bad = "{\"Version\":1}";
+        File.WriteAllText(damagedCopy, bad);
+        try { damaged.AddProfile(damaged.Read().Revision, "업그레이드"); }
+        catch (IOException) { }
+        Check(File.ReadAllBytes(damaged.FilePath).SequenceEqual(previous) && File.ReadAllText(damagedCopy) == bad,
+            "A version-only backup cannot authorize a launcher upgrade.");
         var store = new QuickLauncherStore(root, "layout-profiles");
         var guest = new QuickLauncherStore(root, null);
         var old = SeedDock(store, 7);

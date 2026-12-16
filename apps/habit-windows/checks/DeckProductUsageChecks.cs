@@ -1,0 +1,271 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using ProPig.Habits;
+
+internal static class DeckProductUsageChecks
+{
+    internal static bool TryRun(string[] args)
+    {
+        if (args is ["--deck-usage"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-usage-child", 180000);
+        else if (args is ["--deck-usage-child"]) DesktopLayerChecks.RunSta(Check);
+        else return false;
+        return true;
+    }
+
+    private static void Need(bool condition, string failure)
+    {
+        if (!condition) throw new InvalidOperationException(failure);
+    }
+
+    private static IEnumerable<T> Visuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T value) yield return value;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var item in Visuals<T>(VisualTreeHelper.GetChild(root, i))) yield return item;
+    }
+
+    private static void Check()
+    {
+        if (!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
+        HabitApp.EnablePerMonitorDpi();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
+        _ = new WidgetThemeResources(app);
+        var folder = Directory.CreateTempSubdirectory("geuttun-usage-");
+        try
+        {
+            var store = new GeuttunDeckStore(folder.FullName, null, GeuttunDeckKind.XL);
+            FirstRun(store);
+            HundredCycles(store, folder.FullName);
+            CheckConcurrentEdit(folder.FullName);
+            CheckArtworkSwap(Path.Combine(folder.FullName, "faces"));
+        }
+        finally { app.Shutdown(); folder.Delete(true); }
+    }
+
+    private static void CheckArtworkSwap(string folder)
+    {
+        static string Art(string pose)
+        {
+            using var file = Application.GetResourceStream(
+                new Uri($"pack://application:,,,/ProPig.Habits;component/Assets/Launcher/geuttun-{pose}.png"))!.Stream;
+            using var data = new MemoryStream();
+            file.CopyTo(data);
+            return GeuttunDeckArtwork.Import(data);
+        }
+        var seen = new List<GeuttunDeckKey>();
+        var store = new GeuttunDeckStore(folder, null, GeuttunDeckKind.XL)
+        {
+            PreviewExternal = key => { seen.Add(key); return "✓"; }
+        };
+        var left = new GeuttunDeckKey("집중", "web", "https://example.org/work", "#24555B", "globe", Art("think"));
+        var right = new GeuttunDeckKey("휴식", "web", "https://example.org/rest", "#40586A", "globe", Art("rest"));
+        var first = store.AddPage("업무").ActivePageId;
+        store.SetKey(first, 0, left);
+        var second = store.AddPage("일상").ActivePageId;
+        store.SetKey(second, 0, right);
+        var deck = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException(),
+            new GeuttunDeckLauncher(start: _ => throw new InvalidOperationException()));
+        var host = new Window { Content = deck, Width = 1050, Height = 570, ShowInTaskbar = false };
+        try
+        {
+            host.Show();
+            var keys = (UniformGrid)deck.FindName("Keys");
+            for (int i = 0; i < 20; i++)
+            {
+                var key = i % 2 == 0 ? left : right;
+                var page = i % 2 == 0 ? first : second;
+                store.SelectPage(page);
+                deck.ReloadProfiles();
+                host.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                var slot = (Button)keys.Children[0];
+                Need(Visuals<Image>(slot).Any(image => image.Source == GeuttunDeckArtwork.Preview(key.Image)) &&
+                     Visuals<TextBlock>(slot).Any(text => text.Text == key.Title) &&
+                     AutomationProperties.GetName(slot).Contains(key.Title) &&
+                     (slot.Background as SolidColorBrush)?.Color.ToString() == "#FF" + key.Color[1..],
+                     $"Wrong key artwork, caption or color at switch {i}.");
+                slot.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, slot));
+                Need(seen.Count == i + 1 && seen[i] == key, "A previous page's target remained active.");
+            }
+            store.SetKey(second, 0, right with { Image = null });
+            deck.ReloadProfiles();
+            host.UpdateLayout();
+            Need(!Visuals<Image>(keys.Children[0]).Any(), "A removed photo survived the page change.");
+            Console.WriteLine("PASS 20 picture switches, title, color, accessibility, activation and fallback after clearing art.");
+        }
+        finally { host.Close(); }
+    }
+
+    private static void CheckConcurrentEdit(string folder)
+    {
+        var store = new GeuttunDeckStore(folder, null, GeuttunDeckKind.XL) { ToggleAudio = (_, _) => "✓ 모의 전환" };
+        var page = store.AddPage("변경 확인").ActivePageId;
+        var original = new GeuttunDeckKey("오디오", "audio", "mic", "#24555B", "globe");
+        store.SetKey(page, 0, original);
+        var seen = new GeuttunDeckStore.LaunchObservation();
+        static void Unexpected(string target) => throw new InvalidOperationException("Unexpected dispatch " + target);
+        store.RunAsync(page, 0, () => true, Unexpected, original, new GeuttunDeckLauncher(start: _ => Unexpected("process")),
+            0, observation: seen).GetAwaiter().GetResult();
+        var partner = new GeuttunDeckStore(folder, null, GeuttunDeckKind.XL);
+        partner.SetKey(page, 0, original with { Title = "동시 편집" });
+        Need(store.ReadAfterLaunch(seen).Pages.Single(p => p.Id == page).Keys[0].Title == "동시 편집",
+            "A concurrent edit must invalidate the dispatch read.");
+        Console.WriteLine("PASS simultaneous write invalidates post-launch feedback.");
+    }
+
+    private static void FirstRun(GeuttunDeckStore store)
+    {
+        var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
+        var host = new ProPigWindow("검사 창", 970, 550, entry.Label);
+        host.UseWidgetFrame();
+        var view = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException());
+        host.Content = view;
+        var placement = new DesktopWidgetPlacement();
+        host.ApplyNativePresentation = view.ApplyPresentation;
+        host.AddWidgetMenu(entry, () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { },
+            change => { placement.Window = change(placement.Window); host.ApplyPresentation(placement); });
+        void Drain() => host.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        void Tap(string name)
+        {
+            var button = (Button)view.FindName(name);
+            Need(button.IsVisible && button.IsEnabled, name + " not available");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Drain();
+        }
+        void Help()
+        {
+            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), Environment.TickCount, Key.F1)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            view.RaiseEvent(e);
+            Drain();
+            Need(e.Handled, "F1 ignored");
+        }
+        try
+        {
+            host.ApplyPresentation(placement);
+            host.Show();
+            Drain();
+            var welcome = (Border)view.FindName("Welcome");
+            Need(welcome.IsVisible && ((Image)view.FindName("WelcomeFace")).Source != null, "Brand welcome missing");
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-welcome.png");
+            var keys = (UniformGrid)view.FindName("Keys");
+            Need(keys.Children.Count == 32 && keys.Children[1] is Button { ToolTip: ToolTip { Content: string tip } } vacant &&
+                tip.Split("Ctrl+V").Length == 2 && AutomationProperties.GetHelpText(vacant).Split("Ctrl+V").Length == 2,
+                "Paste must be announced exactly once, both on hover and for a screen reader.");
+            Help();
+            Tap("WelcomeClose");
+            Need(!welcome.IsVisible && placement.Window.Deck?.HideWelcome == true, "Welcome dismissal did not persist.");
+            Help();
+            Need(welcome.IsVisible, "Help should remain accessible.");
+            Tap("WelcomeLink");
+            Need(!welcome.IsVisible && view.IsEditing, "Quick link did not enter key edit.");
+            var nav = (Button)keys.Children[31];
+            Need(AutomationProperties.GetName(nav).Contains("다음 페이지", StringComparison.Ordinal) &&
+                Visuals<TextBlock>(nav).Any(t => t.IsVisible && t.Text == "다음"),
+                "Do not orphan the final character of the default page caption in the 8-column editor.");
+            Need(Grid.GetRow((Grid)view.FindName("XlPager")) == 0 &&
+                (string)((Button)view.FindName("ProfileBatch")).Content == "프로필 관리",
+                "A single profile needs direct management and one edit toolbar.");
+            var address = Visuals<TextBox>(view).Single(x => x.IsVisible && AutomationProperties.GetName(x) == "동작 대상");
+            var indicator = Visuals<TextBlock>(view).Single(x => AutomationProperties.GetAutomationId(x) == "XLKeySaveState");
+            var retry = Visuals<Button>(view).Single(x => AutomationProperties.GetAutomationId(x) == "XLKeyRetrySave");
+            var path = store.FilePath;
+            if (!File.Exists(path)) store.SelectPage("home");
+            var initial = File.ReadAllBytes(path);
+            var previousStage = path + ".tmp";
+            File.WriteAllText(previousStage, "previous-run");
+            address.Focus();
+            address.Text = "https://example.org/verify";
+            Need(indicator.Text == "입력 중", "Typing must never show a stale success.");
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Need(!view.FlushInspectorEdit(), "Saving over a file which denies replacement must fail.");
+                Drain();
+                Need(retry.IsVisible && address.Text == "https://example.org/verify" && initial.SequenceEqual(File.ReadAllBytes(path)),
+                    "A transient failure lost the draft or changed the saved file.");
+                GeuttunDeckEditorFlowChecks.Capture(host, "usage-retry.png");
+            }
+            retry.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, retry));
+            Drain();
+            Need(!retry.IsVisible && indicator.IsVisible && indicator.Text == "저장됨",
+                $"Retry visibility={retry.IsVisible}, label visibility={indicator.IsVisible}, text={indicator.Text}");
+            Need(File.ReadAllText(previousStage) == "previous-run" &&
+                Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Length == 1,
+                "Leaked an incomplete write or overwrote a previous temporary file.");
+            Need(Visuals<TextBlock>(view).Single(x => AutomationProperties.GetAutomationId(x) == "XLKeyPreviewTitle").Text
+                == "example.org", "The preview must agree with the stored automatic title.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-saved.png");
+            Console.WriteLine("PASS denied replacement preserves input, last good profile and old stage; explicit retry saves the draft.");
+            Tap("ProfileBatch");
+            var menu = ((Button)view.FindName("ProfileMenu")).ContextMenu;
+            Need(menu is { IsOpen: true } && menu.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "프로필 추가…")),
+                "New users must be able to create a profile from the editor.");
+            menu!.IsOpen = false;
+            Drain();
+            Tap("Edit");
+            var home = store.Read().Pages.Single(p => p.Id == "home");
+            Need(!welcome.IsVisible && home.Keys[1] is { Action: "web", Target: "https://example.org/verify" } &&
+                home.Keys[0].Action == "widget" && home.Keys[31].Action == "next-page", "URL replaced a different key.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-registered.png");
+            host.Width = 455;
+            host.Height = 356;
+            Drain();
+            Need(!welcome.IsVisible && keys.ActualWidth > 0 && keys.ActualHeight > 0 &&
+                Grid.GetRow((Grid)view.FindName("XlPager")) == 0, "Compact deck lost its grid or left a blank toolbar.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-compact.png");
+            Console.WriteLine("PASS welcome, F1, web link on first real vacancy, save, compact size and no duplicate prompt.");
+        }
+        finally { host.Close(); }
+    }
+
+    private static void HundredCycles(GeuttunDeckStore store, string directory)
+    {
+        var watch = Stopwatch.StartNew();
+        var original = store.ActiveProfile(store.Read());
+        var other = store.ActiveProfile(store.AddProfile("집중"));
+        string page = store.AddPage("반복").ActivePageId;
+        var dock = store.LinkedLauncher;
+        var state = dock.Add(0, null, "연결", [new("팀 문서", "web", "https://example.org/data")]);
+        var group = state.Groups.Single();
+        var link = state.ActiveProfileId + "/" + group.Id;
+        for (int i = 0; i < 100; i++)
+        {
+            var first = new GeuttunDeckKey("작업 " + i, "timer", (1 + i).ToString(), "#225248", "clock");
+            var second = new GeuttunDeckKey("연결", "launcher-group", link, "#40586A", "grid");
+            store.ApplySlotChanges(other, page, [new(1, null, first), new(2, null, second)], kind: GeuttunDeckBatchKind.Paste);
+            var exchanged = store.SwapKeys(page, 1, 2, first, second);
+            var undone = store.ApplyHistory(false, exchanged)!.Value.State;
+            Need(undone.Pages.Single(p => p.Id == page).Keys[1] == first, "Swap undo " + i);
+            var redone = store.ApplyHistory(true, undone)!.Value.State;
+            Need(redone.Pages.Single(p => p.Id == page).Keys[2] == first, "Swap redo " + i);
+            state = dock.Remove(state.Revision, group.Id);
+            Need(state.Groups.Count == 0, "Launcher clear " + i);
+            state = dock.RestoreCleared(state.Revision, state.ActiveProfileId, group);
+            store.SelectProfile(original);
+            store.SelectProfile(other);
+            var reopened = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+            var persisted = reopened.Read();
+            var keys = persisted.Pages.Single(p => p.Id == page).Keys;
+            Need(reopened.ActiveProfile(persisted) == other && persisted.ActivePageId == page &&
+                keys[1] == second && keys[2] == first && reopened.LinkedLauncher.Read().Groups.Single() is { } loaded &&
+                loaded.Id == group.Id && loaded.Slot == group.Slot, "Reload or group ID changed " + i);
+            store.ApplySlotChanges(other, page, [new(1, second, null), new(2, first, null)]);
+        }
+        foreach (string file in new[] { store.FilePath, dock.FilePath })
+        {
+            var backups = GeuttunDeckSnapshots.FolderFor(file);
+            Need(Directory.GetFiles(backups, "*.json").Length <= GeuttunDeckSnapshots.Limit &&
+                !Directory.EnumerateFiles(backups, "*.tmp").Any(), "Rotation did not bound backups.");
+        }
+        Console.WriteLine($"PASS 100 end-to-end cycles of batch paste, swap, undo/redo, launcher clear/restore, profile switch, fresh read and clear in {watch.ElapsedMilliseconds}ms.");
+    }
+}

@@ -111,6 +111,9 @@ internal sealed partial class QuickLauncherView
     {
         if (busy || !Live || state == null) return DragDropEffects.None;
         var at = new At(lifetime, state.Revision);
+        // A drop bubbled from a form title, confirmation or margin must never
+        // register in the first empty slot and discard the draft.
+        if (formFrame.IsVisible || DockInputBlocked || compact && dockFolded) return DragDropEffects.None;
         if (emptySlot is {} vacant && ((uint)vacant >= QuickLauncherStore.MaxGroups || state.Groups.Any(g=>g.Slot==vacant))) return DragDropEffects.None;
         try
         {

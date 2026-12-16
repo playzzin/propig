@@ -9,7 +9,8 @@ namespace ProPig.Habits;
 // Side, Invisible and Align are inert compatibility fields for older layout readers.
 internal sealed record DeckAppearance(string Side = "off", bool Invisible = false, string Align = "center", bool Classic = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Gather = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool MuteClicks = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool MuteClicks = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideWelcome = false);
 
 // Both the character flyout and the full settings panel edit the latest saved options.
 internal sealed class DeckPreferences : StackPanel

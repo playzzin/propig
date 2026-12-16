@@ -3,6 +3,12 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (DeckProductChecks.TryRun(args)) return;
+if (GeuttunProfileRecoveryChecks.TryRun(args)) return;
+if (DeckProductUsageChecks.TryRun(args)) return;
+if (DeckLifecycleChecks.TryRun(args)) return;
+if (LauncherProductChecks.TryRun(args)) return;
+if (QuickLauncherChecks.TryProduct(args)) return;
 if (LauncherFeatureChecks.TryRun(args)) return;
 if (QuickLauncherChecks.TryRunStability(args)) return;
 if (QuickLauncherChecks.TryRun(args)) return;
@@ -609,6 +615,11 @@ if (args is ["--mira-stage3-device-readback"])
     await MiraBoxStage3Checks.VerifyLiveDeviceReadBack();
     return;
 }
+if (args is ["--mirabox-paired-readonly"])
+{
+    await MiraBoxStage3Checks.VerifyPairedReadOnly();
+    return;
+}
 if (args is ["--mirabox-readonly"])
 {
     var reader = PcMiraBoxDevice.CreateLocalReader();
@@ -798,6 +809,11 @@ try
         XLStartScreenChecks.TryRun(["--deck-edge"]);
         XLStartScreenChecks.TryRun(["--deck-launcher-only"]);
         LauncherFeatureChecks.All();
+        GeuttunProfileRecoveryChecks.TryRun(["--deck-recovery"]);
+        DeckProductUsageChecks.TryRun(["--deck-usage"]);
+        DeckLifecycleChecks.TryRun(["--deck-transitions"]);
+        QuickLauncherChecks.TryProduct(["--launcher-ux"]);
+        QuickLauncherChecks.TryProduct(["--launcher-touch"]);
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();

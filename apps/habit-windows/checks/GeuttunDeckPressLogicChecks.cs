@@ -419,6 +419,29 @@ internal static class GeuttunDeckPressLogicChecks
         internal void HideWithPendingPresses()
         {
             calls.Clear();
+            store.SetKey(next, 2, Base with { Target = "clock" });
+            store.SetKey(next, 14, Base with { Target = "clock" });
+            GoHome();
+            foreach (var slot in new[] { 2, 14 })
+            {
+                MouseDown(slot);
+                view.TurnPageRemotely("next");
+                Check(store.Read().ActivePageId == next, "Remote page turn while a cap is down.");
+                MouseUp(slot);
+                Calls();
+                GoHome();
+            }
+            MouseDown(2);
+            view.ResetDeviceContacts();
+            view.ResetPendingPress();
+            MouseUp(2);
+            Calls();
+            Check(view.HandleSlotPressKey(2, Key.Enter, ModifierKeys.None, repeat: true) &&
+                view.HandleSlotPressKey(2, Key.Space, ModifierKeys.None, repeat: true), "Repeated plain presses never launch a second action.");
+            Tap(2);
+            Calls("memo-workspace");
+            calls.Clear();
+            Console.WriteLine("PASS XL plain, empty and held keys reject stale releases and key repeats.");
             Tap(1);
             view.ResetDeviceContacts();
             Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
@@ -516,6 +539,12 @@ internal static class GeuttunDeckPressLogicChecks
                 Calls("memo-workspace");
             }
 
+            StartWaiting();
+            view.ResetDeviceContacts();
+            Canceled();
+            StartWaiting();
+            view.ResetPendingPress();
+            Canceled();
             StartWaiting();
             MouseDown(4);
             Canceled();

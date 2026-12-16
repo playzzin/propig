@@ -13,6 +13,20 @@ internal sealed class GeuttunDeckHistory
     private static readonly ConcurrentDictionary<string, GeuttunDeckHistory> Files = new(StringComparer.OrdinalIgnoreCase);
     internal static GeuttunDeckHistory For(string path) => Files.GetOrAdd(Path.GetFullPath(path), _ => new());
 
+    // Save, replay and recovery share the in-process journal as well as a
+    // file mutex. Bound the wait *before* the file mutex, too. Nested replay
+    // calls re-enter this same monitor.
+    internal readonly ref struct Lease(GeuttunDeckHistory journal)
+    {
+        public void Dispose() => Monitor.Exit(journal);
+    }
+
+    internal Lease Enter()
+    {
+        if (!Monitor.TryEnter(this, WidgetSettingsBusyException.TimeoutMs(true))) throw new WidgetSettingsBusyException();
+        return new(this);
+    }
+
     internal static void Forget(string deckFilePath)
     {
         if (!Files.TryGetValue(Path.GetFullPath(deckFilePath), out var history)) return;
@@ -158,7 +172,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null,
-        List<ReservedDeckKey>? protectedSlots = null)
+        List<ReservedDeckKey>? protectedSlots = null, bool forceSnapshot = false)
     {
         GeuttunDeckHistory.Layout? before = null;
         List<ReservedDeckKey> reserved = protectedSlots ?? [];
@@ -169,10 +183,12 @@ internal sealed partial class GeuttunDeckStore
             before = GeuttunDeckHistory.Layout.Capture(state, history.Current, reserved);
             label = edit(state);
             RefreshGroups(state);
+            PreserveAppearanceEdits(reserved);
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
-                GeuttunDeckHistory.Layout.Capture(state, before, reserved), registration, editGroup)), historyKeys: reserved);
+                GeuttunDeckHistory.Layout.Capture(state, before, reserved), registration, editGroup)), historyKeys: reserved,
+            forceSnapshot: forceSnapshot);
     }
 
     internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>
@@ -180,16 +196,19 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckHistory.Entry? HistoryEntry(GeuttunDeckState state, bool redo = false, bool registrationOnly = false)
     {
-        lock (history)
+        // A menu hint does not justify blocking the dispatcher during a save.
+        if (!Monitor.TryEnter(history)) return null;
+        try
         {
             return history.Profile == ActiveProfile(state) && history.Peek(redo) is { } entry &&
                 (!registrationOnly || entry.Registration) && HistoryFileMatches() ? entry : null;
         }
+        finally { Monitor.Exit(history); }
     }
 
     internal (GeuttunDeckState State, string Label)? ApplyHistory(bool redo, GeuttunDeckState? visible = null)
     {
-        lock (history)
+        using (history.Enter())
         {
             if (history.Peek(redo) is not { } entry) return null;
             bool loaded = false;

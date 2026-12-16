@@ -38,7 +38,7 @@ internal sealed partial class QuickLauncherView
 
     private void SyncKnob()
     {
-        if (!appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null || recordingDial != null)
+        if (PreviewExternal != null || !appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null || recordingDial != null)
         { StopKnob(); return; }
         var keys = appearance.KnobKeys ?? new LauncherKnobKeys();
         if (knob != null && knob.Keys != keys) StopKnob();

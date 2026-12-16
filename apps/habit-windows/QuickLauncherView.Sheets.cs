@@ -18,6 +18,7 @@ internal sealed partial class QuickLauncherView
     private string? sheetGroup;
     private bool standaloneForm, sheetPositionQueued;
     private Border? sheetFrame;
+    private double sheetScale = 1;
 
     private void EnsureSheet()
     {
@@ -40,7 +41,7 @@ internal sealed partial class QuickLauncherView
         var layers = new Grid();
         frame.Child = layers;
         layers.Children.Add(managerRoot);
-        var close = Identify(new Button { Content = "×", FontSize = 15, Width = 23, Height = 23, Padding = new Thickness(0),
+        var close = Identify(new Button { Content = "×", FontSize = 18, Width = 34, Height = 34, Padding = new Thickness(0),
             Margin = new Thickness(0, 5, 5, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
             Background = Brushes.Transparent, BorderThickness = new Thickness(0), ToolTip = "닫기 (Esc)" },
             "QuickLauncherSheetClose", "런처 옆창 닫기");
@@ -95,8 +96,7 @@ internal sealed partial class QuickLauncherView
         r["QrSlot"] = r["GeuttunBrushSurfaceRaised"] = p.Slot;
         r["QrHover"] = r["GeuttunBrushAccentSoft"] = p.Hover;
         r["QrAccent"] = r["HabitMint"] = r["GeuttunBrushAccentBorder"] = p.Accent;
-        r["QrOnAccent"] = p.Accent is SolidColorBrush solid &&
-            (.299 * solid.Color.R + .587 * solid.Color.G + .114 * solid.Color.B) > 153 ? Brushes.Black : Brushes.White;
+        r["QrOnAccent"] = p.Accent is SolidColorBrush solid ? GeuttunDeckEditor.OnColor(solid) : Brushes.White;
         if (SystemParameters.HighContrast) r["QrOnAccent"] = SystemColors.HighlightTextBrush;
     }
 
@@ -107,10 +107,21 @@ internal sealed partial class QuickLauncherView
         drop.Visibility = !showingForm && sheetGroup == null ? Visibility.Visible : Visibility.Collapsed;
         if (catalogHeading != null) catalogHeading.Visibility = drop.Visibility;
         groups.Visibility = showingForm ? Visibility.Collapsed : Visibility.Visible;
-        var desired = showingConfiguration ? 354 : showingForm ? 291 : sheetGroup == null ? 321 : 288;
-        window.Width = desired * (managerRoot.LayoutTransform is ScaleTransform zoom ? zoom.ScaleX : 1);
-        if (form.Children.OfType<TextBlock>().FirstOrDefault() is {} title) title.Margin = new Thickness(1, 1, 24, 8);
+        MeasureSheet(window);
+        if (form.Children.Count > 0 && form.Children[0] is TextBlock title) title.Margin = new Thickness(1, 1, 36, 9);
         QueueSheetPosition();
+    }
+
+    private void MeasureSheet(Window window)
+    {
+        var width = showingConfiguration ? 354 : formFrame.Visibility == Visibility.Visible ? 311 : 321;
+        // Respect text zoom as far as the current work area permits, including
+        // on a secondary touch panel. Vertical overflow stays pannable.
+        double limit = Math.Min(window.MaxWidth / width, window.MaxHeight / 210);
+        double zoom = Math.Min(sheetScale, Math.Max(1, limit));
+        if (managerRoot.LayoutTransform is not ScaleTransform scale || Math.Abs(scale.ScaleX - zoom) > .001)
+            managerRoot.LayoutTransform = new ScaleTransform(zoom, zoom);
+        window.Width = width * zoom;
     }
 
     private void QueueSheetPosition()
@@ -130,6 +141,7 @@ internal sealed partial class QuickLauncherView
             var gap = Math.Max(2, Math.Round(5 * dpi.DpiScaleX));
             surface.MaxHeight = Math.Max(48, (work.Height - gap * 2) / dpi.DpiScaleY);
             surface.MaxWidth = Math.Max(140, (work.Width - gap * 2) / dpi.DpiScaleX);
+            MeasureSheet(surface);
             var surfaceBounds = ProPigWindow.WidgetScreenBounds(surface);
             if (surfaceBounds.IsEmpty) return;
             FrameworkElement? anchor = (formGroup ?? sheetGroup) is {} id && dockButtons.TryGetValue(id, out var tile)
@@ -161,9 +173,11 @@ internal sealed partial class QuickLauncherView
             "QuickLauncherGroup-" + group.Id, group.Name);
         var list = new StackPanel();
         card.Child = list;
-        var header = new DockPanel { Margin = new Thickness(0, 0, 23, 6) };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 28, 6) };
         var menuButton = Command("⋯", "QuickLauncherMenu-" + group.Id, group.Name + " 더보기", () => { });
-        menuButton.MinWidth = 26;
+        menuButton.MinWidth = 34;
+        menuButton.FontSize = 16;
+        menuButton.Padding = new(4, 0, 4, 0);
         menuButton.Margin = new(5, 0, 0, 0);
         var popup = MakeMenu(at, group, focused: true);
         // Single-item details already show rename, add and clear. Only offer extra actions when available.
@@ -174,7 +188,7 @@ internal sealed partial class QuickLauncherView
         menuButton.Click += (_, _) => { if (!busy && Valid(at)) { popup.PlacementTarget = menuButton; popup.Placement = PlacementMode.Bottom; popup.IsOpen = true; } };
         DockPanel.SetDock(menuButton, Dock.Right); header.Children.Add(menuButton);
         var name = Identify(new TextBox { Text = group.Name, MaxLength = GeuttunDeckTargets.LabelLimit,
-            FontWeight = FontWeights.SemiBold, FontSize = 12, ToolTip = "실행 그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "실행 그룹 이름 편집");
+            FontWeight = FontWeights.SemiBold, FontSize = 13, MinHeight = 34, ToolTip = "실행 그룹 이름 · Enter로 저장" }, "QuickLauncherGroupName-" + group.Id, "실행 그룹 이름 편집");
         name.SetResourceReference(StyleProperty, "QuickSheetField");
         void Rename()
         {
@@ -187,9 +201,11 @@ internal sealed partial class QuickLauncherView
             else if (e.Key == Key.Escape && name.Text != group.Name) { e.Handled = true; name.Text = group.Name; }
         };
         // Keep a deliberate save control for touch and keyboard users; changing focus alone saves nothing.
-        var saveName = Command("✓", "QuickLauncherGroupNameSave-" + group.Id, "실행 그룹 이름 저장", Rename);
-        saveName.MinWidth = 23; saveName.Visibility = Visibility.Collapsed;
-        name.TextChanged += (_, _) => saveName.Visibility = name.Text == group.Name ? Visibility.Collapsed : Visibility.Visible;
+        var saveName = Command("저장", "QuickLauncherGroupNameSave-" + group.Id, "실행 그룹 이름 저장", Rename, true);
+        saveName.MinWidth = 48;
+        saveName.Margin = new(5, 0, 0, 0);
+        saveName.Visibility = Visibility.Collapsed;
+        name.TextChanged += (_, _) => saveName.Visibility = name.Text.Trim() == group.Name ? Visibility.Collapsed : Visibility.Visible;
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
         list.Children.Add(header);
         var info = new DockPanel { Margin = new(1, 1, 0, 7) };
@@ -201,7 +217,7 @@ internal sealed partial class QuickLauncherView
                     if (Valid(at) && !busy && groups.IsAncestorOf(card))
                         ChooseDestination(at, CopyOf(state!, group, move), state!.ActiveProfileId);
                 });
-            pick.Padding = new(6, 2, 6, 2);
+            pick.Padding = new(9, 2, 9, 2);
             pick.Margin = new(3, 0, 0, 0);
             DockPanel.SetDock(pick, Dock.Right);
             info.Children.Add(pick);

@@ -118,9 +118,12 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
     internal static FileIdentity? ReadFileIdentity(string path)
     {
         using var handle = OpenLocal(path);
-        return TryIdentity(handle, out var id, out var attributes) &&
-            (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? id : null;
+        return ReadFileIdentity(handle);
     }
+
+    internal static FileIdentity? ReadFileIdentity(SafeFileHandle handle) =>
+        TryIdentity(handle, out var id, out var attributes) &&
+        (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? id : null;
 
     private static bool TryIdentity(SafeFileHandle handle, out FileIdentity identity, out FileAttributes attributes)
     {

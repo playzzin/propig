@@ -76,7 +76,16 @@ internal sealed partial class GeuttunDeckStore
         .Select(step => GeuttunDeckActions.Find(step?.Action)?.FileVersion ?? 0).DefaultIfEmpty().Max();
 
     internal bool UsesLauncherGroup(string target) =>
-        PageKeys(LayoutPages(Read())).Any(key => key.Action == "launcher-group" && key.Target == target);
+        UsesAnyLauncherGroup(new HashSet<string>(StringComparer.Ordinal) { target });
+
+    internal bool UsesAnyLauncherGroup(IReadOnlySet<string> targets, IReadOnlySet<string>? profiles = null)
+    {
+        var state = Load();
+        return profiles is { Count: > 0 } && state.Profiles?.Any(p =>
+                   p.LauncherProfileId is { } id && profiles.Contains(id)) == true ||
+               targets.Count > 0 && PageKeys(LayoutPages(state)).SelectMany(key => key.Actions()).Any(action =>
+                   action is { Action: "launcher-group", Target: { } target } && targets.Contains(target));
+    }
 
     internal static bool HasAnimatedIcons(IEnumerable<GeuttunDeckPage> pages) =>
         PageKeys(pages).Any(key => GeuttunDeckArtwork.IsAnimatedIcon(key.Image));

@@ -187,7 +187,7 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
                     bool moved=await ops.Move(window,screen,target,token);
                     if (!moved) { Step(action+" · 위치 미확인",true,true); continue; }
                     var after=window with { Frame=WorkspaceFrame.Capture(screen,target.Fit(screen),target.Show,target.RestoreMax) };
-                    moves.Add(new(window,after,seat.Frame,original));
+                    moves.Add(new(window,after,seat.Frame,original,Pending: screen.Id != seat.Frame.Display));
                     if (plan.Focus==i) focus=after;
                     bool temporary=screen.Id!=seat.Frame.Display;
                     Step(action+(temporary?" · 임시 배치 · 화면 변경":" · 배치 확인"),temporary,true);
@@ -249,7 +249,8 @@ internal sealed class WorkspaceRestore(WorkspaceOps ops)
                 catch(Exception e) when(!undo && Recoverable(e)) { /* Retry only the same live window. */ }
             }
             if (applied)
-                next.Add(move with { Pending=false,After=live with { Frame=WorkspaceFrame.Capture(screen,frame.Fit(screen),frame.Show,frame.RestoreMax) } });
+                next.Add(move with { Pending=!undo && screen.Id != home.Display,
+                    After=live with { Frame=WorkspaceFrame.Capture(screen,frame.Fit(screen),frame.Show,frame.RestoreMax) } });
             else if (!undo) next.Add(move with {Pending=true});
         }
         return next.ToArray();

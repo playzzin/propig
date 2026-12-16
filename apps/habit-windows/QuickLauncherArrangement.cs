@@ -73,8 +73,9 @@ internal sealed class QuickLauncherArrangement
     internal double ShellWidth => Math.Max(138,Size.Width+16);
     // A single profile needs no selector. Leave a small inset under the square dock's portrait.
     internal double ProfileHeight(bool multiple) => Centered ? 0 : multiple ? HeaderHeight : 8;
-    internal double BottomHeight(bool overflow) => overflow ? PageHeight : Centered ? 0 : 8;
-    internal double ShellHeight(bool multiple, bool overflow) => ProfileHeight(multiple) + Size.Height + BottomHeight(overflow);
+    internal double BottomHeight(bool overflow, bool touch = false) => overflow ? touch ? 38 : PageHeight : Centered ? 0 : 8;
+    internal double ShellHeight(bool multiple, bool overflow, bool touch = false) =>
+        ProfileHeight(multiple) + Size.Height + BottomHeight(overflow, touch);
 
     internal static Thickness OpenInsets(string layout, string? mascot)
     {
@@ -86,30 +87,54 @@ internal sealed class QuickLauncherArrangement
     internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
         StripPadding = 5, StripProfile = 28, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
     internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
-    internal static int PagesFor(LauncherState? state)
+    internal static int PagesFor(LauncherState? state, int? perScreen = null)
     {
-        int per = Math.Clamp(state?.ButtonCount ?? 4,1,12);
+        int per = Math.Clamp(perScreen ?? state?.ButtonCount ?? 4,1,12);
         int last = state?.Groups.Select(g=>g.Slot ?? -1).DefaultIfEmpty(-1).Max() ?? -1;
         return Math.Clamp(Math.Max(0,last)/per+1,1,(QuickLauncherStore.MaxGroups+per-1)/per);
     }
     internal static bool HasOverflow(LauncherState? state) => PagesFor(state)>1;
 
+    // Retain the user's chosen button size on short displays. Rows are a
+    // viewport preference, never a new slot assignment or profile write.
+    internal static int VisibleCount(LauncherState? state, Size room, bool touch = false)
+    {
+        int requested = Math.Clamp(state?.ButtonCount ?? 4, 1, 12);
+        if (state == null || !IsStrip(state.Layout) || room.IsEmpty) return requested;
+        bool horizontal = state.Layout == "horizontal";
+        double span = horizontal ? room.Width : room.Height;
+        if (!double.IsFinite(span) || span <= 0) return requested;
+        for (int n = requested; n > 1; n--)
+        {
+            var size = Desired(state.Layout, n, null, false, state.Profiles.Count > 1, PagesFor(state, n) > 1, touch);
+            if ((horizontal ? size.Width : size.Height) <= span + .25) return n;
+        }
+        return 1;
+    }
+
+    internal const double TouchDivider = 2, TouchSeparation = 1;
     internal static Size Desired(string? layout,int buttonCount,string? mascot,bool folded = false,
-        bool multipleProfiles = false,bool overflow = false)
+        bool multipleProfiles = false,bool overflow = false, bool touch = false)
     {
         if(IsStrip(layout))
         {
             if(folded) return new(StripBreadth,StripBreadth);
             int n=Math.Clamp(buttonCount,1,12);
-            double length=n*StripCell+(n-1)*StripGap+2*StripPadding+StripSectionGap+
-                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSectionGap+StripSplit:0);
+            // At the wide preset even the portrait and paging controls get a full
+            // cell. A 12-button dual-profile strip still fits 672 DIPs at 130%.
+            double chrome = touch
+                ? 2 * StripRim + TouchDivider + StripCell + (multipleProfiles ? StripCell + TouchSeparation : 0) +
+                    (overflow ? TouchDivider + 2 * StripCell : 0)
+                : 2 * StripPadding + StripSectionGap + (multipleProfiles ? StripSplit : StripProfile) +
+                    (overflow ? StripSectionGap + StripSplit : 0);
+            double length = n * StripCell + (n - 1) * StripGap + chrome;
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }
         var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
         var dimensions=Create(layout,buttonCount,multipleProfiles);
         return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
-            dimensions.ShellHeight(multipleProfiles,overflow)+FrameMargin*2+inset.Top+inset.Bottom);
+            dimensions.ShellHeight(multipleProfiles,overflow,touch)+FrameMargin*2+inset.Top+inset.Bottom);
     }
 
     // Before the character took over the toolbar, a strip ended in a 21 DIP menu and

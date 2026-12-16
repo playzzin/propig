@@ -10,6 +10,7 @@ namespace ProPig.Habits;
 internal sealed partial class QuickLauncherView
 {
     internal Window? ManagerWindow { get; private set; }
+    internal Action? PreviewDeck { get; init; }
     internal Func<Task<IReadOnlyList<LauncherItem>>>? ReadOpenWindows { get; set; }
     private CancellationTokenSource? importing;
 
@@ -67,12 +68,15 @@ internal sealed partial class QuickLauncherView
 
         var settings = Entry("QuickLauncherConfigure", "런처 설정…", () => ShowLauncherConfiguration(), "\uE713");
         settings.ToolTip = "버튼 수와 모양, 그뚠이, 프로필";
+        settings.InputGestureText = "Ctrl+,";
         options.Items.Add(settings);
         options.Items.Add(Entry("QuickLauncherLayoutEdit", editingLayout ? "배치 편집 완료" : "배치 편집",
             () => SetLayoutEditing(!editingLayout), editingLayout ? "\uE73E" : "\uE70F"));
         options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager, "\uE8FD"));
         if (ticket is {} location) WorkspaceActions(options,location);
-        options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
+        if (PreviewDeck is { } deck)
+            options.Items.Add(Entry("QuickLauncherPreviewDeck", "그뚠뎃 열기", deck, "\uE80F"));
+        else options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
         {
             if (Position() is { } at) _ = ImportWindows(at);
         }, "\uE8B5"));
@@ -87,7 +91,8 @@ internal sealed partial class QuickLauncherView
             window.Items.Add(Entry("QuickLauncherCenter", "화면 가운데로", () => centerHost?.Invoke()));
             window.Items.Add(new Separator());
             window.Items.Add(Entry("QuickLauncherSettings", "창 동작 설정…", () => settingsHost?.Invoke()));
-            window.Items.Add(new MenuItem { Header = "위젯 관리…", Command = ProPigWindow.ManageWidgetsCommand, CommandTarget = host });
+            if (PreviewDeck == null)
+                window.Items.Add(new MenuItem { Header = "위젯 관리…", Command = ProPigWindow.ManageWidgetsCommand, CommandTarget = host });
         }
         var packaged = DesktopShortcut.CurrentApplicationId() != null;
         if (packaged)

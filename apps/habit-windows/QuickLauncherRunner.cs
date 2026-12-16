@@ -65,15 +65,24 @@ internal static class QuickLauncherRunner
             (itemIndex is int index ? [index] : Enumerable.Range(0,expected.Length).ToArray());
         if (retry != null && (itemIndex != null || selected.Length == 0 && group.Workspace == null || selected.Any(i => (uint)i >= expected.Length)))
             return Task.FromResult(Stopped(0,0));
+        // Keep the current-account and current-item checks around every
+        // potentially blocking shell operation. The verified snapshot belongs
+        // to this single launch only and is invalidated by replacement or edit.
+        WindowsLaunchTarget.FileIdentity? verified = null;
         bool Matches()
         {
             try
             {
+                var identity = WindowsLaunchTarget.ReadFileIdentity(store.FilePath);
+                if (identity is { Changed: not 0 } && identity == verified) return true;
                 var saved = linked ? store.LinkedProfile(displayed.ActiveProfileId) : store.Read();
                 var row = saved.Groups.FirstOrDefault(entry => entry.Id == groupId);
-                return saved.ActiveProfileId == displayed.ActiveProfileId && saved.Revision == revision &&
+                var matches = saved.ActiveProfileId == displayed.ActiveProfileId && saved.Revision == revision &&
                     row != null && row.Name == group.Name && row.Items.SequenceEqual(expected) &&
                     (group.Workspace == null ? row.Workspace == null : LauncherWorkspace.Signature(group)==LauncherWorkspace.Signature(row));
+                verified = matches && group.Workspace == null && identity is { Changed: not 0 } &&
+                    identity == WindowsLaunchTarget.ReadFileIdentity(store.FilePath) ? identity : null;
+                return matches;
             }
             catch (Exception error) when (Recoverable(error)) { return false; }
         }

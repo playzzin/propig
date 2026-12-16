@@ -241,13 +241,13 @@ internal static class LauncherActivity
     }
     internal static void Face(FrameworkElement view,QuickLauncherStore store,Action<LauncherSignal> draw) =>
         Track(view,store,new(store.FilePath,null,null,false,draw,true));
-    internal static void Badge(Grid grid,FrameworkElement button,QuickLauncherStore store,string? path,string? group,bool disconnected=false)
+    internal static void Badge(Grid grid,FrameworkElement button,QuickLauncherStore store,string? path,string? group,bool disconnected=false,bool above=false)
     {
         if(path!=null && !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) path=null;
         var glyph=new TextBlock { FontSize=10,FontWeight=FontWeights.Bold,Foreground=Brushes.White,
             HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
         var mark=new Border { Child=glyph,Height=14,Width=14,Margin=new(0,0,1,1),CornerRadius=new(7),IsHitTestVisible=false,
-            HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Visibility=Visibility.Collapsed };
+            HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=above?VerticalAlignment.Top:VerticalAlignment.Bottom,Visibility=Visibility.Collapsed };
         Grid.SetRowSpan(mark,Math.Max(1,grid.RowDefinitions.Count));
         LauncherSignal before=LauncherSignal.Normal;
         string? original=null,applied=null;
@@ -262,10 +262,13 @@ internal static class LauncherActivity
             else if(mark.Parent==null) { mark.Visibility=Visibility.Visible;grid.Children.Add(mark); }
             AutomationProperties.SetName(mark,label);
             AutomationProperties.SetItemStatus(button,state==LauncherSignal.Normal?"":label);
-            if (button.ToolTip is string value)
+            var tip = button.ToolTip as ToolTip;
+            if ((tip?.Tag is "LauncherHint" ? tip.Content : button.ToolTip) is string value)
             {
                 if (value!=applied) original=value;
-                button.ToolTip=applied=state==LauncherSignal.Normal?original:original+"\n"+label;
+                applied=state==LauncherSignal.Normal?original:original+"\n"+label;
+                if (tip != null) tip.Content = applied;
+                else button.ToolTip = applied;
             }
         },false));
     }

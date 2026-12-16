@@ -31,7 +31,7 @@ internal static partial class QuickLauncherChecks
         else if (args is ["--launcher-clipboard-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, clipboard: true));
         else if (args is ["--desktop-shortcut-drop"]) RunShortcutDrop();
         else if (args is ["--desktop-shortcut-drop-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, shortcuts: true));
-        else if (args is ["--launcher-knob"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
+        else if (args is ["--launcher-knob"]) RunKnob();
         else if (args is ["--launcher-knob-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, knobOnly:true));
         else if (args is ["--quick-launcher-dock"]) RunDock();
         else if (args is ["--quick-launcher-skins"]) RunSkins();
@@ -65,7 +65,23 @@ internal static partial class QuickLauncherChecks
     private static void RunLayouts()
     {
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
-        DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
+        RunKnob();
+    }
+
+    private static void RunKnob()
+    {
+        // The desktops are isolated, but parallel checkouts can contend for the same
+        // Windows hotkeys. Only serialize their registration and conflict checks.
+        using var exclusive = new Mutex(false, "Geuttun.Checks.LauncherKnob",
+            new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true });
+        try
+        {
+            if (!exclusive.WaitOne(TimeSpan.FromMinutes(3)))
+                throw new TimeoutException("Another launcher hotkey fixture did not finish.");
+        }
+        catch (AbandonedMutexException) { }
+        try { DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000); }
+        finally { exclusive.ReleaseMutex(); }
     }
 
     private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false, bool shortcuts = false, bool clipboard = false, bool library = false)

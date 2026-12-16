@@ -36,7 +36,11 @@ internal sealed partial class GeuttunDeckView
             KeyViewport.ScrollToHorizontalOffset(KeyViewport.HorizontalOffset - Math.Sign(e.Delta) * 2 * MinimumKeyPitch);
             e.Handled = true;
         };
-        InspectorHost.SizeChanged += (_, _) => FitInspectorScroll();
+        InspectorHost.SizeChanged += (_, _) =>
+        {
+            FitInspectorScroll();
+            KeepEditorVisibleAfterResize();
+        };
         ConfigureInspectorInput();
         ConfigureMultiInspector();
         InspectorUndo.Click += (_, _) => ApplyLayoutHistory(redo: false);
@@ -140,6 +144,31 @@ internal sealed partial class GeuttunDeckView
                 if (editing && !InWidgetSettings && selectionLead is int slot && slot < buttons.Count)
                     buttons[slot].BringIntoView();
             }, DispatcherPriority.Loaded);
+    }
+
+    private DispatcherOperation? revealResizedField;
+
+    private void KeepEditorVisibleAfterResize()
+    {
+        // The pinned save bar and the fields have separate viewports. Re-evaluate
+        // them after reflow without changing the caret or interfering with scrolling.
+        if (!InspectorViewport.IsKeyboardFocusWithin || revealResizedField is { Status: DispatcherOperationStatus.Pending })
+            return;
+        revealResizedField = Dispatcher.InvokeAsync(() =>
+        {
+            revealResizedField = null;
+            if (!editing || InWidgetSettings || inspector == null || Keyboard.FocusedElement is not TextBox input ||
+                !input.IsVisible || !inspector.Form.Scroll.IsAncestorOf(input)) return;
+            var view = InspectorViewport.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled
+                ? inspector.Form.Scroll : InspectorViewport;
+            if (view.ViewportHeight < input.ActualHeight || !view.IsAncestorOf(input)) return;
+            var field = input.TransformToAncestor(view).TransformBounds(new Rect(input.RenderSize));
+            double inset = Math.Min(5, (view.ViewportHeight - field.Height) / 2);
+            if (field.Bottom > view.ViewportHeight - inset)
+                view.ScrollToVerticalOffset(view.VerticalOffset + field.Bottom - view.ViewportHeight + inset);
+            else if (field.Top < inset)
+                view.ScrollToVerticalOffset(view.VerticalOffset + field.Top - inset);
+        }, DispatcherPriority.Loaded);
     }
 
     private void FitInspectorScroll()

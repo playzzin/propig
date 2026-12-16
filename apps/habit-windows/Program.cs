@@ -63,8 +63,19 @@ internal sealed class Choices : WidgetSelection
     public Dictionary<string, PcDeviceLink> PcDevices { get; set; } = new();
 }
 
+// A display can constrain a large launcher. Preserve the chosen zoom separately,
+// but honor an older build, preset or remote controller that changed the rectangle.
+internal sealed record LauncherSizing(double Width, double Height, double Zoom)
+{
+    internal double? For(double? width, double? height) =>
+        width == Width && height == Height && Width > 0 && Height > 0 &&
+        double.IsFinite(Width) && double.IsFinite(Height) && Zoom is >= .5 and <= 3 ? Zoom : null;
+}
+
 internal sealed class DesktopWidgetPlacement
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LauncherSizing? LauncherSizing { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ControlTheme? ControlTheme { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -177,8 +188,19 @@ internal sealed partial class HabitApp
     [DllImport("user32.dll")]
     private static extern nint SetThreadDpiAwarenessContext(nint context);
 
-    // Keep WPF and native placement in the same coordinate space for the UI thread's lifetime.
+    // The UI thread starts per-monitor aware, but callbacks from a dispatcher
+    // HWND can temporarily run at system DPI. Scope native geometry operations
+    // to the physical display, then return to the caller's original context.
     internal static void EnablePerMonitorDpi() => SetThreadDpiAwarenessContext(-4); // Per-monitor v2.
+    internal static MonitorDpiScope UseMonitorDpi() => new(SetThreadDpiAwarenessContext(-4));
+
+    internal readonly ref struct MonitorDpiScope(nint previous)
+    {
+        public void Dispose()
+        {
+            if (previous != 0) SetThreadDpiAwarenessContext(previous);
+        }
+    }
 
     [STAThread]
     public static void Main(string[] args)

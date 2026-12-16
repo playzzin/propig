@@ -144,7 +144,10 @@ internal sealed partial class ProPigWindow
                 const int wmSysCommand = 0x0112, scClose = 0xF060, scMove = 0xF010, scSize = 0xF000, scMaximize = 0xF030;
                 const int wmExitSizeMove = 0x0232, wmMoving = 0x0216, wmCancelMode = 0x001F;
                 const int wmNcRightButtonUp = 0x00A5, caption = 2;
-                if (WorkspaceReconnect.DeviceChanged(message, command)) CurrentDeck?.ResetDeviceContacts();
+                if (message == 0x0218 /* WM_POWERBROADCAST */ && command is 4 or 7 or 18)
+                    CurrentDeck?.PowerTransition(suspended: command == 4);
+                else if (message is 0x007E or 0x02E0 || WorkspaceReconnect.DeviceChanged(message, command))
+                    CurrentDeck?.ResetDeviceContacts();
                 if (IsDeckFullscreen && message is 0x007E or 0x02E0) // Display topology / DPI changed.
                     Dispatcher.BeginInvoke(new Action(() => { if (IsLoaded) ExitDeckFullscreen(); }));
                 if (message is 0x001A or 0x031A or 0x007E or 0x02E0) Dispatcher.BeginInvoke(new Action(ResetHoverEffect));

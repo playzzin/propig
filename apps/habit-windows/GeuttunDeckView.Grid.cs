@@ -42,7 +42,7 @@ internal sealed partial class GeuttunDeckView
     }
 
     private int FirstFreeSlot() => Page is {} page
-        ? Enumerable.Range(0,buttons.Count).FirstOrDefault(i=>!IsBackSlot(i) && !page.Keys.ContainsKey(i), -1) : -1;
+        ? Enumerable.Range(0,buttons.Count).FirstOrDefault(i=>!IsBackSlot(i) && !page.Keys.ContainsKey(i) && !page.IsReserved(i), -1) : -1;
 
     private void RefreshFirstFree()
     {
@@ -171,6 +171,7 @@ internal sealed partial class GeuttunDeckView
             moving=null;
             dragStart=null;
             liveFaces.Clear();
+            foreach (SlotButton button in buttons) button.Painted = null;
             slotLight=null;
         }
         Keys.Columns=grid.Columns;
@@ -187,7 +188,7 @@ internal sealed partial class GeuttunDeckView
             buttons.Add(button);
         }
         keySize=MeasureKeyBand();
-        foreach (var button in buttons) button.Margin=new Thickness(keySize==0 ? 1 : 2);
+        foreach (var button in buttons) button.Margin = KeyInset;
     }
 
     // A cap's intrinsic width changes with its caption. At fractional DPI the UniformGrid can

@@ -14,10 +14,10 @@ internal sealed partial class HabitApp
     private readonly Func<Action, WidgetVisibilityHotkey> createVisibilityHotkey;
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
-    private readonly Dictionary<string, (Rect Bounds, WidgetMonitorAnchor? Monitor)> changedBounds = new();
+    private readonly Dictionary<string, WidgetGeometry> changedBounds = new();
     private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
     private readonly Dictionary<(string? Uid, string Id), MemoWindowChange> changedMemos = new();
-    private readonly Dictionary<string, Size> changedSizes = new();
+    private readonly Dictionary<string, (Size Size, double? LauncherZoom)> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
     private Action<DesktopWidgetPlacement>? changeSystemView;
@@ -508,21 +508,26 @@ internal sealed partial class HabitApp
         }
         else
         {
+            double? zoom = null;
             if (target.Entry.Surface == DesktopSurface.QuickLauncher)
             {
                 var store = new QuickLauncherStore(firebase.DataDirectory,firebase.Uid);
                 try
                 {
                     var p=store.Read();
-                    var natural = QuickLauncherArrangement.Desired(p.Layout, p.ButtonCount, p.ProfileMascot ?? store.ReadAppearance().Mascot,
-                        false, p.Profiles.Count > 1, QuickLauncherArrangement.HasOverflow(p));
                     double factor = ProPigWindow.LauncherPresetScale(requested);
+                    zoom = factor;
+                    bool touch = factor >= ProPigWindow.LauncherTouchThreshold;
+                    var viewport = new Size(work.Width / factor, work.Height / factor);
+                    int count = QuickLauncherArrangement.VisibleCount(p, viewport, touch);
+                    var natural = QuickLauncherArrangement.Desired(p.Layout, count, p.ProfileMascot ?? store.ReadAppearance().Mascot,
+                        false, p.Profiles.Count > 1, QuickLauncherArrangement.PagesFor(p, count) > 1, touch);
                     size=ProPigWindow.FitLauncherRectangle(new(natural.Width*factor,natural.Height*factor),work.Size);
                 }
                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or System.Text.Json.JsonException)
                 { return; }
             }
-            changedSizes[target.PlacementId] = size;
+            changedSizes[target.PlacementId] = (size, zoom);
         }
         FlushPlacement();
         RefreshSettings(target);
@@ -667,7 +672,7 @@ internal sealed partial class HabitApp
     private (WidgetMonitor? Monitor, Rect Work, Rect Bounds) ResolveWidgetPosition(
         ProPigWindow window, WidgetEntry entry, DesktopWidgetPlacement placement, bool detachedMemo = false)
     {
-        var monitors = ProPigWindow.WidgetMonitors();
+        var monitors = ProPigWindow.WidgetMonitors(identifyDisplays: placement.MonitorAnchor?.StableId != null);
         var saved = WidgetMonitor.Restore(placement, monitors);
         var preferredWindow = detachedMemo ? desktopWidgets.GetValueOrDefault(DesktopSurface.Memo) : main;
         var preferredMonitor = preferredWindow == null ? 0 : ProPigWindow.GetMonitor(preferredWindow);
@@ -718,10 +723,10 @@ internal sealed partial class HabitApp
         var noteRow = memo == null ? null : entry with { Id = placementId, Label = window.SurfaceName! };
         if (noteRow != null) managedNotes.Add(noteRow, target);
         var initial = savedLayout.Placement(placementId);
-        var track = new TrackedPlacement(placementId);
+        var track = new TrackedPlacement(placementId, entry.Surface is DesktopSurface.GeuttunXL or DesktopSurface.QuickLauncher);
         if (initial.Left is double x && initial.Top is double y && initial.Width is > 0 && initial.Height is > 0 &&
             double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(initial.Width.Value) && double.IsFinite(initial.Height.Value))
-            track.Observed = new(new Rect(x, y, initial.Width.Value, initial.Height.Value), initial.MonitorAnchor);
+            track.Observed = new(new Rect(x, y, initial.Width.Value, initial.Height.Value), initial.MonitorAnchor, window.LauncherZoom);
         var stored = track.Observed;
         trackedPlacements.Add(window, track);
         void RememberOpen(bool open)
@@ -741,7 +746,13 @@ internal sealed partial class HabitApp
             () => SetWindowOptions(target, options => options with { LockPosition = !options.LockPosition }),
             size => ResizeWidget(target, size),
             () => WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState == WindowState.Normal),
-            () => { SummonMovedOrResized(window); RememberBounds(window); FlushPlacement(); },
+            () =>
+            {
+                activeDeckPlacement?.UserTookOver(window);
+                SummonMovedOrResized(window);
+                RememberBounds(window, userMove: true);
+                FlushPlacement();
+            },
             change => SetWindowOptions(target, change));
         window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
@@ -749,15 +760,26 @@ internal sealed partial class HabitApp
         window.IsVisibleChanged += (_, _) =>
         {
             if (window.IsVisible && groupHiddenWidgets.Remove(window)) RefreshWidgetVisibility();
+            if (window.IsVisible) ResumeWaitingPlacement(window, track);
         };
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };
-        window.StateChanged += (_, _) => manager.Refresh();
+        window.StateChanged += (_, _) =>
+        {
+            manager.Refresh();
+            if (window.WindowState != WindowState.Minimized) ResumeWaitingPlacement(window, track);
+        };
+        window.DeckWindowRestored += () => ResumeWaitingPlacement(window, track);
         window.Loaded += PlacementChanged;
         window.WidgetCollapseChanged += () =>
         {
-            if (!window.IsWidgetCollapsed) foldedTogether.Remove(window);
+            if (!window.IsWidgetCollapsed)
+            {
+                foldedTogether.Remove(window);
+                activeDeckPlacement?.UserTookOver(window);
+                if (RememberBounds(window)) SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
+            }
             manager.Refresh();
         };
         window.Closing += (_, _) => RememberBounds(window);
@@ -803,23 +825,26 @@ internal sealed partial class HabitApp
             changedWindowOptions.Count == 0 && changeSystemView == null) return true;
         void Apply(DesktopLayout layout)
         {
-            foreach (var (id, (bounds, monitor)) in changedBounds)
+            foreach (var (id, (bounds, monitor, zoom)) in changedBounds)
             {
                 var placement = layout.Placement(id);
                 placement.Left = bounds.Left;
                 placement.Top = bounds.Top;
                 placement.Width = bounds.Width;
                 placement.Height = bounds.Height;
+                placement.LauncherSizing = zoom is double z ? new(bounds.Width, bounds.Height, z) : null;
                 placement.MonitorAnchor = monitor;
                 placement.ControlAbsolute = null;
             }
             foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
             foreach (var ((uid, id), operation) in changedMemos) layout.ChangeMemo(uid, id, operation);
-            foreach (var (id, size) in changedSizes)
+            foreach (var (id, (size, zoom)) in changedSizes)
             {
-                layout.Placement(id).Width = size.Width;
-                layout.Placement(id).Height = size.Height;
-                layout.Placement(id).ControlAbsolute = null;
+                var placement = layout.Placement(id);
+                placement.Width = size.Width;
+                placement.Height = size.Height;
+                placement.LauncherSizing = zoom is double z ? new(size.Width, size.Height, z) : null;
+                placement.ControlAbsolute = null;
             }
             foreach (var (id, percent) in changedScales) layout.Placement(id).ScalePercent = percent;
             foreach (var ((id, part), visible) in changedParts) layout.Placement(id).SetVisible(part, visible);

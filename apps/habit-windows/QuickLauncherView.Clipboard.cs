@@ -58,15 +58,17 @@ internal sealed partial class QuickLauncherView
     // The caller checks Ctrl. Text inputs own their native copy, cut, paste and undo shortcuts.
     internal bool HandleTransferKey(Key key, DependencyObject? source, bool repeat = false)
     {
-        if (key is not (Key.C or Key.X or Key.V or Key.Z) || source is TextBox ||
+        if (key is not (Key.C or Key.X or Key.V or Key.Z or Key.Y) || source is TextBox ||
             input?.IsKeyboardFocusWithin == true || Position() is not { } at || state == null) return false;
-        if (profileActionPending || formFrame.IsVisible && !InProfiles) return true;
-        if (key == Key.Z)
+        if (profileActionPending) return true;
+        if (key is Key.Z or Key.Y)
         {
-            if (lastEdit?.Revision != at.Revision || ManagerWindow != null && !InProfiles) return false;
-            if (!repeat) UndoEdit(at);
+            if ((key == Key.Y ? redoEdit : lastEdit)?.Revision != at.Revision ||
+                ManagerWindow != null && !showingConfiguration || formFrame.IsVisible && !showingConfiguration) return false;
+            if (!repeat) UndoEdit(at, redo: key == Key.Y);
             return true;
         }
+        if (formFrame.IsVisible && !InProfiles) return true;
         if (repeat) return true;
         if (InProfiles || source != null && ReferenceEquals(source, profileName) && !stripActive)
         {
@@ -180,21 +182,6 @@ internal sealed partial class QuickLauncherView
         return true;
     }
 
-    private LauncherState RememberEdit(At at, Func<LauncherState> write, string description)
-    {
-        var restore = store.UndoForNextEdit(at.Revision);
-        var next = write();
-        if (next.Revision == at.Revision + 1) lastEdit = new(next.Revision, restore, description);
-        return next;
-    }
-
     private void ChangeProfile(At at, Func<LauncherState> write, string message, string focus = "QuickLauncherConfigProfile") =>
         ChangeConfiguration(at, () => RememberEdit(at, write, message), message, InProfiles, focusId: focus);
-
-    private void UndoEdit(At at)
-    {
-        if (!Valid(at) || busy || lastEdit is not { } edit || edit.Revision != at.Revision) return;
-        StopNotice();
-        ChangeConfiguration(at, edit.Restore, "마지막 변경을 되돌렸어요.", InProfiles, focusId: "QuickLauncherConfigProfile");
-    }
 }

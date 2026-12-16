@@ -58,7 +58,9 @@ internal sealed partial class GeuttunDeckView : UserControl
                 SelectPageFromView(id);
         };
         Retry.Click += (_, _) => LoadState();
+        ReadAgain.Click += (_, _) => LoadState();
         ConfigureGridPicker();
+        ConfigureWelcome();
         FitKeyGrid();
         Loaded += (_, _) =>
         {
@@ -90,6 +92,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
             if (e.Key == Key.ImeProcessed) return;
+            if (HandleWelcomeKey(e)) return;
             if (e.Key == Key.Escape)
             {
                 if (IsXLDropDownOpen || InWidgetSettings && WidgetChoices.IsDropDownOpen) return;
@@ -339,12 +342,30 @@ internal sealed partial class GeuttunDeckView : UserControl
     internal static bool ExpectedError(Exception error) => error is InvalidDataException or IOException or UnauthorizedAccessException or
         JsonException or InvalidOperationException or ArgumentException or NotSupportedException or FormatException or TimeoutException;
 
-    internal static string ErrorText(Exception error) => error is IOException or UnauthorizedAccessException or JsonException or TimeoutException
-        ? "파일을 읽거나 저장할 수 없습니다. 경로와 쓰기 권한을 확인해 주세요." : error.Message;
+    internal static string ErrorText(Exception error) => error switch
+    {
+        WidgetSettingsBusyException => error.Message,
+        JsonException => "다시 읽거나 자동 백업을 확인해 주세요.",
+        IOException io when (io.HResult & 0xffff) is 32 or 33 =>
+            "다른 프로그램이 설정 파일을 사용 중이에요.",
+        IOException io when (io.HResult & 0xffff) is 39 or 112 =>
+            "저장 공간이 부족해요. 여유 공간을 확보한 후 다시 시도해 주세요.",
+        UnauthorizedAccessException or System.Security.SecurityException =>
+            "설정 폴더에 접근할 수 없어요. 폴더 권한을 확인해 주세요.",
+        IOException or TimeoutException =>
+            "파일을 읽거나 저장할 수 없습니다. 경로와 쓰기 권한을 확인해 주세요.",
+        _ => error.Message
+    };
 
     private void WithFeedback(Action action)
     {
         try { action(); }
+        catch (WidgetSettingsBusyException busy)
+        {
+            moving = null;
+            if (state == null) Display();
+            Say("! " + busy.Message, warning: true, retry: true);
+        }
         catch (Exception e) when (ExpectedError(e))
         {
             moving = null;
@@ -355,6 +376,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     }
 
     private bool feedbackWarning;
+    private string? feedbackBrush;
 
     private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
@@ -365,9 +387,19 @@ internal sealed partial class GeuttunDeckView : UserControl
         Feedback.Text = message;
         FitStatusText();
         Feedback.ToolTip = message;
-        Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
+        var brush = warning ? "GeuttunBrushStatusAttention" : message.StartsWith('✓') ? "GeuttunBrushStatusApplied" : "HabitMuted";
+        if (brush != feedbackBrush) Feedback.SetResourceReference(TextBlock.ForegroundProperty, feedbackBrush = brush);
         SyncFooter();
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
+        if (state == null && (retry || recovering))
+        {
+            ReadProblem.Visibility = Visibility.Visible;
+            RecoveryPortrait.Source ??= QuickLauncherCompanion.Portrait(QuickLauncherSkins.DefaultMascot);
+            RecoveryMessage.Text = message.TrimStart('!', ' ');
+            RecoveryPortrait.Visibility = ActualHeight >= 245 ? Visibility.Visible : Visibility.Collapsed;
+            Footer.Visibility = Visibility.Collapsed;
+        }
+        else if (state != null) ReadProblem.Visibility = Visibility.Collapsed;
         if (announce && message.Length > 0)
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
@@ -434,14 +466,8 @@ internal sealed partial class GeuttunDeckView : UserControl
         refreshing = true;
         try
         {
-            Pages.Items.Clear();
-            foreach (var item in visible)
-                {
-                    var index = Pages.Items.Count + 1;
-                    var choice = new ComboBoxItem { Tag = item.Id, Content = showPageName ? item.Name : $"{index} / {visible.Count}" };
-                    Pages.Items.Add(choice);
-                    if (item.Id == parentPage) Pages.SelectedItem = choice;
-                }
+            SyncSelector(Pages, visible.Select((item, index) =>
+                (item.Id, showPageName ? item.Name : $"{index + 1} / {visible.Count}")), parentPage, profile: false);
         }
         finally { refreshing = false; }
         PaintXLNavigation();
@@ -457,13 +483,23 @@ internal sealed partial class GeuttunDeckView : UserControl
         AutomationProperties.SetName(Edit, (string)Edit.Content);
         Edit.IsEnabled = PageMenu.IsEnabled = page != null;
         PageMenu.Visibility = editing && page?.IsGroup != true ? Visibility.Visible : Visibility.Collapsed;
+        PreparePageBackground();
+        wideKeys = UseWideKeys();
+        int hint = editing ? FirstFreeSlot() : -1;
         for (var i = 0; i < buttons.Count; i++)
         {
             var key = page?.Keys.GetValueOrDefault(i);
-            var button = buttons[i];
-            button.IsEnabled = page != null;
+            var button = (SlotButton)buttons[i];
+            bool reserved = page?.IsReserved(i) == true;
+            button.IsEnabled = page != null && !reserved;
+            var stamp = CurrentFace(i, key, hint);
+            if (stamp != null && stamp == button.Painted) continue;
+            var previousFace = button.Painted;
+            var rename = OnlyTitleChanged(previousFace, stamp);
+            button.Painted = null;
             var back = IsBackSlot(i);
-            var name = SlotName(i) + (back ? " · " + BackCaption : key == null ? EmptyCaption(i) : " · " + LinkedCaption(key, key.Title));
+            var name = SlotName(i) + (back ? " · " + BackCaption : reserved ? " · 이전 버전 키 보관 중" :
+                key == null ? EmptyCaption(i) : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
             if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);
@@ -482,7 +518,7 @@ internal sealed partial class GeuttunDeckView : UserControl
                 warning = linkedChoices.GetValueOrDefault(key.Target)?.Details ?? "연결 끊김 · F2로 다른 그룹에 다시 연결";
             if (key?.Image is { } data && !GeuttunDeckArtwork.IsThumbnail(data))
                 warning = warning == null ? GeuttunDeckArtwork.MissingArtworkHint : warning + " · " + GeuttunDeckArtwork.MissingArtworkHint;
-            button.ToolTip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
+            var tip = back ? BackCaption : name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
                 (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
                 (warning == null ? "" : " · " + warning) +
                 (key == null || key.Action == "none" ? "\n파일·폴더·링크 끌어놓기 · Ctrl+V 붙여넣기" : "");
@@ -492,11 +528,43 @@ internal sealed partial class GeuttunDeckView : UserControl
                 : help + " " + warning);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "GeuttunBrushChromeFocusRing" :
                 "WidgetFlatEdge");
-            var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
+            ToolTipService.SetShowOnDisabled(button, reserved);
+            if (reserved)
+            {
+                const string hintText = "이전 버전의 동작을 보관 중입니다. 새 키는 다른 빈칸에 추가하세요.";
+                tip = hintText;
+                AutomationProperties.SetHelpText(button, hintText);
+            }
+            else if (!back)
+            {
+                if (key == null || key.Action == "none")
+                    tip = CompactPasteHint(tip, name.Length, " · Ctrl+V 붙여넣기\n", "\n");
+                var description = CompactPasteHint(AutomationProperties.GetHelpText(button), 0,
+                    "놓아 등록하고 Ctrl+C로 복사, Ctrl+V로 붙여넣습니다.", "놓아 등록합니다.");
+                if (key == null)
+                {
+                    tip = tip.Replace(" · 편집", " · 눌러서 추가", StringComparison.Ordinal);
+                    description = "눌러서 새 키를 추가합니다. " + description;
+                }
+                AutomationProperties.SetHelpText(button, description);
+            }
+            if (button.ToolTip is ToolTip existing) existing.Content = tip;
+            else button.ToolTip = new ToolTip { Content = tip, Style = (Style)FindResource("DeckKeyHint") };
+            if (rename)
+            {
+                if (button.Caption != null) button.Caption.Text = FaceTitle(key!);
+                liveFaces.GetValueOrDefault(i)?.RefreshAutomation();
+                button.Painted = stamp;
+                continue;
+            }
+            var color = key == null || SystemParameters.HighContrast ? null : KeyColor(key.Color);
             if (color != null) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
-            button.Content = XLFace(i, key, color);
+            if (!TryUpdateStill(button, previousFace, stamp))
+                button.Content = XLFace(i, key, color);
+            button.Painted = stamp;
         }
+        UpdateXLLiveActivity();
         RefreshDragSource();
         RefreshInspector();
         PaintSequenceProgress();
@@ -518,30 +586,34 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void ShowPageMenu()
     {
-        if (!current() || Page is not { IsGroup: false } page || state == null || Window.GetWindow(this) is not { } owner) return;
+        if (!current() || !FlushInspectorEdit() || Page is not { IsGroup: false } page || state == null ||
+            Window.GetWindow(this) is not { } owner) return;
+        GeuttunDeckStore.PageEdit expected;
+        try { expected = store.BeginPageEdit(state); }
+        catch (Exception error) when (ExpectedError(error)) { Say("! " + ErrorText(error), warning: true, retry: true); return; }
         var count = GeuttunDeckStore.VisiblePages(state).Count;
         var menu = new ContextMenu { PlacementTarget = PageMenu, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null), count < GeuttunDeckStore.MaxPages, "\uE710");
-        AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page), icon: "\uE70F");
+        AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null, expected), count < GeuttunDeckStore.MaxPages, "\uE710");
+        AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page, expected), icon: "\uE70F");
         AddMenuItem(menu, "페이지 삭제…", () =>
         {
             if (current() && MessageBox.Show(owner, $"‘{page.Name}’ 페이지와 이 페이지의 키를 삭제할까요?", "페이지 삭제",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                ChangeLayout(() => store.RemovePage(page.Id), "✓ 페이지를 삭제했습니다.");
+                ChangeLayout(() => store.RemovePage(page.Id, expected), "✓ 페이지를 삭제했습니다. Ctrl+Z로 되돌릴 수 있어요.");
         }, count > 1, "\uE74D");
         AddPageBackgroundItems(menu, owner, page);
         WidgetFlyout.Attach(menu);
         menu.IsOpen = true;
     }
 
-    private void EditPageName(Window owner, GeuttunDeckPage? page)
+    private void EditPageName(Window owner, GeuttunDeckPage? page, GeuttunDeckStore.PageEdit expected)
     {
         if (!current()) return;
         var title = page == null ? "페이지 추가" : "페이지 이름 변경";
         if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, page?.Name ?? "", name =>
         {
             if (!current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-            state = page == null ? store.AddPage(name) : store.RenamePage(page.Id, name);
+            state = page == null ? store.AddPage(name, expected) : store.RenamePage(page.Id, name, expected);
         })))
         {
             moving = null;

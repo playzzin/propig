@@ -61,14 +61,17 @@ internal sealed partial class QuickLauncherView
                 FocusGroup(next.Groups.First(g => g.Slot == slot).Id);
             }
             if (keepSheet) DrawConfiguration(draft,store.WithBackupNotice(message),focusId);
-            else Say(message, offerUndo: !automatic && lastEdit?.Revision == next.Revision && next.Revision != at.Revision);
+            else Say(message, offerUndo: !automatic && (lastEdit ?? redoEdit)?.Revision == next.Revision && next.Revision != at.Revision);
         }
         catch (Exception error) when (Expected(error))
         {
             Report(at,error);
-            if (keepSheet && Live && state != null) DrawConfiguration(draft,error.Message,focusId);
+            if (keepSheet && Live && state != null && error is not WidgetSettingsBusyException && !KeepProfileDraft())
+                DrawConfiguration(draft,GeuttunDeckView.ErrorText(error),focusId);
         }
     }
+
+    internal void OpenConfiguration() => ShowLauncherConfiguration();
 
     private void ShowLauncherConfiguration(LauncherTab tab = LauncherTab.Buttons, bool showDial = false)
     {
@@ -86,13 +89,6 @@ internal sealed partial class QuickLauncherView
         var active = state.Profiles.First(p => p.Id == state.ActiveProfileId);
         sheetGroup = null;
         BeginForm("런처 설정", null);
-        if (state.Profiles.Count > 1 && form.Children[0] is TextBlock heading)
-        {
-            heading.Text += "   ·   " + active.Name;
-            heading.ToolTip = active.Name;
-            heading.TextWrapping = TextWrapping.NoWrap;
-            heading.TextTrimming = TextTrimming.CharacterEllipsis;
-        }
         showingConfiguration = true;
         standaloneForm = true;
         // Size before adding fields. The same sheet remains on the current monitor across changes.
@@ -100,19 +96,19 @@ internal sealed partial class QuickLauncherView
         var ids = new Dictionary<string,Control>(StringComparer.Ordinal);
         TextBlock Heading(string text)
         {
-            var h = Label(text,12);
+            var h = Label(text,13);
             h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0,11,0,5); form.Children.Add(h); return h;
         }
         TextBlock Hint(string text)
         {
-            var v = Label(text,11,"HabitMuted");
+            var v = Label(text,12,"HabitMuted");
             v.TextWrapping = TextWrapping.Wrap; v.TextTrimming = TextTrimming.None; form.Children.Add(v); return v;
         }
         Button Option(string caption,string id,string detail,Action click,bool selected=false)
         {
             Button? b=null;
             b=Command(caption,id,detail,()=>{if(Valid(at)&&showingConfiguration&&form.IsAncestorOf(b!))click();});
-            b.Margin = new Thickness(2); b.Padding = new Thickness(5,3,5,3);
+            b.Margin = new Thickness(2); b.Padding = new Thickness(5,3,5,3); b.MinHeight = 35;
             if (selected)
             {
                 b.SetResourceReference(BorderBrushProperty,"QrAccent");
@@ -125,10 +121,12 @@ internal sealed partial class QuickLauncherView
         TextBox? name = null;
         string Draft() => name?.Text.Trim() ?? draft;
         void Apply(Func<LauncherState> update,string note,string focus,bool clear = false) =>
-            ChangeConfiguration(at,update,note,true,clear ? "" : Draft(),focus);
+            ChangeConfiguration(at,launcherTab == LauncherTab.Buttons ? () => RememberEdit(at, update, note) : update,
+                note,true,clear ? "" : Draft(),focus);
 
         var selected = state.Profiles.FirstOrDefault(p => p.Id == profileAction);
         profileActionPending = creatingProfile || selected != null;
+        DrawSettingsHeader(at, active, Option);
         var tabs = new UniformGrid { Columns = 3, Margin = new(-2, 9, -2, 1) };
         form.Children.Add(tabs);
         var sections = new[] { (LauncherTab.Buttons, "버튼"), (LauncherTab.Character, "그뚠이"), (LauncherTab.Profiles, "프로필") };
@@ -140,7 +138,7 @@ internal sealed partial class QuickLauncherView
             {
                 if (!on && profileDraftField == null) ShowLauncherConfiguration(tab);
             }, on);
-            button.MinHeight = 33;
+            button.MinHeight = 38;
             button.IsEnabled = !creatingProfile && selected == null;
             if (on)
             {
@@ -156,6 +154,13 @@ internal sealed partial class QuickLauncherView
                 ShowLauncherConfiguration(sections[(i + (e.Key == Key.Left ? sections.Length - 1 : 1)) % sections.Length].Item1);
             };
             tabs.Children.Add(button);
+        }
+        if (!profileActionPending) DrawShortcuts(Option);
+        if (message != null)
+        {
+            var note = Identify(Hint(message),"QuickLauncherConfigStatus","설정 상태");
+            note.Margin = new Thickness(0,6,0,0);
+            AutomationProperties.SetLiveSetting(note,System.Windows.Automation.AutomationLiveSetting.Polite);
         }
 
         StackPanel Section(string title,string id,bool expanded,Action<bool> set)
@@ -221,29 +226,35 @@ internal sealed partial class QuickLauncherView
                     () => Apply(() => store.SetButtonCount(at.Revision,n), $"한 화면에 버튼 {n}개를 표시합니다.",key));
                 button.MinWidth=37; button.IsEnabled=n is >= QuickLauncherStore.MinButtonCount and <= QuickLauncherStore.MaxButtonCount; number.Children.Add(button);
             }
+            if (CountPerPage < state.ButtonCount)
+                Hint($"현재 화면에서는 {CountPerPage}개씩 보여요. 넓은 화면에서는 {state.ButtonCount}개로 돌아와요.");
+            if (PageCount() > 1) DrawPageSelector(Option);
             if (Window.GetWindow(this) is ProPigWindow host) AddLauncherSizePicker(host,Draft,text => { Heading(text); },ids);
-            Heading("실행 그룹");
-            const string reuseKey = "QuickLauncherReuseApps";
-            const string reuseLabel = "열린 앱은 앞으로 가져오기";
-            var reuse = Identify(new ToggleButton
+            Heading("표시와 실행");
+            void Switch(string key, string text, string tip, bool value, Func<bool, LauncherAppearance> update)
             {
-                Content = reuseLabel, IsChecked = appearance.ReuseApps, ToolTip = LauncherGroupChoice.ReuseHint
-            }, reuseKey, reuseLabel);
-            reuse.SetResourceReference(StyleProperty, "LauncherReuseSwitch");
-            AutomationProperties.SetHelpText(reuse, LauncherGroupChoice.ReuseHint);
-            AutomationProperties.SetItemStatus(reuse, appearance.ReuseApps ? "켜짐" : "꺼짐");
-            void ReuseChanged(object sender, RoutedEventArgs args)
-            {
-                if (!Valid(at) || !showingConfiguration || !form.IsAncestorOf(reuse) || reuse.IsChecked == appearance.ReuseApps) return;
-                SetAppearance(appearance with { ReuseApps = reuse.IsChecked == true }, reuseKey);
-                // A failed write leaves the old form in place. Show its actual saved state.
-                if (form.IsAncestorOf(reuse)) reuse.IsChecked = appearance.ReuseApps;
+                var toggle = Identify(new ToggleButton { Content = text, IsChecked = value, ToolTip = tip,
+                    MinHeight = 36 }, key, text);
+                toggle.SetResourceReference(StyleProperty, "LauncherReuseSwitch");
+                AutomationProperties.SetHelpText(toggle, tip);
+                AutomationProperties.SetItemStatus(toggle, value ? "켜짐" : "꺼짐");
+                void Changed(object sender, RoutedEventArgs args)
+                {
+                    if (!Valid(at) || !showingConfiguration || !form.IsAncestorOf(toggle) || toggle.IsChecked == value) return;
+                    SetAppearance(update(toggle.IsChecked == true), key);
+                    // If writing failed, don't advertise the unsaved state.
+                    if (form.IsAncestorOf(toggle)) toggle.IsChecked = value;
+                }
+                toggle.Checked += Changed;
+                toggle.Unchecked += Changed;
+                ids[key] = toggle;
+                form.Children.Add(toggle);
             }
-            reuse.Checked += ReuseChanged;
-            reuse.Unchecked += ReuseChanged;
-            ids[reuseKey] = reuse;
-            form.Children.Add(reuse);
-            Hint("인자 없는 일반 앱만 적용돼요. 문서·폴더·웹은 새로 엽니다.");
+            Switch("QuickLauncherShowNames", "아이콘 아래에 이름 표시", "모든 런처 프로필에 적용합니다. 긴 이름은 마우스를 올리면 볼 수 있어요.",
+                appearance.ShowNames, on => appearance with { ShowNames = on });
+            Switch("QuickLauncherReuseApps", "열린 앱은 앞으로 가져오기", LauncherGroupChoice.ReuseHint,
+                appearance.ReuseApps, on => appearance with { ReuseApps = on });
+            Hint("문서·폴더·웹과 실행 옵션이 있는 앱은 새로 열어요.");
 
             const string knobKey="QuickLauncherKnob";
             string DialTitle() => "노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐");
@@ -471,8 +482,8 @@ internal sealed partial class QuickLauncherView
                 DockPanel.SetDock(label, Dock.Right);
                 tools.Children.Add(label);
             }
-            var summary = Label(state.Profiles.Count == 1 ? $"바로가기 {active.GroupCount}개" :
-                $"{order+1} / {state.Profiles.Count}  ·  바로가기 {active.GroupCount}개", 11, "HabitMuted");
+            var summary = Label(state.Profiles.Count == 1 ? "현재 프로필" :
+                $"프로필 {order+1} / {state.Profiles.Count}", 12, "HabitMuted");
             summary.VerticalAlignment = VerticalAlignment.Center;
             tools.Children.Add(summary);
             bool drafting = creatingProfile || selected != null;
@@ -545,19 +556,6 @@ internal sealed partial class QuickLauncherView
                 if (state.Profiles.Count > 1)
                     commands.Children.Add(Option("삭제…", "QuickLauncherProfileDelete", "현재 프로필 삭제 (Delete)",
                         () => DrawConfiguration(active.Name, null, "QuickLauncherProfileCancelDelete", true, active.Id)));
-                if (lastEdit is { } undo && undo.Revision == at.Revision)
-                {
-                    var bar = new DockPanel { Margin = new(0, 2, 0, 4) };
-                    var restore = Option("실행 취소", "QuickLauncherProfileUndo", "마지막 변경 되돌리기 (Ctrl+Z)", () => UndoEdit(at));
-                    DockPanel.SetDock(restore, Dock.Right);
-                    bar.Children.Add(restore);
-                    var what = Label(message ?? undo.Description, 11, "HabitMuted");
-                    what.TextWrapping = TextWrapping.Wrap;
-                    what.VerticalAlignment = VerticalAlignment.Center;
-                    bar.Children.Add(Identify(what, "QuickLauncherConfigStatus", what.Text));
-                    form.Children.Add(bar);
-                    message = null;
-                }
                 var links=Section("그뚠뎃과 앱 자동 전환" + (routing?.SwitchingBlocked == true ? "  ·  정지" : ""),
                     "QuickLauncherProfileLinks",linkingApps,on=>linkingApps=on);
                 if (linkingApps)
@@ -619,12 +617,6 @@ internal sealed partial class QuickLauncherView
                     manage.Children.Add(note);
                 }
             }
-        }
-        if (message != null)
-        {
-            var note = Identify(Hint(message),"QuickLauncherConfigStatus","설정 상태");
-            note.Margin = new Thickness(0,6,0,0);
-            AutomationProperties.SetLiveSetting(note,System.Windows.Automation.AutomationLiveSetting.Polite);
         }
         if(focusId != null && ids.TryGetValue(focusId,out var control) && control.IsEnabled) control.Focus();
         else ids["QuickLauncherTab-" + launcherTab].Focus();

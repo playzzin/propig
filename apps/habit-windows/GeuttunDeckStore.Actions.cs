@@ -8,6 +8,10 @@ internal sealed partial class GeuttunDeckStore
     private GeuttunTimeKeys? timeKeys;
     internal GeuttunTimeKeys TimeKeys=>timeKeys??=new(FilePath);
 
+    // Optional local rehearsal host. Navigation and time keys are real, but
+    // external actions (including steps and linked groups) never reach Windows.
+    internal Func<GeuttunDeckKey, string>? PreviewExternal { get; init; }
+
     // Synchronous callers use the local command path. The interactive XL uses observed launches.
     internal string Run(string pageId, int slot, Func<bool> current, Action<string> openWidget) =>
         Run(pageId, slot, current, openWidget, displayed?.Pages.FirstOrDefault(p => p.Id == pageId)?.Keys.GetValueOrDefault(slot));
@@ -20,8 +24,19 @@ internal sealed partial class GeuttunDeckStore
 
     internal Task<string> RunAsync(string pageId, int slot, Func<bool> current, Action<string> openWidget,
         GeuttunDeckKey? expectedKey, GeuttunDeckLauncher launcher, nint hostMonitor,
-        GeuttunDeckStep? step = null, bool followActivePage = false) =>
-        Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor, step, followActivePage);
+        GeuttunDeckStep? step = null, bool followActivePage = false, LaunchObservation? observation = null) =>
+        Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor, step, followActivePage, observation);
+
+    // A tap already validates the file under its mutex before dispatch. Reuse that
+    // exact read only for this tap's feedback, never across taps or across a write.
+    internal sealed class LaunchObservation
+    {
+        internal (WindowsLaunchTarget.FileIdentity Identity, GeuttunDeckState State)? Verified;
+    }
+
+    internal GeuttunDeckState ReadAfterLaunch(LaunchObservation observation) =>
+        observation.Verified is { } read && read.Identity.Changed != 0 &&
+        WindowsLaunchTarget.ReadFileIdentity(FilePath) == read.Identity ? displayed = read.State : Read();
 
     internal bool SourceKeyMatches(GeuttunDeckState state, string profile, string pageId, int slot, GeuttunDeckKey key) =>
         ActiveProfile(state) == profile && slot >= 0 && slot < GeuttunDeckGrid.For(state).Capacity &&
@@ -30,24 +45,30 @@ internal sealed partial class GeuttunDeckStore
     internal Func<bool> WatchSourceKey(string profile, string pageId, int slot, GeuttunDeckKey key, Func<bool> current) =>
         WatchState(current, state => SourceKeyMatches(state, profile, pageId, slot, key));
 
-    private Func<bool> WatchState(Func<bool> current, Func<GeuttunDeckState, bool> matches)
+    private Func<bool> WatchState(Func<bool> current, Func<GeuttunDeckState, bool> matches, LaunchObservation? observation = null)
     {
         // The launch observer checks frequently. Read the layout again only when the file identity changes.
         WindowsLaunchTarget.FileIdentity? verified = null;
         return () =>
         {
             if (!current()) return false;
-            var identity = WindowsLaunchTarget.ReadFileIdentity(FilePath);
-            if (identity != null && identity == verified) return true;
-            if (!matches(Load())) return false;
-            verified = identity != null && identity == WindowsLaunchTarget.ReadFileIdentity(FilePath) ? identity : null;
+            if (verified is { Changed: not 0 } previous && WindowsLaunchTarget.ReadFileIdentity(FilePath) == previous)
+                return true;
+            // Bind the guard to the same file handle as the JSON read. A separate
+            // pre-read stat could describe a different file after a replacement.
+            WindowsLaunchTarget.FileIdentity? source = null;
+            var validated = Load(observeSource: reader => source = WindowsLaunchTarget.ReadFileIdentity(reader.SafeFileHandle));
+            if (!matches(validated)) return false;
+            if (source is { Changed: not 0 } snapshot && WindowsLaunchTarget.ReadFileIdentity(FilePath) != snapshot) return false;
+            verified = source;
+            if (observation != null) observation.Verified = verified is { } id ? (id, validated) : null;
             return true;
         };
     }
 
     private async Task<string> Dispatch(string pageId, int slot, Func<bool> current, Action<string> openWidget,
         GeuttunDeckKey? sourceKey, GeuttunDeckLauncher? launcher, nint hostMonitor,
-        GeuttunDeckStep? step = null, bool followActivePage = false)
+        GeuttunDeckStep? step = null, bool followActivePage = false, LaunchObservation? observation = null)
     {
         if (sourceKey == null || slot < 0 || slot >= Capacity || !current()) return "! " + Changed;
         var key = step == null ? sourceKey : sourceKey.As(step);
@@ -55,7 +76,7 @@ internal sealed partial class GeuttunDeckStore
         var monitor = displayed?.SelectedMonitorId;
         bool Matches(GeuttunDeckState state) => (followActivePage || state.ActivePageId == pageId) &&
             state.SelectedMonitorId == monitor && SourceKeyMatches(state, profile, pageId, slot, sourceKey);
-        var guard = WatchState(current, Matches);
+        var guard = WatchState(current, Matches, observation);
         bool Current() => guard();
         try
         {
@@ -87,6 +108,10 @@ internal sealed partial class GeuttunDeckStore
                 return "✓ " + Page(displayed, displayed.ActivePageId).Name;
             }
             if (!Current()) return "! " + Changed;
+            if (PreviewExternal != null && key.Action is not ("timer" or "stopwatch" or "none") &&
+                !(key.Action == "widget" && key.Target == WidgetEntry.QuickLauncher.Id) &&
+                !(key.Action == "app" && QuickLauncherEntry.IsBundledKey(key.Target)))
+                return PreviewExternal(key);
             switch (key.Action)
             {
                 case "timer" or "stopwatch":

@@ -147,9 +147,19 @@ internal sealed partial class QuickLauncherView
         Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = System.Windows.Media.Colors.Black,
             Opacity = .16, BlurRadius = 8, ShadowDepth = 2, Direction = 270 }, IsHitTestVisible = false };
 
-    private static Button DockButton(string id, string name, double width, double height)
+    private sealed class DockCellButton(bool pressFeedback) : Button
     {
-        var button = Identify(new Button { Padding = new Thickness(0), Width = width, Height = height,
+        protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnIsPressedChanged(e);
+            if (pressFeedback && Content is FrameworkElement { IsHitTestVisible: false } art)
+                GeuttunDeckBrandFace.PressSurface(art, IsPressed);
+        }
+    }
+
+    private static Button DockButton(string id, string name, double width, double height, bool pressFeedback = false)
+    {
+        var button = Identify(new DockCellButton(pressFeedback) { Padding = new Thickness(0), Width = width, Height = height,
             MinWidth = 0, MinHeight = 0, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand, ToolTip = name }, id, name);
@@ -272,6 +282,23 @@ internal sealed partial class QuickLauncherView
         shapeHost?.Invoke(appearance.Mascot);
     }
 
+    private void PositionDockHint(Button button)
+    {
+        if (button.ToolTip is not string text || dockRoot == null) return;
+        // Keep a long hint off the neighbouring shortcuts, including on a narrow strip.
+        var tip = new ToolTip { Content = text, Tag = "LauncherHint", Foreground = Colors.SheetInk,
+            Background = Colors.Sheet, BorderBrush = Colors.SheetEdge };
+        // A keyboard hint must not cover the adjacent undo button or copy feedback.
+        button.ToolTipOpening += (_, e) =>
+        {
+            if (notification?.IsOpen == true || ManagerWindow != null || drag != null) e.Handled = true;
+        };
+        tip.SetResourceReference(StyleProperty, "QuickLauncherHint");
+        ToolTipService.SetPlacementTarget(button, dockRoot);
+        ToolTipService.SetPlacement(button, arrangement.Layout == "horizontal" ? PlacementMode.Bottom : PlacementMode.Right);
+        button.ToolTip = tip;
+    }
+
     private GroupCard MakeDockSlot(At at, LauncherGroup group, QuickLauncherArrangement.Cell cell, int absoluteSlot)
     {
         var tile = Identify(new GroupCard { IsDock = true, Tag = group.Id, Width = cell.Bounds.Width, Height = cell.Bounds.Height,
@@ -279,17 +306,34 @@ internal sealed partial class QuickLauncherView
             Clip = cell.Face(), SnapsToDevicePixels = true }, "QuickLauncherGroup-" + group.Id, group.Name);
         var grid = new Grid { Background = Brushes.Transparent };
         tile.Child = grid;
-        var run = DockButton("QuickLauncherRun-" + group.Id, group.Name, cell.Bounds.Width, cell.Bounds.Height);
+        var run = DockButton("QuickLauncherRun-" + group.Id, group.Name, cell.Bounds.Width, cell.Bounds.Height, pressFeedback: true);
         var picture = GroupPicture(group);
         var art = new Grid { Width = cell.Bounds.Width, Height = cell.Bounds.Height, IsHitTestVisible = false };
         var surface = CellSurface(cell,false);
         art.Children.Add(surface);
-        var pictureSize = QuickLauncherArrangement.IsStrip(arrangement.Layout) ? 27 : Math.Min(33,cell.Bounds.Width-12);
-        art.Children.Add(new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
-            HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,StretchDirection = StretchDirection.DownOnly });
+        bool names = appearance.ShowNames && !editingLayout;
+        var strip = QuickLauncherArrangement.IsStrip(arrangement.Layout);
+        double pictureSize = names ? strip ? 16 : 22 : strip ? 27 : Math.Min(33,cell.Bounds.Width-12);
+        var face = new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            StretchDirection = StretchDirection.DownOnly };
+        if (names)
+        {
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center };
+            stack.Children.Add(face);
+            var label = new TextBlock { Text = group.Name, FontSize = strip ? 9 : group.Name.Length >= 4 ? 9.5 : 10.5,
+                FontWeight = FontWeights.SemiBold,
+                MaxWidth = cell.Bounds.Width * (cell.Hex || cell.Round ? .69 : .9),
+                TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center, Foreground = DockInk, Margin = new Thickness(0,1,0,0) };
+            stack.Children.Add(Identify(label,"QuickLauncherName-" + group.Id, group.Name));
+            art.Children.Add(stack);
+        }
+        else art.Children.Add(face);
         if(editingLayout) { surface.Stroke=moveSource==group.Id?Accent:Colors.Edge; AddMoveMark(art,moveSource==group.Id); }
         if (!editingLayout) LauncherActivity.Badge(art,run,store,group.Items is [{ Action:"app" } only]?only.Target:null,
-            group.Id,group.Workspace is {} work && work.Machine!=LauncherWorkspace.Here);
+            group.Id,group.Workspace is {} work && work.Machine!=LauncherWorkspace.Here, above: names);
         AddFaceFocus(run,art,cell);
         run.Content = art;
         run.MouseEnter += (_, _) => surface.Fill = Colors.Hover;
@@ -307,6 +351,7 @@ internal sealed partial class QuickLauncherView
             AutomationProperties.SetHelpText(run,"끌어서 이동하거나 Enter로 선택하고 놓을 칸을 누르세요. F2 편집, Delete 삭제 확인.");
             if(moveSource==group.Id) AutomationProperties.SetItemStatus(run,"이동할 바로가기");
         }
+        PositionDockHint(run);
         run.Click += (_, _) =>
         {
             if(DockInputBlocked || !Valid(at) || !dockButtons.TryGetValue(group.Id,out var actual) || !ReferenceEquals(run,actual)) return;
@@ -315,7 +360,7 @@ internal sealed partial class QuickLauncherView
         };
         run.PreviewKeyDown += (_, e) =>
         {
-            if (busy || !Valid(at)) return;
+            if (busy || !Valid(at) || DockInputBlocked || dockFolded || dockButtons.GetValueOrDefault(group.Id) != run) return;
             if (e.Key is Key.F2 or Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
             {
                 EditGroup(at, group);
@@ -328,7 +373,12 @@ internal sealed partial class QuickLauncherView
                 e.Handled = true;
             }
         };
-        tile.PreviewMouseRightButtonUp += (_, e) => { if (Valid(at) && !busy) { e.Handled = true; EditGroup(at, group); } };
+        tile.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            if (!Valid(at) || busy || DockInputBlocked || dockFolded || dockButtons.GetValueOrDefault(group.Id) != run) return;
+            e.Handled = true;
+            EditGroup(at, group);
+        };
 
         dockButtons[group.Id] = run;
         WireDrag(run, group.Id);
@@ -387,7 +437,7 @@ internal sealed partial class QuickLauncherView
             var item = group.Items[0];
             var canvas = new Grid();
             canvas.Children.Add(ItemPicture(item,30));
-            if (item.Action is "folder" or "web")
+            if (!appearance.ShowNames && item.Action is "folder" or "web")
             {
                 var mark = GlyphLabel(item.Action == "folder" ? "\uE8B7" : "\uE8A7",9);
                 mark.Foreground = Colors.Dim;
@@ -514,6 +564,9 @@ internal sealed partial class QuickLauncherView
         if (dockStatus == null || !IsVisible || dockFolded) return;
         AnnounceStatus(dockStatus, message);
         StopNotice();
+        foreach (var button in slotFocus.Values)
+            if (button.ToolTip is ToolTip { IsOpen: true } tip)
+                tip.SetCurrentValue(System.Windows.Controls.ToolTip.IsOpenProperty, false);
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
         else if (busy) ShowPose("geuttun-cheer");
@@ -532,31 +585,31 @@ internal sealed partial class QuickLauncherView
                 amount.BeginAnimation(ScaleTransform.ScaleXProperty,
                     new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
         }
-        if (cleared != null && Position() is { } at && state is { } after)
+        if (offerUndo && Position() is { } afterEdit && (lastEdit ?? redoEdit)?.Revision == afterEdit.Revision)
         {
-            var profile = after.ActiveProfileId;
-            void Undo()
+            void Replay(bool redo)
             {
-                if (undoClear != Undo || !Valid(at) || busy || ManagerWindow != null || dockFolded) return;
-                StopNotice();
-                Save(at, () => store.RestoreCleared(at.Revision, profile, cleared), $"{cleared.Slot + 1}번 칸을 복원했어요", cleared.Id);
+                if (undoClear == Undo && !dockFolded && ManagerWindow == null && Position() == afterEdit) UndoEdit(afterEdit, redo);
             }
+            void Undo() => Replay(false);
             undoClear = Undo;
-            var restore = Command("실행 취소", "QuickLauncherUndoClear", $"{cleared.Name} 복원 (Ctrl+Z)", Undo);
-            AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
-            restore.Margin = new(0, 5, 0, 1);
-            content.Children.Add(restore);
-        }
-        else if (offerUndo && Position() is { } afterEdit && lastEdit?.Revision == afterEdit.Revision)
-        {
-            void Undo()
+            var row = new UniformGrid { Rows = 1, Margin = new(-2, 5, -2, 1) };
+            if (lastEdit?.Revision == afterEdit.Revision)
             {
-                if (undoClear == Undo && !dockFolded && ManagerWindow == null) UndoEdit(afterEdit);
+                var restore = cleared != null
+                    ? Command("실행 취소", "QuickLauncherUndoClear", $"{cleared.Name} 복원 (Ctrl+Z)", Undo)
+                    : Command("실행 취소", "QuickLauncherUndoEdit", "마지막 변경 되돌리기 (Ctrl+Z)", Undo);
+                AutomationProperties.SetAcceleratorKey(restore, "Ctrl+Z");
+                row.Children.Add(restore);
             }
-            undoClear = Undo;
-            var restore = Command("실행 취소", "QuickLauncherUndoEdit", "마지막 변경 되돌리기 (Ctrl+Z)", Undo);
-            restore.Margin = new(0, 5, 0, 1);
-            content.Children.Add(restore);
+            if (redoEdit?.Revision == afterEdit.Revision)
+            {
+                var redo = Command("다시 실행", "QuickLauncherRedoEdit", "방금 취소한 변경 다시 적용 (Ctrl+Y)", () => Replay(true));
+                AutomationProperties.SetAcceleratorKey(redo, "Ctrl+Y");
+                row.Children.Add(redo);
+            }
+            foreach (Button action in row.Children) { action.Margin = new Thickness(2); action.MinHeight = 34; }
+            content.Children.Add(row);
         }
         bool interactive = undoClear != null || busy && warning && retryGroup != null;
         if (busy && warning && retryGroup is {} retry)

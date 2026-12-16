@@ -132,6 +132,7 @@ internal sealed partial class QuickLauncherView
                     ReadDockAppearance();
                     LauncherWorkspaceSession.Host?.RefreshLinkedDeck();
                 }
+                ForgetEdits();
                 lastEdit=new(added.State.Revision,()=>{ var old=added.Undo();RefreshBoth();return old; },message);
                 RefreshBoth();
                 return added.State;

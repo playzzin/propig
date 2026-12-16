@@ -134,6 +134,26 @@ internal static partial class GeuttunDeckEditorFlowChecks
                     $"좁은 창에 이동 버튼이 들어갑니다. {caption}");
             }
             Capture(view, "xl-editor-art-compact.png");
+            var activeTitle = Name<TextBox>(panel, "키 이름");
+            void CheckFocusedField()
+            {
+                Check(activeTitle.IsKeyboardFocusWithin, "창 크기를 바꿔도 이름 입력을 계속합니다.");
+                var parents = Visuals<ScrollViewer>(panel).Where(v => v.IsAncestorOf(activeTitle)).ToArray();
+                Check(parents.Length >= 2, "키 편집창과 입력영역을 모두 확인합니다.");
+                foreach (var viewport in parents)
+                {
+                    var r = activeTitle.TransformToAncestor(viewport).TransformBounds(new Rect(activeTitle.RenderSize));
+                    Check(r.Top >= -.5 && r.Bottom <= viewport.ActualHeight + .5,
+                        $"작은 창에서 편집 중인 이름이 잘리지 않아야 합니다. {r} / {viewport.RenderSize}");
+                }
+            }
+            CheckFocusedField();
+            foreach (int height in new[] { 348, 435, 370, 395 })
+            {
+                host.Height = height;
+                Pump();
+                CheckFocusedField();
+            }
             Edit(31);
             Check(Key(8) == decorated with { Title = "새 제목", Target = "https://example.test/new" } &&
                 !Name<Button>(panel, "다음 키 ›").IsEnabled, "키 이동 시 입력을 저장하고 마지막 키에서는 다음 키가 비활성화됩니다.");

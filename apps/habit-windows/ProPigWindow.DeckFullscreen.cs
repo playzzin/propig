@@ -54,6 +54,8 @@ internal sealed partial class ProPigWindow
             ExitDeckFullscreen();
     }
 
+    internal event Action? DeckWindowRestored;
+
     internal void ExitDeckFullscreen()
     {
         if (!IsDeckFullscreen || deckHome is not { } saved) return;
@@ -69,6 +71,7 @@ internal sealed partial class ProPigWindow
             deckHome = null;
             ResetHoverEffect();
             CurrentDeck?.FullscreenChanged();
+            DeckWindowRestored?.Invoke();
         }
     }
 }

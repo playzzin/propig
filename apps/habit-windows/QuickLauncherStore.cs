@@ -8,7 +8,8 @@ namespace ProPig.Habits;
 
 internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral",
     bool Folded = false, bool KnobEnabled = false, bool ReuseApps = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LauncherKnobKeys? KnobKeys = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LauncherKnobKeys? KnobKeys = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ShowNames = false);
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }
@@ -59,7 +60,7 @@ internal sealed partial class QuickLauncherStore
     {
         linkedDeck = new(() => new(root, uid, GeuttunDeckKind.XL));
         FilePath = PathFor(root, uid);
-        file = new(FilePath);
+        file = new(FilePath, profileByteLimit: MaxFileBytes);
         snapshots = new(FilePath,TimeProvider.System);
     }
 
@@ -67,8 +68,24 @@ internal sealed partial class QuickLauncherStore
         PublicWidgetView.AccountProfileName(uid), "groups.json");
 
     internal LauncherState Read() => ProfilesAccess();
+    private const string WorkspaceConflict = "저장한 창 배치와 맞지 않아요. ‘작업 환경 · 화면 변경’에서 대상을 확인해 주세요.";
+
     private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false) =>
-        ProfilesAccess(revision, doc => edit(Active(doc).Groups), forceBackup:destructive);
+        ProfilesAccess(revision, doc =>
+        {
+            var groups = Active(doc).Groups;
+            // A merge must not silently discard the source's placement. Slot moves
+            // keep the group ID. An explicit delete has its own confirmation.
+            var bound = groups.Where(g => g.Workspace?.Bound(g) == true).Select(g => g.Id).ToArray();
+            if (!edit(groups)) return false;
+            foreach (var id in bound)
+            {
+                var current = groups.FirstOrDefault(g => g.Id == id);
+                if (current == null ? !destructive : current.Workspace?.Bound(current) != true)
+                    throw new InvalidOperationException(WorkspaceConflict);
+            }
+            return true;
+        }, forceBackup:destructive);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
@@ -238,7 +255,17 @@ internal sealed partial class QuickLauncherStore
         {
             if (groupId != null)
             {
-                Find(groups, groupId).Items.AddRange(added);
+                var destination = Find(groups, groupId);
+                if (destination.Workspace is { } plan && added.Count > 0)
+                {
+                    if (!plan.Bound(destination)) throw new InvalidOperationException(WorkspaceConflict);
+                    // New shortcuts have no captured position yet. Keep existing
+                    // seats and focus paired with the same items.
+                    var seats = new WorkspaceSeat?[plan.Seats.Length + added.Count];
+                    plan.Seats.CopyTo(seats, 0);
+                    groups[groups.IndexOf(destination)] = destination with { Workspace = plan with { Seats = seats } };
+                }
+                destination.Items.AddRange(added);
                 return added.Count != 0;
             }
             if (groups.Count >= MaxGroups) throw new ArgumentException($"그룹은 {MaxGroups}개까지 만들 수 있습니다.");
@@ -276,6 +303,15 @@ internal sealed partial class QuickLauncherStore
         else
         {
             if ((uint)index >= (uint)group.Items.Count) throw new InvalidOperationException(Stale);
+            if (group.Workspace is { } plan)
+            {
+                if (!plan.Bound(group)) throw new InvalidOperationException(WorkspaceConflict);
+                if (group.Items.Count == 1)
+                    throw new InvalidOperationException("작업 환경에는 항목이 하나 이상 필요해요. 모두 지우려면 ‘칸 비우기’를 선택해 주세요.");
+                var seats = plan.Seats.Where((_, i) => i != index).ToArray();
+                int focus = plan.Focus == index ? -1 : plan.Focus > index ? plan.Focus - 1 : plan.Focus;
+                groups[groups.IndexOf(group)] = group with { Workspace = plan with { Seats = seats, Focus = focus } };
+            }
             group.Items.RemoveAt(index);
         }
         return true;
@@ -322,6 +358,7 @@ internal sealed partial class QuickLauncherStore
     {
         var group = Find(groups, id);
         if (group.Items.Count < 2) return false;
+        if (group.Workspace != null) throw new InvalidOperationException("창 배치가 있는 작업 환경은 그룹을 풀 수 없어요.");
         if (groups.Count - 1 + group.Items.Count > MaxGroups)
             throw new ArgumentException($"그룹을 풀면 {MaxGroups}개를 넘습니다. 먼저 다른 그룹을 정리해 주세요.");
         var first = group with { Name = group.Items[0].Title, Items = [group.Items[0]] };
@@ -346,6 +383,9 @@ internal sealed partial class QuickLauncherStore
         if (row.Items.Where((_, i) => i != index).Any(other => SameTarget(other, replacement)))
             throw new ArgumentException("이 그룹에는 같은 대상이 이미 있습니다.");
         var previous = row.Items[index];
+        if (row.Workspace is { } plan && (!plan.Bound(row) ||
+            plan.Seats[index] is { } seat && seat.TargetKey != LauncherWorkspace.Key(replacement)))
+            throw new InvalidOperationException(WorkspaceConflict);
         // A title-only repair can keep a disconnected drive's stored path. A new path must resolve
         // under the same rules as a drop; launching independently revalidates every shortcut and target.
         if (!SameTarget(previous, replacement) && replacement.Action != "web" && QuickLauncherRunner.Resolve(replacement) == null)
@@ -390,7 +430,7 @@ internal sealed partial class QuickLauncherStore
         var path = AppearancePath;
         var info = new FileInfo(path);
         if (info.Exists && info.Length > 8192) throw new InvalidDataException("빠른 실행 모양 설정 파일이 너무 큽니다.");
-        var file = new WidgetSettingsFile<AppearanceFile>(path);
+        var file = new WidgetSettingsFile<AppearanceFile>(path, profileByteLimit: 8192);
         var changed = false;
         try
         {

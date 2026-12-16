@@ -169,6 +169,11 @@ internal static class GeuttunDeckInspectorChecks
             Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" } &&
                 !Visuals<TextBlock>(Slot(8)).Any(t => AutomationProperties.GetAutomationId(t) == "XLKeyNeedsTarget"),
                 "다른 키로 이동하기 전에 주소를 저장하고 느낌표를 지웁니다.");
+            Press(Command("다음 키 ›"));
+            Named<TextBox>(panel, "동작 대상").Text = "";
+            Press(Command("이전 키 ‹"));
+            Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" },
+                "대상 입력을 취소했을 때 마지막으로 저장된 웹 주소를 보존합니다.");
             Press(edit);
 
             host.MaxWidth = 310;

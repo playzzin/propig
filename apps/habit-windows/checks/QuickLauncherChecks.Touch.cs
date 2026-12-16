@@ -1,0 +1,303 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using ProPig.Habits;
+
+internal static partial class QuickLauncherChecks
+{
+    private static void TouchSheet(QuickLauncherView dock, Window sheet)
+    {
+        var area = Find<ScrollViewer>(sheet, "QuickLauncherScroll");
+        Check(area.PanningMode == PanningMode.VerticalOnly, "The launcher sheet is touch scrollable.");
+        foreach (var scale in new[] { 25, 100, 130, 400, 100 })
+        {
+            dock.ApplyPresentation(new() { ScalePercent = scale });
+            Pump();
+            var more = Find<Button>(sheet, "QuickLauncherSlotsMore");
+            Rect hit = more.TransformToAncestor(sheet).TransformBounds(new Rect(more.RenderSize));
+            Check(hit.Height >= (scale == 130 ? 44 : 34) && hit.Right <= sheet.ActualWidth &&
+                sheet.ActualWidth <= sheet.MaxWidth + 1 && sheet.ActualHeight <= sheet.MaxHeight + 1,
+                $"Settings at {scale}%, target {hit}, sheet {sheet.RenderSize}.");
+            if (scale == 130) GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-touch-settings.png");
+            if (scale == 400)
+            {
+                area.ScrollToEnd();
+                Pump();
+                Check(area.ViewportHeight > 100 && Math.Abs(area.ScrollableHeight - area.VerticalOffset) < 1.1,
+                    "Touch settings can reach the final group at maximum zoom.");
+                area.ScrollToHome();
+            }
+        }
+        Console.WriteLine("PASS launcher touch settings, readable at 25%, 44 DIP at 130%, bounded and scrollable at 400%.");
+    }
+
+    private static void CheckTouchLauncher(string root)
+    {
+        CheckMonitorRestore(root);
+        CheckTouchNavigation(root);
+        const double zoom = 1.3;
+        var store = new QuickLauncherStore(root, "launcher-touch");
+        var saved = store.SetButtonCount(0, 12);
+        saved = store.AddProfile(saved.Revision, "터치 화면");
+        saved = store.SetButtonCount(saved.Revision, 12);
+        string[] labels = ["자료실", "업무", "오늘 할 일", "읽을거리", "아이디어", "아주 긴 프로젝트 바로가기",
+            "검색", "메모", "이번 주", "메일", "팀 문서", "음악"];
+        for (int i = 0; i < labels.Length; i++)
+            saved = store.AddAt(saved.Revision, i, labels[i], [Web($"https://example.org/touch/{i}") with
+                { Icon = new[] { "folder", "note", "star", "globe" }[i % 4] }]);
+        store.SaveAppearance(new LauncherAppearance(ShowNames: true));
+        foreach (string layout in DockLayouts)
+        {
+            saved = store.SetLayout(saved.Revision, layout);
+            byte[] original = File.ReadAllBytes(store.FilePath);
+            using var dock = new QuickLauncherView(store, () => true, _ => throw new InvalidOperationException("No dispatch."));
+            var box = new Viewbox { Child = dock, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            var window = new Window { Content = box, WindowStyle = WindowStyle.None, Width = 820, Height = 740,
+                ShowInTaskbar = false, UseLayoutRounding = false };
+            Size extent = Size.Empty;
+            dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { }, extent: (open, _) => extent = open);
+            try
+            {
+                window.Show();
+                Pump();
+                double smallest = double.MaxValue;
+                foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2, 1 })
+                {
+                    var room = new Size(2560 / dpi, 720 / dpi - 48);
+                    var natural = new Size(room.Width / zoom, room.Height / zoom);
+                    dock.FitDockToScreen(natural, touch: true);
+                    int expected = QuickLauncherArrangement.VisibleCount(saved, natural, touch: true);
+                    if (dpi == 2 && layout == "vertical") Check(expected < 12, "Page instead of shrinking twelve touch keys.");
+                    if (dpi == 1) Check(expected == 12, "Restore twelve on a larger monitor.");
+                    var fit = ProPigWindow.FitLauncherRectangle(new(extent.Width * zoom, extent.Height * zoom), room);
+                    box.Width = fit.Width;
+                    box.Height = fit.Height;
+                    window.UpdateLayout();
+                    Pump();
+                    Check(fit.Width <= room.Width + .1 && fit.Height <= room.Height + .1, "Launcher exceeds the work area.");
+                    if (dpi == 2) GeuttunDeckEditorFlowChecks.Capture(box, "launcher-touch-" + layout + ".png");
+                    var badge = Find<Border>(dock, "LauncherSettingsBadge");
+                    var strip = QuickLauncherArrangement.IsStrip(layout);
+                    foreach (var id in new[] { "QuickLauncherProfileName", "QuickLauncherProfilePrevious", "QuickLauncherProfileNext",
+                        "QuickLauncherPagePrevious", "QuickLauncherPageNext" })
+                    {
+                        if (Locate<Button>(dock, id) is not { IsVisible: true } action) continue;
+                        var rect = action.TransformToAncestor(box).TransformBounds(new Rect(action.RenderSize));
+                        var point = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+                        var threshold = strip ? 43.5 : 34;
+                        Check(rect.Width >= threshold && rect.Height >= threshold &&
+                            (!action.IsEnabled || box.InputHitTest(point) is DependencyObject target &&
+                            (target == action || action.IsAncestorOf(target))), $"{layout} {dpi:P0} {id} navigation target {rect}.");
+                    }
+                    var character = Find<Button>(dock, QuickLauncherArrangement.IsStrip(layout) ? "QuickLauncherProfileName" : "QuickLauncherMascot");
+                    Point settings = badge.TranslatePoint(new Point(badge.ActualWidth/2, badge.ActualHeight/2), box);
+                    Check(badge.IsVisible && badge.ActualWidth >= 11 && !badge.IsHitTestVisible &&
+                        box.InputHitTest(settings) is DependencyObject element && (element == character || character.IsAncestorOf(element)),
+                        layout + " settings indicator must stay visible inside the character's click target.");
+                    var all = new HashSet<string>(StringComparer.Ordinal);
+                    var pages = QuickLauncherArrangement.PagesFor(saved, expected);
+                    for (int page = 0; page < pages; page++)
+                    {
+                        Button? anchor = null;
+                        var centers = new List<Point>();
+                        foreach (var group in saved.Groups)
+                        {
+                            if (Locate<Button>(dock, "QuickLauncherRun-" + group.Id) is not { IsVisible: true } run) continue;
+                            anchor ??= run;
+                            Check(all.Add(group.Id), "A button cannot appear twice after paging.");
+                            var tile = run.TransformToAncestor(box).TransformBounds(new Rect(run.RenderSize));
+                            var center = new Point(tile.Left + tile.Width / 2, tile.Top + tile.Height / 2);
+                            smallest = Math.Min(smallest, Math.Min(tile.Width, tile.Height));
+                            var name = Find<TextBlock>(run, "QuickLauncherName-" + group.Id);
+                            var text = name.TransformToAncestor(box).TransformBounds(new Rect(name.RenderSize));
+                            var bounds = tile;
+                            bounds.Inflate(.8, .8);
+                            Check(name.Text == group.Name && name.IsVisible && text.Height > 0 && bounds.Contains(text) &&
+                                AutomationProperties.GetName(run).Contains(group.Name), $"{layout} name outside button {tile}, text {text}.");
+                            Check(!centers.Any(c => (c - center).Length < 40) && new Rect(box.RenderSize).Contains(center) &&
+                                  box.InputHitTest(center) is DependencyObject hit && (hit == run || run.IsAncestorOf(hit)) &&
+                                  tile.Width >= 43.5 && tile.Height >= 43.5, $"{layout} at {dpi:P0}, wrong target or size {tile}.");
+                            centers.Add(center);
+                        }
+                        if (page + 1 < pages)
+                        {
+                            Check(anchor != null && GeuttunDeckInspectorChecks.SendKey(anchor, Key.PageDown), "Next touch page.");
+                            Pump();
+                        }
+                    }
+                    Check(all.Count == saved.Groups.Count, $"{layout} shows all 12 shortcuts over {pages} pages.");
+                    dock.RevealDockGroup(saved.Groups[0].Id);
+                    Pump();
+                }
+                Check(original.SequenceEqual(File.ReadAllBytes(store.FilePath)), "No profile write during adaptive pagination.");
+                dock.OpenConfiguration();
+                var sheet = Manager(dock, "QuickLauncherShowNames");
+                if (layout == "vertical") TouchSheet(dock, sheet);
+                var names = Find<ToggleButton>(sheet, "QuickLauncherShowNames");
+                names.IsChecked = false;
+                Pump();
+                Check(!new QuickLauncherStore(root, "launcher-touch").ReadAppearance().ShowNames &&
+                    Locate<TextBlock>(dock, "QuickLauncherName-" + saved.Groups[0].Id) == null, "Opt-out restores icon-only buttons.");
+                Find<ToggleButton>(sheet, "QuickLauncherShowNames").IsChecked = true;
+                Pump();
+                Check(new QuickLauncherStore(root, "launcher-touch").ReadAppearance().ShowNames &&
+                    original.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Show names without editing any shortcuts.");
+                CloseManager(dock);
+                if (layout == "vertical")
+                {
+                    var shortScreen = new Size(980, 240);
+                    int per = QuickLauncherArrangement.VisibleCount(saved, shortScreen);
+                    Check(per >= 2 && per < 6, "Fixture requires at least three pages.");
+                    dock.FitDockToScreen(shortScreen);
+                    var row = saved.Groups[per];
+                    string id = "QuickLauncherRun-" + row.Id;
+                    dock.RevealDockGroup(row.Id);
+                    Pump();
+                    Check(GeuttunDeckInspectorChecks.SendKey(Find<Button>(dock, id), Key.Down, ModifierKeys.Control),
+                        "Move one button on the second adaptive page.");
+                    Pump();
+                    Check(store.Read().Groups[per + 1].Id == row.Id && dock.HandleTransferKey(Key.Z, dock),
+                        "Undo an actual adaptive-page edit.");
+                    Pump();
+                    saved = store.Read();
+                    Check(saved.Groups[per].Id == row.Id && Locate<Button>(dock, id)?.IsVisible == true,
+                        "Undo must return to the second visible page, not the final page.");
+                    Console.WriteLine("PASS launcher undo keeps the original shortcut on the second adaptive page.");
+                }
+                Console.WriteLine($"PASS launcher touch {layout}, 12/12 names and targets at 100/125/150/175/200% simulated work areas, min={smallest:F1} DIP, no profile rewrite.");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    private static void CheckMonitorRestore(string root)
+    {
+        // Real monitor origins matter. A queued callback can be running in the
+        // system-aware dispatcher's coordinate space, even when the HWND is PMv2.
+        var monitors = ProPigWindow.WidgetMonitors();
+        Check(monitors.Count > 0, "No monitor for the launcher placement fixture.");
+        var store = new QuickLauncherStore(root, "dock-round-trip");
+        var state = store.AddProfile(0, "추가 페이지");
+        state = store.SetLayout(state.Revision, "square");
+        state = store.SetButtonCount(state.Revision, 4);
+        for (int i = 0; i < 6; i++)
+            state = store.AddAt(state.Revision, i, $"바로가기 {i+1}", [Web(FirstUrl)]);
+        var bytes = File.ReadAllBytes(store.FilePath);
+        foreach (var screen in monitors)
+        {
+            using var dock = new QuickLauncherView(store, () => true, _ => throw new InvalidOperationException("Unexpected launch."));
+            var win = new ProPigWindow("Launcher monitor placement", 260, 420)
+                { ShowInTaskbar = false, ShowActivated = false };
+            win.UseLauncherDock(layout: "square", buttonCount: 4, multipleProfiles: true, overflow: true);
+            win.UseWidgetFrame();
+            dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { }, extent: win.SetLauncherExtent);
+            win.Content = dock;
+            var preset = win.LauncherPreset(ProPigWindow.LauncherBaseSize(1.3));
+            win.RestoreLauncherZoom(preset.Width, 100, savedHeight: preset.Height);
+            var work = screen.Work;
+            var position = new Point(work.Left + 80, work.Top + 42);
+            var first = WidgetMonitor.Fit(work, new Rect(position, win.LauncherExpandedFor(work.Size)));
+            win.PlaceOnWidgetMonitor(screen, first);
+            try
+            {
+                win.Show();
+                Pump();
+                var expected = WidgetMonitor.Fit(work, new Rect(first.TopLeft, win.LauncherExpandedFor(work.Size)));
+                string label = $"{screen.Pixels.Width}x{screen.Pixels.Height} at {screen.Scale:P0}";
+                void Verify(string stage)
+                {
+                    var real = ProPigWindow.WidgetScreenBounds(win);
+                    var bounds = win.WidgetBounds;
+                    var anchor = win.CaptureMonitorAnchor(bounds);
+                    Check(ProPigWindow.GetMonitor(win) == screen.Handle && anchor?.Device == screen.Device &&
+                        Math.Abs(VisualTreeHelper.GetDpi(win).DpiScaleX - screen.Scale) < .01 &&
+                        Math.Abs(real.X - expected.X * screen.Scale) <= 1.5 &&
+                        Math.Abs(real.Y - expected.Y * screen.Scale) <= 1.5 &&
+                        Math.Abs(bounds.Width - expected.Width) <= 1.5 && Math.Abs(bounds.Height - expected.Height) <= 1.5 &&
+                        Math.Abs(anchor.X!.Value - expected.X + work.X) <= 1.5 &&
+                        Math.Abs(anchor.Y!.Value - expected.Y + work.Y) <= 1.5,
+                        $"{label} {stage} expected {expected}, measured {bounds} with {real} px.");
+                }
+                Verify("visible");
+                var queued = win.Dispatcher.InvokeAsync(() => Verify("queued save"),
+                    System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Pump();
+                queued.Task.GetAwaiter().GetResult();
+                Console.WriteLine($"PASS launcher {label}, overflow restored and queued save retains monitor, scale, size and position.");
+            }
+            finally { win.Close(); }
+        }
+        Check(bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)), "A display correction rewrote a shortcut.");
+    }
+
+    private static void CheckTouchNavigation(string root)
+    {
+        foreach (var layout in DockLayouts)
+        {
+            var store = new QuickLauncherStore(root, "touch-nav-" + layout);
+            var state = store.AddProfile(0, "연습");
+            state = store.SetLayout(state.Revision, layout);
+            state = store.SetButtonCount(state.Revision, 4);
+            for (int i = 0; i < 6; i++)
+                state = store.AddAt(state.Revision, i, $"테스트 {i + 1}", [Web($"https://example.org/navigation/{i}")]);
+            var before = File.ReadAllBytes(store.FilePath);
+            using var dock = new QuickLauncherView(store, () => true, _ => throw new InvalidOperationException("No dispatch."));
+            var win = new ProPigWindow("Touch navigation", 310, 400, "그뚠 런처") { ShowInTaskbar = false };
+            win.UseLauncherDock(layout: layout, buttonCount: 4, multipleProfiles: true, overflow: true);
+            win.UseWidgetFrame();
+            dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { }, extent: win.SetLauncherExtent);
+            win.Content = dock;
+            bool Visible(string id) => Locate<Button>(dock, id)?.IsVisible == true;
+            string Shortcut(int i) => "QuickLauncherRun-" + state.Groups[i].Id;
+            void Preset(double factor)
+            {
+                win.SetWidgetSize(win.LauncherPreset(ProPigWindow.LauncherBaseSize(factor)), win.MonitorWorkArea());
+                Pump();
+            }
+            Button Hit(string id)
+            {
+                var action = Find<Button>(dock, id);
+                var rect = action.TransformToAncestor(win).TransformBounds(new Rect(action.RenderSize));
+                Check(action.IsVisible && action.IsEnabled && rect.Width >= 43 && rect.Height >= 43 &&
+                    win.InputHitTest(new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2)) is DependencyObject target &&
+                    (action == target || action.IsAncestorOf(target)), $"{layout} {id} needs an unobstructed touch target, got {rect}.");
+                return action;
+            }
+            try
+            {
+                win.Show();
+                Until(() => Visible(Shortcut(0)));
+                Preset(1.3);
+                Until(() => Visible("QuickLauncherPageNext"));
+                Click(Hit("QuickLauncherPageNext"));
+                Until(() => Visible(Shortcut(4)) && !Visible(Shortcut(0)));
+                GeuttunDeckEditorFlowChecks.Capture(dock, "launcher-nav-" + layout + ".png");
+                Click(Hit("QuickLauncherPagePrevious"));
+                Until(() => Visible(Shortcut(0)) && !Visible(Shortcut(4)));
+                Preset(1);
+                Until(() => Visible("QuickLauncherProfilePrevious"));
+                Preset(1.3);
+                Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Navigation must not rewrite profiles.");
+                if (layout is "honeycomb" or "radial")
+                {
+                    Click(Hit("QuickLauncherProfileName"));
+                    Manager(dock, "QuickLauncherTab-Profiles");
+                    CloseManager(dock);
+                }
+                else
+                {
+                    Click(Hit("QuickLauncherProfileNext"));
+                    Until(() => store.Read().ActiveProfileId == QuickLauncherStore.DefaultProfileId);
+                    Click(Hit("QuickLauncherProfileNext"));
+                    Until(() => store.Read().ActiveProfileId == state.ActiveProfileId && Visible(Shortcut(0)));
+                }
+            }
+            finally { dock.ManagerWindow?.Close(); win.Close(); }
+        }
+        Console.WriteLine("PASS five native launcher windows, default/wide/default/wide changes, full-size page targets and profile selectors.");
+    }
+}

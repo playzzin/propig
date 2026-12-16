@@ -16,6 +16,11 @@ internal sealed partial class QuickLauncherStore
     private ProfilesFile ReadBackup(DateTimeOffset stamp)
     {
         using var input = snapshots.Open(stamp);
+        return ReadBackupFile(input);
+    }
+
+    private static ProfilesFile ReadBackupFile(Stream input)
+    {
         if (input.Length is < 1 or > MaxFileBytes) throw BadProfiles();
         var data = JsonSerializer.Deserialize<ProfilesFile>(input) ?? throw BadProfiles();
         Prepare(data);

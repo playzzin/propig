@@ -101,7 +101,10 @@ internal sealed partial class GeuttunDeckView
     internal void ReloadProfiles() { if (current()) LoadState(); }
     internal void ShowProfileStatus(string message) { if (current()) Say(message, message.StartsWith('!')); }
 
-    private bool SingleRow => !editing && !appearance.Classic && ActualWidth >= 580;
+    private bool SingleProfile => state is { } loaded && (loaded.Profiles?.Count ?? 1) == 1;
+    private bool SingleRow => !appearance.Classic && (editing
+        ? SingleProfile && ActualWidth >= 620
+        : ActualWidth >= 580 || SingleProfile && ActualWidth >= 360);
     private double ProfileWidth => ProfileRail.Visibility != Visibility.Visible ? 0 :
         ActualWidth >= 900 && state != null && store.Profiles(state).Count >= 3 ? 310 : 166;
 
@@ -116,6 +119,7 @@ internal sealed partial class GeuttunDeckView
     private void FitXL()
     {
         FitStatusText();
+        FitWelcome();
         // Large horizontal touch panels need larger navigation targets, without changing the key numbers.
         var touch=!editing && ActualHeight>=490 && ActualWidth>=1450 && ActualWidth>=2.65*ActualHeight;
         double zoom=touch ? Math.Min(1.48,Math.Min(ActualHeight/480,ActualWidth/1450)) : 1;
@@ -209,17 +213,8 @@ internal sealed partial class GeuttunDeckView
         choosingXL = true;
         try
         {
-            XlProfiles.Items.Clear();
-            if (state != null)
-            {
-                var active = store.ActiveProfile(state);
-                foreach (var (id, name) in store.Profiles(state))
-                {
-                    var choice = new ComboBoxItem { Tag = id, Content = name, ToolTip = name, MinWidth = 140 };
-                    XlProfiles.Items.Add(choice);
-                    if (id == active) XlProfiles.SelectedItem = choice;
-                }
-            }
+            SyncSelector(XlProfiles, state == null ? [] : store.Profiles(state).Select(p => (p.Id, p.Name)),
+                state == null ? null : store.ActiveProfile(state), profile: true);
             XlProfiles.IsEnabled = ProfileMenu.IsEnabled = state != null;
         }
         finally { choosingXL = false; }
@@ -285,11 +280,12 @@ internal sealed partial class GeuttunDeckView
         var pages = state != null ? GeuttunDeckStore.VisiblePages(state) : [];
         var count = pages.Count;
         // The single-row pager is already measured after the profile rail, search and edit controls.
-        var room = SingleRow ? XlPager.ActualWidth : Math.Max(105, ActualWidth - (editing ? 260 : 186));
+        var room = SingleRow ? Math.Max(0, XlPager.ActualWidth - (editing ? 152 : 0))
+            : Math.Max(105, ActualWidth - (editing ? 260 : 186));
         var minChip = SingleRow ? (ProfileWidth == 0 ? 43 : 61) : 71;
         var asChips = count > 0 && count <= Math.Clamp((int)(room / minChip), 1, SingleRow ? 8 : 5);
         PageCounter.Visibility = !SingleRow && !asChips && count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        Previous.Visibility = Next.Visibility = count > 1 && !SingleRow ? Visibility.Visible : Visibility.Collapsed;
+        Previous.Visibility = Next.Visibility = count > 1 && (editing || !SingleRow) ? Visibility.Visible : Visibility.Collapsed;
         PageChips.Visibility = asChips ? Visibility.Visible : Visibility.Collapsed;
         Pages.Visibility = asChips ? Visibility.Collapsed : Visibility.Visible;
         if (!asChips || state == null) { if (chipHadFocus) Pages.Focus(); return; }
