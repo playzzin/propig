@@ -256,11 +256,15 @@ internal static class DeckProductUsageChecks
         }
         void Help()
         {
-            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), Environment.TickCount, Key.F1)
-                { RoutedEvent = UIElement.PreviewKeyDownEvent };
-            view.RaiseEvent(e);
+            // Plain F1 and Shift+F1 are different gestures. Specify each on the
+            // private test thread, including when another window has a modifier down.
+            var title = (TextBlock)view.FindName("WelcomeTitle");
+            var before = title.Text;
+            Need(!GeuttunDeckInspectorChecks.SendKey(view, Key.F1, ModifierKeys.Shift) && title.Text == before,
+                "A modified F1 must not change the help panel.");
+            Need(GeuttunDeckInspectorChecks.SendKey(view, Key.F1), "F1 ignored");
             Drain();
-            Need(e.Handled, "F1 ignored");
+            Need(title.IsVisible && title.Text == "키 사용법", "F1 did not show the keyboard guide.");
         }
         try
         {
