@@ -5,7 +5,7 @@
 | 수정할 곳 | 담당 기능 |
 | --- | --- |
 | [dashboard](dashboard) | 화면 감지와 복귀, 10개 페이지, 스트림덱과 웹앱, 앨범, 현황판, 메모, 세계 시계 |
-| [home](home) | 1번 홈의 시계·날씨·일정·습관·할 일과 터치 키보드 |
+| [home](home) | 1번 홈의 시계·날씨·일정·습관·할 일·메모, [Google 연동](../../docs/xeneon-edge.md#1번-화면의-google-연동)과 터치 키보드 |
 | [chat](chat/README.md) | 2번에서만 표시하는 Edge Chat 보조 창 |
 | [music](music/README.md) | 4번 Edge Music, iCUE 위젯, Chrome 확장, 로컬 연결 프로그램 |
 | [monitor](monitor) | 5·6번의 작업 상태, 사용량, CPU·GPU·메모리·디스크 |

@@ -29,8 +29,23 @@ internal sealed class HomeBoard
             if(x.revision<0||x.items==null||x.checks==null||x.fired==null||x.snoozes==null||
                x.items.Any(i=>!Valid(i))||x.items.Select(i=>i.id).Distinct().Count()!=x.items.Count)
                 throw new InvalidDataException();
-            Data=x;
+            Data=x;local=x.revision;
         }catch{Blocked=true;}
+    }
+    // Google updates advance the revision too. An edit made against an older revision is still safe
+    // when only Google has written since then and it did not touch the same item.
+    int local;
+    readonly Dictionary<string,int> touched=new();
+    bool Current(int revision,string id)=>
+        revision<=Data.revision&&revision>=local&&touched.GetValueOrDefault(id)<=revision;
+    internal static bool Accepts(HomeItem item)=>Valid(item);
+    internal void Merge(Action<HomeData> edit,params string[] ids)
+    {
+        var next=Data.Fork();edit(next);
+        if(next.items.Any(i=>!Valid(i)))throw new InvalidDataException();
+        int keep=local;
+        Commit(next);local=keep;
+        foreach(var id in ids)touched[id]=next.revision;
     }
     static bool Day(string s)=>DateOnly.TryParseExact(s,"yyyy-MM-dd",Inv,DateTimeStyles.None,out _);
     static bool Time(string s)=>TimeOnly.TryParseExact(s,"HH:mm",Inv,DateTimeStyles.None,out _);
@@ -42,7 +57,7 @@ internal sealed class HomeBoard
            a.title.Any(c=>char.IsControl(c)&&c!='\n') || a.title.Trim().Length==0||
            a.lead is not(-1 or 0 or 5 or 10 or 15 or 30 or 60))return false;
         return a.kind switch{
-            "note" => a.title.Length<=4000 && a.time=="" && a.link=="",
+            "note" => a.title.Length<=10000 && a.time=="" && a.link=="",
             "event"=> a.title.Length<=180 && Day(a.day) && Time(a.time) && a.link=="",
             "reminder"=> a.title=="일정" && a.link.Length is >0 and <=96 && a.link.All(Uri.IsHexDigit) && a.lead>=0,
             "habit"=> a.title.Length<=40 && Day(a.day) && a.days.Contains('1') && (a.time==""||Time(a.time)),
@@ -60,7 +75,7 @@ internal sealed class HomeBoard
         }
         if(File.Exists(file))File.Replace(file+".pending",file,file+".prev",true);
         else File.Move(file+".pending",file);
-        Data=x;
+        Data=x;local=x.revision;
     }
     static int WeekIndex(DateTime day)=>((int)day.DayOfWeek+6)%7;
     public static bool Scheduled(HomeItem a,DateTime day)=>
@@ -72,10 +87,10 @@ internal sealed class HomeBoard
             if(request.Length>32000)throw new InvalidDataException();
             using var doc=JsonDocument.Parse(request,new JsonDocumentOptions{MaxDepth=5});
             var m=doc.RootElement;
-            if(m.GetProperty("revision").GetInt32()!=Data.revision)return "기록이 바뀌었어요. 한 번 더 눌러 주세요.";
+            var id=m.TryGetProperty("id",out var v)?v.GetString()??"":"";
+            if(!Current(m.GetProperty("revision").GetInt32(),id))return "기록이 바뀌었어요. 한 번 더 눌러 주세요.";
             var op=m.GetProperty("op").GetString();
             var next=Data.Fork();
-            var id=m.TryGetProperty("id",out var v)?v.GetString()??"":"";
             var old=next.items.Find(i=>i.id==id);
             if(id.Length>0&&old==null)throw new InvalidDataException();
             switch(op){

@@ -298,7 +298,7 @@ sealed class DashboardWindow:Form
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
                 else if(page==1&&text=="home-layout-ok")home.LayoutReady=true;
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);
-                else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")))home.DayMessage(text);
+                else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")||text.StartsWith("gcal:")))home.DayMessage(text);
                 else if(text.StartsWith("key:") && text.Length<36)
                 {
                     var parts=text.Split(':');

@@ -147,7 +147,56 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     assert.equal(await page.evaluate(()=>document.querySelector('#home').dataset.season),season);
   }
   assert.equal(await page.evaluate(()=>sent.filter(s=>s==='calendar-sync'||s.startsWith('tasks:')).length),0);
+
+  // Google linked: one sign-in covers tasks, events, notes and habits.
+  await page.clock.setFixedTime(new Date('2026-12-14T09:15:00+09:00'));
+  const linked=structuredClone(brief);
+  Object.assign(linked.todo,{link:'linked',signed:true,hasClient:true,waiting:0});
+  Object.assign(linked.todo.items[0],{external:true,provider:'내 할 일'});
+  Object.assign(linked.calendar.events[0],{id:'own',edit:true});
+  linked.calendar.events.push({start:today+'T15:00:00+09:00',end:today+'T16:00:00+09:00',key:'e'.repeat(24),title:'초대받은 모임'});
+  linked.board.items=[{kind:'note',id:'n1',title:'주말 산책 코스 찾아보기',pin:true},{kind:'habit',id:'h1',title:'물 마시기',day:today,days:'1111111',on:true},
+    {kind:'event',id:'e1',title:'방금 추가한 일정',day:today,time:'18:00',lead:-1}];
+  const answer=async(channel,action)=>{
+    const last=await page.evaluate(c=>sent.filter(m=>m.startsWith(c+':')).at(-1),channel);
+    const row=JSON.parse(last.slice(channel.length+1));assert.equal(row.action,action);
+    await send({...linked,receipt:row.request});return row;
+  };
+  await send({type:'page',page:4,id:3});await send({type:'page',page:1,id:4});await send(linked);
+  assert.equal(await label('#h-link'),'Google 연결됨');assert.match(await label('#h-syncstamp'),/^Google 09:15 갱신/);
+  await tap('[data-open=tasks]');assert.match(await label('#hub-content'),/내 할 일/);
+  await byName('주간 계획 정리');assert.match(await label('#h-origin'),/Google 할 일에 저장/);
+  await page.fill('#h-text','주간 계획 완성');await tap('#h-save');
+  assert.equal((await answer('list','rename')).title,'주간 계획 완성');await count('#h-edit[hidden]',1);
+  await tap('[data-open=events]');await shot('linked');
+  assert.match(await label('#hub-content'),/Google 전송 대기/);
+  await byName('오전 회의');assert.match(await label('#h-origin'),/Google 캘린더에 저장/);await byName('시 늘리기');
+  await page.selectOption('[aria-label="일정 알림"]','10');await tap('#h-save');
+  assert.deepEqual((({time,lead,key})=>({time,lead,key}))(await answer('gcal','put')),{time:'12:00',lead:10,key:'c'.repeat(24)});
+  await byName('오전 회의');await byName('삭제','#h-edit');await byName('삭제','#h-dialog');await answer('gcal','remove');
+  await count('#h-edit[hidden]',1);
+  await byName('초대받은 모임');assert.match(await label('#h-dialog'),/읽기 전용/);await byName('닫기','#h-dialog');
+  // A note changed on the phone while it is open here must not be overwritten.
+  await tap('[data-open=notes]');await byName('주말 산책 코스 찾아보기');await page.fill('#h-text','제논에서 수정');
+  linked.board={...linked.board,revision:linked.board.revision+1,items:linked.board.items.map(i=>i.id==='n1'?{...i,title:'폰에서 수정'}:i)};
+  await send(linked);await tap('#h-save');
+  const saved=await page.evaluate(()=>sent.filter(m=>m.startsWith('plan:')).at(-1));
+  const copy=JSON.parse(saved.slice(saved.indexOf(':',5)+1));
+  assert.deepEqual([copy.id,copy.item.title],['','제논에서 수정']);
+  await send({...linked,receipt:saved.slice(5,saved.indexOf(':',5))});await count('#h-edit[hidden]',1);
+  linked.todo.waiting=2;await send({...linked,state:'offline'});
+  assert.equal(await label('#h-syncstamp'),'오프라인 · 2건 보관');
+  await tap('#h-sync');assert.equal(await page.evaluate(()=>sent.at(-1)),'calendar-sync');
+  Object.assign(linked.todo,{link:'auth',signed:false});await send({...linked,state:'partial'});
+  await count('#h-setup:not([hidden])',1);assert.match(await label('#h-callout'),/다시 로그인/);await shot('expired');
+  await tap('#h-glogin');assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:login');
+  linked.todo.link='authorizing';await send({...linked,state:'busy'});
+  assert.equal(await label('#h-link'),'로그인 취소');assert.equal(await label('#h-sync-label'),'로그인 대기');
+  assert.equal(await page.evaluate(()=>{const b=document.querySelector('#h-sync');return b.scrollWidth<=b.clientWidth;}),true);await tap('#h-link');
+  assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:cancel');
+  linked.todo.link='timeout';await send({...linked,state:'partial'});
+  await tap('#h-gapi');assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:api');
   assert.deepEqual(errors,[]);
-  console.log('PASS 2560x720 • 7 dates, day/week/month, hourly/7 days, reminders, tasks, Korean input, notes, habits, alarms, page return, midnight, offline.');
+  console.log('PASS 2560x720 • 7 dates, day/week/month, hourly/7 days, reminders, tasks, Korean input, notes, habits, alarms, page return, midnight, offline, Google link.');
  } finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

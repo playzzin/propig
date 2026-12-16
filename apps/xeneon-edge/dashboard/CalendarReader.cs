@@ -1,24 +1,14 @@
 using System.Diagnostics;
-using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace XeneonDashboard;
 
 // Stdio-only client. No chat turn, authorization material, server port, or model invocation.
-// Reads account and events only, through the configured Google Calendar connector.
+// Used only until Google is linked directly. Reads events through the configured Google Calendar connector.
 internal static class CalendarReader
 {
-    public static string? Account {get;private set;}
-    const string Korea="ko.south_korea#holiday@group.v.calendar.google.com";
-    const int MaxBytes=1_048_576;
     static string? Value(JsonElement obj,string name)=>obj.TryGetProperty(name,out var x)&&x.ValueKind==JsonValueKind.String?x.GetString():null;
-    static string Day(DateTime value)=>value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-    static string Occurrence(string id,string start,bool holiday){
-        var digest=SHA256.HashData(Encoding.UTF8.GetBytes((holiday?"h:":"c:")+id+"|"+start));
-        return Convert.ToHexString(digest)[..24];
-    }
     public static async Task<JsonElement> Read(string folder,CancellationToken stop)
     {
         string exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","OpenAI","Codex","bin","codex.exe");
@@ -59,19 +49,17 @@ internal static class CalendarReader
             await SendAsync(new{method="initialized",@params=new{}});
             var init=await Rpc("thread/start",new{ephemeral=true,sandbox="read-only",cwd=folder});
             var threadId=init.GetProperty("thread").GetProperty("id").GetString()??throw new InvalidDataException();
-            var today=TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Korea Standard Time").Date;
-            var rangeStart=Day(new DateTime(today.Year,today.Month,1).AddMonths(-1));
-            var rangeEnd=Day(new DateTime(today.Year,today.Month,1).AddMonths(13));
-            var events=new List<object>();
+            var range=CalendarFile.Range();
+            var events=new List<CalendarEvent>();
             var ids=new HashSet<string>();
-            foreach(string cal in new[]{"primary",Korea}){
-                bool holiday=cal==Korea;
+            foreach(string cal in new[]{"primary",CalendarFile.Korea}){
+                bool holiday=cal==CalendarFile.Korea;
                 string? cursor=null;
                 var visited=new HashSet<string>();
                 do{
                     var args=new Dictionary<string,object>{
                         ["calendar_id"]=cal,["timezone_str"]="Asia/Seoul",["max_results"]=250,
-                        ["time_min"]=rangeStart+"T00:00:00+09:00",["time_max"]=rangeEnd+"T00:00:00+09:00"};
+                        ["time_min"]=range.start+"T00:00:00+09:00",["time_max"]=range.end+"T00:00:00+09:00"};
                     if(cursor!=null)args["next_page_token"]=cursor;
                     var reply=await Rpc("mcpServer/tool/call",new{threadId,server="codex_apps",tool="google_calendar.search_events",arguments=args});
                     if(reply.TryGetProperty("isError",out var failed)&&failed.ValueKind==JsonValueKind.True)throw new UnauthorizedAccessException();
@@ -84,28 +72,15 @@ internal static class CalendarReader
                         string title=(Value(item,"summary")??Value(item,"display_title")??"일정").Trim();
                         if(title.Length==0)title="제목 없는 일정";
                         if(title.Length>220)title=title[..219]+"…";
-                        var key=Occurrence(Value(item,"id")??title,start,holiday);
-                        if(ids.Add(key))events.Add(new{key,title,start,end,holiday});
+                        var key=CalendarFile.Occurrence(Value(item,"id")??title,start,holiday);
+                        if(ids.Add(key))events.Add(new(key,title,start,end,holiday));
                     }
                     cursor=Value(list,"next_page_token");
                     if(string.IsNullOrWhiteSpace(cursor))cursor=null;
                     if(cursor!=null&&(!visited.Add(cursor)||visited.Count>50))throw new InvalidDataException();
                 }while(cursor!=null);
             }
-            Account=null;
-            try{
-                var profile=await Rpc("mcpServer/tool/call",new{threadId,server="codex_apps",tool="google_calendar.get_profile",arguments=new{}});
-                var user=profile.GetProperty("structuredContent");
-                Account=Value(user,"email")?.Trim().ToLowerInvariant();
-            }catch(Exception ex)when(ex is not OperationCanceledException){Account=null;}
-            var data=JsonSerializer.SerializeToUtf8Bytes(new{rangeStart,rangeEnd,events,retrieved=DateTimeOffset.Now});
-            if(data.Length>MaxBytes)throw new InvalidDataException();
-            var result=JsonSerializer.Deserialize<JsonElement>(data);
-            string target=Path.Combine(folder,"calendar.json");
-            await File.WriteAllBytesAsync(target+".new",data,token);
-            token.ThrowIfCancellationRequested();
-            File.Move(target+".new",target,true);
-            return result;
+            return await CalendarFile.Write(folder,range,events,token);
         }finally{
             try{proc.StandardInput.Close();}catch{}
             try{
