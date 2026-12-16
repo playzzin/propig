@@ -269,7 +269,7 @@ internal sealed partial class HabitApp
                     desktopWidgets.GetValueOrDefault(surface) == window;
                 bool Current() => SameWindow() && !window.IsWidgetCollapsed;
                 var launcherStore = currentLauncher!;
-                var native = new QuickLauncherView(launcherStore, Current);
+                var native = new QuickLauncherView(launcherStore, Current) { WebLogos = new(launcherStore.FilePath) };
                 searchLauncher=native;
                 window.Closed+=(_,_)=> { if(searchLauncher==native) searchLauncher=null; };
                 renderer = native;

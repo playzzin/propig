@@ -415,6 +415,8 @@ internal sealed partial class GeuttunDeckView
         try
         {
             state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label, addedGroups: addedGroups);
+            if (!restoring && at.Kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste)
+                foreach (var change in changes) WebLogos?.Register(change.Value, change.Expected);
             moving = null;
             Display();
             if (!changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected)) return false;

@@ -163,6 +163,7 @@ internal sealed partial class QuickLauncherView
                 choseIcon = true;
                 preview.Content = ItemPicture(original with { Icon = id, DeckImage = null, Title = name.Text }, 24);
             }
+            row.Children.Add(Command("사이트 로고", "LauncherWebLogo", "저장하면 사이트 로고를 가져옵니다.", () => Preview("globe")));
             row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
             form.Children.Add(row);
             var gallery = GeuttunDeckEditor.IconGallery((Style)FindResource("WidgetManagerButton"), id => Preview(id));
@@ -183,10 +184,15 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with
+                var edited = next with
                 {
-                    Title = title, Icon = next.Action == "web" ? iconId : null, DeckImage = choseIcon ? null : next.DeckImage
-                });
+                    Title = title, Icon = next.Action == "web" ? (original.Action == "web" ? iconId : "globe") : null,
+                    DeckImage = choseIcon ? null : next.Action == "web" && original.Action == "web" ? original.DeckImage : next.DeckImage
+                };
+                state = store.EditItem(at.Revision, group.Id, index, edited);
+                if (edited is { Action: "web", Icon: "globe", DeckImage: null } && WebLogos != null &&
+                    (choseIcon || original.Target != edited.Target))
+                    _ = WebLogos.Get(edited.Target, register: true);
                 CloseForm();
                 RenderGroups();
                 Say("항목을 변경했습니다.");

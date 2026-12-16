@@ -426,6 +426,12 @@ internal sealed partial class QuickLauncherView
         if (item.Action == "web" && item.Icon != null)
             tile.Child = GeuttunDeckEditor.Graphic(item.Icon, size * .65,
                 SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.White);
+        if (item is { Action: "web", Icon: "globe", DeckImage: null } && !SystemParameters.HighContrast)
+            WebLogos?.Bind(tile, item.Target, size, logo =>
+            {
+                tile.Background = Brushes.Transparent;
+                tile.Child = logo;
+            });
         if ((item.Action is "app" or "folder" or "file") && !SystemParameters.HighContrast)
         {
             async void LoadIcon(object sender, RoutedEventArgs args)
