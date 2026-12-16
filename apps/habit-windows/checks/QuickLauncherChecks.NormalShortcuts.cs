@@ -158,10 +158,19 @@ internal static partial class QuickLauncherChecks
             SlotKey(Run(copied.Id), Key.Delete, ctrl: false);
             var sheet = Manager(dock, "QuickLauncherConfirm");
             Check(store.Read().Groups.Count == 2, "Delete waits for confirmation.");
+            window.Activate();
+            Run(copied.Id).Focus();
+            Click(Run(copied.Id));
+            Pump();
+            Check(launches == 0 && store.Read().Groups.Count == 2 && sheet.IsVisible &&
+                Find<Button>(sheet, "QuickLauncherCancel").IsKeyboardFocused,
+                "Activating the dock behind a removal confirmation returns to Cancel without launching.");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "normal-dock-confirm.png");
             Click(Find<Button>(sheet, "QuickLauncherConfirm"));
             Until(() => store.Read().Groups.Count == 1);
             Check(store.Read().Groups.Single().Id == original.Id && launches == 0, "Only the selected copy is removed.");
+            Click(Run(original.Id));
+            Until(() => launches == 2);
             Console.WriteLine("PASS normal dock: select without launching, copy, move, IME, delete confirmation and original group preserved.");
         }
         finally { window.Close(); }

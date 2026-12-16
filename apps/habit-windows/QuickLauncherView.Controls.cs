@@ -359,6 +359,7 @@ internal sealed partial class QuickLauncherView
     private void CloseForm(bool returnToParent = true)
     {
         var wasForm = formFrame.Visibility == Visibility.Visible;
+        removalCancel = null;
         showingConfiguration = false;
         profileActionPending = false;
         profileDraftField = null;
@@ -403,14 +404,16 @@ internal sealed partial class QuickLauncherView
         panel.Children.Add(button);
     }
 
-    private void AddCancel(WrapPanel panel)
+    private Button AddCancel(WrapPanel panel)
     {
-        AddTo(panel, Command("취소", "QuickLauncherCancel", "취소", () =>
+        var button = Command("취소", "QuickLauncherCancel", "취소", () =>
         {
             var target = formGroup;
             CloseForm();
             FocusGroup(target);
-        }));
+        });
+        AddTo(panel, button);
+        return button;
     }
 
     private void ShowInput(At at, string? groupId, int? emptySlot = null)
@@ -520,6 +523,8 @@ internal sealed partial class QuickLauncherView
         };
     }
 
+    private Button? removalCancel;
+
     private void ShowRemove(At at, LauncherGroup group, int? index)
     {
         if (busy || !Valid(at)) return;
@@ -549,7 +554,7 @@ internal sealed partial class QuickLauncherView
         if (!all)
             AddTo(actions, Command(last ? "빈 그룹 유지" : "항목 제거", "QuickLauncherConfirm",
                 last ? "마지막 항목만 제거하고 빈 실행 그룹 유지" : "실행 그룹에서 이 항목만 제거", () => Remove(false)));
-        AddCancel(actions);
-        actions.Children.OfType<Button>().Last().Focus();
+        removalCancel = AddCancel(actions);
+        removalCancel.Focus();
     }
 }
