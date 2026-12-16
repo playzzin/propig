@@ -7,7 +7,7 @@ using System.Buffers;
 internal sealed class ActivityMonitor
 {
     internal record Signal(string State, long At, long Since=0, string Project="", string Title="", string Phase="");
-    internal record Provider(Summary Status, Signal[] Tasks);
+    internal record Provider(Summary Status, Signal[] Tasks, string OpenProject="");
     internal record Snapshot(long Now,Provider Codex,Provider Claude,Provider Gemini);
     internal record Summary(string State, int Running, int Approval, int Input, long? Since, long? Last,
         long? Finished, int? Open);
@@ -377,7 +377,25 @@ internal sealed class ActivityMonitor
                 if(ReadAntigravity(file,now,rows))valid=true;
             }catch(Exception e)when(LocalError(e)){}
         }
-        return !valid?new(Unavailable,[]):Board(rows.Values,now);
+        Provider provider=!valid?new(Unavailable,[]):Board(rows.Values,now);
+        return provider with {OpenProject=CurrentIdeFolder()};
+    }
+
+    private static string CurrentIdeFolder()
+    {
+        using var monitor=Process.GetCurrentProcess();
+        var folders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(string name in new[]{"Antigravity IDE","Antigravity"}){
+            foreach(var p in Process.GetProcessesByName(name)){
+                using(p)try{
+                    if(p.SessionId!=monitor.SessionId||p.MainWindowHandle==0||p.MainModule?.FileName is not string exe)continue;
+                    if(FileVersionInfo.GetVersionInfo(exe) is not {ProductName:"Antigravity IDE" or "Antigravity",CompanyName:"Google LLC"})continue;
+                    var folder=TaskLabels.IdeFolder(p.MainWindowTitle);
+                    if(folder!="")folders.Add(folder);
+                }catch(Exception ex)when(LocalError(ex)){}
+            }
+        }
+        return folders.Count==1?folders.First():"";
     }
 
     // The IDE may import CLI records without the title. Count each conversation

@@ -15,6 +15,10 @@ internal static class ActivityChecks
         Check(TaskLabels.Project(@"D:\Private\workspace\demo\")=="demo","project basename");
         Check(TaskLabels.Workspace("""["file:///C%3A/work/demo%20app"]""")=="demo app","workspace URI");
         Check(TaskLabels.Workspace("""["https://example.org/demo"]""")==""&&TaskLabels.Workspace("x")=="","unknown URI");
+        Check(TaskLabels.Workspace("""["file:///D:/run-XyAb12","file:///D:/demo"]""")=="demo","skip transient runs");
+        Check(TaskLabels.IdeFolder("file.cs - demo - Antigravity IDE")=="demo","IDE workspace only");
+        Check(TaskLabels.IdeFolder("document.md - Antigravity IDE")==""&&TaskLabels.IdeFolder("Welcome - Antigravity IDE")==""&&
+            TaskLabels.IdeFolder(@"D:\work\demo - Antigravity IDE")=="","no document name or path");
         foreach(string name in new[]{"a@example.org","https://example.org/a","sk-test123","ghp_private","password abc",
             "abc\u202ex","token=private",@"C:\work\demo","first\nsecond","<img>","0123456789012345"})
             Check(TaskLabels.Title(name)=="","unsafe title");

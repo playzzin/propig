@@ -96,8 +96,12 @@ try{
  assert.match(await ide.innerText(),/분석 중/);
  assert.match(await page.locator('#toast').innerText(),/완료/);
  data.codex=row('idle');
+ data.claude={...row('idle',task('idle','old','past project')),openProject:'not-a-unique-window'};
+ data.codex.openProject='workspace';
  await page.evaluate(d=>{window.receive(d);window.render()},data);
  assert.match(await codex.innerText(),/최근 작업 없음/);
+ assert.match(await codex.innerText(),/열린 폴더 · workspace/);
+ assert.doesNotMatch(await claude.innerText(),/not-a-unique-window/);
  await page.clock.setFixedTime(new Date(now+20000));
  await page.evaluate(()=>window.render());
  assert.match(await codex.innerText(),/연결 대기/);

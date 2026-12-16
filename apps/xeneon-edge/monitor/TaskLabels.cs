@@ -9,6 +9,21 @@ internal static partial class TaskLabels
     [GeneratedRegex(@"(?i)(?:[\\/<>@=]|(?:^|\s)(?:bearer|password|authorization|cookie|secret|token|api[_ -]?key|비밀번호|인증키|인증번호)\b|\bsk-[\w-]+|gh[pousr]_|github_pat_|AIza|[a-z0-9_+-]{32,}|\d{7,}|\p{C})",RegexOptions.CultureInvariant)]
     private static partial Regex Unsafe();
 
+    [GeneratedRegex(@"^run-[a-zA-Z0-9]{6}$",RegexOptions.CultureInvariant)]
+    private static partial Regex ScratchRun();
+
+    internal static string IdeFolder(string caption)
+    {
+        // The IDE appends its product name to the active workspace. Never
+        // publish the raw caption, document name, drive or arbitrary path.
+        var parts=caption.Split(" - ",StringSplitOptions.TrimEntries);
+        if(parts.Length<2||parts[^1] is not ("Antigravity IDE" or "Antigravity"))return "";
+        string folder=parts[^2];
+        if(folder is "Welcome" or "시작" or "Untitled" or "설정" or "Settings" ||
+           folder.IndexOfAny(Path.GetInvalidFileNameChars())>=0||Path.HasExtension(folder))return "";
+        return Project(folder);
+    }
+
     internal static string Title(string? value, int limit=48)
     {
         if(string.IsNullOrWhiteSpace(value)||value.Length>120||Unsafe().IsMatch(value))return "";
@@ -33,7 +48,7 @@ internal static partial class TaskLabels
         try{
             foreach(string? value in JsonSerializer.Deserialize<string[]>(uris)??[])
                 if(Uri.TryCreate(value,UriKind.Absolute,out var uri)&&uri.IsFile&&!uri.IsUnc&&
-                    Project(uri.LocalPath) is { Length:>0 } project)return project;
+                   Project(uri.LocalPath) is { Length:>0 } project&&!ScratchRun().IsMatch(project))return project;
         }catch(JsonException){}
         return "";
     }

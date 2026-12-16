@@ -189,10 +189,13 @@ function paint(s){
  card.dataset.state=t.state;
  fill(card,s,t);
  card.querySelector('.name small').hidden=!shown||x.state!=='idle';
- if(!shown)set(card,'.project span',x.state==='offline'?'다시 연결하는 중':'이 PC');
+ if(b.openProject&&targets.get(s.id)?.count===1&&(x.state==='idle'||!t.project))
+  set(card,'.project span','열린 폴더 · '+b.openProject);
+ else if(!shown)set(card,'.project span',x.state==='offline'?'다시 연결하는 중':'이 PC');
  set(card,'.name span',title);
  set(card,'.more span',count?'작업 '+count:b.tasks.length?'기록 '+b.tasks.length:'상세');
- card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s),label(t),t.project,t.title].filter(Boolean).join(' · '));
+ const location=card.querySelector('.project span').textContent;
+ card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s),label(t),location,t.title].filter(Boolean).join(' · '));
  card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+count+'개 · 기록 '+(b.tasks.length-count)+'개');
 }
 function paintDetail(s){
