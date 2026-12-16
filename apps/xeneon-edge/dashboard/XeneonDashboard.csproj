@@ -18,7 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../ConversationLinks.cs" Link="ConversationLinks.cs" />
-    <Compile Include="../home/HomeBoard.cs;../home/Reminders.cs" Link="Home/%(Filename)%(Extension)" />
+    <Compile Include="../home/HomeBoard.cs;../home/PlannerSync.cs;../home/Reminders.cs" Link="Home/%(Filename)%(Extension)" />
     <Compile Include="$(SurfaceDir)/DisplayProfile.g.cs" />
     <Compile Remove="SitePanel.cs" Condition="'$(UseLocalProfile)' == 'true'" />
     <Compile Include=".local/CyPanel.cs" Condition="'$(UseLocalProfile)' == 'true'" />

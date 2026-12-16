@@ -20,6 +20,9 @@ selected.json
 check-layout.json
 calendar.json
 planner-v1.json*
+planner-v1.before-google.json
+google-links.json*
+client_secret*.json
 album-source.json
 checklist.json*
 GoogleTasks/

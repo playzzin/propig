@@ -37,8 +37,19 @@ sealed partial class Briefing
         if(!enabled||disposed)return;
         var end=raw.IndexOf(':',5);
         if(end<6||end>37||!raw[5..end].All(char.IsAsciiLetterOrDigit))return;
-        receipt=raw[5..end];
-        refusal=board.Change(raw[(end+1)..],DateTime.Now);
+        PlannerEdit(raw[5..end],raw[(end+1)..]);
+    }
+    void PlannerEdit(string request,string change)
+    {
+        if(Later(()=>PlannerEdit(request,change)))return;
+        var before=board.Data.items.Select(i=>i.id).ToArray();
+        receipt=request;
+        refusal=board.Change(change,DateTime.Now);
+        if(refusal==null){
+            try{planner.Forget(before.Except(board.Data.items.Select(i=>i.id)));}
+            catch(Exception e)when(e is IOException or UnauthorizedAccessException){Feedback("Google에 삭제를 전달하지 못했어요.");}
+            Soon();
+        }
         Publish();receipt=null;refusal=null;
     }
     void TickAlarms()

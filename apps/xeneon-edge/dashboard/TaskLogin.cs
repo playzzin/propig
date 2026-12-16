@@ -1,13 +1,11 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Auth.OAuth2.Flows;
+using Google.Apis.Auth.OAuth2.Responses;
 using Google.Apis.Util.Store;
 namespace XeneonDashboard;
-
-internal sealed class TaskLinkIssue(string reason):Exception(reason) {public string Code=>Message;}
 
 // Only this user's Windows profile can open the OAuth cache. Nothing from it goes to WebView.
 internal sealed class TaskVault(string directory):IDataStore
@@ -44,7 +42,10 @@ internal sealed class GoogleTasksLogin
 {
     public const string Project=DisplayProfile.TaskProject;
     const string Tasks="https://www.googleapis.com/auth/tasks";
+    const string Events="https://www.googleapis.com/auth/calendar.events";
     const string Identity="https://www.googleapis.com/auth/userinfo.email";
+    const string Main="google",Pending="google.pending";
+    static readonly string[] Wanted={Tasks,Events,Identity};
     readonly string dir;
     readonly TaskVault vault;
     public GoogleTasksLogin(string dataFolder){
@@ -66,35 +67,50 @@ internal sealed class GoogleTasksLogin
         await vault.StoreAsync("desktop",new ClientSecrets{ClientId=id,ClientSecret=secret});
     }
     public static string? PickClient(){
-        using var picker=new OpenFileDialog{Title="XENEON Tasks 데스크톱 앱 JSON 선택",CheckFileExists=true,Multiselect=false,
+        using var picker=new OpenFileDialog{Title="제논 엣지용 Google 데스크톱 앱 JSON 선택",CheckFileExists=true,Multiselect=false,
             Filter="Google 데스크톱 설정 (*.json)|*.json",RestoreDirectory=true,
             InitialDirectory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads")};
         return picker.ShowDialog(Form.ActiveForm)==DialogResult.OK?picker.FileName:null;
     }
-    public async Task<UserCredential> Authorize(string email,bool reconnect,CancellationToken token)
+    GoogleAuthorizationCodeFlow.Initializer Setup(ClientSecrets client)=>new(){
+        ClientSecrets=client,Scopes=Wanted,DataStore=vault,Prompt="consent select_account"
+    };
+    static bool Complete(TokenResponse? token)=>!string.IsNullOrEmpty(token?.RefreshToken)&&
+        (token.Scope??"").Split(' ') is var granted&&granted.Contains(Tasks)&&granted.Contains(Events);
+    // Uses the saved sign-in without ever opening a browser.
+    public async Task<(UserCredential user,string identity)?> Resume()
+    {
+        var client=await vault.GetAsync<ClientSecrets>("desktop");
+        var token=await vault.GetAsync<TokenResponse>(Main);
+        var identity=await vault.GetAsync<string>("identity");
+        if(client==null||!Complete(token)||string.IsNullOrEmpty(identity))return null;
+        return (new UserCredential(new GoogleAuthorizationCodeFlow(Setup(client)),Main,token),identity);
+    }
+    // The previous sign-in stays in place until the new one is complete and belongs to the same account.
+    public async Task Authorize(string? expected,CancellationToken token)
     {
         var client=await vault.GetAsync<ClientSecrets>("desktop");
         if(client==null)throw new TaskLinkIssue("setup");
-        var account=IdentityHash(email+"."+client.ClientId);
-        var auth=new GoogleAuthorizationCodeFlow.Initializer{
-            ClientSecrets=client,LoginHint=email,Prompt="consent select_account"
-        };
-        if(reconnect)await vault.DeleteAsync<Google.Apis.Auth.OAuth2.Responses.TokenResponse>(account);
+        await vault.DeleteAsync<TokenResponse>(Pending);
         var callback=new LocalServerCodeReceiver(
-            "<!doctype html><html lang='ko'><meta charset='utf-8'><title>XENEON Tasks</title><body style='background:#0d1d33;color:#eefaff;font:22px system-ui;padding:8vw'><h2>XENEON EDGE</h2>이 창을 닫고 제논 엣지에서 Google 할 일 연결 결과를 확인하세요.</body></html>",
+            "<!doctype html><html lang='ko'><meta charset='utf-8'><title>XENEON EDGE</title><body style='background:#0d1d33;color:#eefaff;font:22px system-ui;padding:8vw'><h2>XENEON EDGE</h2>이 창을 닫고 제논 엣지에서 Google 연결 결과를 확인하세요.</body></html>",
             LocalServerCodeReceiver.CallbackUriChooserStrategy.ForceLoopbackIp);
-        var user=await GoogleWebAuthorizationBroker.AuthorizeAsync(auth,new[]{Tasks,Identity},account,true,token,vault,callback);
-        var access=await user.GetAccessTokenForRequestAsync(null,token);
-        using var check=new HttpRequestMessage(HttpMethod.Get,"https://www.googleapis.com/oauth2/v2/userinfo?fields=email");
-        check.Headers.Authorization=new("Bearer",access);
-        using var reply=await IdentityClient.SendAsync(check,token);
-        if(!reply.IsSuccessStatusCode)throw new TaskLinkIssue("auth");
-        using var json=JsonDocument.Parse(await reply.Content.ReadAsByteArrayAsync(token));
-        if(!json.RootElement.TryGetProperty("email",out var actual)||!string.Equals(email,actual.GetString(),StringComparison.OrdinalIgnoreCase)){
-            await vault.DeleteAsync<Google.Apis.Auth.OAuth2.Responses.TokenResponse>(account);
-            throw new TaskLinkIssue("account");
-        }
-        return user;
+        try{
+            var user=await GoogleWebAuthorizationBroker.AuthorizeAsync(Setup(client),Wanted,Pending,true,token,vault,callback);
+            if(!Complete(user.Token))throw new TaskLinkIssue("scope");
+            var access=await user.GetAccessTokenForRequestAsync(null,token);
+            using var check=new HttpRequestMessage(HttpMethod.Get,"https://www.googleapis.com/oauth2/v2/userinfo?fields=email");
+            check.Headers.Authorization=new("Bearer",access);
+            using var reply=await IdentityClient.SendAsync(check,token);
+            if(!reply.IsSuccessStatusCode)throw new TaskLinkIssue("auth");
+            using var json=JsonDocument.Parse(await reply.Content.ReadAsByteArrayAsync(token));
+            var email=json.RootElement.TryGetProperty("email",out var actual)?actual.GetString():null;
+            if(string.IsNullOrWhiteSpace(email))throw new TaskLinkIssue("auth");
+            var identity=IdentityHash(email);
+            if(expected!=null&&expected!=identity)throw new TaskLinkIssue("account");
+            await vault.StoreAsync("identity",identity);
+            await vault.StoreAsync(Main,user.Token);
+        }finally{await vault.DeleteAsync<TokenResponse>(Pending);}
     }
     static readonly HttpClient IdentityClient=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(18)};
 }

@@ -26,7 +26,7 @@ sealed partial class Briefing:IDisposable
         dir=Path.Combine(root,"Briefing");
         Directory.CreateDirectory(dir);
         send=post;board=new HomeBoard(dir);
-        ReadTodo();weather=Cache(DisplayProfile.CachePrefix+"-sky.json");air=Cache(DisplayProfile.CachePrefix+"-particles.json");
+        ReadTodo();StartCloud();weather=Cache(DisplayProfile.CachePrefix+"-sky.json");air=Cache(DisplayProfile.CachePrefix+"-particles.json");
         poll.Tick+=(_,_)=>Refresh();
         audio.Tick+=(_,_)=>{
             if(!enabled)return;
@@ -98,10 +98,12 @@ sealed partial class Briefing:IDisposable
         enabled=on;
         if(!on){poll.Stop();audio.Stop();bands.Stop();return;}
         ReadCalendar();Publish();Refresh();
+        if(todo.lastSync is not {} last||DateTimeOffset.Now-last>TimeSpan.FromMinutes(1))Soon(0);
         poll.Start();audio.Start();
     }
     public void Dispose(){
-        disposed=true;enabled=false;StopReminders();stop.Cancel();
+        if(disposed)return;
+        disposed=true;enabled=false;StopReminders();StopCloud();stop.Cancel();
         poll.Dispose();audio.Dispose();bands.Stop();stop.Dispose();
     }
 }

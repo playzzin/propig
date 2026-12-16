@@ -99,18 +99,22 @@ function mountPlanner(app, picture, condition) {
       if(!pending||disposed)return;
       pending=null;
       info('저장 결과를 확인하지 못했어요. 1페이지를 다시 열어 확인하세요.');
-    },5000);
+    },patience());
   }
   function putItem(row,after){submit({op:'put',id:row.id||'',item:row},after);}
-  function listChange(msg,after){
+  const eventChange=(msg,after)=>listChange(msg,after,'gcal');
+  function listChange(msg,after,channel='list'){
     if(!ready())return;
-    if(data.todo.bad||data.state==='busy'){info('할 일 저장 상태를 확인하세요.');return;}
+    if(data.state==='busy'){info('동기화가 끝나면 다시 눌러 주세요.');return;}
+    if(data.todo.bad&&channel==='list'){info('할 일 저장 상태를 확인하세요.');return;}
     const id=Date.now().toString(36);
     pending={id,after};
-    notify('list:'+JSON.stringify({...msg,request:id}));
+    notify(channel+':'+JSON.stringify({...msg,request:id}));
     clearTimeout(sendTimer);
-    sendTimer=setTimeout(()=>{if(pending){pending=null;info('할 일 저장 결과를 확인해 주세요.');}},5000);
+    sendTimer=setTimeout(()=>{if(pending){pending=null;info('저장 결과를 확인해 주세요.');}},patience());
   }
+  // With Google linked, an edit may wait for one running request to finish.
+  const patience=()=>data.todo.signed?25000:5000;
   function candidates(){
     const list=[];
     for(const a of data.board.items){
@@ -295,7 +299,8 @@ function mountPlanner(app, picture, condition) {
   }
   function remove(row){
     dialog('삭제할까요?',row.title,[['취소'],['삭제',()=>{
-      if(row.key)listChange({action:'remove',key:row.key,day:row.day},finishEdit);
+      if(row.gcal)eventChange({action:'remove',key:row.gcal},finishEdit);
+      else if(row.key)listChange({action:'remove',key:row.key,day:row.day},finishEdit);
       else submit({op:'remove',id:row.id},finishEdit);
     },'danger']]);
   }
@@ -368,15 +373,19 @@ function mountPlanner(app, picture, condition) {
   function edit(kind,src){
     if(!ready())return;
     if(kind==='task'&&data.state==='busy'){info('동기화 중입니다.');return;}
-    if(src?.remote){remoteDetail(src);return;}
-    if(kind==='task'&&src&&(src.external||src.attempt)){
-      dialog(src.external?'Google 할 일':'동기화 확인 대기',src.title,[['닫기']]);return;
+    const signed=!!data.todo.signed;
+    if(src?.remote){
+      if(!src.edit||!signed){remoteDetail(src);return;}
+      const at=new Date(src.start);
+      src={gcal:src.key,title:src.title,day:keyOf(at),time:hm(at),lead:reminderOf(src)?.lead??-1};
     }
+    if(kind==='task'&&src?.attempt){dialog('동기화 확인 대기',src.title,[['닫기']]);return;}
     const item={id:src?.id||'',kind,title:src?.title||'',day:src?.day||(kind==='event'?state.day:today),time:src?.time||'',
       days:src?.days||(kind==='habit'?'1111111':quiet),on:true,lead:src?.lead??-1,pin:!!src?.pin};
     editor.hidden=false;
     $('caption').textContent=defaultsFor[kind]+(src?' 수정':' 추가');
-    $('origin').textContent=kind==='task'?(data.todo.link==='linked'?'동기화할 때 Google 할 일에 반영':'이 PC에 저장 · Google 할 일 연결 가능'):kind==='event'?noteDate(item.day)+' · 이 PC에 저장':'이 PC에 저장';
+    const place=signed&&({task:'Google 할 일에 저장',event:'Google 캘린더에 저장',note:'Google 할 일 ‘제논 메모’에 저장',habit:'Google 할 일 ‘제논 습관’에 저장'})[kind]||'이 PC에 저장';
+    $('origin').textContent=(kind==='event'?noteDate(item.day)+' · ':'')+place;
     input.maxLength=({task:100,note:4000,event:180,alarm:60,habit:40})[kind];
     input.value=item.title;input.placeholder=kind==='alarm'?'알람 이름 (선택)':defaultsFor[kind]+' 입력';
     options.replaceChildren();
@@ -425,6 +434,12 @@ function mountPlanner(app, picture, condition) {
       if(item.kind==='event'&&item.lead>=0&&+new Date(item.day+'T'+item.time)-item.lead*60000<=Date.now()){
         info('알림 시각이 지났어요. 시간을 바꾸거나 알림 없음을 선택하세요.');return;
       }
+      if(src?.gcal){eventChange({action:'put',key:src.gcal,title:item.title,time:item.time,lead:item.lead},finishEdit);return;}
+      const kept=src&&data.board.items.find(x=>x.id===src.id);
+      if(kind==='note'&&src&&kept?.title!==src.title){
+        // Changed on another device while this editor was open. Keep both versions.
+        putItem({...item,id:'',pin:false},()=>{finishEdit();info('다른 기기에서 먼저 바뀌어 새 메모로 저장했어요.');});return;
+      }
       putItem(item,finishEdit);
     };
     $('cancel').onclick=finishEdit;
@@ -461,13 +476,13 @@ function mountPlanner(app, picture, condition) {
       if(kind==='event'){
         read.append(make('time','',item.time));
         const lead=item.remote?reminderOf(item)?.lead:item.lead;
-        subtitle=(item.remote?item.holiday?'공휴일':'Google 캘린더':'이 PC')+(lead>=0?(lead?' · '+lead+'분 전 알림':' · 시작 알림'):'');
+        subtitle=(item.remote?item.holiday?'공휴일':'Google 캘린더':data.todo.signed?'Google 전송 대기':'이 PC')+(lead>=0?(lead?' · '+lead+'분 전 알림':' · 시작 알림'):'');
       }
-      if(kind==='task')subtitle=(!item.day?'날짜 없음 · ':'')+(item.dirty?'동기화 대기':item.provider||'이 PC');
+      if(kind==='task')subtitle=(!item.day?'날짜 없음 · ':'')+(item.dirty&&(data.todo.signed||item.external)?'Google 전송 대기':item.provider||'이 PC');
       if(kind==='note')read.append(icon(item.pin?'pin':'sticky-note'));
       const label=make('span','',item.title);
       if(subtitle)label.append(make('small','',subtitle));
-      read.append(label,icon(item.remote||item.external?'chevron-right':'pencil'));line.append(read);body.append(line);
+      read.append(label,icon(item.remote&&!(item.edit&&data.todo.signed)||item.attempt?'chevron-right':'pencil'));line.append(read);body.append(line);
     }
   }
   function repeatText(a){

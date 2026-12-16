@@ -142,41 +142,50 @@ function mountBriefing(container){
   calendar=data;todo=items||todo;syncState=state||'idle';
 
   syncLabel();
-  if(finished&&(state==='partial'||todo.link==='client')){$('setup').hidden=false}
-  if(finished&&state==='calendar')info('캘린더만 갱신했습니다. 할 일은 ‘할 일 연결’에서 설정하세요.');
+  if(finished&&state==='partial'){
+   if(['auth','scope','account','api','client','timeout','retry'].includes(todo.link))$('setup').hidden=false;
+   else info(reasons[todo.link]||'일부 항목을 맞추지 못했습니다.');
+  }
+  if(finished&&state==='calendar')info('캘린더만 갱신했습니다. ‘Google 연결’을 마치면 모두 자동으로 맞춰집니다.');
+  if(finished&&state==='offline')info('Google에 연결하지 못했습니다. 변경 사항은 보관했다가 다시 보냅니다.');
   if(synced){
    put('sync-label','완료');clearTimeout(showSuccess);showSuccess=setTimeout(syncLabel,3000)
   }
  }
+ const reasons={client:'전용 프로젝트의 데스크톱 앱 JSON을 선택해 주세요.',auth:'Google 로그인이 필요합니다. 다시 로그인해 주세요.',scope:'로그인 화면에서 할 일과 캘린더 권한을 모두 선택해 주세요.',account:'처음 연결한 Google 계정으로 로그인해 주세요.',api:'1번에서 할 일·캘린더 API를 켜고 잠시 후 동기화해 주세요.',timeout:'연결 시간이 지났습니다. 다시 시도하세요.',rejected:'Google이 일부 변경을 받지 않았습니다.',review:'같은 이름의 할 일이 여러 건이라 전송을 보류했습니다.',storage:'저장된 기록을 읽을 수 없어 동기화를 멈췄습니다.',retry:'연결하지 못했습니다. 변경 사항은 보관했습니다.'};
  function syncLabel(){
-  const busy=syncState==='busy',bad=['login','app','failed','partial'].includes(syncState);
-  const state=todo.link||'setup', linked=state==='linked',pending=todo.items.filter(i=>i.dirty).length;
-  $('sync').disabled=busy;$('link').disabled=busy;
+  const busy=syncState==='busy',bad=['login','app','failed','partial','offline'].includes(syncState);
+  const state=todo.link||'setup',linked=!!todo.signed,login=busy&&state==='authorizing';
+  const pending=todo.waiting??todo.items.filter(i=>i.dirty).length;
+  $('sync').disabled=busy;$('link').disabled=busy&&!login;
   $('setup-action').hidden=busy;
 
   $('syncbar').classList.toggle('h-warning',bad||!linked||!!pending);
   $('link').classList.toggle('ok',linked);
   const dt=new Date(calendar?.retrieved),stamp=Number.isFinite(+dt)?(dayKey(dt)===today?'':short(dt)+' ')+hm(dt):'';
-  const reasons={client:'전용 프로젝트의 데스크톱 앱 JSON을 선택해 주세요.',auth:'Google 할 일 권한을 확인하고 다시 로그인하세요.',account:'캘린더에서 사용 중인 Google 계정으로 연결하세요.',identity:'캘린더 계정을 확인할 수 없습니다.',timeout:'연결 시간이 지났습니다. 다시 시도하세요.',rejected:'Google이 변경 요청을 처리하지 못했습니다.',review:'같은 이름의 할 일이 여러 건이라 전송을 보류했습니다.',storage:'할 일 저장 파일을 읽을 수 없습니다.',wait:'이전 등록을 확인 중입니다. 잠시 후 동기화하세요.',retry:'할 일 연결이 끊겼습니다. 변경 사항은 보관했습니다.'};
-  let note=stamp?(linked?'일정·할 일 ':'캘린더 ')+stamp+' 갱신':'Google 캘린더';
-  if(pending)note='할 일 '+pending+'건 전송 대기';
+  let note=stamp?(linked?'Google ':'캘린더 ')+stamp+' 갱신':'Google 캘린더';
+  if(pending)note='전송 대기 '+pending+'건';
   if(syncState==='calendar'&&!pending)note='캘린더만 '+stamp+' 갱신';
-  if(busy)note=state==='authorizing'?'Google 계정 확인 중':state==='exchanging'?'할 일 동기화 중':'캘린더 불러오는 중';
-  if(bad)note=({app:'Codex 앱 확인 필요',login:'캘린더 연결 확인',failed:'기존 일정 유지',partial:'할 일 미반영 · 연결 확인'})[syncState];
+  if(busy)note=login?'브라우저에서 로그인해 주세요':linked?'Google과 맞추는 중':'캘린더 불러오는 중';
+  if(bad)note=({app:'Codex 앱 확인 필요',login:'캘린더 연결 확인',failed:'기존 일정 유지',partial:'일부 미반영 · 연결 확인',offline:pending?'오프라인 · '+pending+'건 보관':'오프라인'})[syncState];
   put('syncstamp',note);put('sync-label',busy?'동기화 중':bad?'다시 시도':'동기화');
-  put('link',linked?'할 일 연결됨':state==='auth'?'다시 연결':'할 일 연결');
+  put('link',login?'로그인 취소':linked?'Google 연결됨':state==='auth'?'다시 연결':'Google 연결');
   $('glogin').hidden=!todo.hasClient;
   put('gselect',todo.hasClient?'JSON 다시 선택':'JSON 선택 후 연결');
-  put('callout',reasons[state]||(linked?'Google 할 일 연결됨 · 새 할 일은 기본 목록에 저장됩니다.':todo.hasClient?'캘린더와 같은 Google 계정으로 로그인하세요.':'설정을 마쳤다면 다운로드한 JSON을 선택하세요.'));
+  put('glogin',linked||state==='auth'?'다시 로그인':'로그인');
+  put('callout',linked&&state==='linked'?'연결됨 · 할 일·일정·메모·습관을 5분마다 자동으로 맞춥니다.':reasons[state]||(todo.hasClient?'아래 로그인을 눌러 Google 계정을 연결하세요.':'처음 한 번만 설정합니다. 네 단계를 마치고 JSON을 선택하세요.'));
  }
  function manual(message){
   if(syncState==='busy')return;
-  if(!$('edit').hidden){info('입력한 할 일을 먼저 저장하거나 입력 창을 닫아 주세요.');return}
+  if(!$('edit').hidden){info('입력한 내용을 먼저 저장하거나 입력 창을 닫아 주세요.');return}
   clearTimeout(showSuccess);syncState='busy';$('setup').hidden=true;syncLabel();notify(message)
  }
- $('link').onclick=()=>{$('setup').hidden=false};
+ $('link').onclick=()=>{
+  if(syncState==='busy'){if(todo.link==='authorizing')notify('tasks:cancel');return}
+  $('setup').hidden=false
+ };
  $('setup-close').onclick=()=>{$('setup').hidden=true};
- for(const cmd of ['project','audience','client','select','login']){
+ for(const cmd of ['api','project','audience','client','select','login']){
   $('g'+cmd).onclick=e=>{
    if(!e.isTrusted||syncState==='busy')return;
    if(cmd==='select'||cmd==='login')manual('tasks:'+cmd);
