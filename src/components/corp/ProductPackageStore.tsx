@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { RollingNumber, TypeLine, useQuietMotion, useScene } from './motion/Motion';
@@ -192,7 +193,7 @@ function totals(pkg: ProductPackage, picked: ReadonlySet<string>) {
 function quoteMailto(pkg: ProductPackage, picked: ReadonlySet<string>) {
   const { once, monthly } = totals(pkg, picked);
   const chosen = pkg.options.filter((o) => picked.has(o.id));
-  const subject = `[그뚠 패키지 구매 상담] ${pkg.name}`;
+  const subject = `[${SITE_MODE_NAMES.corp} 패키지 구매 상담] ${pkg.name}`;
   const body = [
     '안녕하세요. 제품구매 페이지에서 아래 패키지 견적을 요청합니다.',
     '',

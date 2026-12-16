@@ -8,6 +8,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import CompanyGlobalIntroduction from './CompanyGlobalIntroduction';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import CompanyGoal from './CompanyGoal';
 import CyengMotion from './CyengMotion';
 import GeuttunAppMotion from './GeuttunAppMotion';
@@ -255,7 +256,7 @@ export default function CompanyIntroductionExperience() {
       <PageTrail />
       <CompanyGlobalIntroduction />
       <section id="company-overview" aria-labelledby="overview-title" className={styles.overview} tabIndex={-1}>
-        <h2 id="overview-title">SIMPLYPIG 한눈에</h2>
+        <h2 id="overview-title">{SITE_MODE_NAMES.corp} 한눈에</h2>
         <p>현장에서 반복하는 일은 도구로 줄이고, 사장님이 겪은 시행착오는 이야기로 남깁니다.</p>
         <div className={styles.shortcuts}>
           {brands.map(brand => (

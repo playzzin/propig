@@ -118,14 +118,14 @@ try {
   }
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
-    // Existing documents without a placement default to top for 그냥돼지.
+    // The old company label upgrades without changing the default top placement.
     await seedCompanyMenu(context);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${baseUrl}/corp/company/introduction`, { waitUntil: 'domcontentloaded' });
     const sidebar = page.locator('#sidebar[data-menu-placement="top"]');
-    await sidebar.locator('.sidebar-brand[aria-label="그냥돼지 홈"]').waitFor({ state: 'attached' });
+    await sidebar.locator('.sidebar-brand[aria-label="그뚠엔터 홈"]').waitFor({ state: 'attached' });
     const header = page.locator('#header');
     const mobileToggle = page.locator('#mobile-menu-toggle');
     if (width < 821) {

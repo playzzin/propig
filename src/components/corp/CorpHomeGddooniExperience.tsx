@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { ArrowUpRight, PackageOpen } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import styles from './CorpHomeGddooniExperience.module.css';
@@ -45,7 +46,7 @@ const FLOORS: Floor[] = [
   { id: 'partner', floor: '4F', name: '제휴 게시판', href: '/corp/partnership/business', image: '/images/corp/partnership/gddooni/partner-meeting.webp', line: '사업·광고·투자·후원 제휴 구함. 궁합 테스트부터 해 보세요.', joke: '농담 MOU 도장 상시 대기', accent: '#6edfff' },
   { id: 'product', floor: '3F', name: '제품구매', href: '/corp/company/product-introduction', image: '/images/corp/products/dev/dev-deliver.webp', line: '웹·앱, 자동화, 영상, 파트너, IoT까지 구매 후 진행 5단계.', joke: '납품은 그뚠이가 직접 들고 감', accent: '#4ade80' },
   { id: 'staff', floor: '2F', name: '직원소개', href: '/corp/company/staff-intro', image: '/images/corp/staff/gddooni/staff-clone.webp', line: '직원 101명 공개. 알고 보니 전원 그뚠이 얼굴.', joke: '복제 버튼 누르지 마세요 (누르세요)', accent: '#60a5fa' },
-  { id: 'intro', floor: '1F', name: '회사소개', href: '/corp/company/introduction', image: '/images/corp/introduction-day/morning.webp', line: '그냥돼지가 어떤 회사인지, 네 브랜드와 하루 이야기.', joke: '로비 커피는 셀프 (그뚠이 것만 무료)', accent: '#fb923c' },
+  { id: 'intro', floor: '1F', name: '회사소개', href: '/corp/company/introduction', image: '/images/corp/introduction-day/morning.webp', line: `${SITE_MODE_NAMES.corp}가 어떤 회사인지, 네 브랜드와 하루 이야기.`, joke: '로비 커피는 셀프 (그뚠이 것만 무료)', accent: '#fb923c' },
   { id: 'sponsor', floor: 'B1', name: '후원 금고', href: '/corp/partnership/sponsorship', image: '/images/corp/partnership/gddooni/partner-sponsor.webp', line: '그뚠이 식대 90%를 책임지는 후원 창구.', joke: '금고 비밀번호: 아직 비어 있어서 없음', accent: '#f87171' },
 ];
 
@@ -175,10 +176,10 @@ function scrollToId(id: string) {
 
 /* ───────────── 1. 인트로: 엘리베이터 문이 열리는 로비 ───────────── */
 
-const TITLE = '어서 오세요, 그뚠상사입니다';
+const TITLE = `어서 오세요, ${SITE_MODE_NAMES.corp}입니다`;
 const TITLE_WORDS = TITLE.split(' ').reduce<{ text: string; start: number; hl: boolean }[]>((acc, text) => {
   const prev = acc[acc.length - 1];
-  acc.push({ text, start: prev ? prev.start + prev.text.length : 0, hl: text.startsWith('그뚠상사') });
+  acc.push({ text, start: prev ? prev.start + prev.text.length : 0, hl: text.startsWith(SITE_MODE_NAMES.corp) });
   return acc;
 }, []);
 
@@ -259,12 +260,12 @@ function Intro({ reduced }: { reduced: boolean }) {
           ))}
           </div>
           <div className={styles.introCopy}>
-            <p className={styles.introKicker}><span className={styles.liveDot} aria-hidden="true" />그뚠상사 본사 · 1층 로비</p>
+            <p className={styles.introKicker}><span className={styles.liveDot} aria-hidden="true" />{SITE_MODE_NAMES.corp} 본사 · 1층 로비</p>
             <h1 id="corp-home-title" className={styles.introTitle} aria-label={TITLE}>
               {TITLE_WORDS.map((word) => (
                 <span key={word.text} className={styles.titleWord} aria-hidden="true">
                   {Array.from(word.text).map((char, index) => (
-                    <span key={`${char}-${index}`} className={styles.titleChar} data-hl={word.hl && index < 4 ? '' : undefined} style={{ '--i': word.start + index } as Style}>{char}</span>
+                    <span key={`${char}-${index}`} className={styles.titleChar} data-hl={word.hl && index < SITE_MODE_NAMES.corp.length ? '' : undefined} style={{ '--i': word.start + index } as Style}>{char}</span>
                   ))}
                 </span>
               ))}
@@ -598,7 +599,7 @@ function Dashboard({ reduced }: { reduced: boolean }) {
         <span className={styles.scan} aria-hidden="true" />
         <div className={styles.dashBannerCopy}>
           <p className={styles.eyebrow}><span className={styles.liveDot} aria-hidden="true" />DASHBOARD · 관제실</p>
-          <h2 id="corp-home-dash-title">그뚠상사 실시간 상황판</h2>
+          <h2 id="corp-home-dash-title">{SITE_MODE_NAMES.corp} 실시간 상황판</h2>
           <p>회사의 모든 숫자를 한눈에. 대부분 의미 없습니다.</p>
         </div>
         <LiveClock active={active} />

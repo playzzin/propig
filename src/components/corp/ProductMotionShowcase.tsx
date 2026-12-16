@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, Pause
 import styled from 'styled-components';
 import { useScene } from './motion/Motion';
 import { ProductBrief } from './ProductBrief';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import ProductContentStudio from './ProductContentStudio';
 import ProductServiceExplorer from './ProductServiceExplorer';
 import { RESELLER_EPISODES } from './productResellerEpisodes';
@@ -296,10 +297,10 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   return (
     <Showcase ref={rootRef} id="product-business-panorama" aria-labelledby="product-film-title" data-chapter={chapter} data-chapter-id={current.id} data-showreel-product-id={frame.step.productId} data-step={frame.index} data-step-id={frame.step.id} data-running={running} data-reduced-motion={reducedMotion} data-playback-mode="tour" data-cycle={frame.cycle} data-tour-cycle={frame.tourCycle}>
       <Inner>
-        <Cinema aria-label="그뚠 제품 모션 쇼릴">
+        <Cinema aria-label={`${SITE_MODE_NAMES.corp} 제품 모션 쇼릴`}>
           <FilmTop data-product-header>
             <FilmSummary>
-              <h2 id="product-film-title">그뚠 제품 쇼릴</h2>
+              <h2 id="product-film-title">{SITE_MODE_NAMES.corp} 제품 쇼릴</h2>
               <SequenceStatus aria-live={running ? 'off' : 'polite'}>
                 <div>
                   <span>NOW</span><strong data-current-step-label>{frame.step.label}</strong>

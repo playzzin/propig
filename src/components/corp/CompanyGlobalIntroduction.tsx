@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useSystem } from '@/contexts/SystemContext';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useCorpHydrated } from './motion/Motion';
 import CompanyGlobalAmbient from './CompanyGlobalAmbient';
 import CompanyMaedungIntro from './CompanyMaedungIntro';
@@ -311,9 +312,9 @@ export default function CompanyGlobalIntroduction() {
   const showCompanyReel = view.kind === 'chapter' && view.status === 'complete' && chapter?.id === 'wake';
   const sceneCopy = showCompanyReel
     ? {
-      region: '회사 소개 · 그뚠',
-      title: '그뚠, Maedung Entertainer입니다.',
-      description: '방구석에서 꾼 꿈을 현장의 도구와 이야기로 만듭니다. 왜 하필 그뚠이어야 하는지는 위 화면의 START를 눌러 직접 확인해 보세요.',
+      region: `회사 소개 · ${SITE_MODE_NAMES.corp}`,
+      title: `${SITE_MODE_NAMES.corp}, Maedung Entertainer입니다.`,
+      description: `방구석에서 꾼 꿈을 현장의 도구와 이야기로 만듭니다. 위 화면의 START를 눌러 ${SITE_MODE_NAMES.corp}를 선택할 이유를 확인해 보세요.`,
     }
     : { region: chapter ? `${chapter.label} · ${selected.label}` : selected.label, title: scene.title, description: scene.description };
   const titleWords = sceneCopy.title.split(' ');
@@ -491,7 +492,7 @@ export default function CompanyGlobalIntroduction() {
               <PaperPlane />
             </span>
           </h1>
-          <p className={styles.instructions}>그뚠상사는 건설 현장의 일을 줄이는 ERP와 협업 도구, 일상을 돕는 위젯과 캐릭터 콘텐츠를 만듭니다.</p>
+          <p className={styles.instructions}>{SITE_MODE_NAMES.corp}는 건설 현장의 일을 줄이는 ERP와 협업 도구, 일상을 돕는 위젯과 캐릭터 콘텐츠를 만듭니다.</p>
         </div>
         <div id="company-global-stage" className={styles.art} onPointerMove={tiltStage} onPointerLeave={resetTilt}>
           <div className={styles.tilt}>
@@ -538,7 +539,7 @@ export default function CompanyGlobalIntroduction() {
 
       <div className={styles.explorer}>
         <div className={styles.mapToolbar}>
-          <p>{showCompanyReel ? '그뚠 · Maedung Entertainer' : caption}</p>
+          <p>{showCompanyReel ? `${SITE_MODE_NAMES.corp} · Maedung Entertainer` : caption}</p>
           <div className={styles.mapChoices} role="group" aria-label="지도 범위 선택">
             <button type="button" disabled={!interactive} data-map-select="korea" aria-pressed={scope === 'korea'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.korea.origin, 'korea')}>전국 지도</button>
             <button type="button" disabled={!interactive} data-map-select="world" aria-pressed={scope === 'world'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.world.origin, 'world')}>세계 지도</button>

@@ -67,7 +67,7 @@ try {
     }
     await page.screenshot({ path: path.join(output, `overview-${viewport.width}.png`) });
     for (const [name, profile] of [
-      ['그냥돼지 CEO 상세 프로필 열기', '그냥돼지'], ['ATLAS CTO 상세 프로필 열기', 'ATLAS'],
+      ['그뚠엔터 CEO 상세 프로필 열기', '그뚠엔터'], ['ATLAS CTO 상세 프로필 열기', 'ATLAS'],
       ['개발팀 ARCHI 본부장 상세 프로필 열기', 'ARCHI'], ['웹개발팀 SCOPE 팀장 상세 프로필 열기', 'SCOPE'],
       ['영업운영팀 PIPELINE 팀장 상세 프로필 열기', 'PIPELINE'], ['R&D 랩 NOVA 상세 프로필 열기', 'NOVA'],
     ]) {

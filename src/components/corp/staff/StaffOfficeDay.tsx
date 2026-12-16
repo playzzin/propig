@@ -3,6 +3,7 @@
 import { Camera, Pause, Play } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { TypeLine, useQuietMotion, useScene } from '../motion/Motion';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import common from '../StaffGddooniExperience.module.css';
 import { StaffSprite, itemSrc, useStaffMobile, useStaffPreload } from './StaffSprite';
 import styles from './StaffOfficeDay.module.css';
@@ -200,13 +201,13 @@ export function StaffOfficeDay() {
   return (
     <section className={styles.day} id="staff-day" tabIndex={-1} aria-labelledby="staff-day-title">
       <header className={common.sectionHead}>
-        <p>A DAY AT 그뚠상사</p>
+        <p>A DAY AT {SITE_MODE_NAMES.corp}</p>
         <h2 id="staff-day-title">직원 101명의 하루 (실제 사람 1명 기준)</h2>
       </header>
       <div ref={ref} className={styles.stage} data-scene={scene.id} data-still={still || undefined}
         data-motion-paused={!play ? '' : undefined}>
         <div className={styles.controls}>
-          <div role="tablist" aria-label="그뚠상사 시간대" className={styles.tabs}>
+          <div role="tablist" aria-label={`${SITE_MODE_NAMES.corp} 시간대`} className={styles.tabs}>
             {DAY.map((item, i) => (
               <button type="button" role="tab" id={`office-tab-${item.id}`} key={item.id}
                 ref={node => { tabs.current[i] = node; }} aria-controls="office-scene"

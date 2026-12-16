@@ -43,7 +43,7 @@
 @keyframes refine { 0%,60% { opacity: 1; } 100% { opacity: 0; } }
 @media (max-width: 760px) {
   .route { padding: 10px 0 0 55px; }
-  .route ol { grid-template-columns: 1fr; }
+  .route ol { grid-template-columns: minmax(0, 1fr); }
   .route li { padding: 10px 12px; }
   .route li svg { width: 140px; }
   .route li::before { top: 46px; left: -31px; }

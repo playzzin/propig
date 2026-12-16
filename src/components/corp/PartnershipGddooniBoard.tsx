@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { CopyInquiry } from './PartnershipBrief';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './PartnershipGddooniBoard.module.css';
 import { CHEMISTRY_QUIZ, MOU_CLAUSES, PARTNER_EMAIL, PARTNER_IMAGES, PARTNER_WANTED, getPartnerInquiry, type InquiryProduct, type PartnerWanted } from './partnershipGddooni';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
@@ -55,7 +56,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
     <section id="partnership-board" tabIndex={-1} className={styles.board} aria-labelledby="partnership-board-title">
       <header className={styles.head} data-motion-scene>
         <div className={styles.headCopy}>
-          <p className={styles.kicker}>그뚠상사 · 제휴 구함 게시판</p>
+          <p className={styles.kicker}>{SITE_MODE_NAMES.corp} · 제휴 구함 게시판</p>
           <h2 id="partnership-board-title" className={styles.title}>
             <span>같이 할 사람, 진짜로 구합니다.</span>
             <span className={styles.titleHot}>망해도 웃으면서.</span>
@@ -73,7 +74,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
       </header>
 
       <div className={styles.cork}>
-        <p className={styles.corkLabel}>그뚠상사 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
+        <p className={styles.corkLabel}>{SITE_MODE_NAMES.corp} 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
         <ul className={styles.posters} data-motion-scene>
           {PARTNER_WANTED.map((item, index) => {
             const tornList = torn[item.id] ?? [];
@@ -265,7 +266,7 @@ function MouContract({ product, partner }: { product?: InquiryProduct; partner: 
     <div className={styles.game} data-motion-scene data-game="mou" data-stamped={stamped || undefined}>
       <header><p>GAME 02 · 놀이 전용</p><h3>농담 MOU 도장 찍기</h3><p>도장을 찍어도 제안이나 계약이 접수되지 않아요.</p></header>
       <div className={styles.mou}>
-        <p className={styles.mouTitle}>그뚠상사 제휴 양해각서 <small>(농담 버전)</small></p>
+        <p className={styles.mouTitle}>{SITE_MODE_NAMES.corp} 제휴 양해각서 <small>(농담 버전)</small></p>
         <ol>
           {MOU_CLAUSES.map(([title, text], i) => (
             <li key={title}>
@@ -276,7 +277,7 @@ function MouContract({ product, partner }: { product?: InquiryProduct; partner: 
             </li>
           ))}
         </ol>
-        <p className={styles.mouSign}><span>갑: 그뚠상사 대표 그뚠이 <i>(인)</i></span><span>을: 당신 <i>{stamped ? '(쾅)' : '(  )'}</i></span></p>
+        <p className={styles.mouSign}><span>갑: {SITE_MODE_NAMES.corp} 대표 그뚠이 <i>(인)</i></span><span>을: 당신 <i>{stamped ? '(쾅)' : '(  )'}</i></span></p>
         {stamped ? <span className={styles.mouStamp} aria-hidden="true">체결</span> : null}
       </div>
       {stamped ? (

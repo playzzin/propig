@@ -1,6 +1,7 @@
 'use client';
 
 import { Stamp, useQuietMotion, useScene } from './motion/Motion';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import Image from 'next/image';
@@ -51,7 +52,7 @@ function Opening({ s }: { s: number }) {
         </div>
       ) : null}
       <img fetchPriority="high" loading="eager" className={styles.starCeo} src={CEO_SHOW_MEDIA.star} alt="금색 재킷을 입고 마이크를 든 그뚠이 대표" draggable={false} />
-      {s >= 2.4 && s < 4.6 ? <p className={styles.bubble} data-side="right">안녕하세요!<br />그냥돼지 대표 <b>그뚠이</b>입니다!</p> : null}
+      {s >= 2.4 && s < 4.6 ? <p className={styles.bubble} data-side="right">안녕하세요!<br />{SITE_MODE_NAMES.corp} 대표 <b>그뚠이</b>입니다!</p> : null}
       {s >= 4.6 ? <p className={styles.bubble} data-side="right" data-tone="gold">오늘 이 무대,<br /><b>전부 제가 합니다!</b></p> : null}
       {s >= 3.8 ? (
         <>
@@ -102,7 +103,7 @@ function Org({ s }: { s: number }) {
   );
   return (
     <>
-      <p className={styles.actTitle}><small>ACT 3</small>그냥돼지 조직도</p>
+      <p className={styles.actTitle}><small>ACT 3</small>{SITE_MODE_NAMES.corp} 조직도</p>
       <div className={styles.org}>
         <svg className={styles.orgLines} viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden>
           <path d="M50 12 V20 M14 20 H86 M14 20 V26 M38 20 V26 M62 20 V26 M86 20 V26 M50 34 V40 M8 40 H92 M8 40 V46 M22.6 40 V46 M37.3 40 V46 M50 40 V46 M62.6 40 V46 M77.3 40 V46 M92 40 V46" pathLength={100} />
@@ -218,7 +219,7 @@ function Partner({ s }: { s: number }) {
         </div>
       ) : null}
       {s >= .8 && !revealed ? <img className={styles.salesCeo} src={CEO_SHOW_MEDIA.sales} alt="정장을 입고 악수를 청하는 그뚠이" draggable={false} /> : null}
-      {s >= 1.6 && !revealed ? <p className={styles.bubble} data-side="right">저희 그냥돼지는<br /><b>대기업들과 함께</b>합니다!</p> : null}
+      {s >= 1.6 && !revealed ? <p className={styles.bubble} data-side="right">저희 {SITE_MODE_NAMES.corp}는<br /><b>대기업들과 함께</b>합니다!</p> : null}
       {s >= 3.6 && s < 4.6 ? <><b className={styles.sfx} style={{ '--x': '36%', '--y': '40%', '--r': '-8deg' } as Vars}>끼이익—</b><i className={styles.glitch} aria-hidden /></> : null}
       {revealed && !inCar ? (
         <>
@@ -498,20 +499,20 @@ export default function CeoGreeting() {
       <article ref={letterRef} tabIndex={-1} className={styles.letter} aria-labelledby="ceo-greeting-title">
         <p className={styles.letterEyebrow}>MESSAGE FROM THE CEO · 무대 밖에서</p>
         <h2 id="ceo-greeting-title">더 물러설 곳이 없어서,<br />오늘도 그냥 열심히 합니다.</h2>
-        <p className={styles.salutation}>안녕하세요. 그냥돼지 대표 그뚠이입니다.</p>
+        <p className={styles.salutation}>안녕하세요. {SITE_MODE_NAMES.corp} 대표 그뚠이입니다.</p>
         <div className={styles.letterBody}>
           <p>무대 위 이야기가 웃자고 만든 풍자 같으셨다면, 죄송하지만 거의 다 실화입니다. 개발도 해 보고, 디자인도 해 보고, 영상도 찍고, 현장에서 시멘트 포대도 날라 봤습니다. 이것저것 다 해 봤고, 딱 그만큼 여러 번 망가져 봤습니다.</p>
           <p>돌아보면 인생 40년이 통째로 부정당한 것 같은 날이 많았습니다. 남은 건 나이와 뱃살뿐이었고, 사업도, 연애도, 애써 쌓아 둔 기반도 하나둘 무너졌습니다. 거창한 꿈을 좇아 여기까지 왔다고 말씀드리고 싶지만, 솔직히는 먹고 살려고 이것저것 하다 보니 여기까지 왔습니다. (뱃살은 아직 협상 중입니다.)</p>
           <p>저는 멋있는 사람이 못 됩니다. 모든 걸 내려놓을 용기도 없는 겁쟁이라서, 대신 하루하루 버티며 살아 보기로 했습니다. 그런데 그 비겁한 버팀이 결국 저를 여기까지 데려왔습니다.</p>
           <p>이제는 더 물러설 곳도, 더 도망갈 곳도 없습니다. 그래서 그냥 열심히 합니다. 망가져 본 사람은 일이 어디서 무너지는지 압니다. 현장에서 구르고, 배달하다 엎어 보고, 밤새 에러와 싸워 본 경험을 전부 쏟아서 맡겨 주신 일이 다시는 무너지지 않도록 끝까지 붙잡겠습니다.</p>
-          <p className={styles.closing}>거창한 약속 대신, 오늘 맡은 일 하나를 제대로 끝내는 것부터 하겠습니다.<br />뚠뚠한 몸으로 끝까지 버티는 그냥돼지가 되겠습니다. 고맙습니다.</p>
+          <p className={styles.closing}>거창한 약속 대신, 오늘 맡은 일 하나를 제대로 끝내는 것부터 하겠습니다.<br />{SITE_MODE_NAMES.corp} 대표로서 이 뚠뚠한 몸으로 끝까지 버티겠습니다. 고맙습니다.</p>
         </div>
         <footer data-motion-scene className={styles.signoff}>
-          <span>그냥돼지 대표</span>
+          <span>{SITE_MODE_NAMES.corp} 대표</span>
           <span className={styles.signature}>
             <Image src="/images/corp/founder-story/geuttun-signature.png" alt="그뚠이 손글씨 사인" width={1774} height={887} sizes="360px" className={styles.signatureImage} />
           </span>
-          <span className={styles.ink} aria-hidden="true"><Stamp delay={1100}>그냥<br />돼지</Stamp></span>
+          <span className={styles.ink} aria-hidden="true"><Stamp delay={1100}>{SITE_MODE_NAMES.corp.slice(0, 2)}<br />{SITE_MODE_NAMES.corp.slice(2)}</Stamp></span>
         </footer>
       </article>
     </section>

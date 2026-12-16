@@ -18,19 +18,19 @@ const pageSpecs = [
   {
     slug: 'corp-home',
     path: '/corp',
-    requiredTexts: ['그뚠상사입니다', '그뚠상사 실시간 상황판', '어느 층으로 모실까요?'],
+    requiredTexts: ['그뚠엔터입니다', '그뚠엔터 실시간 상황판', '어느 층으로 모실까요?'],
     visualReadySelector: '#corp-home-title',
     screenshotProbe: { label: 'company lobby', selector: 'img[src$="/home-lobby.webp"]', minLuminanceRange: 35 },
     targets: [
-      { label: 'hero heading', selector: '#corp-home-title', text: '그뚠상사입니다', minWidth: 140, minHeight: 18 },
-      { label: 'live dashboard', selector: '#corp-home-dash-title', text: '그뚠상사 실시간 상황판', minWidth: 150, minHeight: 28 },
+      { label: 'hero heading', selector: '#corp-home-title', text: '그뚠엔터입니다', minWidth: 140, minHeight: 18 },
+      { label: 'live dashboard', selector: '#corp-home-dash-title', text: '그뚠엔터 실시간 상황판', minWidth: 150, minHeight: 28 },
       { label: 'floor guide', selector: '#corp-home-floors-title', text: '어느 층으로 모실까요?', minWidth: 130, minHeight: 28 },
     ],
   },
   {
     slug: 'company-introduction',
     path: '/corp/company/introduction',
-    requiredTexts: ['방구석에서,', '세계로!', '네 브랜드', '일하는 방식'],
+    requiredTexts: ['방구석에서,', '세계로!', '그뚠엔터 한눈에', '네 브랜드', '그뚠엔터의 목표', '일하는 방식'],
     visualReadySelector: '#company-introduction-title > span:last-child > span:last-of-type',
     screenshotProbe: { label: 'global introduction heading', selector: '#company-introduction-title' },
     targets: [
@@ -41,7 +41,7 @@ const pageSpecs = [
   {
     slug: 'product-introduction',
     path: '/corp/company/product-introduction',
-    requiredTexts: ['제품구매', '바로 고를 수 있는 패키지 9종', '데스크테리어 IoT 스타터', '웹·앱 개발', '크리에이터 판매 패키지'],
+    requiredTexts: ['제품구매', '그뚠엔터 제품소개', '그뚠엔터 제품 쇼릴', '바로 고를 수 있는 패키지 9종', '데스크테리어 IoT 스타터', '웹·앱 개발', '크리에이터 판매 패키지'],
     screenshotProbe: { label: 'business panorama', selector: '#product-business-panorama', minWidth: 280, minHeight: 180 },
     visualReadySelector: '#product-film-title',
     targets: [
@@ -53,7 +53,7 @@ const pageSpecs = [
   {
     slug: 'staff-intro',
     path: '/corp/company/staff-intro',
-    requiredTexts: ['직원 101명을 공개합니다.', '전원 그뚠이', '직원 101명의 하루', '전략 지원 조직'],
+    requiredTexts: ['직원 101명을 공개합니다.', '그뚠엔터 인사팀', '전원 그뚠이', '직원 101명의 하루', '전략 지원 조직'],
     visualReadySelector: '#staff-hero-title',
     screenshotProbe: { label: 'clone lab', selector: 'img[src$="/staff-clone.webp"]', minLuminanceRange: 30 },
     targets: [
@@ -370,6 +370,7 @@ async function verifyCorpHome(page) {
   await page.getByRole('button', { name: /층별 안내 받기/ }).click();
   const floors = page.locator('#corp-home-floors');
   assert.ok(await floors.evaluate(section => document.activeElement === section));
+  assert.match(await floors.locator('article').textContent(), /그뚠엔터/);
   const buttons = floors.getByRole('group', { name: '층 버튼' }).getByRole('button');
   assert.equal(await buttons.count(), 8, 'Every company floor is reachable.');
   // A fast second selection must never expose the link to the previous floor.
@@ -385,6 +386,7 @@ async function verifyCorpHome(page) {
 
 async function verifyStaffPage(page, viewportName, screenshotPath) {
   const hero = page.locator('#staff-hero-title');
+  assert.equal(await page.getByRole('button', { name: /그뚠엔터\s*CEO · 사람/ }).count(), 1);
   await page.getByRole('button', { name: /복제 버튼 누르기/ }).click();
   await hero.getByText('직원 102명을 공개합니다.').waitFor();
   await page.getByRole('link', { name: '부서별 직원 찾기' }).click();
@@ -445,6 +447,8 @@ async function verifyCeoProfileSwitch(page, viewportName) {
   await stage.locator('img[src="/images/corp/ceo-show/ceo-rooftop.webp"]').evaluate(image => image.decode());
   await stage.getByRole('button', { name: '진지한 인사말 읽기' }).click();
   assert.equal(await greeting.locator('#ceo-greeting-title').isVisible(), true);
+  assert.match(await greeting.locator('article').textContent(), /그뚠엔터 대표 그뚠이입니다/);
+  assert.equal(await greeting.locator('footer [aria-hidden="true"]').textContent(), '그뚠엔터');
   const signature = greeting.getByRole('img', { name: '그뚠이 손글씨 사인' });
   await signature.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => {
@@ -1272,7 +1276,7 @@ try {
           minSize: viewport.isMobile ? 8_000 : 12_000,
           viewportName: viewport.name,
           slug: 'ceo-profile',
-          probe: { label: 'representative', selector: '#ceo-document-title', text: '그뚠 대표' },
+          probe: { label: 'representative', selector: '#ceo-document-title', text: '그뚠엔터 대표' },
         });
         await page.locator('[data-act="opening"]').evaluate(stage => stage.scrollIntoView({ block: 'center', behavior: 'instant' }));
       }

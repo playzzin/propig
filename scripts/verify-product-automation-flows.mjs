@@ -96,7 +96,7 @@ try {
       await explorer.scrollIntoViewIfNeeded();
       await playback(showcase, false);
       assert.ok(!(await showcase.innerText()).includes('가능성을 설계하고,'), 'The removed introductory copy no longer occupies the showcase.');
-      assert.equal((await showcase.locator('#product-film-title').innerText()).trim(), '그뚠 제품 쇼릴');
+      assert.equal((await showcase.locator('#product-film-title').innerText()).trim(), '그뚠엔터 제품 쇼릴');
       const story = await showcase.locator('[data-product-story] h3').evaluate(element => element.parentElement.getBoundingClientRect().toJSON());
       const preview = await showcase.locator('[data-product-canvas]').boundingBox();
       const navigation = await showcase.locator('[data-product-navigation]').boundingBox();
