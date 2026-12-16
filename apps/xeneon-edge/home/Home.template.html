@@ -168,7 +168,7 @@ function mountBriefing(container){
   if(syncState==='calendar'&&!pending)note='캘린더만 '+stamp+' 갱신';
   if(busy)note=login?'브라우저에서 로그인해 주세요':linked?'Google과 맞추는 중':'캘린더 불러오는 중';
   if(bad)note=({app:'Codex 앱 확인 필요',login:'캘린더 연결 확인',failed:'기존 일정 유지',partial:'일부 미반영 · 연결 확인',offline:pending?'오프라인 · '+pending+'건 보관':'오프라인'})[syncState];
-  put('syncstamp',note);put('sync-label',busy?'동기화 중':bad?'다시 시도':'동기화');
+  put('syncstamp',note);put('sync-label',login?'로그인 대기':busy?'동기화 중':bad?'다시 시도':'동기화');
   put('link',login?'로그인 취소':linked?'Google 연결됨':state==='auth'?'다시 연결':'Google 연결');
   $('glogin').hidden=!todo.hasClient;
   put('gselect',todo.hasClient?'JSON 다시 선택':'JSON 선택 후 연결');

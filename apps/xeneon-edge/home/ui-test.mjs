@@ -191,7 +191,8 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await count('#h-setup:not([hidden])',1);assert.match(await label('#h-callout'),/다시 로그인/);await shot('expired');
   await tap('#h-glogin');assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:login');
   linked.todo.link='authorizing';await send({...linked,state:'busy'});
-  assert.equal(await label('#h-link'),'로그인 취소');await tap('#h-link');
+  assert.equal(await label('#h-link'),'로그인 취소');assert.equal(await label('#h-sync-label'),'로그인 대기');
+  assert.equal(await page.evaluate(()=>{const b=document.querySelector('#h-sync');return b.scrollWidth<=b.clientWidth;}),true);await tap('#h-link');
   assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:cancel');
   linked.todo.link='timeout';await send({...linked,state:'partial'});
   await tap('#h-gapi');assert.equal(await page.evaluate(()=>sent.at(-1)),'tasks:api');
