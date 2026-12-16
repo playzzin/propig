@@ -29,10 +29,17 @@ internal static class ActivityChecks
         Check(b.Status is {State:"approval",Running:1,Approval:1}&&b.Tasks.Length==3&&b.Tasks[0].State=="approval","attention first");
         Check(!JsonSerializer.Serialize(b.Status).Contains("Build"),"no labels on approval channel");
         Check(Board([],now).Status.State=="idle","empty");
+        var older=new Signal("working",now-2000,now-9000,"project","older");
+        var newer=new Signal("working",now-4000,now-5000,"project","newer");
+        Check(Board([older,newer],now).Tasks[0]==newer&&
+            Board([older with {At=now-4800},newer],now).Tasks[0]==newer,"stable order while streaming");
+        Check(Board([older,new("done",now-3000,0,TaskLabels.Project(@"C:\Temp"))],now).Tasks.Length==1,"skip unnamed temporary history");
         Check(Board([new("done",now-720_000)],now).Status.State=="idle","old completion");
         Check(Board([new("idle",now-720_000,0,"sample","record")],now).Tasks.Length==1,"retains named history");
         Check(Board(Enumerable.Range(1,20).Select(i=>new Signal("idle",now-i,0,"sample","log")),now).Tasks.Length==8,"bounded history");
         Check(GeminiState("CASCADE_RUN_STATUS_RUNNING",false,false)=="working"&&ClaudeState("waiting_for_permission")=="approval","session stages");
+        Check(Combine(new("working",now-200,0,"","draft"),new("idle",now,0,"demo","")) is
+            {State:"idle",Title:"draft",Project:"demo"},"merge imported Antigravity copy without resurrecting old work");
         using var stream=new FileStream(Path.GetTempFileName(),FileMode.Open,FileAccess.ReadWrite,
             FileShare.None,4096,FileOptions.DeleteOnClose);
         void Append(string line){

@@ -53,11 +53,12 @@ internal sealed class ActivityMonitor
         static int Priority(Signal s)=>s.State switch {
             "approval"=>0,"input"=>1,"working"=>2,"stale"=>3,_=>4
         };
-        // Keep every waiting/running task. Historical items are explicitly labelled
-        // and bounded, including the most recent named task when newer ones lack a title.
-        var active=rows.Where(r=>Priority(r)<4).OrderBy(Priority);
+        // Last-write time changes on every tool call. A row under the user's
+        // finger must stay put while other sessions stream progress.
+        var active=rows.Where(r=>Priority(r)<4).OrderBy(Priority).ThenByDescending(r=>r.Since)
+            .ThenBy(r=>r.Project,StringComparer.Ordinal).ThenBy(r=>r.Title,StringComparer.Ordinal);
         var recent=rows.Where(r=>Priority(r)==4&&now-r.At<30L*24*60*Minute)
-            .Where(r=>r.Title!=""||r.Project!=""||now-r.At<=10*Minute).Take(8);
+            .Where(r=>r.Title!=""||r.Project!=""||r==rows[0]&&now-r.At<=10*Minute).Take(8);
         return new(status,[..active,..recent]);
     }
 
@@ -367,7 +368,7 @@ internal sealed class ActivityMonitor
 
     private Provider Gemini(long now)
     {
-        var rows=new List<Signal>();
+        var rows=new Dictionary<string,Signal>(StringComparer.OrdinalIgnoreCase);
         bool valid=false;
         foreach(string sub in new[]{"antigravity-cli","antigravity","antigravity-ide"}){
             string file=Path.Combine(GeminiDir,sub,"conversation_summaries.db");
@@ -376,17 +377,25 @@ internal sealed class ActivityMonitor
                 if(ReadAntigravity(file,now,rows))valid=true;
             }catch(Exception e)when(LocalError(e)){}
         }
-        return !valid?new(Unavailable,[]):Board(rows,now);
+        return !valid?new(Unavailable,[]):Board(rows.Values,now);
+    }
+
+    // The IDE may import CLI records without the title. Count each conversation
+    // once, keep the latest lifecycle and fill missing metadata from the other copy.
+    internal static Signal Combine(Signal a,Signal b)
+    {
+        if(a.At<b.At)(a,b)=(b,a);
+        return a with {Project=a.Project==""?b.Project:a.Project,Title=a.Title==""?b.Title:a.Title};
     }
 
     // Local named tasks only. Do not select preview or raw_summary.
-    private static bool ReadAntigravity(string file,long now,List<Signal> output)
+    private static bool ReadAntigravity(string file,long now,Dictionary<string,Signal> output)
     {
         const string sql="""
             SELECT status, not_fully_idle, killed,
                    CAST(strftime('%s',last_modified_time) AS INTEGER),
                    CAST(strftime('%s',last_user_input_time) AS INTEGER),
-                   title, workspace_uris
+                   title, workspace_uris, conversation_id
             FROM conversation_summaries
             WHERE nesting_depth=0 AND status IS NOT NULL AND status<>''
             ORDER BY last_modified_time DESC LIMIT 48
@@ -401,8 +410,11 @@ internal sealed class ActivityMonitor
                 if(now-last>60*Minute)return;
                 state="stale";
             }
-            output.Add(new(state,last,first>0 && first<=last && last-first<=24*3600_000L ? first:0,
-                TaskLabels.Workspace(Text(statement,6)),TaskLabels.Title(Text(statement,5))));
+            string id=Text(statement,7);
+            if(id.Length==0)return;
+            var item=new Signal(state,last,first>0 && first<=last && last-first<=24*3600_000L ? first:0,
+                TaskLabels.Workspace(Text(statement,6)),TaskLabels.Title(Text(statement,5)));
+            output[id]=output.TryGetValue(id,out var prior)?Combine(prior,item):item;
         });
     }
 

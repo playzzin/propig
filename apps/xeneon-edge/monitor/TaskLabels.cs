@@ -22,6 +22,7 @@ internal static partial class TaskLabels
         if(string.IsNullOrWhiteSpace(cwd)||cwd.Length>4096)return "";
         string leaf=Path.GetFileName(Path.TrimEndingDirectorySeparator(cwd));
         if(leaf.Equals(Environment.UserName,StringComparison.OrdinalIgnoreCase)||
+           leaf.Equals("temp",StringComparison.OrdinalIgnoreCase)||leaf.Equals("tmp",StringComparison.OrdinalIgnoreCase)||
            leaf is "." or ".." or "Users" or "Desktop" or "Documents" or "Downloads" or "System32" or "Windows")return "";
         return Title(leaf,26);
     }

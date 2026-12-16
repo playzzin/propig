@@ -193,7 +193,7 @@ function paint(s){
  set(card,'.name span',title);
  set(card,'.more span',count?'작업 '+count:b.tasks.length?'기록 '+b.tasks.length:'상세');
  card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s),label(t),t.project,t.title].filter(Boolean).join(' · '));
- card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+b.tasks.length+'개');
+ card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+count+'개 · 기록 '+(b.tasks.length-count)+'개');
 }
 function paintDetail(s){
  const b=board(s),tasks=b.tasks,options=chooser?.options;
