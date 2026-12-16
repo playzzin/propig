@@ -27,6 +27,7 @@ var app = builder.Build();
 using var sampler = new Metrics();
 var quotas = new QuotaMonitor(app.Lifetime.ApplicationStopping);
 var activity = new ActivityMonitor();
+var conversations=ConversationLinks.Serve(activity.Resolve,app.Lifetime.ApplicationStopping);
 string pagePath = Path.Combine(AppContext.BaseDirectory,"tiles.html");
 app.Use(async (ctx, next) => {
     var req = ctx.Request;
@@ -64,7 +65,7 @@ app.MapGet("/usage/data", (HttpContext ctx) => {
     ctx.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
     return Results.Json(quotas.Read(ctx.Request.Query["refresh"].ToString()));
 });
-try { await app.RunAsync(); }
+try { await app.RunAsync(); await conversations; }
 catch (IOException) { return; } // Another copy may own the loopback port.
 
 internal sealed class Metrics : IDisposable

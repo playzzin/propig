@@ -86,6 +86,35 @@ try{
  assert.equal((await command()).action,'open');
  await respond('unconfirmed');
  assert.match(await page.locator('#toast').innerText(),/확인하지 못했어요/);
+ const one={...first,chatKey:'A'.repeat(32)},two={...first,chatKey:'B'.repeat(32)};
+ const replace=async items=>page.evaluate(d=>{window.receive(d);window.render()},items);
+ await replace({...data,codex:row('working',one,two)});
+ await codex.locator('.jump').tap();
+ assert.deepEqual(await command(),{action:'conversation',app:'codex',chatKey:one.chatKey});
+ await respond('routed');
+ await codex.locator('.more').tap();
+ await fits();
+ const tasks=page.locator('.task');
+ for(const [index,item] of [[1,two],[0,one],[1,two]]){
+  await tasks.nth(index).tap();
+  assert.deepEqual(await command(),{action:'conversation',app:'codex',chatKey:item.chatKey});
+  await respond('routed');
+  assert.equal(await tasks.nth(index).getAttribute('data-picked'),'true');
+  assert.equal(await page.locator('.task[data-picked=true]').count(),1);
+ }
+ // Identical visible metadata, different order on a poll.
+ await replace({...data,codex:row('working',two,one)});
+ await tasks.first().tap();
+ assert.equal((await command()).chatKey,two.chatKey);
+ await respond('expired');
+ assert.match(await page.locator('#toast').innerText(),/만료/);
+ assert.equal(await tasks.count(),2);
+ await page.locator('#back').tap();
+ await replace({...data,claude:row('idle',{...one,state:'idle'})});
+ await claude.locator('.jump').tap();
+ assert.deepEqual(await command(),{action:'conversation',app:'claude',chatKey:one.chatKey});
+ await respond('routed');
+ await replace(data);
  data.codex=row('approval',task('approval','sample'.repeat(6),'A'.repeat(48)),task('done','demo',first.title));
  data.claude=row('input',task('input','demo','<img src=x onerror=alert()>'));
  data.gemini=row('working',task('working','prototype','screen','analysis',now-37640000));

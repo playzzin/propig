@@ -54,6 +54,7 @@ header{border-bottom:1px solid #2a333e}
 .task .tag{margin:0}
 .task .name{display:block;white-space:normal;overflow-wrap:anywhere;font-size:calc(4.3 * var(--u))}
 .task:active{background:#151d26}
+.task[data-picked=true]{background:color-mix(in srgb,var(--accent) 9%,black);box-shadow:inset .5cqw 0 var(--accent);padding-inline:2cqw}
 .empty{margin:6cqh 2.7cqw;color:#b2c1d3;font-size:calc(4.1 * var(--u))}
 footer{font-size:calc(3.25 * var(--u));border-top:1px solid #2a333e}
 #toast{position:fixed;bottom:3cqh;left:50%;transform:translateX(-50%);background:#162331f7;color:#fff;max-width:94cqw;width:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(3.95 * var(--u));font-weight:630;padding:1.8cqh 3.1cqw;border-radius:1.7cqw;box-shadow:0 0 0 1px #405468,0 0 3cqh #0009;pointer-events:none}
@@ -104,12 +105,16 @@ const chevron='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7
 const bottom='<span class="meta"><span class="project">'+folder+'<span></span></span><span class="action"><span></span>'+arrow+'</span></span>';
 const badge='<span class="tag"></span><span class="stamp"></span>';
 let data,failed=false,selected,chooser,pending,backTimer,timeout,toastTimer,lastList='',pressed=false;
-const targets=new Map();
+const targets=new Map(),picked=new Map();
+const linked=(s,t)=>bridge&&(s.id==='codex'||s.id==='claude')&&/^[0-9A-F]{32}$/.test(t?.chatKey||'');
+const sameTask=(a,b)=>a?.chatKey||b?.chatKey?a?.chatKey===b?.chatKey:
+ a?.project===b?.project&&a?.title===b?.title&&a?.since===b?.since;
 const fresh=()=>data&&Math.abs(Date.now()-data.now)<12000;
 const board=s=>fresh()?data[s.id]:{status:{state:failed||data?'offline':'starting'},tasks:[]};
-const action=s=>{
+const action=(s,t)=>{
  const w=targets.get(s.id);
  if(!w)return bridge?'창 확인 중':'작업 보기';
+ if(linked(s,t)&&(w.count||w.canOpen))return '대화 열기';
  return w.count?w.active?'보고 있는 창':w.count>1?'창 선택':'창 이동':w.canOpen?'앱 열기':'열린 창 없음';
 };
 function notice(text,ms=2700){
@@ -131,10 +136,14 @@ function go(e,s,t,choice){
   else notice(!bridge?'제논엣지에서 창을 열 수 있어요':w?'열린 창을 찾지 못했어요':'창을 확인하고 있어요');
   probe();return;
  }
- const method=choice?'choose':w.count?'focus':'open';
- pending={s,t};
- bridge.postMessage({action:method,app:s.id,project:t?.project||'',title:t?.title||'',choice});
- notice(s.label+(method==='open'?' 여는 중…':' 창으로 이동 중…'),10500);
+ const method=choice?'choose':linked(s,t)?'conversation':w.count?'focus':'open';
+ if(method==='conversation'&&!board(s).tasks.some(row=>row.chatKey===t.chatKey)){
+  notice('목록이 갱신됐어요. 작업을 다시 선택해 주세요');return;
+ }
+ pending={s,t,method};
+ bridge.postMessage(method==='conversation'?{action:method,app:s.id,chatKey:t.chatKey}:
+  {action:method,app:s.id,project:t?.project||'',title:t?.title||'',choice});
+ notice(s.label+(method==='conversation'?' 대화 여는 중…':method==='open'?' 여는 중…':' 창으로 이동 중…'),10500);
  timeout=setTimeout(()=>{finish();notice('창 전환을 확인하지 못했어요')},11000);
 }
 bridge?.addEventListener('message',e=>{
@@ -144,12 +153,24 @@ bridge?.addEventListener('message',e=>{
   render();return;
  }
  if(!pending||m?.app&&m.app!==pending.s.id)return;
- const {s,t}=pending;
+ const {s,t,method}=pending;
  if(m.type==='choices'){
   finish();$('#toast').hidden=true;show(s,{t,options:m.options});return;
  }
  if(m.type!=='result')return;
  finish();
+ if(method==='conversation'){
+  if(m.status==='routed'){
+   picked.set(s.id,t.chatKey);
+   if(selected)delayBack();
+   notice(s.label+' 대화 열기 · '+(t.title||t.project||'선택한 작업'),1900);
+   render();
+  }else{
+   notice(m.status==='expired'?'대화 연결이 만료됐어요. 목록을 다시 확인해 주세요':
+    m.status==='inactive'?'화면을 다시 눌러 주세요':s.label+' 대화를 열지 못했어요');
+  }
+  return;
+ }
  if(m.status==='focused'){back();notice(s.label+' 창으로 이동했어요',2300)}
  else{
   if(chooser)show(s);
@@ -169,12 +190,13 @@ for(const s of services){
 function fill(node,s,t){
  set(node,'.tag',label(t));set(node,'.stamp',stamp(t));
  set(node,'.project span',t.project||'프로젝트 미지정');
- set(node,'.action span',action(s));
- node.querySelector('.action svg').toggleAttribute('hidden',!bridge||action(s)==='열린 창 없음');
+ set(node,'.action span',action(s,t));
+ node.querySelector('.action svg').toggleAttribute('hidden',!bridge||action(s,t)==='열린 창 없음');
+ if(node.classList.contains('task'))node.dataset.picked=String(!!t.chatKey&&picked.get(s.id)===t.chatKey);
 }
 function primary(s,b){
  // Keep the same running project visible as other sessions post updates.
- const same=b.tasks.find(t=>active(t)&&t.state===b.status.state&&t.project===s.current?.project&&t.title===s.current?.title&&t.since===s.current?.since);
+ const same=b.tasks.find(t=>active(t)&&t.state===b.status.state&&sameTask(t,s.current));
  if(same)return same;
  if(b.status.state==='idle')return b.tasks.find(t=>t.title)||b.tasks[0];
  return b.tasks.find(t=>t.state===b.status.state)||b.tasks[0];
@@ -195,16 +217,16 @@ function paint(s){
  set(card,'.name span',title);
  set(card,'.more span',count?'작업 '+count:b.tasks.length?'기록 '+b.tasks.length:'상세');
  const location=card.querySelector('.project span').textContent;
- card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s),label(t),location,t.title].filter(Boolean).join(' · '));
+ card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s,t),label(t),location,t.title].filter(Boolean).join(' · '));
  card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+count+'개 · 기록 '+(b.tasks.length-count)+'개');
 }
 function paintDetail(s){
  const b=board(s),tasks=b.tasks,options=chooser?.options;
  const count=tasks.filter(active).length;
  set(detail,'#counts',options?'창 선택':count?'진행·대기 '+count+'개':'최근 기록');
- set(detail,'#hint',options?'이동할 창을 선택하세요':'누르면 앱 창으로 이동');
+ set(detail,'#hint',options?'이동할 창을 선택하세요':tasks.some(t=>linked(s,t))?'누르면 대화 열기 · 강조는 최근 선택':'누르면 앱 창으로 이동');
  set(detail,'#check',fresh()?'갱신 '+time(data.now,true):'연결 대기');
- const key=JSON.stringify([s.id,options||tasks.map(t=>[t.state,t.title,t.project,t.since,active(t)?0:t.at])]);
+ const key=JSON.stringify([s.id,options||tasks.map(t=>[t.chatKey,t.state,t.title,t.project,t.since,active(t)?0:t.at])]);
  if(lastList!==key){
   lastList=key;
   const top=rows.scrollTop;
@@ -254,7 +276,8 @@ function receive(next){
  if(fresh()&&!pending){
   for(const s of services){
    const before=data[s.id].tasks;
-   const done=next[s.id].tasks.find(t=>['done','error'].includes(t.state)&&t.at>=data.now-4000&&before.some(p=>active(p)&&p.title===t.title&&p.project===t.project));
+   const done=next[s.id].tasks.find(t=>['done','error'].includes(t.state)&&t.at>=data.now-4000&&before.some(p=>active(p)&&
+    (p.chatKey||t.chatKey?sameTask(p,t):p.title===t.title&&p.project===t.project)));
    if(done){notice([s.label,done.title||done.project, label(done)].filter(Boolean).join(' · '));break}
   }
  }

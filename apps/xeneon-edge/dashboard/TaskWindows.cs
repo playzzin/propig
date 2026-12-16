@@ -16,7 +16,7 @@ internal sealed class TaskWindows(Func<bool> onPage,Func<bool> foreground)
     private static readonly string Ide=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Programs","Antigravity IDE","Antigravity IDE.exe");
     private sealed record Target(string App,nint Window,int Pid,long Start,string Caption);
-    private sealed record Request(string? Action,string? App,string? Project,string? Title,string? Choice);
+    private sealed record Request(string? Action,string? App,string? Project,string? Title,string? Choice,string? ChatKey);
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){MaxDepth=3};
     private readonly Dictionary<string,Target> choices=new();
     private long expires;
@@ -39,8 +39,12 @@ internal sealed class TaskWindows(Func<bool> onPage,Func<bool> foreground)
                     })}));
                     return;
                 }
-                if(busy||req.Action is not ("focus" or "open" or "choose")||
-                   req.App==null||!Providers.Contains(req.App)||!foreground())return;
+                if(busy||req.Action is not ("focus" or "open" or "choose" or "conversation")||
+                   req.App==null||!Providers.Contains(req.App))return;
+                if(!foreground()){
+                    frame.PostWebMessageAsJson("""{"type":"result","status":"inactive"}""");
+                    return;
+                }
                 busy=true;
                 try{
                     var result=await Select(req,req.App);
@@ -56,6 +60,19 @@ internal sealed class TaskWindows(Func<bool> onPage,Func<bool> foreground)
     private async Task<object> Select(Request req,string app)
     {
         object Reply(string status)=>new {type="result",app,status};
+        if(req.Action=="conversation"){
+            choices.Clear();
+            var link=await ConversationLinks.Resolve(app,req.ChatKey);
+            if(link==null)return Reply("expired");
+            if(!onPage()||!foreground())return Reply("inactive");
+            // Route to the registered package even if an unrelated window of
+            // that app is already in front. Never accept a URI from the frame.
+            string family=app=="codex"?"OpenAI.Codex_2p2nqsd0c76g0":"Claude_pzs8sxrjxfjjc";
+            var options=new Windows.System.LauncherOptions{TargetApplicationPackageFamilyName=family};
+            if(!await Windows.System.Launcher.LaunchUriAsync(link,options))return Reply("missing");
+            // Activation is a handoff, not proof that the renderer showed a specific chat.
+            return Reply("routed");
+        }
         var windows=Find().Where(w=>w.App==app).ToArray();
         Target? target=null;
         if(req.Action=="choose"){

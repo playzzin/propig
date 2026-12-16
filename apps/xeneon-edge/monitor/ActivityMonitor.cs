@@ -6,9 +6,20 @@ using System.Buffers;
 
 internal sealed class ActivityMonitor
 {
-    internal record Signal(string State, long At, long Since=0, string Project="", string Title="", string Phase="");
+    internal record Signal(string State, long At, long Since=0, string Project="", string Title="", string Phase="")
+    {
+        internal Guid Conversation {get;init;}
+        public string? ChatKey=>Conversation==Guid.Empty?null:ConversationLinks.Key(Conversation);
+    }
     internal record Provider(Summary Status, Signal[] Tasks, string OpenProject="");
-    internal record Snapshot(long Now,Provider Codex,Provider Claude,Provider Gemini);
+    internal record Snapshot(long Now,Provider Codex,Provider Claude,Provider Gemini)
+    {
+        internal Guid Resolve(string app,string key)
+        {
+            var provider=app switch {"codex"=>Codex,"claude"=>Claude,_=>null};
+            return provider?.Tasks.FirstOrDefault(t=>t.ChatKey==key)?.Conversation??Guid.Empty;
+        }
+    }
     internal record Summary(string State, int Running, int Approval, int Input, long? Since, long? Last,
         long? Finished, int? Open);
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -30,6 +41,8 @@ internal sealed class ActivityMonitor
         var s=Tasks();
         return new {now=s.Now,codex=s.Codex.Status,claude=s.Claude.Status,gemini=s.Gemini.Status};
     }
+
+    internal Guid Resolve(string app,string key)=>Tasks().Resolve(app,key);
 
     internal Snapshot Tasks()
     {
@@ -119,7 +132,8 @@ internal sealed class ActivityMonitor
             string stem=Path.GetFileNameWithoutExtension(f.Name);
             if(stem.Length>=36&&labels.TryGetValue(stem[^36..],out var label)){
                 if(label.Archived)continue;
-                current=current with {Project=label.Project,Title=label.Title};
+                Guid.TryParseExact(stem[^36..],"D",out var thread);
+                current=current with {Project=label.Project,Title=label.Title,Conversation=thread};
             }
             if(current.State is "working" or "approval" or "input"){
                 if(!live)continue;
@@ -231,7 +245,7 @@ internal sealed class ActivityMonitor
 
     private sealed record ClaudeSession(int Pid,string? SessionId,long StartedAt,long ProcStart,
         string? Kind,string? Status,long UpdatedAt,long StatusUpdatedAt,string? Cwd,string? Name);
-    private sealed record DesktopSession(string? RecordKind,string? CliSessionId,string? Title,string? TitleSource,
+    private sealed record DesktopSession(string? RecordKind,string? SessionId,string? CliSessionId,string? Title,string? TitleSource,
         string? Cwd,string? OriginCwd,bool IsArchived,long LastActivityAt);
     private sealed record DesktopFile(long Stamp,long Size,Signal? Entry,string? Id);
     private readonly Dictionary<string,DesktopFile> desktops=new();
@@ -254,7 +268,12 @@ internal sealed class ActivityMonitor
                         Signal? entry=null;
                         if(d is {RecordKind:"ccd",IsArchived:false,LastActivityAt:>0}&&Guid.TryParse(d.CliSessionId,out _)){
                             string title=d.TitleSource is "auto" or "tool" or "user" or "manual"?TaskLabels.Title(d.Title):"";
-                            entry=new("idle",d.LastActivityAt,0,TaskLabels.Project(d.OriginCwd??d.Cwd),title);
+                            // Claude Code's CLI id and its Desktop local_ id are different.
+                            Guid local=Guid.Empty;
+                            if(d.SessionId?.StartsWith("local_",StringComparison.Ordinal)==true&&
+                               d.SessionId==Path.GetFileNameWithoutExtension(file.Name))
+                                Guid.TryParseExact(d.SessionId[6..],"D",out local);
+                            entry=new("idle",d.LastActivityAt,0,TaskLabels.Project(d.OriginCwd??d.Cwd),title){Conversation=local};
                         }
                         desktops[file.FullName]=hit=new(file.LastWriteTimeUtc.Ticks,file.Length,entry,d?.CliSessionId);
                     }
@@ -291,7 +310,7 @@ internal sealed class ActivityMonitor
                 string name=TaskLabels.Title(s.Name);
                 string cwd=TaskLabels.Project(s.Cwd);
                 signals.Add(new(state,at,at,cwd!=""?cwd:saved?.Project??"",name!=""?name:saved?.Title??"",
-                    state=="working"&&s.Status=="thinking"?"analysis":""));
+                    state=="working"&&s.Status=="thinking"?"analysis":""){Conversation=saved?.Conversation??Guid.Empty});
             } catch(Exception ex)when(LocalError(ex)){ }
         }
         if(claudeEnds.Count>96)claudeEnds.Clear();

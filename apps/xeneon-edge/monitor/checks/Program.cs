@@ -7,7 +7,7 @@ if (args is ["--tasks"])
 {
     var board=new ActivityMonitor().Tasks();
     foreach(var (app,provider) in new[]{("codex",board.Codex),("claude",board.Claude),("antigravity",board.Gemini)}){
-        Console.WriteLine($"{app} {provider.Status.State} running={provider.Status.Running} rows={provider.Tasks.Length} projects={provider.Tasks.Count(t=>t.Project!="")} named={provider.Tasks.Count(t=>t.Title!="")}");
+        Console.WriteLine($"{app} {provider.Status.State} running={provider.Status.Running} rows={provider.Tasks.Length} projects={provider.Tasks.Count(t=>t.Project!="")} named={provider.Tasks.Count(t=>t.Title!="")} linked={provider.Tasks.Count(t=>t.ChatKey!=null)}");
         foreach(var t in provider.Tasks.Take(2))Console.WriteLine($"  {t.State} {t.Phase} project={t.Project.Length>0} title={t.Title.Length>0} age={(board.Now-t.At)/1000}s");
     }
     return;
@@ -139,4 +139,4 @@ try
 }
 finally { dir.Delete(true); }
 Console.WriteLine($"PASS {checks} quota cases");
-ActivityChecks.Run();
+await ActivityChecks.Run();

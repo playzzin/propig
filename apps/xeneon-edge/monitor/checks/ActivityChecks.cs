@@ -4,7 +4,7 @@ using static ActivityMonitor;
 
 internal static class ActivityChecks
 {
-    internal static void Run()
+    internal static async Task Run()
     {
         int count=0;
         void Check(bool ok,string label){
@@ -62,6 +62,32 @@ internal static class ActivityChecks
         prior=stream.Length;
         Append("""{"timestamp":"2026-12-01T10:00:04Z","type":"event_msg","payload":{"type":"task_complete"}}""");
         Check(LatestEdge(stream,stream.Length,prior,build) is {State:"done",Phase:""},"finish clears tool");
+        var a=new Signal("working",now,now-4000,"demo","same"){Conversation=Guid.NewGuid()};
+        var other=a with {Conversation=Guid.NewGuid()};
+        var local=a with {Conversation=Guid.NewGuid(),State="idle"};
+        Snapshot snapshot=new(now,Board([a,other],now),Board([local],now),Board([],now));
+        Check(a.ChatKey!=other.ChatKey&&a.ChatKey==(a with {At=now-1}).ChatKey,"stable unique chat keys");
+        string json=JsonSerializer.Serialize(snapshot);
+        Check(!json.Contains(a.Conversation.ToString())&&!json.Contains(local.Conversation.ToString())&&
+            !json.Contains("Conversation")&&!json.Contains("://"),"private targets never serialized");
+        Check(snapshot.Resolve("codex",other.ChatKey!)==other.Conversation&&
+            snapshot.Resolve("claude",other.ChatKey!)==Guid.Empty,"no cross-app reuse");
+        Check(ConversationLinks.Destination("gemini",a.Conversation)==null&&
+            ConversationLinks.Destination("codex",Guid.Empty)==null,"unknown destinations");
+        string pipe="xeneon-link-test-"+Guid.NewGuid().ToString("N");
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var server=ConversationLinks.Serve((app,key)=>snapshot.Resolve(app,key),stop.Token,pipe);
+        try{
+            foreach(var task in new[]{other,a,other}){
+                var result=await ConversationLinks.Resolve("codex",task.ChatKey,pipe);
+                Check(result?.AbsoluteUri==$"codex://threads/{task.Conversation:D}","exact alternating destinations");
+            }
+            Check((await ConversationLinks.Resolve("claude",local.ChatKey,pipe))?.AbsoluteUri==
+                $"claude://code/continue?session=local_{local.Conversation:D}","desktop session, no prompt");
+            snapshot=snapshot with {Codex=Board([a],now)};
+            Check(await ConversationLinks.Resolve("codex",other.ChatKey,pipe)==null,"removed row");
+            Check(await ConversationLinks.Resolve("codex","codex://threads/new",pipe)==null,"reject link input");
+        }finally{stop.Cancel();await server;}
         Console.WriteLine($"PASS {count} activity cases");
     }
 }

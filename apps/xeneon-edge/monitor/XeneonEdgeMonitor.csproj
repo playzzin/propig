@@ -13,6 +13,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <Compile Remove="checks/**" />
+    <Compile Include="../ConversationLinks.cs" Link="ConversationLinks.cs" />
     <Compile Include="../../habit-windows/PcLimitReading.cs;../../habit-windows/PcClaudeLimits.cs"
              Link="Usage/%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="XeneonQuotaChecks" />
