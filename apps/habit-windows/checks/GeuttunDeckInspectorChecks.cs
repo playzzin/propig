@@ -221,6 +221,11 @@ internal static class GeuttunDeckInspectorChecks
             Check(((ScrollViewer)view.FindName("InspectorViewport")).VerticalOffset == 0,
                 "새 키로 옮긴 뒤 이전 편집 위치 대신 미리보기부터 보여 줍니다.");
             var clear = (Button)view.FindName("InspectorClear");
+            var transfer = (Button)view.FindName("InspectorTransfer");
+            Check(transfer.IsVisible && transfer.ContentTemplate != null &&
+                AutomationProperties.GetName(transfer).Contains("10번 키") &&
+                Math.Abs(transfer.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1,
+                "좁은 패널의 복사 아이콘은 옮긴 키를 가리키며 실행 취소와 같은 줄에 있어야 합니다.");
             Check(Math.Abs(clear.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1 &&
                 chip.ActualWidth >= 35, "좁은 패널에서도 키 번호와 비우기, 실행 취소가 한 줄에 들어갑니다.");
             Check(AutomationProperties.GetHelpText((Button)view.FindName("InspectorClear")).Contains("10번 키"),

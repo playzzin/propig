@@ -15,6 +15,10 @@
         </Style>
     </UserControl.Style>
     <UserControl.Resources>
+        <DataTemplate x:Key="InspectorActionIcon">
+            <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Width="14" TextAlignment="Center"
+                       Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </DataTemplate>
         <Style x:Key="XlSlot" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/><Setter Property="AllowDrop" Value="True"/>
             <Setter Property="Margin" Value="2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -343,9 +347,9 @@
                                     <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.5" StrokeLineJoin="Round" Data="M9,1 L13,5 L9,9 M13,5 H5 A4,4 0 1 0 5,13 H8"/>
                                 </Button>
-                                <Button x:Name="InspectorTransfer" Style="{DynamicResource XlChip}" Margin="5,0,0,0" Padding="5,2"
+                                <Button x:Name="InspectorTransfer" Style="{DynamicResource XlChip}" Margin="3,0,0,0" Padding="5,2"
                                         Visibility="Collapsed" AutomationProperties.AutomationId="XLInspectorTransfer"/>
-                                <Button x:Name="InspectorClear" Content="비우기" Style="{DynamicResource XlChip}" Margin="5,0,0,0" Padding="5,2"
+                                <Button x:Name="InspectorClear" Content="비우기" Tag="&#xE74D;" Style="{DynamicResource XlChip}" Margin="3,0,0,0" Padding="5,2"
                                         Visibility="Collapsed" AutomationProperties.Name="키 비우기"/>
                             </StackPanel>
                             <Border HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5" Padding="6,3" Margin="0,0,3,0"

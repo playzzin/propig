@@ -114,6 +114,9 @@ internal sealed partial class GeuttunDeckView
             // Leave room for three columns, or two in very small windows.
             var minPanel = Math.Clamp(ActualWidth - 86, 100, 194);
             InspectorHost.Width = Math.Clamp(ActualWidth - 128, minPanel, InspectorWidth);
+            // Preserve the key number and all four actions on the same row.
+            var icons = InspectorHost.Width < 236 ? (DataTemplate)Resources["InspectorActionIcon"] : null;
+            InspectorTransfer.ContentTemplate = InspectorClear.ContentTemplate = icons;
         }
         FitKeyViewport();
         var visibility = editing ? Visibility.Visible : Visibility.Collapsed;
@@ -288,6 +291,7 @@ internal sealed partial class GeuttunDeckView
         {
             var empty = target.Expected == null;
             InspectorTransfer.Content = empty ? "붙여넣기" : "복사";
+            InspectorTransfer.Tag = empty ? "\uE77F" : "\uE8C8";
             var label = SlotName(target.Index) + (empty ? "에 붙여넣기" : " 복사");
             InspectorTransfer.ToolTip = label + (empty ? " (Ctrl+V)" : " (Ctrl+C)");
             AutomationProperties.SetName(InspectorTransfer, label);
