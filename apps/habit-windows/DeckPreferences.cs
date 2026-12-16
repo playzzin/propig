@@ -16,7 +16,7 @@ internal sealed class DeckPreferences : StackPanel
 {
     private readonly List<Action<DeckAppearance>> refresh = [];
 
-    internal DeckPreferences(Action<Func<WidgetWindowOptions, WidgetWindowOptions>> save, bool styleOnly = false)
+    internal DeckPreferences(Action<Func<WidgetWindowOptions, WidgetWindowOptions>> save, bool styleOnly = false, bool quick = false)
     {
         AutomationProperties.SetAutomationId(this, "DeckPreferences");
         Group(this, "실행 화면 구성", "Style", a => a.Classic ? "classic" : a.Gather ? "gather" : "icons",
@@ -52,7 +52,8 @@ internal sealed class DeckPreferences : StackPanel
                 {
                     var selected = read(a) == code;
                     chip.Content = (selected ? "✓ " : "") + label;
-                    if (selected) chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
+                    if (quick) chip.SetResourceReference(BackgroundProperty, selected ? "DeckLauncherSelected" : "DeckLauncherSlot");
+                    else if (selected) chip.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
                     else chip.ClearValue(BackgroundProperty);
                     AutomationProperties.SetItemStatus(chip, selected ? "선택됨" : "");
                 });

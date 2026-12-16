@@ -20,22 +20,28 @@ internal sealed partial class ProPigWindow
     internal static WidgetWindowOptions WithOpacity(WidgetWindowOptions options, int opacity) =>
         options with { OpacityPercent = opacity, Backdrop = opacity == 100 ? options.Backdrop : WidgetBackdrop.Solid };
 
-    internal MenuItem BuildWidgetTransparencyMenu()
+    internal MenuItem BuildWidgetTransparencyMenu(bool deckLevels = false)
     {
-        var menu = new MenuItem { Header = "창 투명도", IsEnabled = changeWidgetOptions != null };
+        // The deck shows the same percentages as its Appearance tab. Automatic
+        // dimming, focus behaviour and copying appearance live on that tab.
+        var menu = new MenuItem { Header = deckLevels ? "불투명도" : "창 투명도", IsEnabled = changeWidgetOptions != null };
         AutomationProperties.SetAutomationId(menu, "WidgetTransparencyMenu");
         var choices = new List<(MenuItem Item, int Opacity)>();
         var clear = new MenuItem { Header = "사용 중에는 불투명하게", IsCheckable = true };
         var idle = new MenuItem { Header = "사용하지 않을 때 흐리게", IsCheckable = true };
         foreach (var opacity in OpacityStops)
         {
-            var item = new MenuItem { Header = opacity == 100 ? "0% · 불투명" : $"{100 - opacity}%", IsCheckable = true };
-            AutomationProperties.SetName(item, $"창 투명도 {100 - opacity}%");
+            var label = deckLevels ? $"{opacity}%" : opacity == 100 ? "0% · 불투명" : $"{100 - opacity}%";
+            var item = new MenuItem { Header = label, IsCheckable = true };
+            AutomationProperties.SetName(item, deckLevels ? $"창 불투명도 {opacity}%" : $"창 투명도 {100 - opacity}%");
             AutomationProperties.SetAutomationId(item, $"WidgetTransparency{100 - opacity}");
             item.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => WithOpacity(o, opacity)); Refresh(); };
             choices.Add((item, opacity));
             menu.Items.Add(item);
         }
+        menu.SubmenuOpened += (_, _) => Refresh();
+        Refresh();
+        if (deckLevels) return menu;
         menu.Items.Add(new Separator());
         AutomationProperties.SetAutomationId(clear, "WidgetOpaqueWhileActive");
         clear.Click += (_, e) => { e.Handled = true; changeWidgetOptions?.Invoke(o => o with { ClearWhenActive = !o.ClearWhenActive }); Refresh(); };
@@ -51,8 +57,6 @@ internal sealed partial class ProPigWindow
             appearance.Click += (_, e) => { e.Handled = true; openAppearanceSettings(); };
             menu.Items.Add(appearance);
         }
-        menu.SubmenuOpened += (_, _) => Refresh();
-        Refresh();
         return menu;
 
         void Refresh()

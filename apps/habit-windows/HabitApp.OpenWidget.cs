@@ -157,7 +157,6 @@ internal sealed partial class HabitApp
         if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
-            window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor(), "\uE70F");
             window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher), "\uE8FD");
         }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)

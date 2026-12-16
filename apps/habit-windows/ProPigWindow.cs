@@ -266,7 +266,8 @@ internal sealed partial class ProPigWindow : Window
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);
             UpdateCaptionHeight();
         }
-        SetValue(WidgetActionLabelPropertyKey, current.IsVisible(WidgetPresentation.Toolbar) ? "위젯 메뉴" : null);
+        SetValue(WidgetActionLabelPropertyKey, !current.IsVisible(WidgetPresentation.Toolbar) ? null :
+            HasXlFrame ? "그뚠뎃 설정" : "위젯 메뉴");
         ApplyWindowOptions();
         ApplyNativePresentation?.Invoke(current);
         if (widgetWeb is { } web) ApplyWebPresentation(web);

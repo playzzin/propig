@@ -87,13 +87,5 @@ internal sealed partial class GeuttunDeckView
         host = null;
     }
 
-    internal void QuickEdit() => SetEditing(!editing);
-
-    internal void AddFromFlyout()
-    {
-        if (Page == null || !current() || InWidgetSettings) return;
-        var slot = packedFree >= 0 ? packedFree : FirstFreeSlot();
-        if (slot < 0) { Say("빈 키가 없어요. 페이지를 추가하거나 키를 비워 주세요.", warning: true); return; }
-        EditSlot(slot, focusSearch: true);
-    }
+    internal bool ProfileMenuVisible => ProfileMenu.IsVisible;
 }
