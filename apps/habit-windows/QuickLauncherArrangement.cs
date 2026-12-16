@@ -61,12 +61,18 @@ internal sealed class QuickLauncherArrangement
     internal IReadOnlyList<Cell> Slots { get; }
     internal string Layout { get; }
     internal bool Centered => Layout is "radial" or "honeycomb";
-    internal double HubDiameter => Layout == "radial" ? Math.Clamp(Size.Width - 110, 44, 76) : 44;
+    internal bool HasHubProfile { get; }
+    internal const double HubProfileWidth = 88, HubProfileHeight = 24, HubGap = 3;
+    internal double HubDiameter => HasHubProfile
+        ? Layout == "radial" ? Math.Clamp(Size.Width / 2 - 67, 42, 64) : 42
+        : Layout == "radial" ? Math.Clamp(Size.Width - 110, 44, 76) : 44;
+    internal double PortraitOffset => HasHubProfile ? -(HubProfileHeight + HubGap) / 2 : 0;
+    internal double ProfileOffset => (HubDiameter + HubGap) / 2;
 
     internal const double FrameMargin = 8, HeaderHeight = 35, PageHeight = 28, SettingsHeight = 28;
     internal double ShellWidth => Math.Max(138,Size.Width+16);
     // A single profile needs no selector. Leave a small inset under the square dock's portrait.
-    internal double ProfileHeight(bool multiple) => multiple ? HeaderHeight : Centered ? 0 : 8;
+    internal double ProfileHeight(bool multiple) => Centered ? 0 : multiple ? HeaderHeight : 8;
     internal double BottomHeight(bool overflow) => overflow ? PageHeight : Centered ? 0 : 8;
     internal double ShellHeight(bool multiple, bool overflow) => ProfileHeight(multiple) + Size.Height + BottomHeight(overflow);
 
@@ -101,7 +107,7 @@ internal sealed class QuickLauncherArrangement
         }
         var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
-        var dimensions=Create(layout,buttonCount);
+        var dimensions=Create(layout,buttonCount,multipleProfiles);
         return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
             dimensions.ShellHeight(multipleProfiles,overflow)+FrameMargin*2+inset.Top+inset.Bottom);
     }
@@ -110,7 +116,7 @@ internal sealed class QuickLauncherArrangement
     // a panel reserved 33 DIPs even on page one. Preserve zoom without reserving that space.
     internal static Size PreviousToolbarSize(string layout, int count, string mascot, bool multiple)
     {
-        var current = Desired(layout, count, mascot, multipleProfiles: multiple);
+        var current = PreviousHeaderSize(layout, count, mascot, multiple, false);
         if (layout == "vertical") return new(current.Width, current.Height + StripSectionGap + 21);
         if (layout == "horizontal") return new(current.Width + StripSectionGap + 21, current.Height);
         var panel = Create(layout, count);
@@ -118,9 +124,21 @@ internal sealed class QuickLauncherArrangement
         return new(current.Width, current.Height + 33 - panel.BottomHeight(false) - removed);
     }
 
-    private QuickLauncherArrangement(string layout, List<Cell> slots)
+    // A saved zoom was measured against the old multi-profile header above the ring.
+    internal static Size PreviousHeaderSize(string layout, int count, string mascot, bool multiple, bool overflow)
+    {
+        if (multiple && layout is "radial" or "honeycomb")
+        {
+            var single = Desired(layout, count, mascot, overflow: overflow);
+            return new(single.Width, single.Height + HeaderHeight);
+        }
+        return Desired(layout, count, mascot, multipleProfiles: multiple, overflow: overflow);
+    }
+
+    private QuickLauncherArrangement(string layout, List<Cell> slots, bool hubProfile)
     {
         Layout = layout;
+        HasHubProfile = hubProfile;
         var union = Rect.Empty;
         foreach (var slot in slots) union.Union(slot.Bounds);
         if (Centered)
@@ -140,16 +158,17 @@ internal sealed class QuickLauncherArrangement
         Size = new(Math.Ceiling(union.Width),Math.Ceiling(union.Height));
     }
 
-    // Normalize first: at most 5 × 12 entries; no account, item or view references.
-    private static readonly ConcurrentDictionary<(string Layout, int Count), QuickLauncherArrangement> Designs = new();
-    internal static QuickLauncherArrangement Create(string? value,int count)
+    // Only the two centered layouts have a second geometry. No profile data is cached.
+    private static readonly ConcurrentDictionary<(string Layout, int Count, bool Hub), QuickLauncherArrangement> Designs = new();
+    internal static QuickLauncherArrangement Create(string? value,int count, bool multipleProfiles = false)
     {
         var layout = value is "horizontal" or "honeycomb" or "square" or "radial" ? value : "vertical";
         count = Math.Clamp(count,1,12);
-        return Designs.GetOrAdd((layout, count), static key => Build(key.Layout, key.Count));
+        var hub = multipleProfiles && layout is "radial" or "honeycomb";
+        return Designs.GetOrAdd((layout, count, hub), static key => Build(key.Layout, key.Count, key.Hub));
     }
 
-    private static QuickLauncherArrangement Build(string layout, int count)
+    private static QuickLauncherArrangement Build(string layout, int count, bool hubProfile)
     {
         double side = IsStrip(layout) ? StripCell : 46;
         double gap = IsStrip(layout) ? StripGap : 6;
@@ -164,6 +183,8 @@ internal sealed class QuickLauncherArrangement
         else if (layout == "radial")
         {
             double radius = count == 1 ? 50 : Math.Max(50,(side+8)/(2*Math.Sin(Math.PI/count)));
+            // Axial buttons can sit closer to the hub. Diagonals need clearance at the capsule corners.
+            if (hubProfile) radius = Math.Max(count is 1 or 2 or 4 ? 68 : 82, radius);
             for (var i=0;i<count;i++)
             {
                 var theta = -Math.PI/2 + 2*Math.PI*i/count;
@@ -182,7 +203,14 @@ internal sealed class QuickLauncherArrangement
                 for(int i=0;i<n;i++)
                 {
                     double theta=-Math.PI/2+(ring==0 ? Math.PI/6 : 0)+Math.Round(6d*i/n)*Math.PI/3;
-                    Slot(radius*Math.Cos(theta)-width/2,radius*Math.Sin(theta)-height/2,width,height,
+                    double cx=radius*Math.Cos(theta), cy=radius*Math.Sin(theta);
+                    if (hubProfile)
+                    {
+                        // Stretch only the central cell. Keep the stagger, pitch and slot order.
+                        if (Math.Abs(cy)<1) cx=Math.CopySign(72,cx);
+                        else cy=Math.CopySign(Math.Abs(cy)>80 ? 109 : 64,cy);
+                    }
+                    Slot(cx-width/2,cy-height/2,width,height,
                         new(-Math.Sin(theta),Math.Cos(theta)),hex:true);
                 }
             }
@@ -192,7 +220,7 @@ internal sealed class QuickLauncherArrangement
             int cols=(int)Math.Ceiling(Math.Sqrt(count));
             for(int i=0;i<count;i++) Slot(i%cols*(side+gap),i/cols*(side+gap),side,side,new(1,0));
         }
-        return new(layout,slots);
+        return new(layout,slots,hubProfile);
     }
 
     // Prefer the slot on the same axis, then the nearest slot across the requested half-plane.

@@ -59,20 +59,23 @@ internal sealed partial class GeuttunDeckView
         {
             if (button?.IsKeyboardFocused != true || InWidgetSettings || IsBackSlot(focused)) return;
             e.Handled = true;
-            if (!e.IsRepeat) ClearSelection(HasMultiSelection ? null : focused);
+            if (!e.IsRepeat) ClearSelection(UsesCheckedKeys ? null : focused);
             return;
         }
         if (!CanSelectKeys) return;
-        if (selectedSlots.Count != 0 && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
+        // A toolbar, page or profile can take focus without changing the grid selection.
+        // Only the grid and explicit selection actions own the destructive shortcuts.
+        if (!IsSelectionInput(source)) return;
+        if ((selectedSlots.Count != 0 || pickingKeys) && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
         {
             e.Handled = true;
             if (!e.IsRepeat) ClearSelection();
             return;
         }
-        if (HasMultiSelection && modifiers == ModifierKeys.Control && key == Key.C)
+        if (UsesCheckedKeys && modifiers == ModifierKeys.Control && key == Key.C)
         {
             e.Handled = true;
-            CopySelection();
+            if (!e.IsRepeat) CopySelection();
             return;
         }
         if (key == Key.A && modifiers == ModifierKeys.Control &&
@@ -87,6 +90,7 @@ internal sealed partial class GeuttunDeckView
         {
             e.Handled = true;
             if (IsBackSlot(index)) LeaveCurrentGroup();
+            else if (pickingKeys) { if (!e.IsRepeat) ToggleKeySelection(index); }
             else EditSlot(index, focusSearch: true);
             return;
         }
@@ -113,11 +117,17 @@ internal sealed partial class GeuttunDeckView
         {
             if (SelectKeyRectangle(selectionAnchor ?? index, destination)) buttons[destination].Focus();
         }
-        else if (HasMultiSelection || SelectKeys([destination], destination, destination))
+        else if (UsesCheckedKeys || SelectKeys([destination], destination, destination))
         {
             buttons[destination].Focus();
         }
     }
+
+    private bool IsSelectionInput(DependencyObject? source) =>
+        ReferenceEquals(source, this) || ReferenceEquals(source, Edit) ||
+        InputAncestor<SlotButton>(source) != null || InspectorOwnsInput(source) ||
+        InputAncestor<Button>(source) is { } action && (action == PickKeys || action == MovePicked ||
+            action == CopyPicked || action == ClearPicked);
 
     private bool InspectorOwnsInput(DependencyObject? source) =>
         InspectorHost.IsKeyboardFocusWithin || InputAncestor<GroupBox>(source) == InspectorHost ||

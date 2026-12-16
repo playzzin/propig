@@ -574,7 +574,7 @@ internal static class GeuttunDeckPressLogicChecks
             openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Click(Slot(7));
             Calls("web");
-            foreach (var name in new[] { "Pages", "XlProfiles", "MonitorChoices" })
+            foreach (var name in new[] { "Pages", "XlProfiles" })
             {
                 var choice = (ComboBox)view.FindName(name);
                 choice.IsDropDownOpen = true;

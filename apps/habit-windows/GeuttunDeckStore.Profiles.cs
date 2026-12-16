@@ -168,9 +168,6 @@ internal sealed partial class GeuttunDeckStore
         }, () => changed, snapshotWhileEditing: false, keepProfileHistory: true);
     }
 
-    internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
-    internal GeuttunDeckState DuplicateProfile(string id, string name) => AddOrDuplicateProfile(id, name);
-
     internal void InspectImport(GeuttunDeckTransferData data)
     {
         _ = ProfileName(data.Name);
@@ -337,23 +334,14 @@ internal sealed partial class GeuttunDeckStore
         Activate(state, profiles.Count - 1);
     }
 
-    private GeuttunDeckState AddOrDuplicateProfile(string? source, string name)
+    internal GeuttunDeckState AddProfile(string name)
     {
         var title = ProfileName(name);
         return displayed = Load(state =>
         {
             PrepareProfiles(state);
-            if (source == null)
-            {
-                string id = NewId();
-                InsertProfile(state, title, id, [new(id, "페이지 1", new())]);
-            }
-            else
-            {
-                var from = state.Profiles![ProfileIndex(state, source)];
-                var (pages, selected) = CopyPages(from.Pages ?? state.Pages, from.ActivePageId ?? state.ActivePageId, verifyArtwork: false);
-                InsertProfile(state, title, selected, pages, from.Grid, from.PinNext);
-            }
+            string id = NewId();
+            InsertProfile(state, title, id, [new(id, "페이지 1", new())]);
         });
     }
 
@@ -368,18 +356,8 @@ internal sealed partial class GeuttunDeckStore
         });
     }
 
-    internal GeuttunDeckState RemoveProfile(string id)
-    {
-        return displayed = Load(state =>
-        {
-            PrepareProfiles(state);
-            var profiles = state.Profiles!;
-            var index = ProfileIndex(state, id);
-            if (profiles.Count == 1) throw new InvalidOperationException("그뚠뎃에 프로필이 하나 이상 필요합니다.");
-            if (state.ActiveProfileId == id) Activate(state, index + 1 < profiles.Count ? index + 1 : index - 1);
-            profiles.RemoveAt(index);
-        }, forceSnapshot:true);
-    }
+    internal GeuttunDeckState RemoveProfile(string id) =>
+        OrganizeProfiles(new HashSet<string> { id }, null, ProfileRevision);
 
     // Validate both versions before any mutation, including inactive pages. Unknown versions,
     // mixed schemas and malformed profiles are left on disk for recovery.

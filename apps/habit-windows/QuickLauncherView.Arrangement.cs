@@ -29,7 +29,7 @@ internal sealed partial class QuickLauncherView
 
     private void BuildArrangementChrome()
     {
-        // Kept in separate rows so a wide horizontal strip, hexagon or ring never intercepts menu/slot input.
+        // Keep one set of selectors as the layout switches between the strip, header and hub.
         var header = new Grid { Margin = new(5,5,5,4), MaxWidth = 244, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach(var w in new[]{22d,-1,22}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
         var footer = new Grid { Margin = new(4,1,4,2), MaxWidth = 130, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -263,6 +263,16 @@ internal sealed partial class QuickLauncherView
         dockBody.RowDefinitions[0].Height = new(headerHeight);
         profilePlate!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
         var headerGrid = (Grid)profilePlate.Child;
+        var hub = arrangement.HasHubProfile;
+        Grid.SetRow(profilePlate, hub ? 1 : 0);
+        Panel.SetZIndex(profilePlate, 1);
+        profilePlate.Width = hub ? QuickLauncherArrangement.HubProfileWidth : double.NaN;
+        profilePlate.Height = hub ? QuickLauncherArrangement.HubProfileHeight : double.NaN;
+        profilePlate.Margin = hub ? new Thickness(0, 2 * arrangement.ProfileOffset, 0, 0) : new Thickness(2,0,2,0);
+        profilePlate.HorizontalAlignment = hub ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        profilePlate.CornerRadius = new(hub ? 12 : 11);
+        headerGrid.Margin = hub ? new Thickness(0) : new Thickness(5,5,5,4);
+        profilePrev.Height = profileNext.Height = profileName!.Height = hub ? 22 : 24;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(multipleProfiles ? 22 : 0);
         dockBody.RowDefinitions[2].Height = new(arrangement.BottomHeight(overflow));
         pagePlate!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
@@ -270,10 +280,11 @@ internal sealed partial class QuickLauncherView
         // Keep the bounds of the shell alive for accessible status popups in every arrangement.
         dockShell!.Background=shaped?Brushes.Transparent:Colors.Panel;
         ((Border)dockShell.Child).BorderBrush=shaped?Brushes.Transparent:Colors.Ring;
-        // Profile and page buttons retain a solid, independently draggable surface above or below the shaped body.
+        // Keep the selector distinct from the portrait without adding another floating bar.
         foreach(var plate in new[]{profilePlate,pagePlate})
             if(plate!=null) { plate.Background=shaped?Colors.Panel:Brushes.Transparent;
                 plate.BorderBrush=shaped?Colors.Ring:Brushes.Transparent; }
+        if(hub) { profilePlate.Background=Colors.Slot; profilePlate.BorderBrush=Colors.Edge; }
         dockShell.Width=dockBody.Width=arrangement.ShellWidth;
         dockShell.Height=dockBody.Height=arrangement.ShellHeight(multipleProfiles,overflow);
         dockShell.Margin=dockBody.Margin=new(x,y,0,0);
@@ -283,7 +294,7 @@ internal sealed partial class QuickLauncherView
             var size=arrangement.HubDiameter;
             dockMascot!.Visibility=Visibility.Visible;
             dockMascot.Width=dockMascot.Height=size;
-            dockMascot.Margin=new(0,y+headerHeight+(arrangement.Size.Height-size)/2,0,0);
+            dockMascot.Margin=new(0,y+headerHeight+(arrangement.Size.Height-size)/2+arrangement.PortraitOffset,0,0);
             dockMascot.Clip=new EllipseGeometry(new Point(size/2,size/2),size/2,size/2);
             dockMascot.Content=CenterControl(size);
         }
@@ -369,7 +380,7 @@ internal sealed partial class QuickLauncherView
         else if(per!=previousCount) dockPage=dockPage*previousCount/per;
         previousCount=per;
         dockPage=Math.Clamp(dockPage,0,PageCount()-1);
-        arrangement=QuickLauncherArrangement.Create(state?.Layout,per);
+        arrangement=QuickLauncherArrangement.Create(state?.Layout,per,(state?.Profiles.Count ?? 0)>1);
         dockList.Width=arrangement.Size.Width; dockList.Height=arrangement.Size.Height;
         dockList.Children.Clear(); dockButtons.Clear(); slotFocus.Clear();
         var at=new At(lifetime,state?.Revision ?? 0);
@@ -428,7 +439,8 @@ internal sealed partial class QuickLauncherView
         else if(arrangement.Layout=="honeycomb")
         {
             // Fill the space behind the portrait so the desktop never shows through its rim.
-            Geometry cluster=new EllipseGeometry(new Point(arrangement.Size.Width/2,arrangement.Size.Height/2),29,29);
+            Geometry cluster=new EllipseGeometry(new Point(arrangement.Size.Width/2,arrangement.Size.Height/2),
+                arrangement.HasHubProfile ? 55 : 29,arrangement.HasHubProfile ? 53 : 29);
             foreach(var cell in arrangement.Slots)
             {
                 var hex=cell.Face().Clone();

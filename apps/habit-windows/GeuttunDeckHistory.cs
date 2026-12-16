@@ -22,7 +22,8 @@ internal sealed class GeuttunDeckHistory
 
     internal readonly record struct FileRevision(WindowsLaunchTarget.FileIdentity? Identity, long Length, DateTime WriteTime);
 
-    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup);
+    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup,
+        GeuttunDeckStore.ProfileBundle? ProfilesBefore = null, GeuttunDeckStore.ProfileBundle? ProfilesAfter = null);
 
     internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid, bool PinNext)
     {
@@ -107,7 +108,11 @@ internal sealed class GeuttunDeckHistory
         Profile = profile;
     }
 
-    internal void Advance(bool redo) => cursor += redo ? 1 : -1;
+    internal void Advance(bool redo, string profile)
+    {
+        cursor += redo ? 1 : -1;
+        Profile = profile;
+    }
 
     internal void Clear()
     {
@@ -198,8 +203,12 @@ internal sealed partial class GeuttunDeckStore
                     if (!expected.Matches(state)) throw StaleHistory();
                     if (visible != null && (ActiveProfile(visible) != ActiveProfile(state) || !expected.Matches(visible)))
                         throw new InvalidOperationException("화면을 표시한 뒤 그뚠뎃 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
-                    RestoreLayout(state, expected, target);
-                }, afterWrite: _ => history.Advance(redo), replayingHistory: true);
+                    if (entry.ProfilesBefore is { } before && entry.ProfilesAfter is { } after)
+                        (redo ? after : before).Restore(state, redo ? before : after);
+                    else RestoreLayout(state, expected, target);
+                }, afterWrite: s => history.Advance(redo, ActiveProfile(s)), replayingHistory: true,
+                    keepProfileHistory: entry.ProfilesBefore != null, forceSnapshot: entry.ProfilesBefore != null,
+                    notifyRouting: entry.ProfilesBefore != null);
                 return (displayed = saved, entry.Label);
             }
             catch (Exception error) when (!loaded && error is

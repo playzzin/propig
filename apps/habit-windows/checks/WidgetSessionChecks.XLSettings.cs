@@ -116,7 +116,7 @@ internal static partial class WidgetSessionChecks
             await Paint();
         }
 
-        Check(xl.Title == "그뚠뎃 그뚠xl 위젯" && xl.SurfaceName == "그뚠뎃", "장치용 XL 제목을 유지합니다.");
+        Check(xl.Title == "그뚠뎃" && xl.SurfaceName == "그뚠뎃", "그뚠뎃 명칭을 사용합니다.");
         view.OpenEditor();
         await Press((Button)slots.Children[16]);
         await Press(Named<Button>(panel, "키 폴더 열어 편집"));
@@ -298,7 +298,7 @@ internal static partial class WidgetSessionChecks
         await Press((Button)slots.Children[2]);
         Check(view.InWidgetSettings && !xl.OwnedWindows.OfType<Window>().Any(window => window.IsVisible),
             "기존 저장한 배치 키도 XL 안에서 배치 목록을 엽니다.");
-        Check(xl.Title == "그뚠뎃 그뚠xl 위젯", "정확한 그뚠뎃 창 제목을 다시 확인합니다.");
+        Check(xl.Title == "그뚠뎃", "정확한 그뚠뎃 창 제목을 다시 확인합니다.");
         Console.WriteLine("PASS 그뚠뎃 위젯 탭, ⚙ 공유 값, 크기·배경·테마·고대비·클릭 통과·시계·날씨·배치·원격과 모드별 실행 취소");
     }
 

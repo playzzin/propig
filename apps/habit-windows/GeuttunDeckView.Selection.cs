@@ -36,6 +36,7 @@ internal sealed partial class GeuttunDeckView
     private (string Profile, string Page)? selectionPage;
     private int? selectionAnchor, selectionLead;
     private bool HasMultiSelection => editing && selectedSlots.Count > 1;
+    private bool UsesCheckedKeys => editing && (pickingKeys || HasMultiSelection);
     private bool CanSelectKeys => IsLoaded && current() && editing && !InWidgetSettings && Page != null &&
         !editorDialogOpen && !launching && !RegistrationInProgress &&
         dragging == null && moving == null;
@@ -60,6 +61,7 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintKeySelection()
     {
+        PaintOrganization();
         var ordinal = 0;
         var count = selectedSlots.Count;
         for (var i = 0; i < buttons.Count; i++)
@@ -110,7 +112,11 @@ internal sealed partial class GeuttunDeckView
     {
         var slots = selectedSlots.Contains(slot) ? selectedSlots.Where(index => index != slot).ToArray() : [.. selectedSlots, slot];
         int? lead = slots.Contains(slot) ? slot : slots.Length == 0 ? null : slots[0];
-        SelectKeys(slots, lead, lead);
+        if (!SelectKeys(slots, lead, lead) || pickingKeys || lead == slot) return;
+        // After Ctrl-click removes a key, a single-key shortcut must never act on
+        // the key just unchecked. In pick mode focus can travel independently.
+        if (lead is { } remaining) buttons[remaining].Focus();
+        else Focus();
     }
 
     private bool SelectKeyRectangle(int anchor, int end)
@@ -145,13 +151,13 @@ internal sealed partial class GeuttunDeckView
     {
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {
-            if (!HasMultiSelection) return;
+            if (!UsesCheckedKeys) return;
             if (button.IsKeyboardFocused) CopySelection();
             e.Handled = true;
         }, (_, e) =>
         {
-            if (!HasMultiSelection) return;
-            e.CanExecute = button.IsKeyboardFocused && CanSelectKeys;
+            if (!UsesCheckedKeys) return;
+            e.CanExecute = button.IsKeyboardFocused && CanSelectKeys && selectedSlots.Count > 0;
             e.Handled = true;
         }));
     }

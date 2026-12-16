@@ -112,8 +112,9 @@ internal sealed partial class HabitApp
         var localRecords = entry.OpensCompactRecords(placement, uid);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var windowName = entry.WindowName == entry.Label ? surfaceName : entry.WindowName;
-        var window = new ProPigWindow($"그뚠뎃 {windowName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var windowTitle = surface is DesktopSurface.GeuttunXL or DesktopSurface.QuickLauncher
+            ? entry.WidgetTitle : $"그뚠뎃 {surfaceName} 위젯";
+        var window = new ProPigWindow(windowTitle, initialSize.Width, initialSize.Height, surfaceName);
         var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
         void NameMemo(string title)
         {
@@ -123,7 +124,6 @@ internal sealed partial class HabitApp
             window.Title = $"{label} · 그뚠뎃 메모 위젯";
         }
         if (memo != null) NameMemo("");
-        if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         QuickLauncherStore? currentLauncher = null;
@@ -254,7 +254,6 @@ internal sealed partial class HabitApp
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
                 var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
-                ConnectDeckEdge(window, deck, uid);
                 // Flush the active field before the user closes the XL.
                 window.Closing += (_, e) =>
                 {

@@ -11,38 +11,6 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private GeuttunXLSummonHotkey? xlSummonHotkey;
-    private void ConnectDeckEdge(ProPigWindow window, GeuttunDeckView deck, string? uid)
-    {
-        bool Available() => !exiting && !suspendingWidgets && !applyingSavedLayout && SessionRestored &&
-            !editingLayout && !ActiveCleanupPending() && firebase.Uid == uid && window.IsVisible &&
-            WidgetWindow(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL)) == window && !OwnsModalInput(window);
-        deck.ConnectEdge((pointer, size) =>
-        {
-            if (!Available()) return false;
-            if (IsSummoned(window) && xlSummon is { } visit)
-            {
-                RevealStartWindow(window);
-                if (!deck.IsEditing && !window.IsLayoutLocked)
-                {
-                    visit.Moving = true;
-                    try
-                    {
-                        MoveBesidePointer(window, pointer, size ?? visit.Home?.Bounds.Size, fromEdge: true);
-                        visit.Placed = ProPigWindow.WidgetScreenBounds(window);
-                    }
-                    finally { visit.Moving = false; }
-                }
-            }
-            else ToggleXLSummon(pointer, size, fromEdge: true);
-            if (IsSummoned(window)) deck.SetEdgeVisit(size != null);
-            return Available() && !window.IsWidgetCollapsed && window.WindowState != WindowState.Minimized;
-        }, () =>
-        {
-            if (!Available()) return;
-            if (IsSummoned(window)) SettleXLSummon(keepOpen: true);
-            window.WindowState = WindowState.Minimized;
-        });
-    }
     private XLSummon? xlSummon;
     // A visit to a closed XL that had to stay open for an editor while the app rearranged windows.
     // It is not part of the saved arrangement until the user opens the XL directly.
@@ -84,9 +52,7 @@ internal sealed partial class HabitApp
     internal void ToggleXLSummon() => ToggleXLSummon(null);
 
     // Checks pass a physical pointer position because only the input desktop owns the real cursor.
-    internal void ToggleXLSummon((int X, int Y)? pointer) => ToggleXLSummon(pointer, null, fromEdge: false);
-
-    private void ToggleXLSummon((int X, int Y)? pointer, Size? visitSize, bool fromEdge)
+    internal void ToggleXLSummon((int X, int Y)? pointer)
     {
         if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
@@ -132,7 +98,7 @@ internal sealed partial class HabitApp
             window.SetWidgetCollapsed(false);
             // Unfolding can re-maximize. A visit is always a normal window beside the pointer.
             if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
-            MoveBesidePointer(window, pointer, visitSize, fromEdge);
+            MoveBesidePointer(window, pointer);
             window.SummonTopmost = true;
             summon.Placed = ProPigWindow.WidgetScreenBounds(window);
         }
@@ -158,7 +124,7 @@ internal sealed partial class HabitApp
         return null;
     }
 
-    private static void MoveBesidePointer(ProPigWindow window, (int X, int Y)? requested, Size? requestedSize, bool fromEdge)
+    private static void MoveBesidePointer(ProPigWindow window, (int X, int Y)? requested)
     {
         NativePoint pointer;
         if (requested is { } given) pointer = new NativePoint { X = given.X, Y = given.Y };
@@ -167,11 +133,9 @@ internal sealed partial class HabitApp
         var handle = MonitorFromPoint(pointer, 2); // MONITOR_DEFAULTTONEAREST
         if (monitors.FirstOrDefault(m => m.Handle == handle) is not { } monitor) return;
         var work = monitor.Work;
-        // A topmost visit must leave the activation strips reachable for a second page.
-        if (fromEdge && work.Width >= window.MinWidth + 20) work.Inflate(-10, 0);
         double width = double.IsFinite(window.Width) ? window.Width : window.ActualWidth;
         double height = double.IsFinite(window.Height) ? window.Height : window.ActualHeight;
-        var size = new Size(Math.Min(requestedSize?.Width ?? width, work.Width), Math.Min(requestedSize?.Height ?? height, work.Height));
+        var size = new Size(Math.Min(width, work.Width), Math.Min(height, work.Height));
         // Centre the deck on the pointer so the nearest keys are one short move away.
         var bounds = WidgetMonitor.Fit(work, new Rect(new Point(pointer.X / monitor.Scale - size.Width / 2,
             pointer.Y / monitor.Scale - size.Height / 2), size));
@@ -259,7 +223,6 @@ internal sealed partial class HabitApp
         if (summon.Deck is { } deck)
         {
             deck.SequenceFinished -= SummonSequenceFinished;
-            deck.SetEdgeVisit(false);
         }
         summon.Window.Deactivated -= SummonDeactivated;
         summon.Window.KeyDown -= SummonKeyDown;

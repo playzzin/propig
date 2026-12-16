@@ -90,7 +90,12 @@ internal sealed partial class ProPigWindow
         }
         if (deck != null && !IsWidgetCollapsed)
         {
-            if (!deck.InWidgetSettings) ActionChip("DeckQuickAdd", "＋ 키 추가", deck.AddFromFlyout);
+            if (!deck.InWidgetSettings)
+            {
+                actions.Columns = 3;
+                ActionChip("DeckQuickAdd", "＋ 키 추가", deck.AddFromFlyout);
+                ActionChip("DeckProfiles", "프로필 관리", () => deck.ShowProfileMenu(face));
+            }
             ActionChip("DeckQuickEdit", deck.IsEditing ? "편집 완료" : "키 편집", deck.QuickEdit);
         }
         Button? focus = null;

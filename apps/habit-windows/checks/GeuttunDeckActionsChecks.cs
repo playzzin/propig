@@ -54,9 +54,9 @@ internal static class GeuttunDeckActionsChecks
         Check(GeuttunDeckMedia.Run("made-up", () => true).StartsWith('!') &&
             GeuttunDeckMedia.Run("next", () => false).StartsWith('!'), "모르는 항목이나 바뀐 키는 Windows에 보내지 않습니다.");
         var deck = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-        Check(deck is { Id: "geuttun-xl", Label: "그뚠뎃", WindowName: "그뚠xl" } &&
+        Check(deck is { Id: "geuttun-xl", Label: "그뚠뎃", WindowName: "그뚠뎃" } &&
             WidgetEntry.Listed.Where(entry => entry != deck).All(entry => entry.WindowName == entry.Label),
-            "화면 이름만 그뚠뎃으로 바꾸고 저장 ID와 작업 환경 복원이 찾는 창 제목은 유지합니다.");
+            "그뚠뎃 이름을 통일하고 기존 실행 ID는 유지합니다.");
         Console.WriteLine("PASS 그뚠뎃 동작 정의: 고유 ID, 대상 안내, 파일 버전과 알 수 없는 동작 거부");
     }
 

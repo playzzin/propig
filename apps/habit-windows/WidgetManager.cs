@@ -32,9 +32,13 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
         HabitViews.Where(match).Select(view => HabitTracker with { HabitView = view.View }).FirstOrDefault();
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
-    // The name inside window titles. Stream Dock workspace restore finds windows by title, so the main deck
-    // keeps 그뚠xl there although people see 그뚠뎃 everywhere else.
-    internal string WindowName => Id == "geuttun-xl" ? "그뚠xl" : Label;
+    internal string WindowName => Label;
+    internal string WidgetTitle => Id switch
+    {
+        "geuttun-xl" => Label,
+        "quick-launcher" => "그뚠 런처 · 그뚠뎃",
+        _ => $"그뚠뎃 {WindowName} 위젯"
+    };
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal string OpenActionLabel(bool open, bool hidden) =>
         Label + (hidden ? " · 숨김 · 다시 표시" : open ? " · 창 찾기" : " · 열기");

@@ -64,7 +64,10 @@ internal static class GeuttunDeckInspectorChecks
         {
             Check(view.IsEditing && panel.IsVisible && GeuttunDeckView.GetInspectorSelected(Slot(index)) &&
                 !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
-                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1, "선택한 키를 기존 창의 패널에서 편집합니다.");
+                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1,
+                $"선택한 키를 기존 창의 패널에서 편집합니다. index={index} editing={view.IsEditing} panel={panel.IsVisible} " +
+                $"selected={GeuttunDeckView.GetInspectorSelected(Slot(index))} label={chip.Text} modifiers={Keyboard.Modifiers} " +
+                $"visible={app.Windows.OfType<Window>().Count(w => w.IsVisible)}");
             Check(chip.IsVisible && chip.Text == $"{index + 1}번 키", "편집 패널 상단에서 선택한 키 번호를 확인합니다.");
             var gridRight = viewport.TransformToAncestor(view).Transform(new Point(viewport.ActualWidth, 0)).X;
             var panelLeft = panel.TransformToAncestor(view).Transform(new Point(0, 0)).X;
@@ -255,7 +258,7 @@ internal static class GeuttunDeckInspectorChecks
         }
     }
 
-    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false)
+    internal static bool WithModifiers(ModifierKeys modifiers, Func<bool> action)
     {
         var original = new byte[256];
         Check(GetKeyboardState(original), "Read the private fixture thread's keyboard state.");
@@ -266,6 +269,14 @@ internal static class GeuttunDeckInspectorChecks
         try
         {
             Check(SetKeyboardState(keys) && Keyboard.Modifiers == modifiers, "Set modifiers on the fixture thread.");
+            return action();
+        }
+        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
+    }
+
+    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false) =>
+        WithModifiers(modifiers, () =>
+        {
             var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(source), Environment.TickCount, key)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = source };
             if (imeProcessed)
@@ -277,9 +288,7 @@ internal static class GeuttunDeckInspectorChecks
                 source.RaiseEvent(input);
             }
             return input.Handled;
-        }
-        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
-    }
+        });
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -322,7 +331,13 @@ internal static class GeuttunDeckInspectorChecks
 
     private static void Press(Button button)
     {
-        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        // The inspector scenario specifies plain clicks. Never inherit a modifier key
+        // sampled when the worker thread entered its private desktop.
+        WithModifiers(ModifierKeys.None, () =>
+        {
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            return true;
+        });
         Pump();
     }
 

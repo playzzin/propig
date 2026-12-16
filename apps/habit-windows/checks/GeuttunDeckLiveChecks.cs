@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
@@ -147,8 +148,8 @@ internal static partial class WidgetSessionChecks
         await WaitFor(() => WindowFor("geuttun-xl") is {IsVisible: true}, "XL should be open after initial activation or saved-session restoration.");
         var xw = WindowFor("geuttun-xl")!;
         var xl = Native(xw, 32);
-        const string xlTitle = "그뚠뎃 그뚠xl 위젯";
-        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠뎃", "MiraBox와 Stream Dock이 찾는 그뚠뎃 창과 위젯 제목을 유지합니다.");
+        const string xlTitle = "그뚠뎃";
+        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠뎃", "그뚠뎃 창과 위젯 제목이 일치합니다.");
         Check(!app.Windows.OfType<Window>().Any(w => w.Title.Contains("N4", StringComparison.OrdinalIgnoreCase)),
             "A retired N4 startup record must not create a window.");
         if (!restore)
@@ -202,15 +203,19 @@ internal static partial class WidgetSessionChecks
             ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
-        var screen = (ComboBox)xl.FindName("MonitorChoices");
-        if (screen.Items.Count > 1)
+        var screen = (UniformGrid)xl.FindName("MonitorChips");
+        Check(screen.IsVisible && screen.Children.Count > 0 && xl.FindName("MonitorChoices") == null,
+            "The launch destination is selectable directly from buttons.");
+        if (screen.Children.Count > 1)
         {
+            var firstDisplay = (Button)screen.Children[1];
             if (!restore)
             {
-                screen.SelectedIndex = 1;
+                ClickButton(firstDisplay);
                 Check(xs.Read().SelectedMonitorId != null, "Choosing a real screen persists its stable identity.");
             }
-            else Check(screen.SelectedIndex == 1 && xs.Read().SelectedMonitorId != null,
+            else Check(AutomationProperties.GetItemStatus(firstDisplay) == "선택됨" &&
+                AutomationProperties.GetAutomationId(firstDisplay) == "GeuttunXLMonitor-" + xs.Read().SelectedMonitorId,
                 "XL restores the selected launch screen after a process restart.");
         }
         if (!restore)

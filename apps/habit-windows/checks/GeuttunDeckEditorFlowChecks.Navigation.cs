@@ -18,10 +18,11 @@ internal static partial class GeuttunDeckEditorFlowChecks
         var meeting = store.ActiveProfile(store.AddProfile("회의와 화면 공유"));
         store.SelectProfile(first);
         store.SetGrid(first, new(10,5));
-        var displays = new[] { "1 · 왼쪽", "2 · 기본", "3 · 오른쪽", "4 · 아래 왼쪽", "5 · 아래" }
+        var displays = new[] { "1 · 왼쪽", "2 · 기본", "3 · 오른쪽", "4 · 아래 왼쪽", "5 · 아래", "6 · 아래 오른쪽" }
             .Select((label,i) => new WindowsLaunchMonitor.Display(new string((char)('1'+i),32),"test"+i,label,i+1,i==1)).ToArray();
+        var connected = displays;
         var view = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException(),
-            new GeuttunDeckLauncher(new WindowsLaunchMonitor(() => displays), _ => throw new InvalidOperationException()));
+            new GeuttunDeckLauncher(new WindowsLaunchMonitor(() => connected), _ => throw new InvalidOperationException()));
         var placement = new DesktopWidgetPlacement();
         var host = new ProPigWindow("Private XL navigation", 962, 550, "그뚠뎃") { Content = view, ShowInTaskbar = false };
         host.UseWidgetFrame();
@@ -36,6 +37,24 @@ internal static partial class GeuttunDeckEditorFlowChecks
             });
         host.ApplyPresentation(placement);
         Button Profile(string id) => Id<Button>(view, "GeuttunXLProfile-" + id);
+        Button Screen(int number) => Id<Button>(view, "GeuttunXLMonitor-" + (number == 0 ? "auto" : displays[number - 1].Id));
+        var monitorChips = (UniformGrid)view.FindName("MonitorChips");
+        void CheckDisplayButtons(bool compact)
+        {
+            Check(monitorChips.Children.Count == 7 && view.FindName("MonitorChoices") == null,
+                "Automatic and six displays are direct buttons, with no display dropdown.");
+            for (int i = 0; i <= displays.Length; i++)
+            {
+                var button = Screen(i);
+                Visible(button);
+                string label = i == 0 ? "자동" : displays[i - 1].Label;
+                Check(button.ActualWidth >= 28 && button.ActualHeight >= 27 &&
+                    button.Content is TextBlock text && text.Text == (compact && i > 0 ? i.ToString() : label) &&
+                    ((string)button.ToolTip).Contains(label) && AutomationProperties.GetName(button).Contains(label),
+                    $"Screen {i} has a usable target, full tooltip and accessible name.");
+            }
+            Check(((string)Screen(2).ToolTip).Contains("주 화면"), "The primary screen is identifiable by tooltip.");
+        }
         void Visible(FrameworkElement control)
         {
             var bounds = control.TransformToAncestor(host).TransformBounds(new Rect(control.RenderSize));
@@ -53,13 +72,15 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(store.ActiveProfile(store.Read()) == work &&
                 AutomationProperties.GetItemStatus(Profile(work)) == "선택됨", "A profile button switches and marks the selection.");
             Press(Profile(first)); Pump();
-            var monitor = Id<Button>(view, "GeuttunXLMonitor-" + displays[1].Id);
+            CheckDisplayButtons(compact: false);
+            var monitor = Screen(2);
             Visible(monitor);
             Press(monitor); Pump();
             Check(store.Read().SelectedMonitorId == displays[1].Id && !footer.IsVisible &&
                 AutomationProperties.GetItemStatus(Id<Button>(view, "GeuttunXLMonitor-" + displays[1].Id)) == "선택됨",
                 "Choose a display by stable ID without a second row of text.");
             Capture(host, "xl-navigation.png");
+            CheckDeckFullscreen(host, view, store);
             var frame = (Border)host.Template.FindName("Frame",host);
             var title = (Border)host.Template.FindName("TitleBar",host);
             var key = (Button)((UniformGrid)view.FindName("Keys")).Children[0];
@@ -118,6 +139,11 @@ internal static partial class GeuttunDeckEditorFlowChecks
             }
             var menu = Open();
             Capture(menu, "xl-character.png");
+            Press(Id<Button>(menu, "DeckProfiles")); Pump();
+            Check(host.XlCharacterPicker == null && profileMenu.ContextMenu is { IsOpen: true, IsVisible: true } profiles &&
+                profiles.PlacementTarget == face, "The character opens the shared profile menu on the visible title button.");
+            profileMenu.ContextMenu!.IsOpen = false; Pump();
+            menu = Open();
             var stale = Id<Button>(menu, "XLCharacter-geuttun-rest");
             Press(Id<Button>(menu,"XLCharacter-geuttun-wave")); Pump();
             Check(placement.Window.XlCharacter == "geuttun-wave" && image.Source == QuickLauncherCompanion.Portrait("geuttun-wave"),
@@ -135,6 +161,15 @@ internal static partial class GeuttunDeckEditorFlowChecks
                 unchanged.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Widget settings are still reachable and poses do not write xl.json.");
 
             host.Width = 364; host.Height = 349; Pump();
+            CheckDisplayButtons(compact: true);
+            Press(Screen(6)); Pump();
+            Check(store.Read().SelectedMonitorId == displays[5].Id && AutomationProperties.GetItemStatus(Screen(6)) == "선택됨",
+                "The last compact display button saves the intended monitor.");
+            Press(Screen(0)); Pump();
+            Check(store.Read().SelectedMonitorId == null && AutomationProperties.GetItemStatus(Screen(0)) == "선택됨",
+                "The automatic button clears a saved monitor.");
+            Press(Screen(2)); Pump();
+            Visible((Button)host.Template.FindName("DeckFullscreenButton", host));
             Visible(Profile(first)); Visible(list); Visible((Button)view.FindName("Edit"));
             list.SelectedItem = list.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, meeting));
             Pump();
@@ -153,6 +188,29 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(!Clear(frame.BorderBrush) && !Clear(Profile(meeting).BorderBrush) && !Clear(key.BorderBrush),
                 "High contrast restores visible controls without replacing the window.");
             themes.Apply(WidgetTheme.NeonGlass); Pump();
+            store.SelectProfile(first);
+            store.RemoveProfile(work);
+            store.RemoveProfile(meeting);
+            store.SetMonitor(displays[5].Id);
+            var single = File.ReadAllBytes(store.FilePath);
+            var rail = (DockPanel)view.FindName("ProfileRail");
+            var notice = (TextBlock)view.FindName("ScreenNotice");
+            host.Content = null; Pump();
+            connected = displays[..5];
+            host.Content = view; Pump();
+            Check(!rail.IsVisible && notice.IsVisible && notice.Text.Contains("분리") && monitorChips.Children.Count == 6 &&
+                monitorChips.Children.OfType<Button>().All(b => AutomationProperties.GetItemStatus(b) == "") &&
+                single.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+                "An absent display leaves the saved target intact and does not mark automatic as selected.");
+            host.Content = null; Pump();
+            connected = displays;
+            host.Content = view; Pump();
+            Check(!notice.IsVisible && AutomationProperties.GetItemStatus(Screen(6)) == "선택됨" &&
+                single.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Reopening with the display connected restores its selection.");
+            store.AddProfile("추가");
+            view.ReloadProfiles(); Pump();
+            Check(rail.IsVisible, "Adding a second profile reveals the switcher.");
+            Console.WriteLine("PASS Six display buttons plus automatic, compact targets, character profile access, one/many profiles and monitor reconnection.");
             Console.WriteLine("PASS XL flat frame, editing and high contrast edges, launcher-style flyouts, keyboard submenu and compact list.");
             Console.WriteLine("PASS XL profile buttons and overflow, selected monitor, idle footer, title poses, hidden gear, settings and stale guard.");
         }

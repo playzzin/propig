@@ -173,6 +173,24 @@ internal static partial class QuickLauncherChecks
                 var points = geometry.Slots.Select(slot => slot.Center).ToArray();
                 if (geometry.Centered)
                 {
+                    var multi = QuickLauncherArrangement.Create(layout, n, true);
+                    var middle = new Point(multi.Size.Width / 2, multi.Size.Height / 2);
+                    var portrait = new EllipseGeometry(middle + new Vector(0, multi.PortraitOffset), multi.HubDiameter / 2, multi.HubDiameter / 2);
+                    var plate = new RectangleGeometry(new Rect(middle.X - QuickLauncherArrangement.HubProfileWidth / 2,
+                        middle.Y + multi.ProfileOffset - QuickLauncherArrangement.HubProfileHeight / 2,
+                        QuickLauncherArrangement.HubProfileWidth, QuickLauncherArrangement.HubProfileHeight));
+                    Check(multi.ProfileHeight(true) == 0 && portrait.Bounds.Bottom < plate.Bounds.Top &&
+                        new Rect(multi.Size).Contains(plate.Bounds), layout + " includes the profile below the portrait without a top row.");
+                    var faces = multi.Slots.Select(cell =>
+                    {
+                        var face = cell.Face().Clone();
+                        face.Transform = new TranslateTransform(cell.Bounds.X, cell.Bounds.Y);
+                        return face;
+                    }).ToArray();
+                    for (int index = 0; index < n; index++)
+                        Check(faces.Take(index).Append<Geometry>(portrait).Append(plate).All(other =>
+                            Geometry.Combine(faces[index], other, GeometryCombineMode.Intersect, Transform.Identity).GetArea() < .1),
+                            $"{layout} count {n} keeps slot {index + 1} clear of other slots, character and profile.");
                     var center = new Point(geometry.Size.Width/2,geometry.Size.Height/2);
                     var hub = new EllipseGeometry(center,geometry.HubDiameter/2,geometry.HubDiameter/2);
                     foreach (var cell in geometry.Slots)
@@ -267,11 +285,53 @@ internal static partial class QuickLauncherChecks
             }
             finally { window.Close(); }
         }
+        CheckProfileHubs(root);
         CheckSparsePage(root);
         CheckLauncherInteraction(root);
         CheckLayoutConfig(root);
         CheckAppSwitching(root);
         CheckCompactStrips(root);
+    }
+
+    private static void CheckProfileHubs(string root)
+    {
+        foreach (var layout in new[] { "honeycomb", "radial" })
+        {
+            var store = new QuickLauncherStore(root, "profiles-" + layout);
+            var name = layout == "honeycomb" ? "작업용 긴 프로필 이름" : "쇼핑";
+            var data = store.AddProfile(0, name);
+            data = store.SetLayout(data.Revision, layout);
+            data = store.SetButtonCount(data.Revision, layout == "honeycomb" ? 12 : 10);
+            string[] icons = ["star", "folder", "clock", "grid", "music", "globe", "note", "chart", "app", "arrow"];
+            for (int i = 0; i < data.ButtonCount; i++)
+                data = store.AddAt(data.Revision, i, "ABCDEFGHJKLM"[i].ToString(), [Web(DockUrl(i)) with { Icon = icons[i % icons.Length] }]);
+            using var view = new QuickLauncherView(store, () => true, _ => throw new InvalidOperationException("No launches from the hub."));
+            var window = new Window { Content = view, WindowStyle = WindowStyle.None, ShowInTaskbar = false, Width = 430, Height = 430 };
+            try
+            {
+                window.Show(); Pump();
+                var portrait = Find<ButtonBase>(view, "QuickLauncherMascot");
+                var profile = Find<ButtonBase>(view, "QuickLauncherProfileName");
+                var previous = Find<ButtonBase>(view, "QuickLauncherProfilePrevious");
+                var next = Find<ButtonBase>(view, "QuickLauncherProfileNext");
+                Point Center(ButtonBase b) => b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), view);
+                Check(Math.Abs(Center(portrait).X - Center(profile).X) < 1.5 &&
+                    portrait.TranslatePoint(new Point(0, portrait.ActualHeight), view).Y <= profile.TranslatePoint(new Point(), view).Y &&
+                    profile.ToolTip?.ToString()?.Contains(name) == true, layout + " shows a centered profile under the mascot with its full name on hover.");
+                foreach (var button in new[] { previous, profile, next, portrait })
+                    Check(button.IsVisible && TargetButton(view, Center(button)) == button, layout + " hits " + AutomationProperties.GetAutomationId(button));
+                GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view), "launcher-profiles-" + layout + ".png");
+                Click(previous);
+                Until(() => store.Read().ActiveProfileId == QuickLauncherStore.DefaultProfileId);
+                Click(Find<ButtonBase>(view, "QuickLauncherProfileNext"));
+                Until(() => store.Read().ActiveProfileId == data.ActiveProfileId && profile.IsVisible);
+                Pump();
+                Check(Center(profile).Y > Center(portrait).Y && TargetButton(view, Center(profile)) == profile,
+                    layout + " restores the same center selector after switching to a strip and back.");
+            }
+            finally { window.Close(); }
+        }
+        Console.WriteLine("PASS launcher profiles beneath honeycomb and radial characters, click targets and switching.");
     }
 
     private static void CheckSparsePage(string root)

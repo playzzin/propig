@@ -131,7 +131,7 @@ internal sealed partial class HabitApp
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
+    private readonly Window main = new ProPigWindow("그뚠뎃 · 내 프로그램", 1120, 780, closeButtonLabel: "트레이로 숨기기");
     private readonly Grid catalogPanel = new() { MaxWidth = 840 };
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
@@ -209,6 +209,7 @@ internal sealed partial class HabitApp
         {
             Source = new Uri("pack://application:,,,/HabitTheme.xaml", UriKind.Absolute)
         });
+        GeuttunDeckClickSound.Output = GeuttunDeckClickSound.Play;
         var controller = new HabitApp(FirebaseHabits.AppDirectory);
         controller.QueueStartupPanel(panel);
         controller.Attach(app, startup);
