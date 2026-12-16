@@ -122,9 +122,10 @@ internal static class DeckProductUsageChecks
                 store.Read().Pages.Single(p => p.Id == "home").Keys[13] == key, "Redo from the page tab restores the shortcut.");
             Console.WriteLine("PASS Home tab undo/redo after navigation and stable key bounds during copy and paste.");
             Drain();
-            foreach (var (width, height) in new[] { (420, 320), (790, 460), (960, 550), (1024, 610), (1090, 610), (1280, 360), (2560, 720) })
+            void VerifyPaste(FrameworkElement surface, string capture)
             {
-                host.Width = width; host.Height = height; Drain();
+                var width = surface.ActualWidth;
+                var height = surface.ActualHeight;
                 var pageKeys = Bounds(Slot(31));
                 Need(Slot(5).Focus(), "Focus before repeat paste.");
                 ApplicationCommands.Copy.Execute(null, Slot(5));
@@ -143,15 +144,27 @@ internal static class DeckProductUsageChecks
                     FullCaptions();
                     Need(Bounds(Slot(31)) == pageKeys, $"Status shifted keys at {width}.");
                 }
-                if (width >= 1280)
+                if (width >= 1200 && width >= 2.65 * height)
                 {
-                    Need(undo.Height >= 44 && destination.Height >= 44, $"Touch height at {width}, undo={undo}, key={destination}.");
+                    Rect Target(FrameworkElement button) =>
+                        button.TransformToAncestor(surface).TransformBounds(new Rect(button.RenderSize));
+                    var touchUndo = Target(notice);
+                    var touchKey = Target(Slot(15));
+                    Need(new Rect(surface.RenderSize).Contains(touchUndo) && new Rect(surface.RenderSize).Contains(touchKey)
+                        && touchUndo.Height >= 44 && touchUndo.Width >= 44 && touchKey.Height >= 44 && touchKey.Width >= 44,
+                        $"Touch targets at {width}x{height}, undo={touchUndo}, key={touchKey}.");
+                    Console.WriteLine($"INFO {capture} at {surface.RenderSize} DIP, undo={touchUndo.Size}, key={touchKey.Size}.");
                 }
-                GeuttunDeckEditorFlowChecks.Capture(host, $"usage-notice-{width}.png");
+                GeuttunDeckEditorFlowChecks.Capture(surface, capture + ".png");
                 Click(notice);
                 Need(!store.Read().Pages.Single(p => p.Id == "home").Keys.ContainsKey(15), "Only the new copy is removed.");
             }
-            Console.WriteLine("PASS Full monitor and undo labels at 960, 1024, 1090, 1280 and 2560. Separate hit targets at seven sizes.");
+            foreach (var (width, height) in new[] { (420, 320), (790, 460), (960, 550), (1024, 610), (1090, 610), (1280, 360), (2560, 720) })
+            {
+                host.Width = width; host.Height = height; Drain();
+                Console.WriteLine($"INFO window requested {width}x{height}, measured {host.RenderSize}.");
+                VerifyPaste(host, $"usage-notice-{width}");
+            }
             Need(Slot(13).Focus(), "Set previous key.");
             var next = Slot(5);
             next.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
@@ -161,6 +174,21 @@ internal static class DeckProductUsageChecks
             next.ContextMenu.IsOpen = false; Drain();
             Need(next.IsKeyboardFocused, "Dismissed right click left focus on another key.");
             Console.WriteLine("PASS Right-click then dismiss targets the clicked key, with no extra launch.");
+
+            // Windows can clamp the HWND to 1044 DIP on a 1024-wide runner. In
+            // addition to the real-window hit tests, always exercise both full
+            // touch panels inside a smaller host. Measure in the panel's own DIP.
+            host.Content = null;
+            host.Width = 900;
+            host.Height = 540;
+            host.Content = new Viewbox { Child = view, Stretch = Stretch.Uniform };
+            foreach (var (width, height) in new[] { (1280, 360), (2560, 720) })
+            {
+                view.Width = width; view.Height = height; Drain();
+                Need(view.RenderSize == new Size(width, height), $"Panel measured {view.RenderSize}, expected {width}x{height}.");
+                VerifyPaste(view, $"usage-touch-{width}");
+            }
+            Console.WriteLine("PASS Seven window sizes plus two full touch panels, separate undo targets and stable desktop labels.");
         }
         finally { host.Close(); }
     }
