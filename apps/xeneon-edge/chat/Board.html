@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Edge Chat</title>
+<style>
+:root{color-scheme:dark;--bg:#090f17;--tile:#151f2c;--muted:#a7bbce;--rule:#29394d;--mint:#70e6c5;--ink:#f4f8fc}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;color:var(--ink);background:var(--bg);font:500 28px/1.35 "Segoe UI Variable","Malgun Gothic",sans-serif;letter-spacing:-.6px;user-select:none;overflow:hidden}
+button{font:inherit;color:inherit;border:none;letter-spacing:inherit}
+button{cursor:pointer;touch-action:manipulation;background:#1b2838;display:flex;align-items:center;justify-content:center;gap:14px;border:1px solid #304359;border-radius:20px;min-height:72px;padding:0 26px;font-weight:600}
+button:active{background:#304858;transform:scale(.985)}button:disabled{color:#7b8b9c;cursor:default}button:focus-visible{outline:4px solid var(--mint);outline-offset:-5px}
+button.primary{background:var(--mint);color:#08271f;border:0}
+[hidden]{display:none!important}
+svg{display:block;flex:none;width:35px;height:35px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,p{margin:0}h1{font-size:45px;letter-spacing:-2px}h2{font-size:34px}small,.sub{font-size:24px;color:var(--muted);font-weight:500}
+section{height:100vh;width:100vw}
+.row{display:flex;align-items:center;gap:18px}.space{flex:1}.quiet{background:transparent;border-color:transparent;color:var(--muted)}.plain{background:#12212d;border-color:transparent}.lit{color:var(--mint);background:#11302f;border-color:#24534e}
+#main{padding:18px 35px 30px;display:grid;grid-template-columns:1.49fr 1fr;gap:34px}
+.pane{min-height:0;display:grid;grid-template-rows:94px minmax(0,1fr);row-gap:12px}
+#apps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:1fr 1fr;gap:18px}
+#brand svg{width:49px;height:49px;color:var(--mint)}
+.tile{position:relative;flex-direction:column;padding:18px;gap:7px;border-radius:31px;background:linear-gradient(155deg,#1b2837,#121d2a);border-color:#273748}
+.tile:active,.note:active{background:#284056;border-color:#588d97}
+.tile .logo{width:98px;height:98px;border-radius:28px;display:grid;place-items:center;background:var(--icon);color:#fff;margin-bottom:8px}
+.logo svg{width:64px;height:64px;stroke-width:1.75}
+.tile b{font-size:38px;letter-spacing:-1.25px;white-space:nowrap}.tile small{font-size:23px}
+#side{border-left:1px solid #263446;padding-left:31px}
+#side .row{gap:14px}.row .small{padding-inline:21px;font-size:25px}
+#feed{background:#111b27;border:1px solid #243244;border-radius:30px;overflow:auto;scrollbar-width:thin;padding-inline:24px;overscroll-behavior:contain}
+.note{width:100%;height:20%;min-height:106px;gap:20px;justify-content:flex-start;padding:7px 4px;text-align:left;background:none;border:0;border-radius:0;touch-action:pan-y}
+.note+.note{border-top:1px solid var(--rule)}
+.note .logo{display:grid;place-items:center;width:70px;height:70px;border-radius:21px;background:var(--icon);flex:none;color:white}
+.note .logo svg{width:47px;height:47px}
+.note .text{display:grid;flex:1;gap:7px}.note .text>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note .text>.sub{font-size:26px}.note time{font-size:23px;color:var(--muted);font-variant-numeric:tabular-nums}
+#source{display:flex;align-items:center;gap:13px}
+#source:before{content:"";background:var(--state,#f3b95c);width:13px;height:13px;border-radius:100%}
+.empty{display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:20px;text-align:center}
+.empty svg{width:60px;height:60px;color:var(--muted)}
+.empty p{font-size:29px}
+#alert{position:absolute;bottom:28px;left:50%;max-width:95%;width:max-content;transform:translateX(-50%);padding:22px 35px;border-radius:22px;background:#e1faf4;color:#102727;box-shadow:0 5px 40px #03060788;font-size:29px;pointer-events:none;font-weight:600}
+.dialog{padding:35px 12%;display:flex;flex-direction:column;justify-content:center;gap:22px}
+.dialog p{font-size:27px;color:var(--muted)}
+#settings>div{padding:25px 30px;border:1px solid var(--rule);border-radius:24px;background:var(--tile)}
+#settings small{display:block;margin-top:6px}
+#sort{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+#sort button{height:147px;gap:22px;font-size:35px}
+#sort .logo{width:73px;height:73px;border-radius:20px;background:var(--icon);color:white;display:grid;place-items:center}
+#sort .logo svg{width:44px;height:44px}
+#privacy{min-width:157px}
+#feed{touch-action:pan-y}
+#feed .empty h2{color:var(--muted);font-size:30px;font-weight:500}
+.tile small{display:flex;align-items:center;gap:5px}
+.tile small svg{width:23px;height:23px;stroke-width:2.4}
+@media(max-width:2000px){body{zoom:.75}section{height:133.333vh;width:133.333vw}}
+</style></head>
+<body>
+<section id="main">
+ <div class="pane">
+  <div class="row" id="brand"><span id="brandIcon"></span><h1>채팅</h1><div class="space"></div><button class="quiet" id="prefs">연결 설정</button><button class="plain" id="deck">기존 2페이지</button></div>
+  <div id="apps"></div>
+ </div>
+ <div class="pane" id="side">
+  <div class="row"><h2>최근 알림</h2><div class="space"></div><button id="privacy" class="small">내용 보기</button></div>
+  <div id="feed"></div>
+ </div>
+</section>
+<section id="settings" class="dialog" hidden>
+ <header class="row"><button id="closePrefs">‹　채팅</button><h1>연결 설정</h1><div class="space"></div><button class="lit" id="sortOpen">앱 순서 변경</button></header>
+ <div class="row"><span class="space"><h2>Windows 알림</h2><small id="source">알림 연결 중</small></span><button id="allow">알림 연결</button></div>
+ <div class="row"><span class="space"><h2>최근 알림</h2><small>최근 24시간 중 최대 20건을 표시합니다. 내용은 45초 뒤 또는 화면을 떠날 때 다시 가립니다.</small></span><button id="clear">여기서만 비우기</button></div>
+ <p>각 타일과 알림은 PC 앱이나 기본 브라우저로 열립니다. ‘여기서만 비우기’는 실행 중인 채팅 화면에만 적용됩니다.</p>
+ <p>기존 2페이지를 선택한 뒤 다른 페이지를 다녀오면 채팅이 다시 표시됩니다.</p>
+</section>
+<section id="sorting" class="dialog" hidden><h1>앱 순서 변경</h1><p>위치를 맞바꿀 앱 두 개를 차례로 눌러 주세요.</p><div id="sort"></div><footer class="row"><button id="cancelOrder">취소</button><button id="saveOrder" class="primary">순서 저장</button></footer></section>
+<div id="alert" role="status" hidden></div>
+<script>
+(()=>{
+ const $=id=>document.getElementById(id),host=window.chrome.webview;
+ const send=(action,id="",more={})=>host.postMessage({action,id,...more});
+ const tags=["main","settings","sorting"];
+ const logos={
+ kakao:["#ffe343",'<path fill="#352021" stroke="none" d="M16 4C8 4 2 9 2 15c0 4 3 8 8 10l-2 5 7-4c8 0 15-5 15-11S24 4 16 4Z"/><path stroke="#ffe343" d="M10 15h12M16 11v8"/>'],
+ slack:["#49204b",'<g stroke-width="5"><path stroke="#36c5f0" d="M6 13h6M13 5v1"/><path stroke="#2eb67d" d="M19 5v7M26 13h1"/><path stroke="#ecb22e" d="M26 19h-6M19 26v1"/><path stroke="#e01e5a" d="M13 26v-6M5 19h1"/></g>'],
+ telegram:["#239dda",'<path d="M2.5 14 29 4 24 28 14 21 10 24 9 17Z" fill="currentColor" stroke-width="1"/><path d="m9 17 14-9-10 11-3 5Z" fill="#a5d9ff" stroke="none"/>'],
+ pickle:["#bbec63",'<g stroke="#193417" stroke-width="3"><path d="M20 5c-1 10-3 12-11 13-8 1-7 12 2 11 11-2 16-9 18-20 1-7-7-9-9-4Z"/><path d="M22 14v.1M15 22v.1M10 23v.1"/></g>'],
+ muse:["#7852d1",'<path d="M4 23V12c0-7 7-7 8-1l3 11c1 5 5 5 6 0l2-11c1-5 5-5 5 0v12M9 22l2-6M18 11l1-5" stroke-width="3"/>'],
+ duet:["#cc6948",'<path d="M16 3 16 29 M3 16H29 M7 7 25 25 M7 25 25 7 M11.3 3.7 20.7 28.3 M3.7 20.7 28.3 11.3 M3.7 11.3 28.3 20.7 M11.3 28.3 20.7 3.7" stroke-width="2.2"/>'],
+ dots:["#345ade",'<g fill="white" stroke="none"><circle cx="7" cy="16" r="4"/><circle cx="17" cy="10" r="5"/><circle cx="17" cy="23" r="4"/><circle cx="26" cy="16" r="3"/></g>'],
+ grok:["#080b11",'<path d="M23 8A11 11 0 0 0 6 21M9 24a11 11 0 0 0 17-13M14 20 29 3 18 18 3 29Z" stroke-width="2.4"/>']};
+ const svg=content=>'<svg viewBox="0 0 32 32" aria-hidden="true">'+content+'</svg>';
+ const glyph=id=>{const el=document.createElement("span");el.className="logo";const [color,path]=logos[id];el.style.setProperty("--icon",color);el.innerHTML=svg(path);return el};
+ const label=(name,value,cls="")=>{const e=document.createElement(name);e.className=cls;e.textContent=value;return e};
+ $("brandIcon").innerHTML=svg('<path d="M13 23H9l-6 5V8q0-4 4-4h14q4 0 4 4v3M10 10h7M9 15h3"/><path d="M16 14h10q3 0 3 3v12l-5-3h-8q-3 0-3-3v-6q0-3 3-3Z"/>');
+ const emptyIcon=svg('<path d="M5 24h22l-3-5v-7a8 8 0 0 0-16 0v7ZM13 28q3 3 6 0"/>');
+
+ let apps=[],rows=[],enabled=false,showing=false,alertTimer,signature="";
+ function screen(id){for(const t of tags)$(t).hidden=t!==id;$("alert").hidden=true}
+ function tip(text){
+   clearTimeout(alertTimer);
+   $("alert").textContent=text;$("alert").hidden=false;alertTimer=setTimeout(()=>$("alert").hidden=true,3500);
+ }
+ function byId(id){return apps.find(s=>s.id===id)}
+ function opening(s,handle=""){
+   if(s)send("open",s.id,{handle});
+ }
+ function drawApps(){
+   $("apps").replaceChildren(...apps.map(s=>{
+     const b=label("button","","tile");b.dataset.id=s.id;b.onclick=()=>opening(s);
+     const desc=label("small",s.label);
+     if(s.label!=="PC 앱")desc.insertAdjacentHTML("beforeend",svg('<path d="M9 23 23 9M10 9h13v13"/>'));
+     b.append(glyph(s.id),label("b",s.name),desc);
+     return b;
+   }));
+   $("allow").textContent=enabled?"연결 끄기":"알림 연결";
+   draw();
+ }
+ function draw(){
+   $("privacy").disabled=!enabled||!rows.length;
+   $("privacy").textContent=showing?"내용 숨기기":"내용 보기";
+   $("privacy").classList.toggle("lit",showing);
+   $("clear").disabled=!rows.length;
+   const feed=$("feed"),scroll=feed.scrollTop,list=[];
+   for(const n of rows){
+     const s=byId(n.app);if(!s)continue;
+     const b=label("button","","note");b.onclick=()=>opening(s,n.handle);
+     const detail=label("span","","text");
+     const title=showing&&n.title&&n.body?s.name+"　"+n.title:s.name;
+     detail.append(label("span",title),label("span",showing?(n.body||n.title||"미리보기 없음"):"알림 내용 숨김","sub"));
+     const date=new Date(n.when);
+     const day=date.toDateString()===new Date().toDateString()?"":"어제 ";
+     const time=day+date.toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit",hour12:false});
+     b.append(glyph(n.app),detail,label("time",time));list.push(b);
+   }
+   if(!list.length){
+     const e=label("div","","empty");e.innerHTML=emptyIcon;
+     e.append(label("h2",enabled?"최근 24시간 동안 알림이 없습니다":"알림이 꺼져 있습니다"));
+     list.push(e);
+   }
+   feed.replaceChildren(...list);feed.scrollTop=scroll;
+ }
+ function mask(){
+   signature="";showing=false;rows=rows.map(n=>({...n,body:"",title:""}));draw();
+ }
+ function home(){mask();screen("main");$("feed").scrollTop=0}
+ let order=[],first=-1;
+ function paintOrder(){
+   $("sort").replaceChildren(...order.map((s,i)=>{
+     const b=label("button","",i===first?"lit":"");
+     b.append(glyph(s.id),label("span",s.name));
+     b.onclick=()=>{
+       if(first<0)first=i;
+       else{[order[i],order[first]]=[order[first],order[i]];first=-1}
+       paintOrder();
+     };
+     return b;
+   }));
+ }
+ $("sortOpen").onclick=()=>{first=-1;order=apps.slice();paintOrder();screen("sorting")};
+ $("cancelOrder").onclick=()=>screen("settings");
+ $("saveOrder").onclick=()=>send("order","",{text:order.map(s=>s.id).join(",")});
+ $("prefs").onclick=()=>{mask();send("mask");screen("settings")};
+
+ $("closePrefs").onclick=()=>send("home");
+ $("allow").onclick=()=>send("switchBell");
+ $("privacy").onclick=()=>send(showing?"mask":"reveal");
+ $("deck").onclick=()=>send("deck");
+ $("clear").onclick=()=>send("clear");
+ host.addEventListener("message",({data:m})=>{
+   if(m.type==="apps"){apps=m.apps;enabled=m.enabled;drawApps()}
+   if(m.type==="home")home();
+   if(m.type==="feed"){
+     const next=JSON.stringify(m);if(signature===next)return;signature=next;
+     enabled=m.enabled;rows=m.list;showing=m.revealing;
+     $("source").textContent=({Allowed:"Windows 알림 연결됨",Off:"알림 연결 꺼짐",Unavailable:"Windows 알림을 읽을 수 없어요",Denied:"Windows 알림 접근 차단됨",Unspecified:"Windows 알림 권한 필요"})[m.source]||"알림 대기 중";
+     $("source").style.setProperty("--state",m.source==="Allowed"?"#70e6c5":"#f3b95c");draw();
+   }
+   if(m.type==="mask")mask();
+   if(m.type==="tip")tip(m.text);
+ });
+ send("ready");
+})();
+</script></body></html>

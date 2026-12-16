@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>제논 엣지 · AI 작업 상태</title>
+<style>
+*{box-sizing:border-box}
+:root{background:#000;color:#f6f9ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{margin:0;display:grid;place-items:center;height:100vh;overflow:hidden}
+main{container-type:size;width:min(100vw,121vh);height:min(82.64vw,100vh)}
+button{font:inherit;color:inherit;padding:0;background:none;border:0;cursor:pointer;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid var(--accent,#b5d5ff);outline-offset:-3px}
+button:active{background:#0f1419}
+[hidden]{display:none!important}
+#list{display:grid;height:100%;grid-template-rows:repeat(3,minmax(0,1fr))}
+.row{display:grid;grid-template-columns:19.7cqw 1fr;align-items:center;column-gap:3.3cqw;padding:0 3.8cqw 0 2.7cqw;white-space:nowrap}
+.row+.row{border-top:max(1px,.17cqw) solid #252b33}
+.icon{position:relative;width:100%;aspect-ratio:1;display:grid;place-items:center;color:var(--accent);border-radius:50%;background:var(--tint)}
+.ring{position:absolute;inset:0;width:100%;height:100%;stroke-width:3.6;stroke:#242d35;fill:none}
+.track{stroke:var(--light);stroke-linecap:round;display:none}
+[data-state="working"] .track{display:block;stroke-dasharray:28 22;transform-origin:center;animation:cycle 3s linear infinite}
+[data-state="approval"] .track,[data-state="input"] .track,[data-state="done"] .track,[data-state="error"] .track{display:block}
+@keyframes cycle{to{transform:rotate(360deg)}}
+.mark{height:60%;width:60%;fill:currentColor}
+.group{display:grid;gap:2.4cqw;min-width:0}
+.top,.bottom,header,.detailLine,footer{display:flex;align-items:center;justify-content:space-between;gap:1cqw;line-height:1.13}
+strong{color:var(--accent);letter-spacing:-.035em;font-size:7.1cqw;font-weight:720}
+[data-state]{--light:#afbdcc;--bg:#18202a}
+[data-state="working"]{--light:#69edaf;--bg:#0c2820}
+[data-state="approval"],[data-state="input"]{--light:#ffcc72;--bg:#332409}
+[data-state="done"]{--light:#89c8ff;--bg:#11263a}
+[data-state="error"],[data-state="stopped"]{--light:#ff9587;--bg:#311912}
+[data-state="stale"]{--light:#f4c183;--bg:#2c2418}
+.badge{display:flex;align-items:center;gap:1.6cqw;background:var(--bg);color:var(--light);font-weight:700;font-size:4.84cqw;letter-spacing:-.03em;border-radius:2cqw;padding:1.65cqw 2.6cqw;line-height:1.08}
+.badge:before{content:"";height:2.1cqw;width:2.1cqw;border-radius:50%;background:currentColor;flex:none}
+[data-state="done"] .badge:before{background:none;width:2.6cqw;height:1.4cqw;transform:translateY(-.4cqw) rotate(-45deg);border-radius:0;border:solid currentColor;border-width:0 0 .76cqw .76cqw}
+.bottom{font-size:4.49cqw;font-weight:500;color:#b4c1cd;letter-spacing:-.02em}
+.bottom b{font-weight:640;font-size:5.15cqw;color:#e8eef6;letter-spacing:-.025em}
+.bottom b.long{font-size:4.72cqw}
+#detail{height:100%;display:flex;flex-direction:column;gap:2cqw;padding:2cqw 3.3cqw}
+header{padding-bottom:2.3cqw;border-bottom:1px solid #292f36}
+#source{font-size:4.3cqw;color:#bac5d0;margin:0 auto 0 1cqw}
+#back{font-size:4.6cqw;font-weight:600;padding:2.4cqw 2.6cqw;background:#181f27;border-radius:2cqw}
+#facts{display:flex;flex:1;flex-direction:column;justify-content:space-evenly;gap:1.1cqw}
+.detailLine{font-size:5cqw;color:#bfd0dc}
+.detailLine b{color:#f5f8fb;font-size:5.55cqw;font-weight:620}
+.detailLine:first-child b{color:var(--light)}
+footer{font-size:4.05cqw;color:#9cadbd;padding:2.5cqw 0 1cqw;border-top:1px solid #252b33}
+@media(prefers-reduced-motion:reduce){.track{animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+<div id="list" aria-label="AI 작업 상태"></div>
+<section id="detail" hidden>
+<header><strong></strong><span id="source"></span><button id="back">‹ 전체</button></header>
+<div id="facts"></div>
+<footer><span id="check"></span><span>한국 시간</span></footer>
+</section>
+</main>
+<script>
+const services=[
+ {id:'codex',label:'GPT',source:'Codex',accent:'#47dfbb',tint:'#061e19',
+  logo:'<g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round"><path d="m5 6 5.5 6-5.5 6M12 18h7"/></g>'},
+ {id:'claude',label:'Claude',source:'Code',accent:'#ff9b74',tint:'#22130e',
+  logo:Array.from({length:12},(_,n)=>'<path d="M11.4 12 10.6 1.6 13 .9l-.2 11.1Z" transform="rotate('+(n*30+13)+' 12 12)"/>').join('')+'<circle cx="12" cy="12" r="2.5"/>'},
+ {id:'gemini',label:'Gemini',source:'Antigravity',accent:'#8eb7ff',tint:'#0c182d',
+  logo:'<defs><linearGradient id="star" x2="1" y2="1"><stop stop-color="#d5b1fc"/><stop offset=".5" stop-color="#80baff"/><stop offset="1" stop-color="#5285ff"/></linearGradient></defs><path fill="url(#star)" d="M12 0Q13.7 10.3 24 12Q13.7 13.7 12 24Q10.3 13.7 0 12Q10.3 10.3 12 0"/>'}
+];
+const $=s=>document.querySelector(s),list=$('#list'),detail=$('#detail');
+const names={working:'작업 중',approval:'승인 대기',input:'입력 대기',idle:'대기 중',done:'완료',stopped:'중단됨',error:'오류',stale:'확인 필요',unknown:'확인 불가',offline:'연결 대기',starting:'확인 중'};
+const pad=v=>String(v).padStart(2,'0');
+const time=(stamp,seconds=false)=>{
+ if(!stamp)return '–';
+ const d=new Date(stamp+32400000);
+ const date=d.toISOString().slice(0,10)===new Date(Date.now()+32400000).toISOString().slice(0,10)?'':pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+' ';
+ return date+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+(seconds?':'+pad(d.getUTCSeconds()):'');
+};
+function elapsed(since){
+ const secs=Math.max(0,Math.floor((Date.now()-since)/1000));
+ if(secs>=3600)return Math.floor(secs/3600)+'시간 '+pad(Math.floor(secs/60)%60)+'분';
+ return Math.floor(secs/60)+'분 '+pad(secs%60)+'초';
+}
+const count=x=>x.state==='approval'?x.approval:x.state==='input'?x.input:x.state==='working'?x.running:0;
+function badge(x){const n=count(x);return (n>1?n+'개 ':'')+(names[x.state]||'확인 불가')}
+let data=null,failed=false,selected=null,returnTimer;
+for(const s of services){
+ const button=document.createElement('button');button.className='row';
+ button.style.setProperty('--accent',s.accent);button.style.setProperty('--tint',s.tint);
+ button.innerHTML='<div class="icon"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="track" cx="50" cy="50" r="47" pathLength="100" /></svg><svg class="mark" viewBox="0 0 24 24" aria-hidden="true">'+s.logo+'</svg></div><div class="group"><div class="top"><strong>'+s.label+'</strong><span class="badge"></span></div><div class="bottom"><span></span><b></b></div></div>';
+ button.addEventListener('click',()=>show(s));list.append(button);s.button=button;
+}
+function summary(x){
+ if(x.state==='working'&&x.since)return [x.running>1?'최장 진행 시간':'진행 시간',elapsed(x.since)];
+ if(x.state==='working')return ['최근 활동',time(x.last,true)];
+ if(x.state==='approval'||x.state==='input'){
+  if(x.running)return ['다른 작업',x.running+'개 진행 중'];
+  return x.since?['대기 시간',elapsed(x.since)]:['최근 활동',time(x.last)];
+ }
+ if(x.state==='offline')return ['상태 연결','재시도 중'];
+ if(x.state==='starting')return ['상태 조회','…'];
+ if(x.state==='unknown')return ['상태 정보','없음'];
+ if(x.finished&&x.finished>=x.last)return ['최근 완료',time(x.finished)];
+ if(x.last)return [x.state==='stopped'?'중단 시각':'마지막 활동',time(x.last)];
+ return ['진행 중인 작업','없음'];
+}
+function render(){
+ const fresh=data&&Math.abs(Date.now()-data.now)<12000;
+ for(const s of services){
+  const x=fresh?data[s.id]:{state:failed||data?'offline':'starting'};
+  const row=s.button, [k,v]=summary(x);
+  if(row.dataset.state!==x.state)row.dataset.state=x.state;
+  row.querySelector('.badge').textContent=badge(x);
+  row.querySelector('.bottom span').textContent=k;
+  const text=row.querySelector('.bottom b');
+  text.textContent=v;text.classList.toggle('long',v.length>=10);
+  if(s!==selected)continue;
+  detail.dataset.state=x.state;
+  const lines=[['현재 상태',badge(x)]];
+  if(fresh && x.state!=='unknown'){
+   lines.push(['진행 중',x.running+'개'],['승인 대기 · 입력 대기',x.approval+'개 · '+x.input+'개']);
+   if(x.since)lines.push([x.state==='working'?'작업 시작':'대기 시작',time(x.since,true)]);
+   if(x.finished)lines.push(['최근 완료',time(x.finished,true)]);
+   else if(x.last)lines.push(['마지막 활동',time(x.last,true)]);
+   if(x.open!=null&&lines.length<5)lines.push(['열린 세션',x.open+'개']);
+  }else lines.push([k,v]);
+  const facts=$('#facts');
+  while(facts.children.length>lines.length)facts.lastChild.remove();
+  lines.forEach(([label,value],i)=>{
+   let line=facts.children[i];
+   if(!line){line=document.createElement('div');line.className='detailLine';line.innerHTML='<span></span><b></b>';facts.append(line)}
+   line.firstChild.textContent=label;line.lastChild.textContent=value;
+  });
+  $('#check').textContent='상태 확인 '+time(data?.now,true);
+ }
+}
+function show(s){
+ selected=s;list.hidden=true;detail.hidden=false;
+ detail.style.setProperty('--accent',s.accent);
+ $('#detail strong').textContent=s.label;$('#source').textContent=s.source;
+ clearTimeout(returnTimer);returnTimer=setTimeout(back,15000);render();
+}
+function back(){clearTimeout(returnTimer);selected=null;detail.hidden=true;list.hidden=false;render()}
+$('#back').onclick=back;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
+async function poll(){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3500);
+ try{
+  const res=await fetch('/activity/data',{headers:{'X-Edge-Widget':'activity'},cache:'no-store',signal:controller.signal});
+  if(!res.ok)throw Error();
+  const result=await res.json();
+  if(!Number.isFinite(result.now)||Math.abs(Date.now()-result.now)>10000||services.some(s=>!result[s.id]))throw Error();
+  data=result;failed=false;
+ }catch(e){failed=true}
+ finally{clearTimeout(timeout);setTimeout(poll,3000);render()}
+}
+render();poll();setInterval(render,1000);
+</script>
+</body>
+</html>
