@@ -60,8 +60,9 @@ internal static class DeckProductUsageChecks
         var key = new GeuttunDeckKey("웹앱 2", "page", other, "#5C4580", "globe");
         store.SetKey("home", 5, key);
         store.SelectPage("home");
-        var displays = Enumerable.Range(1, 6).Select(n =>
-            new WindowsLaunchMonitor.Display(n.ToString("D32"), "test" + n, n == 5 ? "5 · 아래 오른쪽" : $"{n} · 화면", n, n == 2)).ToArray();
+        var displays = new[] { "왼쪽", "기본", "오른쪽", "아래 왼쪽", "아래 오른쪽", "아래" }
+            .Select((label, i) => new WindowsLaunchMonitor.Display((i + 1).ToString("D32"),
+                "test" + (i + 1), $"{i + 1} · {label}", i + 1, i == 1)).ToArray();
         IDataObject? clip = null;
         var view = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException(),
             new GeuttunDeckLauncher(new WindowsLaunchMonitor(() => displays), _ => throw new InvalidOperationException()),
@@ -93,16 +94,20 @@ internal static class DeckProductUsageChecks
             var pasted = Bounds(Slot(31));
             Need(notice.IsVisible && store.Read().Pages.Single(p => p.Id == "home").Keys[13] == key, "Pasted page and undo button.");
             GeuttunDeckEditorFlowChecks.Capture(host, "usage-paste.png");
-            var row = (UniformGrid)view.FindName("MonitorChips");
-            var label = (TextBlock)((Button)row.Children[5]).Content;
-            Need(label.Text == displays[4].Label, "Desktop width should retain monitor directions.");
-            foreach (var text in new[] { label, (TextBlock)view.FindName("LayoutNoticeText") })
+            var row = (Panel)view.FindName("MonitorChips");
+            void FullCaptions()
             {
-                var full = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight };
-                full.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Need(text.ActualWidth + 1 >= full.DesiredSize.Width,
-                    $"Desktop label trimmed, got {text.Text} {text.ActualWidth:F1} of {full.DesiredSize.Width:F1}.");
+                var names = row.Children.OfType<Button>().Select(b => (TextBlock)b.Content).ToArray();
+                Need(notice.IsVisible && names[5].Text == displays[4].Label, "Desktop width should retain monitor directions and undo.");
+                foreach (var text in names.Append((TextBlock)view.FindName("LayoutNoticeText")))
+                {
+                    var full = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight };
+                    full.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    Need(text.ActualWidth + 1 >= full.DesiredSize.Width,
+                        $"Desktop label at {host.ActualWidth:F1} trimmed, got {text.Text} {text.ActualWidth:F1} of {full.DesiredSize.Width:F1}.");
+                }
             }
+            FullCaptions();
             Click(Slot(13));
             Need(store.Read().ActivePageId == other, "Pasted key opens the same page.");
             Click(Home());
@@ -117,7 +122,7 @@ internal static class DeckProductUsageChecks
                 store.Read().Pages.Single(p => p.Id == "home").Keys[13] == key, "Redo from the page tab restores the shortcut.");
             Console.WriteLine("PASS Home tab undo/redo after navigation and stable key bounds during copy and paste.");
             Drain();
-            foreach (var (width, height) in new[] { (420, 320), (790, 460), (1280, 360), (2560, 720) })
+            foreach (var (width, height) in new[] { (420, 320), (790, 460), (960, 550), (1024, 610), (1090, 610), (1280, 360), (2560, 720) })
             {
                 host.Width = width; host.Height = height; Drain();
                 var pageKeys = Bounds(Slot(31));
@@ -127,22 +132,26 @@ internal static class DeckProductUsageChecks
                 ApplicationCommands.Paste.Execute(null, Slot(15)); Drain();
                 var destination = Bounds(Slot(15));
                 var undo = Bounds(notice);
-                var screens = (UniformGrid)view.FindName("MonitorChips");
+                var screens = (Panel)view.FindName("MonitorChips");
                 var hit = host.InputHitTest(new Point(undo.Left + undo.Width / 2, undo.Top + undo.Height / 2)) as DependencyObject;
                 Need(notice.IsVisible && undo.Bottom <= host.ActualHeight && undo.Right <= host.ActualWidth &&
                     hit != null && (hit == notice || notice.IsAncestorOf(hit)) && !destination.IntersectsWith(undo) &&
                     screens.Children.OfType<Button>().All(b => !Bounds(b).IntersectsWith(undo)),
                     $"Undo is visible and separately tappable at {width}x{height}, {undo}.");
+                if (width >= 960)
+                {
+                    FullCaptions();
+                    Need(Bounds(Slot(31)) == pageKeys, $"Status shifted keys at {width}.");
+                }
                 if (width >= 1280)
                 {
-                    Need(Bounds(Slot(31)) == pageKeys, $"Touch status shifted at {width}.");
                     Need(undo.Height >= 44 && destination.Height >= 44, $"Touch height at {width}, undo={undo}, key={destination}.");
                 }
                 GeuttunDeckEditorFlowChecks.Capture(host, $"usage-notice-{width}.png");
                 Click(notice);
                 Need(!store.Read().Pages.Single(p => p.Id == "home").Keys.ContainsKey(15), "Only the new copy is removed.");
             }
-            Console.WriteLine("PASS Compact, normal, scaled and wide notice remains tappable without covering a shortcut or monitor choice.");
+            Console.WriteLine("PASS Full monitor and undo labels at 960, 1024, 1090, 1280 and 2560. Separate hit targets at seven sizes.");
             Need(Slot(13).Focus(), "Set previous key.");
             var next = Slot(5);
             next.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)

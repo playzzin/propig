@@ -31,7 +31,7 @@ internal sealed partial class Preview
     {
         this.test = test;
         layout = new(root, "rehearsal");
-        Window = new("그뚠뎃 · 검증용 3", 1090, 610, DeckEntry.Label) { MinHeight = 290, MinWidth = 400 };
+        Window = new(Program.Title, 1090, 610, DeckEntry.Label) { MinHeight = 290, MinWidth = 400 };
         Window.UseWidgetFrame();
         store = new(root, null, GeuttunDeckKind.XL)
         {
@@ -81,7 +81,7 @@ internal sealed partial class Preview
         {
             CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 3, 8, 3),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "검증용 3", FontWeight = FontWeights.SemiBold, FontSize = 12 }
+            Child = new TextBlock { Text = Program.Badge, FontWeight = FontWeights.SemiBold, FontSize = 12 }
         };
         badge.SetResourceReference(Border.BackgroundProperty, "DeckLauncherSelected");
         badge.Child.SetValue(TextBlock.ForegroundProperty, Application.Current.FindResource("HabitText"));
@@ -118,7 +118,7 @@ internal sealed partial class Preview
     private void ShowLauncher()
     {
         if (dock != null) { Reveal(dock); return; }
-        var window = new ProPigWindow("그뚠 런처 · 검증용 3", 260, 420, WidgetEntry.QuickLauncher.Label);
+        var window = new ProPigWindow("그뚠 런처 · " + Program.Badge, 260, 420, WidgetEntry.QuickLauncher.Label);
         LauncherState? profile = null;
         string mascot = QuickLauncherSkins.DefaultMascot;
         try

@@ -14,6 +14,8 @@ internal sealed partial class GeuttunDeckView
     private sealed record ScreenChoice(string? Id, string Label, bool Primary = false);
     private static readonly ScreenChoice AutomaticScreen = new(null, "자동");
     private ScreenChoice[] screenChoices = [AutomaticScreen];
+    private double[]? screenWidths;
+    private double receiptWidth;
     private (ScreenChoice[] Choices, string? Selected, int Columns, bool Compact, bool Classic)? screenButtons;
     private bool screenReadFailed;
     private bool choosingSnapshot;
@@ -345,6 +347,7 @@ internal sealed partial class GeuttunDeckView
 
     private void ReadScreens()
     {
+        screenWidths = null;
         try
         {
             screenChoices = launcher.Displays().Where(s => !string.IsNullOrWhiteSpace(s.Id))
@@ -382,6 +385,29 @@ internal sealed partial class GeuttunDeckView
         PaintScreenButtons();
     }
 
+    private void MeasureScreenLabels()
+    {
+        // A short label such as “자동” can share space with “5 · 아래 오른쪽”.
+        // Measure only when the display list changes, never on each frame or tap.
+        var sample = new TextBlock { FontFamily = MonitorLabel.FontFamily,
+            FontSize = MonitorLabel.FontSize, FontWeight = FontWeights.Bold };
+        double WidthOf(string caption)
+        {
+            sample.Text = caption;
+            sample.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return Math.Ceiling(sample.DesiredSize.Width);
+        }
+        screenWidths = screenChoices.Select(screen => Math.Clamp(WidthOf(screen.Label) + 20, 52, 128)).ToArray();
+        sample.FontFamily = LayoutNoticeText.FontFamily;
+        sample.FontWeight = LayoutNoticeText.FontWeight;
+        sample.FontSize = LayoutNoticeText.FontSize;
+        var label = WidthOf("50번 키를 등록했어요 ·");
+        sample.FontFamily = UndoNotice.FontFamily;
+        sample.FontWeight = UndoNotice.FontWeight;
+        sample.FontSize = UndoNotice.FontSize;
+        receiptWidth = Math.Max(230, label + WidthOf("실행 취소") + 48);
+    }
+
     private void PaintScreenButtons()
     {
         // Measure the space left by the two tool buttons, including touch/fullscreen scaling.
@@ -391,25 +417,30 @@ internal sealed partial class GeuttunDeckView
         var choices = screenChoices;
         // Reserve a stable space for the receipt before a command starts. Do not shrink
         // screen targets or turn full screen names into numbers just to show a receipt.
-        var minimum = width / choices.Length >= 90 ? 90 : 44;
-        var space = Math.Min(314, Math.Floor(width - minimum * choices.Length));
-        // Leave room for the longest built-in direction, e.g. “5 · 아래 오른쪽”.
-        if (minimum == 90 && space >= 178)
-            space = Math.Max(178, Math.Min(space, Math.Floor(width - 100 * choices.Length)));
-        inlineStatusWidth = space >= 178 ? space : 0;
+        if (screenWidths == null) MeasureScreenLabels();
+        var preferred = screenWidths!;
+        double allNames = preferred.Sum();
+        bool compact = width < allNames;
+        var budget = compact ? Math.Max(44, touchTarget + 2) * choices.Length : allNames;
+        var space = Math.Floor(width - budget);
+        inlineStatusWidth = space >= receiptWidth ? Math.Min(Math.Max(receiptWidth, 314), space) : 0;
         FitActionStatus();
         width -= inlineStatusWidth;
-        int perRow = Math.Clamp((int)(width / 32), 1, choices.Length);
+        int perRow = Math.Clamp((int)(width / Math.Max(32, touchTarget + 2)), 1, choices.Length);
         int rows = (choices.Length + perRow - 1) / perRow;
         int columns = (choices.Length + rows - 1) / rows;
-        bool compact = width / columns < 90;
-        MonitorChips.Width = Math.Min(width, columns * 110);
+        MonitorChips.Width = Math.Min(width, Math.Max(columns * 110, compact ? 0 : allNames));
         var next = (choices, state?.SelectedMonitorId, columns, compact, editing || appearance.Classic);
         if (screenButtons == next) return;
         screenButtons = next;
         bool hadFocus = MonitorChips.IsKeyboardFocusWithin;
         MonitorChips.Children.Clear();
-        MonitorChips.Columns = columns;
+        MonitorChips.ColumnDefinitions.Clear();
+        MonitorChips.RowDefinitions.Clear();
+        for (var column = 0; column < columns; ++column)
+            MonitorChips.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = compact ? 0 : preferred[column] });
+        for (var row = 0; row < rows; ++row)
+            MonitorChips.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Button? selectedButton = null;
         for (int i = 0; i < choices.Length; i++)
         {
@@ -418,10 +449,12 @@ internal sealed partial class GeuttunDeckView
             var description = screen.Label + (screen.Primary ? " · 주 화면" : "") + (selected ? " · 선택됨" : "");
             var caption = compact && screen.Id != null ? i.ToString() : screen.Label;
             var chip = Chip(caption, $"실행 화면 {description}", "GeuttunXLMonitor-" + (screen.Id ?? "auto"), selected,
-                () => SelectScreen(screen), 110);
+                () => SelectScreen(screen), 128);
             chip.Padding = new Thickness(compact ? 1 : 2, 3, compact ? 1 : 2, 3);
             chip.Margin = new Thickness(1, rows > 1 ? 1 : 0, 1, rows > 1 ? 1 : 0);
             chip.MinHeight = Math.Max(28, touchTarget);
+            Grid.SetRow(chip, i / columns);
+            Grid.SetColumn(chip, i % columns);
             MonitorChips.Children.Add(chip);
             if (selected) selectedButton = chip;
         }

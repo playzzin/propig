@@ -38,7 +38,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
         host.ApplyPresentation(placement);
         Button Profile(string id) => Id<Button>(view, "GeuttunXLProfile-" + id);
         Button Screen(int number) => Id<Button>(view, "GeuttunXLMonitor-" + (number == 0 ? "auto" : displays[number - 1].Id));
-        var monitorChips = (UniformGrid)view.FindName("MonitorChips");
+        var monitorChips = (Panel)view.FindName("MonitorChips");
         void CheckDisplayButtons(bool compact)
         {
             Check(monitorChips.Children.Count == 7 && view.FindName("MonitorChoices") == null,

@@ -448,7 +448,7 @@
                 <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
             </StackPanel>
             <Grid x:Name="MonitorSpace" Grid.Column="1">
-                <UniformGrid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
+                <Grid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
                              KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="그뚠뎃 실행 화면"/>
             </Grid>
             <TextBlock x:Name="ScreenNotice" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,3,0,0" VerticalAlignment="Center"
