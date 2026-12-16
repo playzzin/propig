@@ -191,9 +191,22 @@ internal sealed partial class GeuttunDeckView : UserControl
         var menu = new ContextMenu();
         button.ContextMenu = menu;
         Action? clearFromMenu = null;
+        int menuRevision = -1;
         menu.Closed += (_, _) => clearFromMenu = null;
         menu.PreviewKeyDown += (_, e) =>
         {
+            var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            if (Keyboard.Modifiers == ModifierKeys.Control && key is Key.C or Key.V && !IsBackSlot(slot))
+            {
+                e.Handled = true;
+                if (e.IsRepeat) return;
+                menu.IsOpen = false;
+                if (menuRevision != revision || !current()) return;
+                if (key == Key.V) _ = RegisterFrom(slot, readClipboard);
+                else if (UsesCheckedKeys && selectedSlots.Contains(slot)) CopySelection();
+                else CopyBinding(slot);
+                return;
+            }
             if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None || clearFromMenu is not { } clear) return;
             e.Handled = true;
             if (e.IsRepeat) return;
@@ -203,6 +216,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         menu.Items.Add(new MenuItem { Header = "키 편집…" });
         menu.Opened += (_, _) =>
         {
+            menuRevision = revision;
             menu.Items.Clear();
             if (IsBackSlot(slot))
             {

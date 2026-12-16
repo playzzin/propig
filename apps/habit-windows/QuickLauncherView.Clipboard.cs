@@ -55,6 +55,10 @@ internal sealed partial class QuickLauncherView
     private static QuickLauncherStore.ButtonCopy CopyOf(LauncherState source, LauncherGroup group, bool move) =>
         new(source.ActiveProfileId, group with { Items = [.. group.Items] }, move);
 
+    private void PublishButton(At at, QuickLauncherStore.ButtonCopy copy) =>
+        Publish(at, new(Guid.NewGuid().ToByteArray(), Button: copy),
+            $"‘{copy.Group.Name}’ {(copy.Move ? "이동 준비" : "복사됨")} · 빈칸에서 Ctrl+V");
+
     // The caller checks Ctrl. Text inputs own their native copy, cut, paste and undo shortcuts.
     internal bool HandleTransferKey(Key key, DependencyObject? source, bool repeat = false)
     {
@@ -86,9 +90,7 @@ internal sealed partial class QuickLauncherView
             state.Groups.FirstOrDefault(g => g.Id == groupId) is not { } group) return false;
         try
         {
-            bool move = key == Key.X;
-            Publish(at, new(Guid.NewGuid().ToByteArray(), Button: CopyOf(state, group, move)),
-                $"‘{group.Name}’ {(move ? "이동 준비" : "복사됨")} · 빈칸에서 Ctrl+V");
+            PublishButton(at, CopyOf(state, group, key == Key.X));
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
         return true;

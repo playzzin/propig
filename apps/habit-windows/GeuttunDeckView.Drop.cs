@@ -126,6 +126,16 @@ internal sealed partial class GeuttunDeckView
     private void WireRegistration(Button button, int slot)
     {
         bool Focused() => current() && IsLoaded && ReferenceEquals(Keyboard.FocusedElement, button);
+        // WPF's default Copy and Paste gestures don't match Key.ImeProcessed.
+        // Never reinterpret composition events from a text field or shortcut recorder.
+        button.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Handled || !Focused() || e.Key != Key.ImeProcessed || Keyboard.Modifiers != ModifierKeys.Control ||
+                e.ImeProcessedKey is not (Key.C or Key.V)) return;
+            var command = e.ImeProcessedKey == Key.C ? ApplicationCommands.Copy : ApplicationCommands.Paste;
+            e.Handled = true;
+            if (!e.IsRepeat && command.CanExecute(null, button)) command.Execute(null, button);
+        };
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {
             if (Focused()) CopyBinding(slot);
@@ -399,6 +409,12 @@ internal sealed partial class GeuttunDeckView
         }
         var before = state;
         if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return false;
+        if (at.Kind == GeuttunDeckBatchKind.Paste && editing && (pickingKeys || selectedSlots.Count > 0))
+        {
+            // Never leave Delete targeting the original checked keys after pasting elsewhere.
+            pickingKeys = false;
+            FollowPlacedKey(changes[0].Slot);
+        }
         var locations = changes.Count(c => c.Value?.Action == "reveal");
         var feedback = changes.Length == 1
             ? $"{SlotName(changes[0].Slot)}를 {(changes[0].Expected == null ? "등록했어요" : "바꿨어요")}"

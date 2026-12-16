@@ -224,7 +224,7 @@
                         ToolTip="선택한 키 삭제 (Delete) · Ctrl+Z로 되돌리기"/>
                 <StackPanel x:Name="ProfileTools" Orientation="Horizontal" Margin="12,0,0,0">
                     <Button x:Name="ProfileCopy" Content="프로필 복사" Style="{DynamicResource XlChip}" ToolTip="현재 프로필의 페이지와 키 복사 (Ctrl+C)"/>
-                    <Button x:Name="ProfilePaste" Content="붙여넣기" Style="{DynamicResource XlChip}" AutomationProperties.Name="프로필 붙여넣기"
+                    <Button x:Name="ProfilePaste" Content="프로필 붙여넣기" Style="{DynamicResource XlChip}" AutomationProperties.Name="프로필 붙여넣기"
                             ToolTip="별도 프로필로 붙여넣기 (Ctrl+V)"/>
                     <Button x:Name="ProfileBatch" Content="프로필 정리" Style="{DynamicResource XlChip}" ToolTip="여러 프로필 복사 · 페이지 이동 · 삭제"/>
                 </StackPanel>
@@ -343,6 +343,8 @@
                                     <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.5" StrokeLineJoin="Round" Data="M9,1 L13,5 L9,9 M13,5 H5 A4,4 0 1 0 5,13 H8"/>
                                 </Button>
+                                <Button x:Name="InspectorTransfer" Style="{DynamicResource XlChip}" Margin="5,0,0,0" Padding="5,2"
+                                        Visibility="Collapsed" AutomationProperties.AutomationId="XLInspectorTransfer"/>
                                 <Button x:Name="InspectorClear" Content="비우기" Style="{DynamicResource XlChip}" Margin="5,0,0,0" Padding="5,2"
                                         Visibility="Collapsed" AutomationProperties.Name="키 비우기"/>
                             </StackPanel>

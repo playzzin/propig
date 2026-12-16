@@ -42,6 +42,12 @@ internal sealed partial class GeuttunDeckView
         InspectorUndo.Click += (_, _) => ApplyLayoutHistory(redo: false);
         InspectorRedo.Click += (_, _) => ApplyLayoutHistory(redo: true);
         InspectorClear.Click += (_, _) => ClearSelection();
+        InspectorTransfer.Click += (_, _) =>
+        {
+            if (!CanSelectKeys || inspector is not { } active || !IsInspectorSlot(active.Index)) return;
+            if (active.Expected == null) _ = RegisterFrom(active.Index, readClipboard);
+            else CopyBinding(active.Index);
+        };
     }
 
     private bool OnInspectorPage(InspectorSlot selection, GeuttunDeckState? layout) =>
@@ -218,6 +224,8 @@ internal sealed partial class GeuttunDeckView
         CloseInspector();
         inspector = new(profile, pageId, index, expected,
             GeuttunDeckStore.VisiblePages(snapshot).Select(p => (p.Id, p.Name)).ToArray(), GroupSettings(expected)?.KeepOpen, form);
+        if (expected == null)
+            form.SearchField.PreviewKeyDown += (_, e) => PasteAtVacancy(form, index, e);
         InspectorContent.Content = form.Content;
         FitInspectorScroll();
         InspectorViewport.ScrollToTop();
@@ -276,6 +284,15 @@ internal sealed partial class GeuttunDeckView
             }
         }
         else CloseInspector();
+        if (inspector is { } target)
+        {
+            var empty = target.Expected == null;
+            InspectorTransfer.Content = empty ? "붙여넣기" : "복사";
+            var label = SlotName(target.Index) + (empty ? "에 붙여넣기" : " 복사");
+            InspectorTransfer.ToolTip = label + (empty ? " (Ctrl+V)" : " (Ctrl+C)");
+            AutomationProperties.SetName(InspectorTransfer, label);
+            AutomationProperties.SetAcceleratorKey(InspectorTransfer, empty ? "Ctrl+V" : "Ctrl+C");
+        }
         InspectorClear.Visibility = inspector?.Expected != null ? Visibility.Visible : Visibility.Collapsed;
         var clearTarget = inspector is { Expected: { } key } active ? $"{SlotName(active.Index)} · {key.Title} 비우기 (Delete)" : "";
         InspectorClear.ToolTip = clearTarget;

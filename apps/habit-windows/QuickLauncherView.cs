@@ -398,7 +398,14 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Handled || busy || !Live || e.Key == Key.ImeProcessed) return;
+        if (e.Handled || busy || !Live) return;
+        if (e.Key == Key.ImeProcessed)
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox &&
+                e.ImeProcessedKey is Key.C or Key.V or Key.X)
+                e.Handled = HandleTransferKey(e.ImeProcessedKey, e.OriginalSource as DependencyObject, e.IsRepeat);
+            return;
+        }
         if (compact && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control &&
             Keyboard.FocusedElement is not TextBox && (ManagerWindow == null || showingConfiguration))
         {

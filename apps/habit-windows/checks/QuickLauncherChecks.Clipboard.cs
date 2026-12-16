@@ -99,7 +99,12 @@ internal static partial class QuickLauncherChecks
             PressDock(Dock("Run-" + id), Key.F2);
             sheet = Manager(view, "QuickLauncherMoveButton");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-clipboard-button.png");
+            var previousClipboard = data;
             Tap("CopyButton");
+            Check(data != null && !ReferenceEquals(previousClipboard, data) &&
+                data.GetDataPresent(ProgramTransfer.LauncherFormat, false) &&
+                ProgramTransfer.Resolve(data, ProgramTransfer.LauncherFormat, store).Key().Target == original + "/" + id,
+                "Clicking Copy in button details must put that button on the clipboard for the deck.");
             Tap("Destination-" + work);
             Tap("Place-4");
             var duplicate = store.Read();

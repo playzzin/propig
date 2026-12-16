@@ -67,7 +67,11 @@ internal static partial class QuickLauncherChecks
             CopyToLauncher();
             var other = new QuickLauncherStore(root, "other");
             Reject(() => ProgramTransfer.Resolve(data!, ProgramTransfer.DeckFormat, other));
-            Check(dock.HandleTransferKey(Key.V, Tile("Empty-3")), "Paste onto a precise launcher cell.");
+            b.Activate(); Pump();
+            Click(Tile("Empty-3")); Pump();
+            Check(Keyboard.FocusedElement is TextBox launcherVacancy &&
+                GeuttunDeckInspectorChecks.SendKey(launcherVacancy, Key.V, ModifierKeys.Control),
+                "Paste onto a precise launcher cell after clicking it.");
             Until(() => Group(2) != null);
             var copy = Group(2)!;
             Check(copy.Items.Single().DeckImage?.Text == picture, "The launcher file keeps the embedded key image.");
@@ -84,10 +88,16 @@ internal static partial class QuickLauncherChecks
                 "Key name, icon, URL and destination survive.");
             Check(dock.HandleTransferKey(Key.V, Tile("Run-" + id)) && Group(0)!.Items.Count == 2, "No replacement on occupied group.");
             Check(dock.HandleTransferKey(Key.C, Tile("Run-" + copy.Id)), "Copy back a single program.");
-            deck.RegisterFrom(4, () => data).GetAwaiter().GetResult();
+            a.Activate(); Pump();
+            Check(Slot(4).Focus(), "Focus the vacant deck slot.");
+            Click(Slot(4)); Pump();
+            Check(Keyboard.FocusedElement is TextBox vacancySearch &&
+                GeuttunDeckInspectorChecks.SendKey(vacancySearch, Key.V, ModifierKeys.Control),
+                "Clicking a vacant key then pressing Ctrl+V accepts a launcher button in the blank search field.");
             Until(() => KeyAt(4)?.Target == FirstUrl);
             Check(KeyAt(4)?.Image == picture, "The same artwork returns from the launcher.");
             CheckLegacy();
+            if (deck.IsEditing) { Click((Button)deck.FindName("Edit")); Pump(); }
             a.Activate(); Pump();
             Check(Slot(4).Focus() && GeuttunDeckInspectorChecks.SendKey(Slot(4), Key.Z, ModifierKeys.Control),
                 "Ctrl+Z after pasting a launcher button.");

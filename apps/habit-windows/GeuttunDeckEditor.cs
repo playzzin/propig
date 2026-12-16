@@ -188,7 +188,7 @@ internal static partial class GeuttunDeckEditor
     internal sealed record GroupEditor(Action? Create, Action? Open, bool CloseAfterRun, Action<bool>? SetCloseAfterRun);
 
     internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, TextBox SearchField, Func<bool> Flush,
-        Action Stop, Action RefreshPreview, Action<string> SelectAction, Action<string> QuickAdd)
+        Action Stop, Action RefreshPreview, Action<string> SelectAction, Action<string> QuickAdd, Func<bool> IsPristine)
     {
         internal void FocusSearch(string? text = null)
         {
@@ -519,6 +519,7 @@ internal static partial class GeuttunDeckEditor
         }), true);
         ShowPreview();
         return new(body, scroll, title, searchField, Flush, () => { stopped = true; timer.Stop(); }, ShowPreview,
-            action => Choose(main.Choice, action), action => ChooseFromCatalog(new(action, null, Kind(action).Name, "", "", Quick:true)));
+            action => Choose(main.Choice, action), action => ChooseFromCatalog(new(action, null, Kind(action).Name, "", "", Quick:true)),
+            () => !stopped && !updating && composing == null && Draft() == baseline);
     }
 }

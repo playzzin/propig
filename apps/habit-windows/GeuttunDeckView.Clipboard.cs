@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 
 namespace ProPig.Habits;
 
@@ -13,6 +14,36 @@ internal sealed partial class GeuttunDeckView
         GeuttunDeckPage[] Groups);
     private readonly Action<IDataObject> writeClipboard;
     private CopiedBinding? copiedBinding;
+
+    // A vacancy automatically focuses catalog search. Only non-text payloads on an
+    // untouched vacancy belong to the grid. All other text editing stays with WPF.
+    private void PasteAtVacancy(GeuttunDeckEditor.KeyForm form, int slot, KeyEventArgs e)
+    {
+        var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (e.Handled || key != Key.V || Keyboard.Modifiers != ModifierKeys.Control ||
+            !form.SearchField.IsKeyboardFocused || form.SearchField.Text.Length != 0 ||
+            !CanSelectKeys || inspector is not { Expected: null } active || !ReferenceEquals(active.Form, form) ||
+            !IsInspectorSlot(slot) || !form.IsPristine()) return;
+
+        var at = RegistrationAt(slot, GeuttunDeckBatchKind.Paste);
+        try
+        {
+            var data = readClipboard();
+            if (data == null || !data.GetDataPresent(BindingFormat, false) &&
+                !data.GetDataPresent(ProgramTransfer.LauncherFormat, false) &&
+                !data.GetDataPresent(ProfileFormat, false) && !data.GetDataPresent(DataFormats.FileDrop, false)) return;
+            e.Handled = true;
+            // OLE can run a nested message loop. A new selection must never inherit this paste.
+            if (e.IsRepeat || !SameRegistration(at) || !ReferenceEquals(active, inspector) ||
+                !form.SearchField.IsKeyboardFocused || form.SearchField.Text.Length != 0 || !form.IsPristine()) return;
+            _ = RegisterFrom(slot, () => data);
+        }
+        catch (Exception error) when (RegistrationError(error))
+        {
+            e.Handled = true;
+            ClipboardBusy();
+        }
+    }
 
     private void CopyBinding(int slot) => CopyBindings([slot], isBlock: false);
 

@@ -464,7 +464,8 @@ internal sealed partial class QuickLauncherView
         field.PreviewKeyDown += (_, e) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
-            if (e.Key == Key.V && emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
+            if ((e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key) == Key.V &&
+                emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
             {
                 e.Handled = !e.IsRepeat && form.IsAncestorOf(field) && PasteIntoBlank(at, slot);
                 return;

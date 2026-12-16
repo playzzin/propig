@@ -196,10 +196,22 @@ internal sealed partial class QuickLauncherView
         foreach (bool move in new[] { false, true })
         {
             var pick = Command(move ? "이동" : "복사", move ? "QuickLauncherMoveButton" : "QuickLauncherCopyButton",
-                move ? "프로필과 빈칸을 골라 이동 (Ctrl+X → Ctrl+V)" : "프로필과 빈칸을 골라 복사 (Ctrl+C → Ctrl+V)", () =>
+                move ? "프로필과 빈칸을 골라 이동 (Ctrl+X → Ctrl+V)" : "그뚠뎃이나 런처에 붙여넣기 · 또는 복사할 빈칸 선택", () =>
                 {
-                    if (Valid(at) && !busy && groups.IsAncestorOf(card))
-                        ChooseDestination(at, CopyOf(state!, group, move), state!.ActiveProfileId);
+                    if (!Valid(at) || busy || !groups.IsAncestorOf(card)) return;
+                    var copy = CopyOf(state!, group, move);
+                    if (!move)
+                    {
+                        try { PublishButton(at, copy); }
+                        catch (Exception error) when (Expected(error))
+                        {
+                            // The destination picker does not need the Windows clipboard.
+                            if (!Valid(at)) return;
+                            Say("클립보드를 사용할 수 없어요. 아래에서 런처의 빈칸을 직접 골라 주세요.", true);
+                        }
+                    }
+                    if (Valid(at) && groups.IsAncestorOf(card))
+                        ChooseDestination(at, copy, copy.Profile);
                 });
             pick.Padding = new(6, 2, 6, 2);
             pick.Margin = new(3, 0, 0, 0);

@@ -90,6 +90,8 @@ internal sealed partial class GeuttunDeckView
         ClearPicked.Content = count > 1 ? $"{count}개 삭제" : "삭제";
         AutomationProperties.SetName(ClearPicked, $"선택한 키 {count}개 삭제");
         ProfileTools.Visibility = pickingKeys || HasMultiSelection ? Visibility.Collapsed : Visibility.Visible;
+        InspectorTransfer.Visibility = inspector != null && !UsesCheckedKeys && !InWidgetSettings
+            ? Visibility.Visible : Visibility.Collapsed;
         ProfileCopy.ToolTip = state == null ? "프로필 복사" :
             $"‘{store.Profiles(state).First(p => p.Id == store.ActiveProfile(state)).Name}’ 전체 복사 (Ctrl+C)";
     }
