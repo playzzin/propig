@@ -135,8 +135,26 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Pump();
             Check(transparency.IsSubmenuOpen && transparency.Items.OfType<MenuItem>().Any(i => i.IsVisible && i.IsChecked),
                 "Right opens the transparency submenu and the saved selection stays visible.");
-            Capture((FrameworkElement)((Popup)transparency.Template.FindName("PART_Popup", transparency)).Child, "xl-transparency.png");
+            void InspectChoices(MenuItem key, string capture)
+            {
+                var panel = (FrameworkElement)((Popup)key.Template.FindName("PART_Popup", key)).Child;
+                var strip = new Rect(panel.PointToScreen(new()), panel.PointToScreen(new(panel.ActualWidth, panel.ActualHeight)));
+                var top = keys[2].PointToScreen(new(0, keys[2].ActualHeight));
+                var bottom = keys[3].PointToScreen(new());
+                Check(strip.Top >= top.Y - 2 && strip.Bottom <= bottom.Y + 2 &&
+                    strip.Left <= bottom.X + 2 && key.Items.OfType<MenuItem>().All(item =>
+                        item.ActualWidth >= 64 && item.ActualHeight >= 32 && strip.Contains(item.PointToScreen(new(item.ActualWidth / 2, item.ActualHeight / 2)))),
+                    "Choices open between the two rows without covering a neighbouring key.");
+                Capture(panel, capture);
+            }
+            InspectChoices(transparency, "xl-transparency.png");
             transparency.IsSubmenuOpen = false;
+            Pump();
+            keys[0].Focus();
+            keys[0].IsSubmenuOpen = true;
+            Pump();
+            InspectChoices(keys[0], "xl-sizes.png");
+            keys[0].IsSubmenuOpen = false;
             windowMenu.IsOpen = false; Pump();
             void Choose(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
             Choose((MenuItem)keys[0].Items[0]);

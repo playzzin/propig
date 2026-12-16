@@ -30,17 +30,18 @@ internal static class WidgetFlyout
     {
         menu.SetResourceReference(FrameworkElement.StyleProperty, deckKeys ? "DeckWindowMenu" : "WidgetFlyoutMenu");
         // Key menus rebuild their items on every opening. Run after the owner has populated them.
-        menu.Opened += (_, _) => StyleItems(menu, deckKeys);
+        menu.Opened += (_, _) => StyleItems(menu, deckKeys ? "DeckMenuKey" : "WidgetFlyoutItem");
     }
 
-    private static void StyleItems(ItemsControl parent, bool deckKeys = false)
+    private static void StyleItems(ItemsControl parent, string style)
     {
+        bool deckKeys = style == "DeckMenuKey";
         foreach (var item in parent.Items)
         {
             if (item is Separator line)
                 line.SetResourceReference(FrameworkElement.StyleProperty, "WidgetFlyoutGap");
             if (item is not MenuItem entry) continue;
-            entry.SetResourceReference(FrameworkElement.StyleProperty, deckKeys ? "DeckMenuKey" : "WidgetFlyoutItem");
+            entry.SetResourceReference(FrameworkElement.StyleProperty, style);
             if (deckKeys && entry.Icon is TextBlock glyph)
             {
                 glyph.FontSize = 19;
@@ -49,7 +50,7 @@ internal static class WidgetFlyout
             if (!entry.HasItems) continue;
             entry.RemoveHandler(Keyboard.KeyDownEvent, OpenSubmenu);
             entry.AddHandler(Keyboard.KeyDownEvent, OpenSubmenu, true);
-            StyleItems(entry);
+            StyleItems(entry, deckKeys ? "DeckMenuChoice" : "WidgetFlyoutItem");
         }
     }
 

@@ -5,7 +5,7 @@
         <Setter Property="Foreground" Value="{DynamicResource HabitText}"/>
         <Setter Property="ItemsPanel">
             <Setter.Value>
-                <ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate>
+                <ItemsPanelTemplate><WrapPanel ItemWidth="106" HorizontalAlignment="Center"/></ItemsPanelTemplate>
             </Setter.Value>
         </Setter>
         <Setter Property="Template">
@@ -30,10 +30,15 @@
         <Setter Property="BorderBrush" Value="{DynamicResource DeckLauncherEdge}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="FontSize" Value="12"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+        <Setter Property="ItemsPanel">
+            <Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value>
+        </Setter>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
-                    <Grid Margin="3" SnapsToDevicePixels="True">
+                    <StackPanel SnapsToDevicePixels="True">
+                      <Grid x:Name="Tile" Margin="3" MinHeight="94">
                         <Border x:Name="Key" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="1" CornerRadius="12" Padding="3,9">
                             <StackPanel VerticalAlignment="Center">
@@ -61,25 +66,25 @@
                                 CornerRadius="12" IsHitTestVisible="False"/>
                         <Path x:Name="Arrow" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
                               Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.5" StrokeLineJoin="Round"
-                              Data="M0,0 L3.5,3.5 L0,7" Margin="0,11,11,0"/>
-                        <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="-6" AllowsTransparency="True"
-                               Focusable="False" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                              Data="M0,0 L3.5,3.5 L7,0" Margin="0,11,11,0"/>
+                      </Grid>
+                      <!-- Open a row between the keys instead of covering the key to the right. -->
+                      <Border x:Name="ChoiceSpace" Height="46" Visibility="Collapsed"/>
+                      <Popup x:Name="PART_Popup" Placement="Bottom" HorizontalOffset="-3" VerticalOffset="3"
+                               AllowsTransparency="True" Focusable="False" PlacementTarget="{Binding ElementName=Tile}"
                                IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}">
-                            <Grid Margin="7" MinWidth="128" TextElement.FontWeight="Normal">
-                                <Border Style="{DynamicResource WidgetFlyoutSurface}" Background="{DynamicResource DeckLauncherPanel}"/>
-                                <ScrollViewer Margin="6" MaxHeight="360" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
-                                    <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Cycle"/>
-                                </ScrollViewer>
-                            </Grid>
-                        </Popup>
-                    </Grid>
+                          <Border Width="318" Height="46" Background="{DynamicResource DeckLauncherPanel}" Padding="0,3">
+                              <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                          </Border>
+                      </Popup>
+                    </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="AutomationProperties.AutomationId" Value="DeckWindowSize">
                             <Setter TargetName="Badge" Property="Background" Value="#316BCC"/>
                         </Trigger>
                         <Trigger Property="AutomationProperties.AutomationId" Value="WidgetTransparencyMenu">
                             <Setter TargetName="Badge" Property="Background" Value="#0B857F"/>
+                            <Setter TargetName="PART_Popup" Property="HorizontalOffset" Value="-109"/>
                         </Trigger>
                         <Trigger Property="AutomationProperties.AutomationId" Value="DeckWindowLock">
                             <Setter TargetName="Badge" Property="Background" Value="#AF631B"/>
@@ -96,6 +101,10 @@
                         <Trigger Property="HasItems" Value="True">
                             <Setter TargetName="Arrow" Property="Visibility" Value="Visible"/>
                         </Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True">
+                            <Setter TargetName="ChoiceSpace" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Key" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}"/>
+                        </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Key" Property="Background" Value="{DynamicResource DeckLauncherSelected}"/>
                             <Setter TargetName="Value" Property="Foreground" Value="{DynamicResource HabitText}"/>
@@ -110,6 +119,34 @@
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value=".58"/>
                             <Setter Property="Cursor" Value="Arrow"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DeckMenuChoice" TargetType="MenuItem">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Chip" Margin="3,1" CornerRadius="8" BorderThickness="1"
+                            BorderBrush="{DynamicResource WidgetFlatEdge}" Background="{DynamicResource DeckLauncherSlot}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock x:Name="Selected" Visibility="Collapsed" Text="✓ " />
+                            <ContentPresenter ContentSource="Header"/>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Selected" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Chip" Property="Background" Value="{DynamicResource DeckLauncherSelected}"/>
+                        </Trigger>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}"/>
+                            <Setter TargetName="Chip" Property="Background" Value="{DynamicResource DeckLauncherHover}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
