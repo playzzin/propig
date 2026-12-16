@@ -8,6 +8,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import CompanyGlobalIntroduction from './CompanyGlobalIntroduction';
+import CompanyGoal from './CompanyGoal';
 import CyengMotion from './CyengMotion';
 import GeuttunAppMotion from './GeuttunAppMotion';
 import GeuttunStoryMotion from './GeuttunStoryMotion';
@@ -357,6 +358,8 @@ export default function CompanyIntroductionExperience() {
           )}
         </div>
       </section>
+
+      <CompanyGoal />
 
       <section tabIndex={-1} id="dashboard2-operating" aria-labelledby="company-work-title" className={styles.work}>
         <h2 id="company-work-title">일하는 방식</h2>
