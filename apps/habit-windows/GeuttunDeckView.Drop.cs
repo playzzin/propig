@@ -18,7 +18,7 @@ internal sealed partial class GeuttunDeckView
         internal RegisterAt? Destination { get; set; }
     }
 
-    private enum DropSource { External, Swap, Catalog }
+    private enum DropSource { External, Swap, Catalog, Launcher }
 
     public static readonly DependencyProperty DropCaptionProperty = DependencyProperty.RegisterAttached(
         "DropCaption", typeof(string), typeof(GeuttunDeckView));
@@ -29,6 +29,10 @@ internal sealed partial class GeuttunDeckView
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
     public static string? GetDropHint(DependencyObject element) => element.GetValue(DropHintProperty) as string;
+
+    public static readonly DependencyProperty InsertionLineProperty = DependencyProperty.RegisterAttached(
+        "InsertionLine", typeof(Thickness), typeof(GeuttunDeckView), new PropertyMetadata(new Thickness(2)));
+    public static Thickness GetInsertionLine(DependencyObject element) => (Thickness)element.GetValue(InsertionLineProperty);
 
     private readonly Func<IDataObject?> readClipboard;
     private CancellationTokenSource? resolving;
@@ -159,6 +163,12 @@ internal sealed partial class GeuttunDeckView
                         GeuttunDeckCatalogDrag.Matches(data, catalog.Id)
                         ? allowed & DragDropEffects.Copy : DragDropEffects.None;
                 }
+                if (!InWidgetSettings && !editorDialogOpen && !Page.Keys.ContainsKey(slot) &&
+                    ProgramDrag<GeuttunDeckKey>.Match(data, store.LinkedLauncher))
+                {
+                    source = DropSource.Launcher;
+                    return allowed & DragDropEffects.Copy;
+                }
                 if (!GeuttunDeckDropData.Advertised(data)) return DragDropEffects.None;
                 // External sources must never remove their original files on a successful registration.
                 return (allowed & DragDropEffects.Link) != 0 ? DragDropEffects.Link : allowed & DragDropEffects.Copy;
@@ -178,6 +188,7 @@ internal sealed partial class GeuttunDeckView
                     PaintDropHint(button, "add", $"{slot + 1}번 복사", $"{slot + 1}번 복사");
                     return;
                 }
+                if (!editing) { PreviewRunDrop(button, slot, e); return; }
                 ConsiderKeyHover(button, slot);
                 if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
                 else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 폴더에 놓기");
@@ -185,7 +196,8 @@ internal sealed partial class GeuttunDeckView
                 return;
             }
             bool occupied = Page!.Keys.ContainsKey(slot);
-            if (source == DropSource.External)
+            if (source == DropSource.Launcher) PaintDropHint(button, "add", "런처에서 복사", $"{slot + 1}번 복사");
+            else if (source == DropSource.External)
             {
                 var label = occupied ? $"{slot + 1}번 교체" : $"{slot + 1}번 등록";
                 PaintDropHint(button, occupied ? "occupied" : "add", label, label);
@@ -207,9 +219,23 @@ internal sealed partial class GeuttunDeckView
             ClearDropHint();
             if (e.Effects == DragDropEffects.None) return;
             if (kind == DropSource.Swap && dragging is { } source)
-                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot), ReadyToGroup(slot), e.Effects == DragDropEffects.Copy);
+                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot),
+                    ReadyToGroup(slot), e.Effects == DragDropEffects.Copy, InsertionEdge(button, slot, e));
             else if (kind == DropSource.Catalog && catalogDrag is { } catalog)
                 catalog.Destination = catalog.At with { Slot = slot };
+            else if (kind == DropSource.Launcher)
+            {
+                var at = RegistrationAt(slot, GeuttunDeckBatchKind.Paste);
+                try
+                {
+                    if (!ProgramDrag<GeuttunDeckKey>.Match(e.Data, store.LinkedLauncher, key =>
+                    {
+                        if (!CanUseLayoutHistory() || !SameRegistration(at) || !FlushInspectorEdit() || !SameRegistration(at)) return;
+                        if (OfferRegistration(at, [new(slot, null, key)], label: "런처에서 복사")) FollowPlacedKey(slot);
+                    })) e.Effects = DragDropEffects.None;
+                }
+                catch (Exception error) when (RegistrationError(error)) { e.Effects = DragDropEffects.None; }
+            }
             else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
         };
     }
@@ -229,6 +255,7 @@ internal sealed partial class GeuttunDeckView
     {
         if (dropOver == null) return;
         SetDropHint(dropOver, null);
+        dropOver.ClearValue(InsertionLineProperty);
         dropOver.ClearValue(DropCaptionProperty);
         AutomationProperties.SetItemStatus(dropOver, "");
         dropOver = null;

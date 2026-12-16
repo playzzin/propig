@@ -12,6 +12,7 @@ internal sealed partial class QuickLauncherView
     private const string GroupFormat = "ProPig.QuickLauncher.Group.v1";
     private sealed record GroupDrag(string Source, At Position, string Token)
     {
+        internal DragDropEffects Accepted { get; set; }
         internal string? Destination { get; set; }
         internal bool? InsertAfter { get; set; }
         internal int? EmptySlot { get; set; }
@@ -19,6 +20,7 @@ internal sealed partial class QuickLauncherView
 
     private GroupDrag? drag;
     private FrameworkElement? highlighted;
+    private string? highlightedAction;
     private Border? insertionGuide;
     private Viewbox? dropPosition;
 
@@ -72,7 +74,7 @@ internal sealed partial class QuickLauncherView
             e.Handled = true;
             if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates, out var fromDeck);
             if (e.Effects == DragDropEffects.None) { ClearHighlight(); return; }
             bool managerArea = ReferenceEquals(target, managerRoot) || ReferenceEquals(target, drop);
             var surface = (FrameworkElement?)dockSlot ?? (target is GroupCard || emptySlot.HasValue || firstVacancy ? target : compact && !managerArea ? CharacterButton! : drop);
@@ -80,7 +82,7 @@ internal sealed partial class QuickLauncherView
                 e.Effects == DragDropEffects.Move ? "이 그룹에 합치기" :
                 groupId == null ? "새 바로가기 만들기" : "이 그룹에 항목 추가";
             Highlight(surface, hint, edge.HasValue ? (edge.Value ? dockSlot?.AfterGuide : dockSlot?.BeforeGuide) : null,
-                e.Effects == DragDropEffects.Move ? "이동" : drag != null ? "복사" : "등록");
+                e.Effects == DragDropEffects.Move ? "이동" : drag != null || fromDeck ? "복사" : "등록");
         }
         target.DragEnter += Over;
         target.DragOver += Over;
@@ -95,10 +97,28 @@ internal sealed partial class QuickLauncherView
             e.Handled = true;
             if (StaleCell()) { e.Effects=DragDropEffects.None; ClearHighlight(); return; }
             var edge = Edge(e);
-            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates);
+            e.Effects = DropEffect(e.Data, groupId, e.AllowedEffects, edge, emptySlot, e.KeyStates, out var fromDeck);
             ClearHighlight();
             if (e.Effects == DragDropEffects.None || Position() is not { } at) return;
-            if (e.Effects is DragDropEffects.Move or DragDropEffects.Copy && drag != null) { drag.Destination = groupId; drag.InsertAfter = edge; drag.EmptySlot = emptySlot; }
+            if (e.Effects is DragDropEffects.Move or DragDropEffects.Copy && drag != null)
+            {
+                drag.Accepted = e.Effects;
+                drag.Destination = groupId;
+                drag.InsertAfter = edge;
+                drag.EmptySlot = emptySlot;
+            }
+            else if (fromDeck && emptySlot is int destination)
+            {
+                try
+                {
+                    if (ProgramDrag<LauncherItem>.Match(e.Data, store, item =>
+                    {
+                        if (!StaleCell() && !DockInputBlocked) RegisterDeckButtons(at, destination, [item]);
+                    })) return;
+                }
+                catch (Exception error) when (Expected(error)) { e.Effects = DragDropEffects.None; return; }
+                e.Effects = DragDropEffects.None;
+            }
             else Capture(at, groupId, () => e.Data, edge, emptySlot ?? (firstVacancy ? FirstFreeInView() : null),
                 directSlot: emptySlot.HasValue);
         };
@@ -107,9 +127,11 @@ internal sealed partial class QuickLauncherView
     private bool OverInput(object source) => input != null && source is Visual visual &&
         (ReferenceEquals(visual, input) || visual.IsDescendantOf(input));
 
-    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot, DragDropKeyStates modifiers)
+    private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot,
+        DragDropKeyStates modifiers, out bool fromDeck)
     {
-        if (busy || !Live || state == null) return DragDropEffects.None;
+        fromDeck = false;
+        if (busy || !Live || DockInputBlocked || state == null || compact && dockFolded) return DragDropEffects.None;
         var at = new At(lifetime, state.Revision);
         if (emptySlot is {} vacant && ((uint)vacant >= QuickLauncherStore.MaxGroups || state.Groups.Any(g=>g.Slot==vacant))) return DragDropEffects.None;
         try
@@ -117,12 +139,18 @@ internal sealed partial class QuickLauncherView
             if (data.GetDataPresent(GroupFormat, false))
             {
                 // The serialized value is only a nonce. The active in-process drag supplies source and revision.
-                return drag is { } own && own.Position == at && (emptySlot.HasValue || (groupId != null && groupId != own.Source)) &&
+                return drag is { Accepted: DragDropEffects.None } own && own.Position == at &&
+                    (emptySlot.HasValue || (groupId != null && groupId != own.Source)) &&
                     data.TryGetData<string>(GroupFormat, false, out var token) && token == own.Token
                     ? modifiers.HasFlag(DragDropKeyStates.ControlKey)
                         ? emptySlot.HasValue ? allowed & DragDropEffects.Copy : DragDropEffects.None
                         : allowed & DragDropEffects.Move
                     : DragDropEffects.None;
+            }
+            if (drag == null && emptySlot.HasValue && ProgramDrag<LauncherItem>.Match(data, store))
+            {
+                fromDeck = true;
+                return allowed & DragDropEffects.Copy;
             }
             if (drag != null || !GeuttunDeckDropData.Advertised(data)) return DragDropEffects.None;
             if ((groupId == null || edge.HasValue) && state.Groups.Count >= QuickLauncherStore.MaxGroups) return DragDropEffects.None;
@@ -133,9 +161,10 @@ internal sealed partial class QuickLauncherView
 
     private void Highlight(FrameworkElement target, string hint, Border? guide, string emptyAction)
     {
-        if (ReferenceEquals(highlighted, target) && ReferenceEquals(insertionGuide, guide)) return;
+        if (ReferenceEquals(highlighted, target) && ReferenceEquals(insertionGuide, guide) && highlightedAction == emptyAction) return;
         ClearHighlight();
         highlighted = target;
+        highlightedAction = emptyAction;
         foreach(var paint in vacantPaint) paint();
         insertionGuide = guide;
         if (guide != null) guide.Visibility = Visibility.Visible;
@@ -179,6 +208,7 @@ internal sealed partial class QuickLauncherView
     {
         if (highlighted is not { } target) return;
         highlighted = null;
+        highlightedAction = null;
         if (dropPosition?.Parent is DockCellHost host) host.Children.Remove(dropPosition);
         dropPosition = null;
         foreach(var paint in vacantPaint) paint();
@@ -206,19 +236,20 @@ internal sealed partial class QuickLauncherView
 
     private void WireDrag(Button origin, string id)
     {
-        Point? anchor = null;
-        origin.PreviewMouseLeftButtonDown += (_, e) => anchor = e.GetPosition(this);
+        (At Source, Point Down)? anchor = null;
+        origin.PreviewMouseLeftButtonDown += (_, e) =>
+            anchor = Position() is { } at ? (at, e.GetPosition(this)) : null;
         origin.PreviewMouseLeftButtonUp += (_, _) => anchor = null;
+        origin.LostMouseCapture += (_, _) => anchor = null;
         origin.PreviewMouseMove += (_, e) =>
         {
             if (e.LeftButton != MouseButtonState.Pressed) { anchor = null; return; }
-            if (anchor is not { } startPoint) return;
-            var distance = e.GetPosition(this) - startPoint;
-            if (Math.Abs(distance.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                Math.Abs(distance.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            if (!origin.IsMouseCaptured || anchor is not { } start ||
+                !LauncherSlotShortcuts.BeyondClick(start.Down, e.GetPosition(this))) return;
             anchor = null;
             e.Handled = true;
             origin.ReleaseMouseCapture();
+            if (!Valid(start.Source) || !origin.IsVisible || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Control)) return;
             DragGroup(id, payload => DragDrop.DoDragDrop(origin, payload, DragDropEffects.Move | DragDropEffects.Copy));
         };
     }
@@ -229,11 +260,21 @@ internal sealed partial class QuickLauncherView
         var session = new GroupDrag(groupId, at, Guid.NewGuid().ToString("N"));
         var data = new DataObject();
         data.SetData(GroupFormat, session.Token, false);
+        var origin = state.Groups.Single(g => g.Id == groupId);
+        using var toDeck = origin.Items.Count > 0 ? new ProgramDrag<GeuttunDeckKey>(data, store) : null;
         drag = session;
         try
         {
             var effect = performDrag(data);
-            if (!ReferenceEquals(drag, session) || !Valid(at) || state == null) return;
+            if (toDeck?.Requested == true)
+            {
+                if (effect == DragDropEffects.Copy && ReferenceEquals(drag, session) && Valid(at) &&
+                    session.Accepted == DragDropEffects.None && !DockInputBlocked && store.Read().Revision == at.Revision)
+                    toDeck.Complete(ProgramTransfer.AsKey(state.ActiveProfileId, origin));
+                return;
+            }
+            if (!ReferenceEquals(drag, session) || !Valid(at) || state == null || effect != session.Accepted ||
+                DockInputBlocked || compact && dockFolded) return;
             if (effect == DragDropEffects.Copy && session.EmptySlot is int free)
             {
                 var source = state.Groups.Single(g => g.Id == groupId);

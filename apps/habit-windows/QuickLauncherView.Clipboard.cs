@@ -154,14 +154,18 @@ internal sealed partial class QuickLauncherView
                 if (groupId != null || emptySlot == null)
                     throw new ArgumentException("런처의 빈칸을 선택하고 Ctrl+V를 눌러 주세요.");
                 var source = ProgramTransfer.Resolve(data, ProgramTransfer.DeckFormat, store);
-                var copied = source.Buttons();
-                var entries = copied.Select(item => new GeuttunDeckDropData.Entry(item.Action != "web", item.Target)).ToArray();
-                _ = Register(at, null, entries, emptySlot: emptySlot, directSlot: true, copied: copied);
+                RegisterDeckButtons(at, emptySlot.Value, source.Buttons());
                 return;
             }
             Capture(at, groupId, () => data, emptySlot: emptySlot, directSlot: emptySlot.HasValue);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
+    }
+
+    private void RegisterDeckButtons(At at, int slot, LauncherItem[] copied)
+    {
+        var entries = copied.Select(item => new GeuttunDeckDropData.Entry(item.Action != "web", item.Target)).ToArray();
+        _ = Register(at, null, entries, emptySlot: slot, directSlot: true, copied: copied);
     }
 
     // Clicking a vacant slot focuses the path field. Keep native text paste, but route non-text

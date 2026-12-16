@@ -8,20 +8,20 @@ internal static partial class QuickLauncherChecks
 {
     // Only the isolated WPF desktop's thread sees these modifiers. No system clipboard or
     // machine shortcuts are touched, and no external target is opened.
-    private static void SelectSlot(Button button, bool dock = false)
+    private static void SelectSlot(Button button)
     {
         GeuttunDeckInspectorChecks.WithModifiers(ModifierKeys.Control, () =>
         {
             var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
             button.RaiseEvent(down);
-            Check(down.Handled != dock, "Block deck press timers but keep the dock drag path.");
+            Check(!down.Handled, "Keep mouse capture available for Ctrl+drag.");
             return true;
         });
         var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
             { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
         button.RaiseEvent(up);
-        Check(!dock || up.Handled, "A selection cannot turn into a launch when Ctrl is released first.");
+        Check(up.Handled, "A selection cannot turn into a launch when Ctrl is released first.");
         Pump();
         Check(button.IsKeyboardFocused && AutomationProperties.GetHelpText(button).Contains("Ctrl+클릭"),
             "Ctrl+click focuses a named slot with shortcut help.");
@@ -133,28 +133,28 @@ internal static partial class QuickLauncherChecks
         try
         {
             window.Show(); window.Activate(); Pump();
-            SelectSlot(Run(original.Id), dock: true);
+            SelectSlot(Run(original.Id));
             SlotKey(Run(original.Id), Key.C);
-            SelectSlot(Empty(3), dock: true);
+            SelectSlot(Empty(3));
             SlotKey(Empty(3), Key.V, ime: true);
             var copied = store.Read().Groups.Single(g => g.Slot == 2);
             Check(copied.Id != original.Id && copied.Items.SequenceEqual(original.Items), "Dock copy preserves the whole group.");
-            SelectSlot(Run(copied.Id), dock: true);
+            SelectSlot(Run(copied.Id));
             SlotKey(Run(copied.Id), Key.X, ime: true);
             Check(Find<Border>(dock, "QuickLauncherCutSource").IsVisible, "The dock marks the move source.");
-            SelectSlot(Empty(4), dock: true);
+            SelectSlot(Empty(4));
             SlotKey(Empty(4), Key.Escape, ctrl: false);
             Check(Locate<Border>(dock, "QuickLauncherCutSource") == null, "Escape clears the move marker.");
             SlotKey(Empty(4), Key.V);
             Check(store.Read().Groups.Single(g => g.Id == copied.Id).Slot == 2, "Escape leaves the original dock slot in place.");
-            SelectSlot(Run(copied.Id), dock: true);
+            SelectSlot(Run(copied.Id));
             SlotKey(Run(copied.Id), Key.X);
-            SelectSlot(Empty(4), dock: true);
+            SelectSlot(Empty(4));
             GeuttunDeckEditorFlowChecks.Capture(dock, "normal-dock-target.png");
             SlotKey(Empty(4), Key.V);
             Check(store.Read().Groups.Single(g => g.Id == copied.Id).Slot == 3 && dock.ManagerWindow == null,
                 "Move keeps identity without opening the launcher editor.");
-            SelectSlot(Run(copied.Id), dock: true);
+            SelectSlot(Run(copied.Id));
             SlotKey(Run(copied.Id), Key.Delete, ctrl: false);
             var sheet = Manager(dock, "QuickLauncherConfirm");
             Check(store.Read().Groups.Count == 2, "Delete waits for confirmation.");

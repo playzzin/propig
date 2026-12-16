@@ -23,7 +23,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     private bool editing, refreshing, showLabels = true, showPageName = true;
     private double scale = 1;
     private Move? moving;
-    private Point? dragStart;
+    private (int Slot, int Revision, Point Point)? dragStart;
 
     internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget, GeuttunDeckLauncher? launcher = null, Func<IDataObject?>? readClipboard = null, Action<IDataObject>? writeClipboard = null)
     {
@@ -271,19 +271,24 @@ internal sealed partial class GeuttunDeckView : UserControl
                 e.Handled = true;
                 return;
             }
-            dragStart = Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Control ? e.GetPosition(this) : null;
+            dragStart = Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Control &&
+                !IsBackSlot(slot) && Page?.Keys.ContainsKey(slot) == true ? (slot, revision, e.GetPosition(this)) : null;
         };
+        button.LostMouseCapture += (_, _) => { if (dragStart?.Slot == slot) dragStart = null; };
         button.PreviewMouseMove += (_, e) =>
         {
-            if (!editing || !current() || RegistrationInProgress || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Control) ||
-                e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
-                Page is not { } page || !page.Keys.ContainsKey(slot)) return;
-            var here = e.GetPosition(this);
-            if (Math.Abs(here.X - p.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                Math.Abs(here.Y - p.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            if (!button.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed ||
+                dragStart is not { } start || start.Slot != slot || !LauncherSlotShortcuts.BeyondClick(start.Point, e.GetPosition(this))) return;
             dragStart = null;
-            DragKey(slot, data => DragDrop.DoDragDrop(button, data, DragDropEffects.Move | DragDropEffects.Copy));
             e.Handled = true;
+            bool consumed = mousePress?.Consumed == true;
+            // A drag owns this press, including its pending single / double and hold timers.
+            if (mousePress != null) mousePress.Consumed = true;
+            FinishContact(ref mousePress, activate: false);
+            RemovePendingTap(slot);
+            button.ReleaseMouseCapture();
+            if (consumed || revision != start.Revision || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Control)) return;
+            DragKey(slot, data => DragDrop.DoDragDrop(button, data, DragDropEffects.Move | DragDropEffects.Copy));
         };
         BindSelectionCopy(button);
         WireRegistration(button, slot);
@@ -514,7 +519,8 @@ internal sealed partial class GeuttunDeckView : UserControl
                 (editing || key == null || key.Action == "none" || key.MissingTarget() != null ? " · 편집" : " · 실행 (F2로 편집)") + gestures +
                 (warning == null ? "" : " · " + warning) +
                 (key == null || key.Action == "none" ? "\n파일·폴더·링크 끌어놓기 · Ctrl+V 붙여넣기" : "") +
-                (editing ? "" : "\n" + (key == null ? LauncherSlotShortcuts.VacancyHint : LauncherSlotShortcuts.Hint));
+                (editing ? "" : "\n" + (key == null ? LauncherSlotShortcuts.VacancyHint :
+                    LauncherSlotShortcuts.Hint + "\n" + LauncherSlotShortcuts.DragHint));
             var help = "우클릭 또는 F2로 키를 편집합니다. 파일·폴더·링크 또는 단축키를 놓아 등록하고 Ctrl+C로 복사, Ctrl+V로 붙여넣습니다." + gestures;
             AutomationProperties.SetHelpText(button, back ? "원래 페이지로 돌아갑니다." : editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help + " " + warning

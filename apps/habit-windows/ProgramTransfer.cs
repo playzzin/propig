@@ -41,9 +41,12 @@ internal sealed class ProgramTransfer
     internal LauncherItem[] Buttons() => items!();
     internal GeuttunDeckKey Key() => key!();
 
+    internal static bool CanBeButton(GeuttunDeckKey source) =>
+        source.Action is "web" or "app" or "folder" or "file" && source.Hold == null && source.Double == null;
+
     internal static LauncherItem AsButton(GeuttunDeckKey source)
     {
-        if (source.Action is not ("web" or "app" or "folder" or "file") || source.Hold != null || source.Double != null)
+        if (!CanBeButton(source))
             throw new ArgumentException("앱·파일·폴더·웹 주소 한 가지로 연결된 키를 복사해 주세요.");
         return new(source.Title, source.Action, source.Target)
         {
@@ -67,5 +70,49 @@ internal sealed class ProgramTransfer
         {
             "web" => "globe", "folder" => "folder", "app" => "app", _ => "note"
         }, item.DeckImage?.Text);
+    }
+}
+
+// A drag is shorter lived than a clipboard copy. The destination can reserve one drop
+// on this dispatcher, but only the source can complete it after OLE returns Copy.
+internal sealed class ProgramDrag<T> : IDisposable
+{
+    private const string Format = "ProPig.ProgramDrag.v1";
+    [ThreadStatic] private static ProgramDrag<T>? active;
+    private readonly Guid token = Guid.NewGuid();
+    private readonly string accountFile;
+    private Action<T>? accept;
+
+    internal ProgramDrag(IDataObject data, QuickLauncherStore account)
+    {
+        accountFile = account.FilePath;
+        data.SetData(Format, new MemoryStream(token.ToByteArray(), writable: false), false);
+        active = this;
+    }
+
+    internal static bool Match(IDataObject data, QuickLauncherStore account, Action<T>? drop = null)
+    {
+        if (active is not { accept: null } source ||
+            !StringComparer.OrdinalIgnoreCase.Equals(source.accountFile, account.FilePath) ||
+            !data.TryGetData<MemoryStream>(Format, false, out var ticket) || ticket?.Length != 16 ||
+            new Guid(ticket.ToArray()) != source.token || active != source || source.accept != null) return false;
+        source.accept = drop;
+        return true;
+    }
+
+    internal bool Requested => active == this && accept != null;
+
+    internal void Complete(T item)
+    {
+        if (!Requested) return;
+        var write = accept!;
+        Dispose();
+        write(item);
+    }
+
+    public void Dispose()
+    {
+        if (active == this) active = null;
+        accept = null;
     }
 }

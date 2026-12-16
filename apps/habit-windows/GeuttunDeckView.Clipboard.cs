@@ -94,7 +94,7 @@ internal sealed partial class GeuttunDeckView
                 throw new InvalidOperationException("빈칸을 선택한 뒤 Ctrl+V를 누르세요. 원래 키는 그대로 있어요.");
             try
             {
-                state = store.MoveKeyToVacancy(source.Profile, source.PageId, source.Slot, source.Key, at.Page, at.Slot);
+                state = store.PlaceKeyInVacancy(source.Profile, source.PageId, source.Slot, source.Key, at.Page, at.Slot);
                 copiedBinding = null;
                 moving = null;
                 Display();

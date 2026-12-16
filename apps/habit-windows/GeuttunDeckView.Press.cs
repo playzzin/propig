@@ -52,6 +52,7 @@ internal sealed partial class GeuttunDeckView
         button.PreviewMouseLeftButtonDown += (_, e) =>
         {
             FinishContact(ref mousePress, activate: false);
+            if (!editing && Keyboard.Modifiers == ModifierKeys.Control) return;
             if (!FlushOtherTaps(slot)) { e.Handled = true; return; }
             if (PressSourceAt(slot) is { } source && TrackContact(source, pointer: true))
                 mousePress = BeginContact(source, pointer: true);

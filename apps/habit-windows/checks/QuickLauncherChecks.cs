@@ -81,7 +81,12 @@ internal static partial class QuickLauncherChecks
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
             _ = new WidgetThemeResources(app);
-            if (library) { CheckProgramLibrary(fixture.FullName); return; }
+            if (library)
+            {
+                CheckProgramLibrary(fixture.FullName);
+                CheckRunDrag(fixture.FullName);
+                return;
+            }
             if (clipboard)
             {
                 CheckClipboard(fixture.FullName);

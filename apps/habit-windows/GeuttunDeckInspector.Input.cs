@@ -76,6 +76,11 @@ internal sealed partial class GeuttunDeckView
             {
                 e.Handled = true;
                 if (e.IsRepeat || !CanUseLayoutHistory() || IsBackSlot(active)) return;
+                if (key == Key.V && Page?.Keys.ContainsKey(active) == true)
+                {
+                    Say("이미 키가 있어요. 빈칸을 Ctrl+클릭하거나 우클릭 메뉴에서 교체해 주세요.", warning: true);
+                    return;
+                }
                 if (key == Key.X) CutBinding(active);
                 else
                 {

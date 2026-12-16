@@ -199,7 +199,7 @@ internal sealed partial class QuickLauncherView
 
     private void AttachSlotKeys(Button button,int slot)
     {
-        LauncherSlotShortcuts.Attach(button, () => editingLayout, keepDrag: true);
+        LauncherSlotShortcuts.Attach(button, () => editingLayout);
         KeyboardNavigation.SetDirectionalNavigation(button,KeyboardNavigationMode.Contained);
         button.PreviewKeyDown+=(_,e)=>
         {
