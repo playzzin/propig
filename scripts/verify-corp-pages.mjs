@@ -582,6 +582,31 @@ async function verifyCeoHistoryTab(page, viewportName) {
   assert.equal(await tabs.getByRole('tab', { name: /대표인사말/ }).getAttribute('aria-selected'), 'true');
 }
 
+async function verifyWorkRoute(page) {
+  const errors = [];
+  const onError = error => errors.push(error.message);
+  page.on('pageerror', onError);
+  try {
+    const section = page.locator('#dashboard2-operating');
+    // Cross the section boundary over consecutive scroll events, including the first resize observation.
+    await section.evaluate(async element => {
+      const main = element.closest('main');
+      const top = element.querySelector('ol').parentElement.getBoundingClientRect().top;
+      const entry = main.scrollTop + top - main.getBoundingClientRect().bottom;
+      for (let offset = -120; offset <= 360; offset += 40) {
+        main.scrollTo({ top: entry + offset, behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    });
+    await section.locator('svg > path[mask][d]').waitFor({ state: 'attached' });
+    await section.locator('[data-arrived]').waitFor({ state: 'attached' });
+    assert.equal(await section.locator('li[data-reached]').count(), 3);
+    assert.deepEqual(errors, [], 'Scrolling through the work steps with reduced motion must not throw');
+  } finally {
+    page.off('pageerror', onError);
+  }
+}
+
 async function verifyCompanyIntroduction(page, viewportName) {
   const main = page.locator('main#content-area');
   const expectedBrands = ['CYENG 청연 ERP', '전국시스템', '그뚠앱', '그뚠스토리'];
@@ -965,6 +990,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
     assert.ok(await punchline.evaluate(element => Number(getComputedStyle(element).opacity) >= 0.95),
       `${viewportName} reduced motion should show the ending text immediately`);
     await assertNoRunningMotion('reduced-motion ending still animates');
+    await verifyWorkRoute(page);
   } finally {
     await page.emulateMedia({ reducedMotion: null });
   }
