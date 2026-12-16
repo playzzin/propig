@@ -1,48 +1,132 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using ProPig.Habits;
 
-// Only display aggregate quota windows. Do not read conversations or account credentials.
-internal sealed class QuotaMonitor(CancellationToken stopping)
+// /usage/data is polled only while page 5 is mounted. A slow account never blocks another card.
+internal sealed class QuotaMonitor
 {
     internal record Window(string Id, double Used, long? Reset);
     internal record Reading(long At, Window[] Windows);
+    internal record Stock(long At, int Available, long[] Expirations);
+    internal record Result(string Status, Reading? Value = null, Stock? Resets = null);
+    internal record State(string Status, bool Checking, long? LastAt, long RetryAt);
+    internal record Snapshot(long Now, Reading? Codex, Reading? Claude, Reading? Gemini,
+        bool Checking, Stock? Resets, Dictionary<string,State> Sources);
     private sealed record Entry(string? Id, double? Used, long? ResetsAt);
     private sealed record Provider(long At, Entry[]? Windows);
     private sealed record Providers(Provider? Codex, Provider? Claude);
     private sealed record Ledger(Providers? Limits);
+    private sealed record Consent(bool Enabled);
     private sealed record Line(string? Status, long MeasuredAt, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset);
+    private sealed class Slot(string id, int interval)
+    {
+        public readonly string Id = id;
+        public readonly int Interval = interval;
+        public Reading? Value;
+        public Stock? Resets;
+        public string Status = "wait";
+        public long Next, Manual, LastAt, RejectThrough;
+        public int Failures;
+        public bool Busy;
+    }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly string DirectoryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".propig", "pc-widgets");
-    private static readonly string Agy = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy","bin","agy.exe");
     private readonly object gate = new();
-    private Reading? codex, claude, gemini;
-    private Task? request;
-    private long nextFiles, nextGemini;
-    private long ledgerRevision;
-    private int failures;
+    private readonly Slot codex = new("codex",180_000), claude = new("claude",180_000), gemini = new("gemini",300_000);
+    private readonly CancellationToken stopping;
+    private readonly string directory;
+    private readonly Func<string,CancellationToken,Task<Result>> fetch;
+    private readonly Func<long> clock;
+    private long nextFiles, ledgerRevision;
+    private bool automatic;
 
-    public object Read()
+    internal QuotaMonitor(CancellationToken stopping, string? directory = null,
+        Func<string,CancellationToken,Task<Result>>? fetch = null, Func<long>? clock = null)
+    {
+        this.stopping = stopping;
+        this.directory = directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".propig", "pc-widgets");
+        this.fetch = fetch ?? new QuotaProviders(this.directory).Fetch;
+        this.clock = clock ?? Now;
+    }
+
+    internal Snapshot Read(string? refresh = null)
     {
         lock (gate)
         {
-            long now = Now();
-            if (now >= nextFiles) {
+            long now = clock();
+            if (now >= nextFiles || refresh is "claude" or "codex" or "gemini")
+            {
                 nextFiles = now + 15_000;
                 ReadLocal(now);
             }
-            if (now >= nextGemini && request?.IsCompleted != false && !stopping.IsCancellationRequested) {
-                nextGemini = now + 300_000;
-                request = Task.Run(UpdateGemini);
+            var states = new Dictionary<string,State>();
+            foreach (var slot in new[] { codex, claude, gemini })
+            {
+                bool backingOff = slot.Status is "busy" or "error";
+                bool manual = refresh == slot.Id && now >= slot.Manual && !backingOff;
+                if (!slot.Busy && !stopping.IsCancellationRequested && (now >= slot.Next || manual) &&
+                    (slot != claude || automatic))
+                {
+                    slot.Busy = true;
+                    slot.Manual = now + 60_000;
+                    _ = Task.Run(() => Update(slot));
+                }
+                states[slot.Id] = new(slot.Status, slot.Busy, slot.LastAt > 0 ? slot.LastAt : null,
+                    backingOff ? slot.Next : slot.Manual);
             }
-            return new { now, codex = Current(codex, now), claude = Current(claude, now),
-                gemini = Current(gemini, now), checking = request?.IsCompleted == false };
+            var credits = codex.Resets;
+            if (credits != null && (now - credits.At > 600_000 || credits.Expirations.Any(t => t <= now))) credits = null;
+            return new(now, Current(codex.Value, now), Current(claude.Value, now), Current(gemini.Value, now),
+                codex.Busy || claude.Busy || gemini.Busy, credits, states);
         }
     }
-    private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private async Task Update(Slot slot)
+    {
+        Result result;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            timeout.CancelAfter(TimeSpan.FromSeconds(slot == gemini ? 28 : 20));
+            result = await fetch(slot.Id, timeout.Token).ConfigureAwait(false);
+        }
+        // Local API responses and process errors can contain private data. Publish fixed states only.
+        catch (Exception) { result = new("error"); }
+        lock (gate)
+        {
+            long now = clock();
+            slot.Busy = false;
+            if (slot == claude && (!automatic || !AutoEnabled(directory))) result = new("off");
+            slot.Status = result.Status;
+            // A previous account's ledger must not reappear after sign-out or a consent change.
+            if (result.Status is "login" or "expired" or "none" or "off") slot.RejectThrough = now;
+            if (result.Status is "ok" or "none" or "login" or "expired" or "off")
+            {
+                slot.Value = Current(result.Value, now);
+                slot.Resets = result.Resets;
+                if (slot.Value != null) slot.LastAt = slot.Value.At;
+            }
+            bool success = result.Status is "ok" or "none";
+            slot.Failures = success ? 0 : Math.Min(4, slot.Failures + 1);
+            int interval = result.Status switch
+            {
+                "busy" => Math.Min(1800_000, 360_000 << (slot.Failures - 1)),
+                "error" => Math.Min(900_000, 90_000 << (slot.Failures - 1)),
+                _ => slot.Interval
+            };
+            slot.Next = now + interval;
+            if (!success) return;
+            // Request new values just after a reset. Never synthesize a full quota at the boundary.
+            foreach (var w in slot.Value?.Windows ?? [])
+                if (w.Reset is long reset) slot.Next = Math.Min(slot.Next, Math.Max(now + 15_000, reset + 4_000));
+            if (slot.Resets is { Expirations.Length: > 0 } stock)
+                slot.Next = Math.Min(slot.Next, Math.Max(now + 15_000, stock.Expirations[0] + 4_000));
+        }
+    }
+
+    internal static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    internal static Result FromRows(long now, Window[] rows) =>
+        Current(new(now,rows), now) is { } value ? new("ok",value) : new("none");
 
     internal static Reading? Current(Reading? value, long now)
     {
@@ -53,49 +137,74 @@ internal sealed class QuotaMonitor(CancellationToken stopping)
             .DistinctBy(w => w.Id).ToArray();
         return valid.Length == 0 ? null : new Reading(value.At, valid);
     }
-    private static Reading? FromProvider(Provider? p) => p?.Windows == null ? null :
-        new Reading(p.At,p.Windows.Where(w=>w is {Id:not null, Used:not null})
-            .Select(w=>new Window(w.Id!,w.Used!.Value,w.ResetsAt)).ToArray());
 
-    private static T? FileData<T>(string path,long maxBytes) where T : class
+    private static Reading? FromProvider(Provider? p) => p?.Windows == null ? null :
+        new Reading(p.At, p.Windows.Where(w => w is {Id:not null, Used:not null})
+            .Select(w => new Window(w.Id!,w.Used!.Value,w.ResetsAt)).ToArray());
+
+    private static T? FileData<T>(string path, long maxBytes) where T : class
     {
-        try {
+        try
+        {
             using var stream = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete);
-            if(stream.Length == 0 || stream.Length > maxBytes) return null;
-            return JsonSerializer.Deserialize<T>(stream,Json);
+            if (stream.Length == 0 || stream.Length > maxBytes) return null;
+            return JsonSerializer.Deserialize<T>(stream, Json);
         }
-        catch (Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){return null;}
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
-    private static Reading? FromStatus(string file)
+
+    internal static bool AutoEnabled(string directory) =>
+        FileData<Consent>(Path.Combine(directory,PcClaudeLimits.ConsentFile),4096)?.Enabled == true;
+
+    private Reading? FromStatus(string file)
     {
-        var line = FileData<Line>(Path.Combine(DirectoryPath,file),32_768);
+        var line = FileData<Line>(Path.Combine(directory,file),32_768);
         if (line?.Status != "OK") return null;
         var rows = new List<Window>();
-        if(line.Short is double s) rows.Add(new Window("5h",100-s,line.ShortReset));
-        if(line.Weekly is double w) rows.Add(new Window("7d",100-w,line.WeeklyReset));
+        if (line.Short is double s) rows.Add(new Window("5h",100-s,line.ShortReset));
+        if (line.Weekly is double w) rows.Add(new Window("7d",100-w,line.WeeklyReset));
         return new Reading(line.MeasuredAt, rows.ToArray());
     }
-    private static Reading? Latest(Reading? older,Reading? candidate,long now)
-    {
-        var fresh = Current(candidate,now);
-        if(fresh != null && (older == null || fresh.At >= older.At || Current(older,now) == null)) return fresh;
-        return older;
-    }
+
     private void ReadLocal(long now)
     {
-        // The ledger also contains unrelated totals. Deserialize just the two limit entries.
-        var path = Path.Combine(DirectoryPath,"usage-ledger.json");
-        try {
+        bool enabled = AutoEnabled(directory);
+        if (enabled != automatic)
+        {
+            automatic = enabled;
+            claude.Next = claude.Manual = 0;
+            claude.Failures = 0;
+            if (!automatic) { claude.Value = null; claude.Status = "off"; claude.RejectThrough = now; }
+        }
+        if (!automatic) claude.Status = "off";
+        void Accept(Slot slot, Reading? candidate)
+        {
+            if (candidate == null || candidate.At > now + 60_000 || candidate.At < slot.LastAt) return;
+            if (candidate.At <= slot.RejectThrough) return;
+            slot.LastAt = candidate.At;
+            if (Current(candidate, now) is not { } current) return;
+            slot.Value = current;
+            if (slot.Status is "off" or "wait" or "cached") slot.Status = "cached";
+            // Avoid polling Anthropic twice when the desktop widget just checked the same account.
+            if (slot == claude && automatic && now - current.At < claude.Interval && slot.Failures == 0)
+                slot.Next = Math.Max(slot.Next, current.At + claude.Interval);
+        }
+        var path = Path.Combine(directory,"usage-ledger.json");
+        try
+        {
             long stamp = File.GetLastWriteTimeUtc(path).Ticks;
-            if(stamp != ledgerRevision && FileData<Ledger>(path,64L*1024*1024)?.Limits is { } limits) {
-                codex = Current(FromProvider(limits.Codex),now);
-                claude = Current(FromProvider(limits.Claude),now);
+            if (stamp != ledgerRevision && FileData<Ledger>(path,64L*1024*1024)?.Limits is { } limits)
+            {
+                Accept(codex, FromProvider(limits.Codex));
+                Accept(claude, FromProvider(limits.Claude));
                 ledgerRevision = stamp;
             }
-        } catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
-        claude = Latest(claude,FromStatus("claude.json"),now);
-        gemini = Latest(gemini,FromStatus("antigravity.json"),now);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Accept(claude, FromStatus("claude.json"));
+        Accept(gemini, FromStatus("antigravity.json"));
     }
+
 
     // The Antigravity usage command returns remaining fractions, not percentages used.
     internal static Reading? ParseGemini(string json, long now)
@@ -128,46 +237,5 @@ internal sealed class QuotaMonitor(CancellationToken stopping)
             }
         }
         return Current(new Reading(now,rows.ToArray()),now);
-    }
-
-    private async Task UpdateGemini()
-    {
-        Reading? result = null;
-        try {
-            if (!File.Exists(Agy)) return;
-            using var child = new Process {StartInfo = new ProcessStartInfo(Agy) {
-                UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true,
-                RedirectStandardInput=true, RedirectStandardError=true, WorkingDirectory=AppContext.BaseDirectory
-            }};
-            child.StartInfo.ArgumentList.Add("usage");
-            child.StartInfo.ArgumentList.Add("--json");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            timeout.CancelAfter(TimeSpan.FromSeconds(28));
-            if (!child.Start()) return;
-            try {
-                child.StandardInput.Close();
-                var output = child.StandardOutput.ReadToEndAsync(timeout.Token);
-                var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null,timeout.Token);
-                await child.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                await errors.ConfigureAwait(false);
-                string raw = await output.ConfigureAwait(false);
-                if (child.ExitCode == 0 && raw.Length <= 262144) result = ParseGemini(raw,Now());
-            } finally {
-                if(!child.HasExited) child.Kill();
-            }
-        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
-              or OperationCanceledException or InvalidOperationException or JsonException or FormatException or NotSupportedException) { }
-        finally {
-            lock(gate){
-                long now = Now();
-                gemini = Latest(gemini,result,now);
-                failures = result != null ? 0 : Math.Min(4,failures+1);
-                // Refresh every five minutes on demand, including shortly after a scheduled reset.
-                var wait = failures switch {0=>300_000,1=>90_000,2=>180_000,3=>360_000,_=>900_000};
-                nextGemini = now + wait;
-                if(result != null) foreach(var w in result.Windows)
-                    if(w.Reset is long reset && reset>now) nextGemini=Math.Min(nextGemini,Math.Max(now+60_000,reset+4000));
-            }
-        }
     }
 }

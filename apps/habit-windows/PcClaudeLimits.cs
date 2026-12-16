@@ -15,7 +15,7 @@ namespace ProPig.Habits;
 // * The token stays in memory for the request and is sent only to api.anthropic.com. It is never
 //   logged, cached, written to a file or included in a snapshot.
 // * This is an unofficial endpoint: callers keep the status-line value as a fallback.
-internal sealed class PcClaudeLimits(string? configDirectory = null, HttpMessageHandler? handler = null)
+internal sealed partial class PcClaudeLimits(string? configDirectory = null, HttpMessageHandler? handler = null)
 {
     internal const string UsageUrl = "https://api.anthropic.com/api/oauth/usage";
     internal const string ConsentFile = "claude-auto.json";
@@ -32,31 +32,6 @@ internal sealed class PcClaudeLimits(string? configDirectory = null, HttpMessage
     private static HttpClient Client(HttpMessageHandler inner) => new(inner, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(15) };
 
     internal static bool Enabled(string dataDirectory) => File.Exists(Path.Combine(dataDirectory, ConsentFile));
-
-    // The widget's "자동 확인 켜기" consent. It never changes Claude Code's own settings.
-    internal static string SetConsent(bool enabled, string? dataDirectory = null)
-    {
-        var directory = dataDirectory ?? PcAiUsage.DataDirectory;
-        var file = Path.Combine(directory, ConsentFile);
-        try
-        {
-            if (enabled)
-            {
-                Directory.CreateDirectory(directory);
-                File.WriteAllText(file, JsonSerializer.Serialize(new
-                {
-                    enabled = true, at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                }));
-                return "Claude Code 한도 자동 확인을 켰습니다. 이 PC의 Claude Code 로그인으로 Anthropic에서 한도를 읽습니다.";
-            }
-            if (File.Exists(file)) File.Delete(file);
-            return "Claude Code 한도 자동 확인을 껐습니다.";
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return "설정을 저장하지 못했습니다. 다시 시도해 주세요.";
-        }
-    }
 
     internal static IEnumerable<string> ConfigDirectories(string? configured = null)
     {

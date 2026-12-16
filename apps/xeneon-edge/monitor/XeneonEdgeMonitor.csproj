@@ -12,6 +12,10 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <Compile Remove="checks/**" />
+    <Compile Include="../../habit-windows/PcLimitReading.cs;../../habit-windows/PcClaudeLimits.cs"
+             Link="Usage/%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="XeneonQuotaChecks" />
     <None Update="tiles.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <None Update="usage.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <None Update="activity.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />

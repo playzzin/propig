@@ -53,7 +53,7 @@ app.MapGet("/usage", () => Results.Text(File.ReadAllText(Path.Combine(AppContext
 app.MapGet("/usage/data", (HttpContext ctx) => {
     if (ctx.Request.Headers["X-Edge-Widget"] != "usage") return Results.NotFound();
     ctx.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
-    return Results.Json(quotas.Read());
+    return Results.Json(quotas.Read(ctx.Request.Query["refresh"].ToString()));
 });
 try { await app.RunAsync(); }
 catch (IOException) { return; } // Another copy may own the loopback port.
