@@ -591,7 +591,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
     oldSections: element.querySelectorAll('[data-company-statistics], #company-next-step-title, iframe').length,
   }));
   assert.deepEqual(structure, {
-    sections: ['page-trail', 'company-introduction-hero', 'company-overview', 'company-brands', 'dashboard2-operating', 'corp-guide'],
+    sections: ['page-trail', 'company-introduction-hero', 'company-overview', 'company-brands', 'company-goals', 'dashboard2-operating', 'corp-guide'],
     overflow: false,
     videos: 0,
     oldSections: 0,
@@ -608,6 +608,18 @@ async function verifyCompanyIntroduction(page, viewportName) {
     await image.scrollIntoViewIfNeeded();
     assert.ok(await image.evaluate(async logo => { await logo.decode(); return logo.naturalWidth > 0; }));
   }
+
+  const goals = main.locator('#company-goals');
+  await main.locator('a[href="#company-goals"]').click();
+  await goals.locator('[data-frame="fork"] img[alt*="동전"]').waitFor();
+  for (const [name, id] of [[/현실 루트/, 'unsold'], [/엑시트 성공 루트/, 'sold']]) {
+    await goals.getByRole('button', { name }).click();
+    await goals.locator(`[data-frame="${id}"]`).waitFor();
+  }
+  await goals.getByRole('button', { name: /어느 쪽이든/ }).click();
+  assert.equal(await goals.getByRole('link', { name: /투자·제휴 문의/ }).getAttribute('href'), '/corp/partnership/investment');
+  await goals.getByRole('button', { name: '다시보기' }).click();
+  await goals.locator('[data-frame="fork"]').waitFor();
 
   const brandDetail = main.locator('#company-brand-detail');
   await brandDetail.locator('[aria-label="청연 ERP 소개 모션그래픽"]').waitFor();
