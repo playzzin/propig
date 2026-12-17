@@ -330,6 +330,16 @@ internal static partial class QuickLauncherChecks
                     profile.ToolTip?.ToString()?.Contains(name) == true, layout + " shows a centered profile under the mascot with its full name on hover.");
                 foreach (var button in new[] { previous, profile, next, portrait })
                     Check(button.IsVisible && TargetButton(view, Center(button)) == button, layout + " hits " + AutomationProperties.GetAutomationId(button));
+                foreach (var action in new[] { previous, profile, next })
+                {
+                    Check(Math.Min(action.ActualWidth, action.ActualHeight) >= 23.2,
+                        layout + " needs a 24 DIP profile target at the default size.");
+                    foreach (double share in new[] { .1, .9 })
+                    {
+                        var point = action.TranslatePoint(new Point(action.ActualWidth * share, action.ActualHeight / 2), view);
+                        Check(TargetButton(view, point) == action, layout + " profile edge should remain clickable.");
+                    }
+                }
                 GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view), "launcher-profiles-" + layout + ".png");
                 Click(previous);
                 Until(() => store.Read().ActiveProfileId == QuickLauncherStore.DefaultProfileId);

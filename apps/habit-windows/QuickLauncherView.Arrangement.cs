@@ -52,7 +52,7 @@ internal sealed partial class QuickLauncherView
     {
         // Keep one set of selectors as the layout switches between the strip, header and hub.
         var header = new Grid { Margin = new(5,5,5,4), MaxWidth = 244, HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach(var w in new[]{22d,-1,22}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
+        foreach(var w in new[]{24d,-1,24}) header.ColumnDefinitions.Add(new() { Width = w < 0 ? new(1,GridUnitType.Star) : new(w) });
         var footer = new Grid { Margin = new(4,1,4,2), MaxWidth = 130, HorizontalAlignment = HorizontalAlignment.Stretch };
         footer.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new());
@@ -65,10 +65,10 @@ internal sealed partial class QuickLauncherView
             Grid.SetRow(plate,row);dockBody!.Children.Add(plate);return plate;
         }
         profilePlate=Section(header,0,248);pagePlate=Section(footer,2,187);
-        profilePrev=DockButton("QuickLauncherProfilePrevious","이전 프로필 (Alt+←)",22,24);
+        profilePrev=DockButton("QuickLauncherProfilePrevious","이전 프로필 (Alt+←)",24,24);
         profileName=DockButton("QuickLauncherProfileName","프로필 전환",double.NaN,24);
         profileName.HorizontalAlignment = HorizontalAlignment.Stretch;
-        profileNext=DockButton("QuickLauncherProfileNext","다음 프로필 (Alt+→)",22,24);
+        profileNext=DockButton("QuickLauncherProfileNext","다음 프로필 (Alt+→)",24,24);
         profilePrev.Click+=(_,_)=>StepProfileFromDock(-1);
         profileNext.Click+=(_,_)=>StepProfileFromDock(1);
         profileName.Click += (_, _) =>
@@ -328,12 +328,14 @@ internal sealed partial class QuickLauncherView
         profilePlate.Margin = hub ? new Thickness(0, picker ? target + 2 : 2 * arrangement.ProfileOffset, 0, 0) : new Thickness(2,0,2,0);
         profilePlate.HorizontalAlignment = hub ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         profilePlate.CornerRadius = new(hub ? 12 : 11);
-        headerGrid.Margin = hub || touchNavigation ? new Thickness(0) : new Thickness(5,5,5,4);
+        // The hub already has a 24 DIP face. Let the buttons reach its thin outline.
+        headerGrid.Margin = hub && !touchNavigation ? new Thickness(-1)
+            : hub || touchNavigation ? new Thickness(0) : new Thickness(5,5,5,4);
         // In the square dock the border is transparent. Give those pixels to
         // the hit target when fitting the dock to a short, high-DPI display.
         profilePlate.BorderThickness = touchNavigation && !hub ? new Thickness(0) : new Thickness(1);
-        profilePrev.Height = profileNext.Height = profileName!.Height = touchNavigation ? target : hub ? 22 : 24;
-        profilePrev.Width = profileNext.Width = touchNavigation ? target : 22;
+        profilePrev.Height = profileNext.Height = profileName!.Height = touchNavigation ? target : 24;
+        profilePrev.Width = profileNext.Width = touchNavigation ? target : 24;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(arrows ? profilePrev.Width : 0);
         dockBody.RowDefinitions[2].Height = new(arrangement.BottomHeight(overflow, touchNavigation));
         pagePlate!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;

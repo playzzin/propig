@@ -120,7 +120,8 @@ internal sealed partial class QuickLauncherView
         TintStripArrows(pagePrev,horizontal,false);TintStripArrows(pageNext,horizontal,true);
 
         bool portraitAboveArrows = !horizontal && multipleProfiles;
-        double cursor = portraitAboveArrows || touchNavigation ? QuickLauncherArrangement.StripRim : QuickLauncherArrangement.StripPadding;
+        var rail = QuickLauncherArrangement.Rail(horizontal, multipleProfiles, overflow);
+        double cursor = touchNavigation ? QuickLauncherArrangement.StripRim : rail.Start;
         double cross=shorter, slotSide=QuickLauncherArrangement.StripCell;
         void At(FrameworkElement element,double start,double span,double crossStart,double depth)
         {
@@ -132,21 +133,13 @@ internal sealed partial class QuickLauncherView
         {
             At(element,cursor,span,(cross-depth)/2,depth);cursor+=span;
         }
-        void EndCap(Button primary,Button prev,Button next,bool split,double simple)
-        {
-            if(!split) { Place(primary,simple,34); return; }
-            double span=QuickLauncherArrangement.StripSplit, arrow=QuickLauncherArrangement.StripArrow;
-            // The thin cross-axis is shared. At native size, primary = 34×25 DIP and each arrow = 17×17.
-            At(primary,cursor,span,.5,25);
-            At(prev,cursor,arrow,26.5,arrow);At(next,cursor+arrow,arrow,26.5,arrow);
-            cursor+=span;
-        }
         void Divider(Border line, double gap = QuickLauncherArrangement.StripSectionGap)
         {
             line.Background=Colors.Edge;line.Opacity=SystemParameters.HighContrast?1:.85;
             cursor+=(gap-1)/2;Place(line,1,16);cursor+=(gap-1)/2;
         }
-        stripProfileFace!.Width=stripProfileFace.Height=multipleProfiles && !touchNavigation ? 24 : 27;
+        double portrait = multipleProfiles ? QuickLauncherArrangement.StripProfileFace : Math.Min(27, rail.Header);
+        stripProfileFace!.Width = stripProfileFace.Height = touchNavigation ? 27 : portrait;
         if (touchNavigation)
         {
             Place(profileName,slotSide,slotSide);
@@ -183,28 +176,32 @@ internal sealed partial class QuickLauncherView
             return;
         }
         AutomationProperties.SetItemStatus(profileNext,"");
+        // Keep both profile arrows below the character in either orientation.
+        const double arrow = QuickLauncherArrangement.StripProfileArrow;
+        const double depth = QuickLauncherArrangement.StripArrowDepth;
         if (portraitAboveArrows)
         {
-            // A vertical dock reads top to bottom. Keep both profile arrows on the same row below the portrait.
-            const double portraitHeight = 24, arrowWidth = 19, rowGap = 1, columnGap = 2;
-            double side = (cross - 2 * arrowWidth - columnGap) / 2;
-            At(profileName,cursor,portraitHeight,side,cross-2*side);
-            cursor += portraitHeight + rowGap;
-            At(profilePrev,cursor,QuickLauncherArrangement.StripArrow,side,arrowWidth);
-            At(profileNext!,cursor,QuickLauncherArrangement.StripArrow,side+arrowWidth+columnGap,arrowWidth);
-            cursor += QuickLauncherArrangement.StripArrow;
+            At(profileName, cursor, portrait, 2, cross - 4);
+            At(profilePrev, cursor + portrait, depth, 1, arrow);
+            At(profileNext, cursor + portrait, depth, cross - 1 - arrow, arrow);
         }
-        else EndCap(profileName,profilePrev,profileNext!,multipleProfiles,QuickLauncherArrangement.StripProfile);
-        // In the vertical strip, trade a little padding for the profile arrows below the face.
-        Divider(stripStartLine!,portraitAboveArrows ? 1 : QuickLauncherArrangement.StripSectionGap);
+        else if (multipleProfiles)
+        {
+            At(profileName, cursor, rail.Header, 1, portrait);
+            At(profilePrev, cursor, arrow, 1 + portrait, depth);
+            At(profileNext, cursor + arrow, arrow, 1 + portrait, depth);
+        }
+        else At(profileName, cursor, rail.Header, (cross - slotSide) / 2, slotSide);
+        cursor += rail.Header;
+        Divider(stripStartLine!, rail.Divider);
         var cellSpan=slotSide*CountPerPage+QuickLauncherArrangement.StripGap*(CountPerPage-1);
         Place(dockList!,cellSpan,slotSide);
         stripEndLine!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
         if (overflow)
         {
-            Divider(stripEndLine, portraitAboveArrows ? 2 : QuickLauncherArrangement.StripSectionGap);
-            Place(pagePrev, QuickLauncherArrangement.StripArrow, slotSide);
-            Place(pageNext, QuickLauncherArrangement.StripArrow, slotSide);
+            Divider(stripEndLine, 1);
+            Place(pagePrev, rail.Page, slotSide);
+            Place(pageNext, rail.Page, slotSide);
         }
     }
 
@@ -251,8 +248,8 @@ internal sealed partial class QuickLauncherView
     private void TintStripArrows(Button button,bool horizontal,bool next)
     {
         // Page buttons carry a second stroke, visually distinct from the profile arrows at the other end.
-        var ink=SystemParameters.HighContrast?DockInk:Colors.Dim;
-        var glyph=new System.Windows.Shapes.Path { Width=8.5,Height=7,Stretch=Stretch.Fill,IsHitTestVisible=false,
+        var ink=DockInk;
+        var glyph=new System.Windows.Shapes.Path { Width=10,Height=8.5,Stretch=Stretch.Fill,IsHitTestVisible=false,
             Data=Geometry.Parse(next?"M1 1 L4.5 4.5 1 8 M5 1 L8.5 4.5 5 8":"M8.5 1 L5 4.5 8.5 8 M4.5 1 L1 4.5 4.5 8"),
             Stroke=ink,StrokeThickness=1.2,StrokeLineJoin=PenLineJoin.Round,
             StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,RenderTransformOrigin=new(.5,.5) };
@@ -273,7 +270,7 @@ internal sealed partial class QuickLauncherView
             profilePlate.Visibility=Visibility.Visible;
             dockBody!.RowDefinitions[0].Height=new(QuickLauncherArrangement.HeaderHeight);
             dockBody.RowDefinitions[1].Height=GridLength.Auto;
-            foreach(var (button,w,h) in new[]{(profilePrev!,22d,24d),(profileName!,double.NaN,24d),(profileNext!,22d,24d),
+            foreach(var (button,w,h) in new[]{(profilePrev!,24d,24d),(profileName!,double.NaN,24d),(profileNext!,24d,24d),
                 (pagePrev!,20d,23d),(pageNext!,20d,23d)})
             {button.Width=w;button.Height=h;button.Visibility=Visibility.Visible;}
             pagePrev!.ToolTip="이전 버튼 페이지 (Page Up)";pageNext!.ToolTip="다음 버튼 페이지 (Page Down)";

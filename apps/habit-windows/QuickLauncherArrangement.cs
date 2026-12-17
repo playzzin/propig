@@ -86,8 +86,23 @@ internal sealed class QuickLauncherArrangement
             : new Thickness(0, touch ? PanelTarget : SettingsHeight, 0, 0);
     }
 
-    internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
-        StripPadding = 5, StripProfile = 28, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
+    internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2, StripSectionGap = 4;
+    internal const double StripProfileFace = 23, StripProfileArrow = 20, StripArrowDepth = 19;
+    internal readonly record struct CompactRail(double Start, double Header, double Divider, double Page, double End)
+    {
+        internal double Length => Start + Header + Divider + (Page > 0 ? 1 + 2 * Page : 0) + End;
+    }
+
+    // Use the existing margins for the arrows. Keep the total length of each
+    // saved frame (42, 48, 80 or 86 DIP in addition to the actual shortcut row).
+    internal static CompactRail Rail(bool horizontal, bool profiles, bool pages)
+    {
+        if (!profiles) return pages ? new(3, 24, 1, 24, 3) : new(5, 28, StripSectionGap, 0, 5);
+        double page = pages ? StripArrowDepth : 0;
+        double end = pages ? 2 : 3;
+        return horizontal ? new(3, 2 * StripProfileArrow, 2, page, end)
+            : new(2, StripProfileFace + StripArrowDepth, 1, page, end);
+    }
     internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
     private static int LastSlot(LauncherState? state)
     {
@@ -156,8 +171,7 @@ internal sealed class QuickLauncherArrangement
             double chrome = touch
                 ? 2 * StripRim + TouchDivider + StripCell + (multipleProfiles ? StripCell + TouchSeparation : 0) +
                     (overflow ? TouchDivider + 2 * StripCell + CounterSpan(layout == "horizontal") : 0)
-                : 2 * StripPadding + StripSectionGap + (multipleProfiles ? StripSplit : StripProfile) +
-                    (overflow ? StripSectionGap + StripSplit : 0);
+                : Rail(layout == "horizontal", multipleProfiles, overflow).Length;
             double length = n * StripCell + (n - 1) * StripGap + chrome;
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }
