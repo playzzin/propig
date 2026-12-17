@@ -300,6 +300,11 @@ internal static class DeckProductUsageChecks
                 { RoutedEvent = UIElement.PreviewMouseRightButtonDownEvent, Source = next });
             next.ContextMenu.PlacementTarget = next;
             next.ContextMenu.IsOpen = true; Drain();
+            Need(LogicalTreeHelper.GetParent(next.ContextMenu) is Popup { PopupAnimation: PopupAnimation.None } &&
+                next.TryFindResource(SystemParameters.MenuPopupAnimationKey) is PopupAnimation.None &&
+                ((Popup)view.FindName("GridPicker")).PopupAnimation == PopupAnimation.None &&
+                ((Popup)view.FindName("FinderPopup")).PopupAnimation == PopupAnimation.None,
+                "The deck menu, grid and finder must be ready without an animated popup.");
             next.ContextMenu.IsOpen = false; Drain();
             Need(next.IsKeyboardFocused, "Dismissed right click left focus on another key.");
             Console.WriteLine("PASS Right-click then dismiss targets the clicked key, with no extra launch.");
@@ -483,6 +488,8 @@ internal static class DeckProductUsageChecks
             var menu = ((Button)view.FindName("ProfileMenu")).ContextMenu;
             Need(menu is { IsOpen: true } && menu.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "프로필 추가…")),
                 "New users must be able to create a profile from the editor.");
+            Need(LogicalTreeHelper.GetParent(menu!) is Popup { PopupAnimation: PopupAnimation.None },
+                "The profile menu must not wait for animated presentation.");
             menu!.IsOpen = false;
             Drain();
             Tap("Edit");

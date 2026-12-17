@@ -34,6 +34,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        WidgetFlyout.UseImmediateMenus(this);
         ConfigureOrganization();
         ConfigureFinder();
         ConfigureInspector();

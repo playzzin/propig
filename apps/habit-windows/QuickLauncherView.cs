@@ -104,6 +104,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
         managerRoot = root;
+        WidgetFlyout.UseImmediateMenus(this);
+        WidgetFlyout.UseImmediateMenus(managerRoot);
         Content = compact ? MakeDock() : root;
         if (compact) root.PreviewKeyDown += OnKeyDown;
         WireDrop(root, null);

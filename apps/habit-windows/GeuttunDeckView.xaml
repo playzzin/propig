@@ -188,7 +188,7 @@
                     </StackPanel>
                 </Button>
                 <Popup x:Name="FinderPopup" PlacementTarget="{Binding ElementName=FindKey}" Placement="Bottom"
-                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"/>
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="None"/>
                 <Button x:Name="ModelPitch" Style="{DynamicResource XlChip}" Margin="6,0,5,0" Padding="7,3" MinHeight="28" Background="{DynamicResource DeckLauncherSlot}"
                         AutomationProperties.AutomationId="XLGridPicker" ToolTip="현재 프로필의 키 배열 변경">
                     <StackPanel Orientation="Horizontal">
@@ -199,7 +199,7 @@
                     </StackPanel>
                 </Button>
                 <Popup x:Name="GridPicker" PlacementTarget="{Binding ElementName=ModelPitch}" Placement="Bottom" VerticalOffset="4"
-                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="None">
                     <Grid TextElement.Foreground="{DynamicResource HabitText}">
                         <Border Margin="7" Style="{DynamicResource WidgetFlyoutSurface}"/>
                         <StackPanel x:Name="GridPanel" Margin="20" Width="250" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
