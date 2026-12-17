@@ -18,6 +18,7 @@ namespace ProPig.Habits;
 internal sealed partial class QuickLauncherView : UserControl, IDisposable
 {
     private readonly QuickLauncherStore store;
+    internal WebLinkLogos? WebLogos { get; init; }
     private readonly Func<bool> current;
     private readonly Action<ProcessStartInfo>? start;
     private readonly Func<string, uint>? activate;
@@ -292,6 +293,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             // Copy the OLE data on the UI thread before resolving the user's chosen paths.
             var items = await Task.Run(() => entries.Select(QuickLauncherStore.FromEntry).ToArray());
             if (!Valid(at)) return;
+            if (copied == null && WebLogos != null)
+                for (int i = 0; i < items.Length; i++)
+                    if (items[i].Action == "web") items[i] = items[i] with { Icon = "globe" };
             if (copied != null)
             {
                 for (int i = 0; i < items.Length; i++)
@@ -309,6 +313,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
                 insertAfter.HasValue && groupId != null ? store.Insert(at.Revision, groupId, insertAfter.Value, items) :
                 store.Add(at.Revision, groupId, groupId == null ? chosenName : null, items);
             state = RememberEdit(at, AddItems, copied != null ? "그뚠뎃에서 복사" : "바로가기 등록");
+            if (copied == null && state.Revision != before.Revision && WebLogos != null)
+                foreach (var item in items.Where(i => i.Action == "web"))
+                    _ = WebLogos.Get(item.Target, register: true);
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
                 state.Groups.First(g => g.Id == groupId);

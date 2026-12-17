@@ -10,6 +10,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
+    internal WebLinkLogos? WebLogos { get; init; }
     // A single footprint for hit testing and keyboard navigation. Only the cap moves when pressed.
     public static readonly DependencyProperty KeyFeedbackProperty = DependencyProperty.RegisterAttached(
         "KeyFeedback", typeof(string), typeof(GeuttunDeckView), new PropertyMetadata(null));
@@ -527,6 +528,12 @@ internal sealed partial class GeuttunDeckView
                 grid.Children.Add(readingPlate);
                 box.Margin = new Thickness(4, box.Margin.Top, 4, 0);
             }
+            if (WebLinkLogos.Automatic(key))
+                WebLogos?.Bind(box, key.Target, 66, logo =>
+                {
+                    box.MaxHeight = box.MaxWidth = 64 * scale;
+                    box.Child = logo;
+                });
             grid.Children.Add(box);
             if (key.Action == "group")
             {

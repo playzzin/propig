@@ -340,7 +340,8 @@ internal static partial class GeuttunDeckEditor
             var draft = Draft();
             preview.Update(draft, main.TargetName);
             refreshTiles();
-            restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
+            restore.Content = draft.Action == "web" ? "사이트 로고 사용" : "기본 아이콘 사용";
+            restore.Visibility = image != null || draft.Action == "web" && draft.Icon != "globe" ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
             var hint = draft.MissingTarget();
             var disabledReason = draft.Action == "none" ? "동작 없음" : hint;
@@ -425,7 +426,12 @@ internal static partial class GeuttunDeckEditor
             if (files.ShowDialog(owner) != true) return;
             if (TrySave(() => image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: true), error)) Changed();
         };
-        restore.Click += (_, _) => { image = null; Changed(); };
+        restore.Click += (_, _) =>
+        {
+            image = null;
+            if (main.KindId == "web") Choose(symbol, "globe");
+            Changed();
+        };
         form.Children.Insert(form.Children.IndexOf(symbol) + 1, IconGallery(chip, id =>
         {
             image = null;
@@ -465,10 +471,15 @@ internal static partial class GeuttunDeckEditor
                 updating = wasUpdating;
             };
         }
+        var previousKind = main.KindId;
         main.Changed += field =>
         {
             WidgetLink();
             updating = true;
+            if (main.KindId == "web" && previousKind != "web" && image == null &&
+                original is null or { Action: "none" } && Selection(symbol) == "grid")
+                Choose(symbol, "globe");
+            previousKind = main.KindId;
             sequence.Show(main.KindId == "sequence");
             if (main.KindId == "audio" && main.Target.Length != 0)
             {

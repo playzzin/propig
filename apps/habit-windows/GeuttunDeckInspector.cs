@@ -200,6 +200,7 @@ internal sealed partial class GeuttunDeckView
                     throw;
                 }
                 var saved = Page!.Keys.GetValueOrDefault(index);
+                WebLogos?.Register(saved, previous);
                 inspector = selected with { Expected = saved };
                 Display();
                 var removed = RemovedGroupsNotice(before, state);
