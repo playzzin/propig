@@ -79,7 +79,29 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
         }
     }
 
-    private void Commit(T settings, WindowsLaunchTarget.FileIdentity? original)
+    // Count actual UTF-8 bytes as they go to the exclusive staging file. Never
+    // materialize a second copy of a profile full of images to measure its size.
+    private sealed class BoundedWriter(FileStream target, int limit) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => target.Length;
+        public override long Position { get => target.Position; set => throw new NotSupportedException(); }
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (buffer.Length > limit - target.Position)
+                throw new InvalidDataException("프로필 용량 한도를 넘었어요. 큰 키 이미지를 줄인 뒤 다시 저장해 주세요.");
+            target.Write(buffer);
+        }
+        public override void Flush() => target.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    private void Commit(T settings, WindowsLaunchTarget.FileIdentity? original, Action? beforeReplace)
     {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
@@ -93,11 +115,21 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
             using (var writer = new FileStream(temporary, unique ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 staged = true;
-                JsonSerializer.Serialize(writer, settings);
-                if (profileByteLimit is int limit && writer.Length > limit)
-                    throw new InvalidDataException("프로필 용량 한도를 넘었어요. 큰 키 이미지를 줄인 뒤 다시 저장해 주세요.");
+                if (profileByteLimit is int limit)
+                {
+                    using var bounded = new BoundedWriter(writer, limit);
+                    JsonSerializer.Serialize(bounded, settings);
+                }
+                else JsonSerializer.Serialize(writer, settings);
                 writer.Flush(flushToDisk: true);
                 if (unique) stage = WindowsLaunchTarget.ReadFileIdentity(writer.SafeFileHandle) ?? throw FileChanged();
+                // Only a complete, recoverable file can trigger a backup. Check the
+                // source again on every rename attempt, without repeating the backup.
+                if (beforeReplace != null)
+                {
+                    if (unique && WindowsLaunchTarget.ReadFileIdentity(path) != original) throw FileChanged();
+                    beforeReplace();
+                }
             }
             if (stage is { } verified) MoveProfile(temporary, verified, original);
             else File.Move(temporary, path, overwrite: true);
@@ -119,7 +151,7 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
 
     internal T ReadOrUpdate(Func<T> create, Action<T>? change = null, bool persistNew = false, bool replaceInvalid = false,
         Action<T>? inspect = null, Action<T>? afterWrite = null, Func<bool>? shouldWrite = null,
-        Action<FileStream>? observeSource = null) =>
+        Action<FileStream>? observeSource = null, Action? beforeReplace = null) =>
         Exclusive(() =>
         {
             bool exists;
@@ -149,7 +181,7 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
             change?.Invoke(settings);
             if ((change != null || !exists && persistNew) && (shouldWrite == null || shouldWrite()))
             {
-                Commit(settings, original);
+                Commit(settings, original, beforeReplace);
                 afterWrite?.Invoke(settings);
             }
             return settings;

@@ -31,6 +31,8 @@ internal static partial class QuickLauncherChecks
         else if (args is ["--launcher-clipboard-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, clipboard: true));
         else if (args is ["--desktop-shortcut-drop"]) RunShortcutDrop();
         else if (args is ["--desktop-shortcut-drop-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, shortcuts: true));
+        else if (args is ["--launcher-wheel"]) RunScenario("--launcher-wheel-child", 90_000);
+        else if (args is ["--launcher-wheel-child"]) Native(CheckWheel);
         else if (args is ["--launcher-knob"]) RunKnob();
         else if (args is ["--launcher-knob-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, knobOnly:true));
         else if (args is ["--quick-launcher-dock"]) RunDock();
@@ -89,6 +91,7 @@ internal static partial class QuickLauncherChecks
         RunScenario("--quick-launcher-sizes-child", 90_000);
         RunScenario("--quick-launcher-layouts-child", 90_000);
         RunScenario("--quick-launcher-strips-child", 90_000);
+        RunScenario("--launcher-wheel-child", 90_000);
         Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
         RunKnob();
     }

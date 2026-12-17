@@ -102,6 +102,7 @@ internal sealed partial class QuickLauncherStore
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
         bool changed = false;
+        Action? protect = null;
         WindowsLaunchTarget.FileIdentity? source = null;
         void Apply(ProfilesFile data)
         {
@@ -116,15 +117,13 @@ internal sealed partial class QuickLauncherStore
             data.Version = 2;
             data.Revision++;
             ValidateProfiles(data);
-            // A maximal normal collection still fits. Keep extension data from turning a valid save
-            // into a file that this reader would reject on its next launch.
-            if (HasExtensions(data) && JsonSerializer.SerializeToUtf8Bytes(data).Length > MaxFileBytes)
-                throw new InvalidDataException("빠른 실행 파일의 크기 제한을 넘었습니다.");
-            // The previous revision is still on disk, under the account file mutex.
-            snapshots.ProtectUpgrade(previous, data.Version, input => ReadBackupFile(input).Version);
             var after = Active(data);
-            if (!automatic) snapshots.BeforeWrite(whileEditing: true,
-                force: forceBackup || layout != (after.Id, after.Layout, after.ButtonCount));
+            bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount);
+            protect = () =>
+            {
+                snapshots.ProtectUpgrade(previous, data.Version, input => ReadBackupFile(input).Version);
+                if (!automatic) snapshots.BeforeWrite(whileEditing: true, force: forceBackup || layoutChanged);
+            };
         }
         try
         {
@@ -135,7 +134,8 @@ internal sealed partial class QuickLauncherStore
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed,
                 afterWrite: data => written = Proof(data, WindowsLaunchTarget.ReadFileIdentity(FilePath)),
-                observeSource: stream => source = WindowsLaunchTarget.ReadFileIdentity(stream.SafeFileHandle));
+                observeSource: stream => source = WindowsLaunchTarget.ReadFileIdentity(stream.SafeFileHandle),
+                beforeReplace: () => protect?.Invoke());
             if (changed) GroupsChanged?.Invoke(FilePath);
             inspect?.Invoke(saved);
             if (collect != null)
@@ -156,12 +156,6 @@ internal sealed partial class QuickLauncherStore
         }
         catch (JsonException e) { throw new InvalidDataException("빠른 실행 파일의 형식을 읽을 수 없습니다.", e); }
     }
-
-    // 12 × 24 × 8 bounded items (including the worst UTF-8 JSON escaping for a path and a
-    // label) occupy less than the file limit. Avoid a second serialization in normal edits.
-    private static bool HasExtensions(ProfilesFile data) => data.Extra is { Count: > 0 } || data.Profiles!.Any(p =>
-        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Workspace != null || g.Extra is { Count: > 0 } ||
-            g.Items.Any(i => i.DeckImage != null || i.Extra is { Count: > 0 })));
 
     private static string ProfileName(string value) => GeuttunDeckTargets.ValidLabel(value) ? value.Trim() :
         throw new ArgumentException($"프로필 이름은 1~{GeuttunDeckTargets.LabelLimit}자로 입력해 주세요.");

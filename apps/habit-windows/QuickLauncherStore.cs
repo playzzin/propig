@@ -9,7 +9,13 @@ namespace ProPig.Habits;
 internal sealed record LauncherAppearance(string Theme = "system", string Mascot = QuickLauncherSkins.DefaultMascot, string Tint = "neutral",
     bool Folded = false, bool KnobEnabled = false, bool ReuseApps = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LauncherKnobKeys? KnobKeys = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ShowNames = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ShowNames = false)
+{
+    // Old settings enabled the wheel and three global shortcuts together.
+    // Preserve that behavior until the owner changes either control.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? WheelSelection { get; init; }
+    internal bool UseWheel => WheelSelection ?? KnobEnabled;
+}
 internal sealed record LauncherItem(string Title, string Action, string Target)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }

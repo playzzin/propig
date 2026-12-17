@@ -432,26 +432,4 @@ internal sealed partial class GeuttunDeckStore
         if (!active) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
         ValidateGroupLinks(pages);
     }
-
-    // A copied set of large artwork must never produce a file that the next launch refuses.
-    // JsonSerializer writes straight into a counter without allocating a second layout in memory.
-    private sealed class SizeCounter : Stream
-    {
-        private long bytes;
-        public override bool CanRead => false;
-        public override bool CanWrite => true;
-        public override bool CanSeek => false;
-        public override long Length => bytes;
-        public override long Position { get => bytes; set => throw new NotSupportedException(); }
-        public override void Write(byte[] buffer, int offset, int count) => Account(count);
-        public override void Write(ReadOnlySpan<byte> buffer) => Account(buffer.Length);
-        private void Account(int count)
-        {
-            if ((bytes += count) > MaxFileBytes) throw new InvalidDataException("덱 설정 파일이 너무 큽니다. 일부 키 이미지를 제거해 주세요.");
-        }
-        public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-    }
 }

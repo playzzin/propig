@@ -55,6 +55,12 @@ internal sealed partial class QuickLauncherView
         Shortcut("실행 취소 · 다시 실행", "Ctrl+Z · Ctrl+Y");
         Shortcut("프로필 전환", "Alt+← · Alt+→");
         Shortcut("페이지 전환", "Page Up · Page Down");
+        if (appearance.UseWheel)
+        {
+            Shortcut("버튼 선택", "휠 돌리기");
+            Shortcut("선택한 버튼 열기", "휠 누르기 · Enter");
+            Shortcut("선택 취소", "Esc");
+        }
         Shortcut("런처 설정", "Ctrl+,");
         var buttons = FormActions();
         bool Current() => Valid(at) && form.IsAncestorOf(buttons) && !busy;

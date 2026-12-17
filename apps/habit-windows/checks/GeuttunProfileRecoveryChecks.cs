@@ -12,7 +12,8 @@ internal static class GeuttunProfileRecoveryChecks
 {
     internal static bool TryRun(string[] args)
     {
-        if (args is ["--deck-recovery"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-recovery-child");
+        if (args is ["--launcher-save-benchmark"]) MeasureLauncherSaves();
+        else if (args is ["--deck-recovery"]) DesktopLayerChecks.RunOnFixtureDesktop("--deck-recovery-child");
         else if (args is ["--deck-recovery-child"]) DesktopLayerChecks.RunSta(Check);
         else return false;
         return true;
@@ -38,9 +39,100 @@ internal static class GeuttunProfileRecoveryChecks
             foreach (var child in Buttons(VisualTreeHelper.GetChild(root, i))) yield return child;
     }
 
+    // Simulate a future version's extension without loading any real profile.
+    // This is opt-in so the recovery gate does not depend on the disk's speed.
+    private static void MeasureLauncherSaves()
+    {
+        var root = Directory.CreateTempSubdirectory("geuttun-save-time-");
+        try
+        {
+            var store = new QuickLauncherStore(root.FullName, "write-test");
+            var row = store.Add(0, null, "작업", [new("예제", "web", "https://example.org/")]);
+            var fixture = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(store.FilePath))!;
+            string extension = new('x', 4 * 1024 * 1024);
+            fixture["NextVersion"] = extension;
+            File.WriteAllBytes(store.FilePath, JsonSerializer.SerializeToUtf8Bytes(fixture));
+            string Label(int i) => "프로필 " + (i % 2 + 1);
+            void Change(int i) => row = store.RenameProfile(row.Revision, row.ActiveProfileId, Label(i));
+            const int count = 20;
+            for (int i = 0; i < 4; i++) Change(i);
+            using var process = Process.GetCurrentProcess();
+            long revision = row.Revision;
+            double[] ms = new double[count];
+            long live = GC.GetTotalMemory(true);
+            long bytes = GC.GetTotalAllocatedBytes(true);
+            var cpu = process.TotalProcessorTime;
+            for (int i = 0; i < count; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                Change(i);
+                ms[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            cpu = process.TotalProcessorTime - cpu;
+            bytes = GC.GetTotalAllocatedBytes(true) - bytes;
+            live = GC.GetTotalMemory(true) - live;
+            Array.Sort(ms);
+            process.Refresh();
+            using var disk = JsonDocument.Parse(File.ReadAllBytes(store.FilePath));
+            var actual = store.Read();
+            Need(actual.Revision == revision + count && actual.Profiles.Single().Name == Label(count - 1) &&
+                disk.RootElement.GetProperty("NextVersion").GetString() == extension, "Lost launcher data.");
+            Console.WriteLine(FormattableString.Invariant(
+                $"BENCH saveLauncher n={count} medianMs={ms[count/2]:F3} p95Ms={ms[(count*95-1)/100]:F3} cpuMs={cpu.TotalMilliseconds:F1} bytesPerOp={bytes/count} liveDelta={live} handles={process.HandleCount}"));
+            Console.WriteLine("PASS 20 launcher saves with an intact 4 MiB extension.");
+        }
+        finally { root.Delete(true); }
+    }
+
     private sealed class TestProfile
     {
         public int Number { get; set; }
+    }
+
+    private sealed class StagedProfile
+    {
+        public string Label { get; set; } = "";
+        public int Reads;
+        public string Once => ++Reads == 1 ? "확인" : throw new InvalidOperationException("Serialized twice.");
+    }
+
+    private static void CheckStaging(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "staged")).FullName;
+        var path = Path.Combine(folder, "profile.json");
+        var unrelated = path + ".tmp";
+        File.WriteAllText(unrelated, "보존");
+        string payload = "그뚠" + new string('A', 40000);
+        var expected = JsonSerializer.SerializeToUtf8Bytes(new StagedProfile { Label = payload });
+        var file = new WidgetSettingsFile<StagedProfile>(path, expected.Length);
+        file.ReadOrUpdate(() => new(), data => data.Label = "이전");
+        var original = File.ReadAllBytes(path);
+        int preparations = 0, writes = 0;
+        void Protect()
+        {
+            preparations++;
+            Need(original.SequenceEqual(File.ReadAllBytes(path)), "Backup did not see the existing profile.");
+            Need(Directory.GetFiles(folder, "*.tmp").Length == 2, "Expected an exclusive stage before backup.");
+        }
+        void Test(string text, bool fail = false, bool skip = false) =>
+            file.ReadOrUpdate(() => new(), data => data.Label = text, shouldWrite: () => !skip,
+                afterWrite: _ => writes++, beforeReplace: () =>
+                {
+                    Protect();
+                    if (fail) throw new InvalidDataException("Backup unavailable.");
+                });
+        Test(payload, skip: true);
+        Refuse(() => Test(payload + "x"), "Allowed a profile one byte over the limit.");
+        Need(preparations == 0 && writes == 0, "A skipped or oversized edit rotated the backup.");
+        Refuse(() => Test(payload, fail: true), "Saved without a required backup.");
+        Need(preparations == 1 && writes == 0 && original.SequenceEqual(File.ReadAllBytes(path)),
+            "A failed backup altered the original.");
+        Test(payload);
+        Need(preparations == 2 && writes == 1 && expected.SequenceEqual(File.ReadAllBytes(path)) &&
+            file.ReadOrUpdate(() => new()).Label == payload, "Exact-limit stage was not committed once.");
+        Need(Directory.GetFiles(folder, "*.tmp").Single() == unrelated && File.ReadAllText(unrelated) == "보존",
+            "A staged write leaked data or deleted a foreign file.");
+        Console.WriteLine("PASS One serialization, exact byte limit, no backup on overflow, failed backup rollback and clean staging.");
     }
 
     // Release a real Windows sharing lock at the first failed move. A timer
@@ -130,6 +222,7 @@ internal static class GeuttunProfileRecoveryChecks
         var root = Directory.CreateTempSubdirectory("geuttun-rescue-");
         try
         {
+            CheckStaging(root.FullName);
             CheckReplacement(root.FullName);
             var deck = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
             var dock = deck.LinkedLauncher;

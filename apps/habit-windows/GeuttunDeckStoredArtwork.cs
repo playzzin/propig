@@ -30,12 +30,25 @@ internal sealed record GeuttunDeckStoredArtwork(string? Text, string? OtherJson)
             var hash = new HashCode();
             hash.Add(raw.Length);
             hash.AddBytes(raw.Slice(raw.Length / 2, 16));
-            ref var cell = ref recent[hash.ToHashCode() & (recent.Length - 1)];
-            if (cell != null && cell.TryGetTarget(out var text) && reader.ValueTextEquals(text))
-                return text;
+            // A profile may repeatedly alternate several different images with
+            // the same sample. Keep the lookup small and never hold a strong ref.
+            int start = hash.ToHashCode() & (recent.Length - 1);
+            int replace = -1;
+            for (int n = 0; n < 4; n++)
+            {
+                int index = (start + n) & (recent.Length - 1);
+                var entry = recent[index];
+                if (entry == null || !entry.TryGetTarget(out var text))
+                {
+                    if (replace < 0) replace = index;
+                    if (entry == null) break;
+                }
+                else if (reader.ValueTextEquals(text)) return text;
+            }
             var value = reader.GetString();
             if (value != null)
             {
+                ref var cell = ref recent[replace < 0 ? start : replace];
                 if (cell == null) cell = new(value);
                 else cell.SetTarget(value);
             }

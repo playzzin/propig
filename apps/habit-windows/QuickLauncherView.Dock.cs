@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -567,15 +568,49 @@ internal sealed partial class QuickLauncherView
     }
 
     private Action? undoClear;
+    private (TextBlock Label, ScaleTransform Progress)? dialHint;
 
-    private void DockNotice(string message, bool warning, LauncherGroup? cleared = null, bool offerUndo = false)
+    // One low-frequency timer for the thin bar and its deadline. A continuous
+    // animation on a popup can wait for presentation on an inactive display.
+    private void RefreshDialHint()
+    {
+        if (noticeTimer == null || dialHint is not { } hint) return;
+        var left = SelectionLifetime - Stopwatch.GetElapsedTime(knobSelectedAt);
+        if (left <= TimeSpan.Zero || knobGroup == null || notification?.IsOpen != true)
+        {
+            StopNotice();
+            return;
+        }
+        bool animate = SystemParameters.ClientAreaAnimation;
+        hint.Progress.ScaleX = animate ? left / SelectionLifetime : 1;
+        double next = animate ? Math.Min(80, left.TotalMilliseconds) : left.TotalMilliseconds;
+        noticeTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, next));
+        noticeTimer.Start();
+    }
+
+    private void DockNotice(string message, bool warning, LauncherGroup? cleared = null, bool offerUndo = false,
+        bool dialTurn = false)
     {
         if (dockStatus == null || !IsVisible || dockFolded) return;
+        // A new status must not leave an old, now invisible selection armed.
+        if (!dialTurn && knobGroup != null) ClearKnobSelection();
         AnnounceStatus(dockStatus, message);
-        StopNotice();
         foreach (var button in slotFocus.Values)
             if (button.ToolTip is ToolTip { IsOpen: true } tip)
                 tip.SetCurrentValue(System.Windows.Controls.ToolTip.IsOpenProperty, false);
+        // A wheel burst should not create and tear down a native popup for
+        // every detent. Only a passive selection hint can be reused.
+        bool selecting = dialTurn && knobGroup != null;
+        if (selecting && dialHint is { } hint && noticeTimer != null &&
+            notification is { IsOpen: true, IsHitTestVisible: false })
+        {
+            hint.Label.Text = message;
+            ShowPose("geuttun-think");
+            noticeTimer.Stop();
+            RefreshDialHint();
+            return;
+        }
+        StopNotice();
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
         else if (busy) ShowPose("geuttun-cheer");
@@ -590,9 +625,7 @@ internal sealed partial class QuickLauncherView
             var amount = new ScaleTransform(1,1);
             content.Children.Add(new Border { Background = Accent, Height = 2, Margin = new(0,5,0,0),
                 RenderTransform = amount, IsHitTestVisible = false });
-            if (SystemParameters.ClientAreaAnimation)
-                amount.BeginAnimation(ScaleTransform.ScaleXProperty,
-                    new System.Windows.Media.Animation.DoubleAnimation(1,0,SelectionLifetime));
+            if (selecting) dialHint = (text, amount);
         }
         if (offerUndo && Position() is { } afterEdit && (lastEdit ?? redoEdit)?.Revision == afterEdit.Revision)
         {
@@ -635,14 +668,25 @@ internal sealed partial class QuickLauncherView
             IsHitTestVisible = interactive, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
                 CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
         notification.IsOpen = true;
-        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(interactive ? 8 : knobGroup != null ? 7 : warning ? 4 : 2) };
-        noticeTimer.Tick += (_, _) => StopNotice();
-        noticeTimer.Start();
+        noticeTimer = new DispatcherTimer();
+        if (selecting)
+        {
+            noticeTimer.Tick += (_, _) => RefreshDialHint();
+            RefreshDialHint();
+        }
+        else
+        {
+            noticeTimer.Interval = TimeSpan.FromSeconds(interactive ? 8 : warning ? 4 : 2);
+            noticeTimer.Tick += (_, _) => StopNotice();
+            noticeTimer.Start();
+        }
     }
 
     private void StopNotice()
     {
         undoClear = null;
+        if (dialHint != null) RemoveSelectionRing();
+        dialHint = null;
         restorePose?.Invoke();
         restorePose = null;
         noticeTimer?.Stop();

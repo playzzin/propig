@@ -256,103 +256,113 @@ internal sealed partial class QuickLauncherView
             }
             Switch("QuickLauncherShowNames", "아이콘 아래에 이름 표시", "모든 런처 프로필에 적용합니다. 긴 이름은 마우스를 올리면 볼 수 있어요.",
                 appearance.ShowNames, on => appearance with { ShowNames = on });
-            Switch("QuickLauncherReuseApps", "열린 앱은 앞으로 가져오기", LauncherGroupChoice.ReuseHint,
-                appearance.ReuseApps, on => appearance with { ReuseApps = on });
-            Hint("문서·폴더·웹과 실행 옵션이 있는 앱은 새로 열어요.");
+            Switch("QuickLauncherWheelSelection", "휠로 버튼 선택",
+                "버튼 위에서 휠을 돌려 선택하고 7초 안에 휠을 누르거나 Enter로 엽니다. Esc로 취소합니다.",
+                appearance.UseWheel, on => appearance with { WheelSelection = on });
+            if (appearance.UseWheel)
+                Hint("7초 안에 휠이나 Enter로 열어요. Esc로 취소해요.");
+            if (PreviewExternal != null)
+                Hint("연습용 · 앱 실행과 전역 단축키는 꺼져 있어요.");
+            else
+            {
+                Switch("QuickLauncherReuseApps", "열린 앱은 앞으로 가져오기", LauncherGroupChoice.ReuseHint,
+                    appearance.ReuseApps, on => appearance with { ReuseApps = on });
+                Hint("문서·폴더·웹과 실행 옵션이 있는 앱은 새로 열어요.");
 
-            const string knobKey="QuickLauncherKnob";
-            string DialTitle() => "노브 · 휠  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐");
-            var dial=Section(DialTitle(),
-                knobKey,showingKnob,on=>showingKnob=on);
-            var header = (Expander)ids[knobKey];
-            void UpdateTitle()
-            {
-                header.Header = DialTitle();
-                AutomationProperties.SetName(header, DialTitle());
-            }
-            Action refreshDial = UpdateTitle;
-            if(showingKnob)
-            {
-                void Line(string text,bool emphasis=false)
+                const string knobKey="QuickLauncherKnob";
+                string DialTitle() => "노브 단축키  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐");
+                var dial=Section(DialTitle(),
+                    knobKey,showingKnob,on=>showingKnob=on);
+                var header = (Expander)ids[knobKey];
+                void UpdateTitle()
                 {
-                    var line=Label(text,11,emphasis?"HabitText":"HabitMuted");
-                    line.TextWrapping=TextWrapping.Wrap; line.TextTrimming=TextTrimming.None;
-                    line.Margin=new(2,3,0,3); dial.Children.Add(line);
+                    header.Header = DialTitle();
+                    AutomationProperties.SetName(header, DialTitle());
                 }
-                var toggle=Option(appearance.KnobEnabled?"노브 사용 끄기":"노브 사용 켜기","QuickLauncherKnobToggle",
-                    "이 PC에서 런처의 전역 단축키 세 개와 휠 선택 사용",()=>
-                    {
-                        SetAppearance(appearance with { KnobEnabled=!appearance.KnobEnabled },knobKey);
-                    },appearance.KnobEnabled);
-                dial.Children.Add(toggle);
-                Line("켜면 그뚠뎃이 이 단축키를 PC 전체에서 사용합니다. Stream Dock에도 같은 조합을 지정하세요.");
-                var chords = appearance.KnobKeys ?? new LauncherKnobKeys();
-                foreach (var (id, title) in new[] { (1, "왼쪽 회전"), (2, "오른쪽 회전"), (3, "누르기") })
+                Action refreshDial = UpdateTitle;
+                if(showingKnob)
                 {
-                    Line(title, true);
-                    var status = Identify(Label("", 11, "HabitMuted"), $"KnobError{id}", title + " 등록 오류");
-                    status.TextWrapping = TextWrapping.Wrap;
-                    status.TextTrimming = TextTrimming.None;
-                    if (!SystemParameters.HighContrast) status.Foreground = System.Windows.Media.Brushes.IndianRed;
-                    void Error(string? message)
+                    void Line(string text,bool emphasis=false)
                     {
-                        status.Text = message == null ? "" : "⚠ " + message;
-                        status.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+                        var line=Label(text,11,emphasis?"HabitText":"HabitMuted");
+                        line.TextWrapping=TextWrapping.Wrap; line.TextTrimming=TextTrimming.None;
+                        line.Margin=new(2,3,0,3); dial.Children.Add(line);
                     }
-                    GeuttunDeckShortcutField? field = null;
-                    field = new(chords.For(id), (value, _) =>
-                    {
-                        if (!Valid(at) || !showingConfiguration || !form.IsAncestorOf(dial)) return;
-                        SetAppearance(appearance with { KnobKeys = chords.Change(id, value) }, knobKey);
-                    }, _ => null, active =>
-                    {
-                        if (active) { recordingDial = field; StopKnob(); }
-                        else if (recordingDial == field)
+                    var toggle=Option(appearance.KnobEnabled?"노브 사용 끄기":"노브 사용 켜기","QuickLauncherKnobToggle",
+                        "이 PC에서 노브용 전역 단축키 세 개 사용",()=>
                         {
-                            recordingDial = null;
-                            Dispatcher.InvokeAsync(SyncKnob);
-                        }
-                    })
+                            SetAppearance(appearance with { KnobEnabled=!appearance.KnobEnabled, WheelSelection=appearance.UseWheel },knobKey);
+                        },appearance.KnobEnabled);
+                    dial.Children.Add(toggle);
+                    Line("켜면 그뚠뎃이 이 단축키를 PC 전체에서 사용합니다. Stream Dock에도 같은 조합을 지정하세요.");
+                    var chords = appearance.KnobKeys ?? new LauncherKnobKeys();
+                    foreach (var (id, title) in new[] { (1, "왼쪽 회전"), (2, "오른쪽 회전"), (3, "누르기") })
                     {
-                        ValidateCapture = value => Enumerable.Range(1, 3).Any(k => k != id && chords.For(k) == value)
-                            ? "다른 동작에 지정된 조합이에요." : QuickLauncherKnobHotkeys.Invalid(value)
-                    };
-                    field.SetAutomationContext(title);
-                    AutomationProperties.SetAutomationId(field, $"QuickLauncherRecord{id}");
-                    dial.Children.Add(field);
-                    refreshDial += () => Error(knob?.ErrorFor(id));
-                    Error(knob?.ErrorFor(id));
-                    dial.Children.Add(status);
+                        Line(title, true);
+                        var status = Identify(Label("", 11, "HabitMuted"), $"KnobError{id}", title + " 등록 오류");
+                        status.TextWrapping = TextWrapping.Wrap;
+                        status.TextTrimming = TextTrimming.None;
+                        if (!SystemParameters.HighContrast) status.Foreground = System.Windows.Media.Brushes.IndianRed;
+                        void Error(string? message)
+                        {
+                            status.Text = message == null ? "" : "⚠ " + message;
+                            status.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+                        }
+                        GeuttunDeckShortcutField? field = null;
+                        field = new(chords.For(id), (value, _) =>
+                        {
+                            if (!Valid(at) || !showingConfiguration || !form.IsAncestorOf(dial)) return;
+                            SetAppearance(appearance with { KnobKeys = chords.Change(id, value) }, knobKey);
+                        }, _ => null, active =>
+                        {
+                            if (active) { recordingDial = field; StopKnob(); }
+                            else if (recordingDial == field)
+                            {
+                                recordingDial = null;
+                                Dispatcher.InvokeAsync(SyncKnob);
+                            }
+                        })
+                        {
+                            ValidateCapture = value => Enumerable.Range(1, 3).Any(k => k != id && chords.For(k) == value)
+                                ? "다른 동작에 지정된 조합이에요." : QuickLauncherKnobHotkeys.Invalid(value)
+                        };
+                        field.SetAutomationContext(title);
+                        AutomationProperties.SetAutomationId(field, $"QuickLauncherRecord{id}");
+                        dial.Children.Add(field);
+                        refreshDial += () => Error(knob?.ErrorFor(id));
+                        Error(knob?.ErrorFor(id));
+                        dial.Children.Add(status);
+                    }
+                    if (appearance.KnobKeys != null)
+                        dial.Children.Add(Option("기본 조합 복원", "KnobDefaults", "F7·F8·F9 기본 조합 복원",
+                            () => SetAppearance(appearance with { KnobKeys = null }, knobKey)));
+                    if(appearance.KnobEnabled)
+                    {
+                        var retry = Option("다시 연결", "QuickLauncherKnobReconnect", "실패한 단축키만 다시 등록", RetryDial);
+                        void ShowRetry() => retry.Visibility = knob?.Error != null ? Visibility.Visible : Visibility.Collapsed;
+                        refreshDial += ShowRetry;
+                        ShowRetry();
+                        dial.Children.Add(retry);
+                        Line("여기서는 실행 없이 입력만 확인합니다.");
+                        knobProbe=Identify(Label("",12,"HabitText"),"QuickLauncherKnobProbe","노브 입력 확인");
+                        knobProbe.Margin=new(3,5,0,4);
+                        knobProbe.TextWrapping=TextWrapping.Wrap;
+                        knobProbe.TextTrimming=TextTrimming.None;
+                        AutomationProperties.SetLiveSetting(knobProbe,AutomationLiveSetting.Polite);
+                        dial.Children.Add(knobProbe);
+                        ProbeKnob(null);
+                        dial.Children.Add(Option("다시 확인","QuickLauncherKnobTestReset","노브 입력 확인 초기화",()=>ProbeKnob(null)));
+                    }
+                    Line("설정을 닫고 노브로 선택한 뒤 7초 안에 눌러 여세요.");
                 }
-                if (appearance.KnobKeys != null)
-                    dial.Children.Add(Option("기본 조합 복원", "KnobDefaults", "F7·F8·F9 기본 조합 복원",
-                        () => SetAppearance(appearance with { KnobKeys = null }, knobKey)));
-                if(appearance.KnobEnabled)
+                updateDialStatus = refreshDial;
+                header.Unloaded += (_, _) =>
                 {
-                    var retry = Option("다시 연결", "QuickLauncherKnobReconnect", "실패한 단축키만 다시 등록", RetryDial);
-                    void ShowRetry() => retry.Visibility = knob?.Error != null ? Visibility.Visible : Visibility.Collapsed;
-                    refreshDial += ShowRetry;
-                    ShowRetry();
-                    dial.Children.Add(retry);
-                    Line("여기서는 실행 없이 입력만 확인합니다.");
-                    knobProbe=Identify(Label("",12,"HabitText"),"QuickLauncherKnobProbe","노브 입력 확인");
-                    knobProbe.Margin=new(3,5,0,4);
-                    knobProbe.TextWrapping=TextWrapping.Wrap;
-                    knobProbe.TextTrimming=TextTrimming.None;
-                    AutomationProperties.SetLiveSetting(knobProbe,AutomationLiveSetting.Polite);
-                    dial.Children.Add(knobProbe);
-                    ProbeKnob(null);
-                    dial.Children.Add(Option("다시 확인","QuickLauncherKnobTestReset","노브 입력 확인 초기화",()=>ProbeKnob(null)));
-                }
-                Line("설정을 닫고 돌려서 선택한 뒤 7초 안에 누르세요. 버튼 위에서 휠과 가운데 클릭도 쓸 수 있어요.");
+                    if (updateDialStatus != refreshDial) return;
+                    updateDialStatus = null;
+                    knobProbe = null;
+                };
             }
-            updateDialStatus = refreshDial;
-            header.Unloaded += (_, _) =>
-            {
-                if (updateDialStatus != refreshDial) return;
-                updateDialStatus = null;
-                knobProbe = null;
-            };
         }
         else
         {

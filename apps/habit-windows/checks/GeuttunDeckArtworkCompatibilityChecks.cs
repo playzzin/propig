@@ -144,6 +144,10 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
         var both = Art(deck.Read());
         Check(both.Keys[7].Image == second && both.Keys[8].Image == first,
             "A candidate collision must never change a different key.");
+        var repeated = Art(deck.Read());
+        Check(ReferenceEquals(both.Keys[7].Image, repeated.Keys[7].Image) &&
+            ReferenceEquals(both.Keys[8].Image, repeated.Keys[8].Image),
+            "Two different, unchanged pictures with the same sample should not evict each other on every read.");
         File.WriteAllBytes(deck.FilePath, before[..^2]);
         try
         {

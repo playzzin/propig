@@ -53,7 +53,8 @@ internal sealed partial class QuickLauncherView
         if (e.Key == Key.F1 || Keyboard.Modifiers == ModifierKeys.Control &&
             e.Key is Key.K or Key.N or Key.Z or Key.Y or Key.PageUp or Key.PageDown or Key.OemComma)
             OnKeyDown(sender, e);
-        else if (e.Key is Key.PageUp or Key.PageDown || e.Key == Key.System && e.SystemKey is Key.Left or Key.Right)
+        else if (knobGroup != null || pendingWheel != 0 ||
+            e.Key is Key.PageUp or Key.PageDown || e.Key == Key.System && e.SystemKey is Key.Left or Key.Right)
             NavigationKeys(sender, e);
     }
 

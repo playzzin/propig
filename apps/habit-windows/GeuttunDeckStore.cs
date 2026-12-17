@@ -148,6 +148,7 @@ internal sealed partial class GeuttunDeckStore
             var beforeRead = change != null && history.Profile != null ? ReadHistoryRevision() : null;
             string? profile = null;
             var reserved = historyKeys ?? [];
+            Action? protect = null;
             void Inspect(GeuttunDeckState state)
             {
                 ValidateProfiles(state);
@@ -189,17 +190,16 @@ internal sealed partial class GeuttunDeckStore
                     if (key.Unchanged) key.Keys[key.Slot] = key.Original;
                 MarkExtensions(state);
                 ValidateProfiles(state);
-                if (shouldWrite?.Invoke() == false) return;
-                // Refuse before replacing the file: a layout over the limit could not be opened again.
-                using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
-                snapshots.ProtectUpgrade(oldVersion, state.Version, ValidatedVersion);
                 bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
                     oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
-                snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
-                // Replays still verify the original bytes after validation and backup, just
-                // before replacing the file. The revision also detects a replace during the read.
-                if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
-                    throw StaleHistory();
+                protect = () =>
+                {
+                    snapshots.ProtectUpgrade(oldVersion, state.Version, ValidatedVersion);
+                    snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
+                    // A replay must still match the original bytes after validation and backup.
+                    if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
+                        throw StaleHistory();
+                };
             }
             void Written(GeuttunDeckState state)
             {
@@ -213,7 +213,8 @@ internal sealed partial class GeuttunDeckStore
                 else (history.Revision, history.Fingerprint) = (revision, fingerprint);
             }
             var result = file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
-                inspect: Inspect, afterWrite: Written, shouldWrite: shouldWrite, observeSource: observeSource);
+                inspect: Inspect, afterWrite: Written, shouldWrite: shouldWrite, observeSource: observeSource,
+                beforeReplace: () => protect?.Invoke());
             if (reserved.Count > 0) ProjectInstalledKeys(result, null);
             if (result.AutoProfilesPaused == null && legacyPause.Value) result.AutoProfilesPaused = true;
             if (profile != null && (notifyRouting || ActiveProfile(result) != profile))

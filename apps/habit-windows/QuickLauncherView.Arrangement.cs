@@ -105,20 +105,20 @@ internal sealed partial class QuickLauncherView
         pageLabel.LostMouseCapture += (_, _) => start = null;
         Add(footer, pageLabel, 1);
         expandedDock!.PreviewKeyDown+=NavigationKeys;
-        expandedDock.PreviewMouseWheel+=(_,e)=>
+        expandedDock.PreviewMouseWheel += (_, e) =>
         {
-            if (busy || dockFolded || !Live || e.Delta==0 || e.Handled) return;
-            if (appearance.KnobEnabled && Keyboard.Modifiers==ModifierKeys.None && dockList?.IsMouseOver==true)
+            if (e.Handled || Keyboard.Modifiers != ModifierKeys.None)
             {
-                e.Handled=HandleKnob(e.Delta < 0 ? 1 : -1);
+                pendingWheel = 0;
                 return;
             }
-            if(ChangePage(e.Delta < 0 ? 1 : -1,false)) e.Handled=true;
+            e.Handled = HandleDockWheel(e.Delta, dockList?.IsMouseOver == true);
         };
+        expandedDock.MouseLeave += (_, _) => pendingWheel = 0;
         expandedDock.PreviewMouseDown+=(_,e)=>
         {
-            if (e.ChangedButton==MouseButton.Middle && dockList?.IsMouseOver==true && appearance.KnobEnabled)
-                e.Handled=HandleKnob(0);
+            if (e.ChangedButton==MouseButton.Middle && dockList?.IsMouseOver==true && appearance.UseWheel)
+                e.Handled=PressWheel();
             else ClearKnobSelection();
         };
     }
@@ -218,13 +218,20 @@ internal sealed partial class QuickLauncherView
     private void NavigationKeys(object sender,KeyEventArgs e)
     {
         if(busy || dockFolded || DockInputBlocked || !Live || e.Handled || e.Key==Key.ImeProcessed) return;
+        // Held Enter must not re-open a previous focus target after a dial press.
+        if (e.IsRepeat && e.Key is Key.Enter or Key.Space) { e.Handled = true; return; }
         if (knobGroup!=null && e.Key is Key.Escape or Key.Enter)
         {
-            if(e.Key==Key.Escape) ClearKnobSelection(); else HandleKnob(0);
+            if (e.Key == Key.Escape) ClearKnobSelection();
+            else if (!e.IsRepeat && Keyboard.Modifiers == ModifierKeys.None)
+                HandleDial(0, wheel: wheelSelected);
             e.Handled=true;
             return;
         }
         var key=e.Key==Key.System?e.SystemKey:e.Key;
+        if (key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Tab or Key.Home or Key.End
+            or Key.PageUp or Key.PageDown or Key.F2 or Key.Delete or Key.Space or Key.Apps)
+            ClearKnobSelection();
         if(Keyboard.Modifiers==ModifierKeys.Alt && (key is Key.Left or Key.Right))
         { if((state?.Profiles.Count ?? 0)>1) { StepProfileFromDock(key==Key.Left ? -1 : 1); e.Handled=true; } return; }
         if(Keyboard.Modifiers!=ModifierKeys.None) return;
