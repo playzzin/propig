@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using ProPig.Habits;
 
-// /usage/data is polled only while page 5 is mounted. A slow account never blocks another card.
+// /usage/data is polled only while the AI activity page is mounted. A slow account never blocks another card.
 internal sealed class QuotaMonitor
 {
     internal record Window(string Id, double Used, long? Reset);

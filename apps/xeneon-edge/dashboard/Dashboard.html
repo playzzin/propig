@@ -15,12 +15,13 @@ nav{width:12.6vh;gap:.7vh}
 nav button{width:10.5vh;height:8.15vh;border-radius:1.85vh;font-size:4.55vh;font-weight:650;position:relative}
 nav button[aria-current=true]:after{position:absolute;right:-.8vh;top:1.95vh;width:.6vh;height:4.25vh;background:#61e6c0;content:"";border-radius:1vh}
 #close{margin-top:1vh;height:8vh}
-main.deck{display:grid;background:#030508;grid-template-columns:repeat(3,minmax(0,1fr));gap:1vh;padding:.7vh}
-main.deck.p2{grid-template-rows:repeat(2,minmax(0,1fr))}
-main.deck.p3{grid-template-rows:minmax(0,1fr)}
+main.deck{display:grid;background:#030508;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:1vh;padding:.7vh}
+main.chat{background:#090f17;align-items:center;justify-content:center}
+main.chat span{color:#94a5b7;font-size:3vh;animation:chat-help .2s 2s backwards}
+@keyframes chat-help{from{opacity:0}to{opacity:1}}
 section{min-width:0;min-height:0;background:#0b0f14;border-radius:2vh;display:grid;place-items:center;position:relative;overflow:hidden;padding:.4vh}
 .pad{display:grid;grid-template-columns:repeat(var(--cols),1fr);grid-template-rows:repeat(var(--rows),1fr);height:100%;max-width:100%;aspect-ratio:var(--ratio);gap:.7vh;min-height:0;min-width:0}
-.p3 .pad{width:100%;height:auto;max-height:100%}
+.deck .pad{width:100%;height:auto;max-height:100%}
 .pad button{border:0;display:block;width:100%;height:100%;padding:0;margin:0;min-width:0;min-height:0;background:#161b22;border-radius:1.7vh;overflow:hidden;touch-action:none;user-select:none}
 .pad img{pointer-events:none;display:block;width:100%;height:100%;object-fit:contain}
 .pad button.pressed{transform:scale(.94);outline:3px solid #50eeae;filter:brightness(1.25)}
@@ -32,9 +33,6 @@ section.ready .note{display:none}
 .pad button.use{cursor:pointer}
 .pad img:not([src]){visibility:hidden}
 .pad .text{pointer-events:none;position:absolute;inset:0;display:flex;justify-content:center;align-items:center;white-space:pre-wrap;color:white;font-weight:650;font-size:2.5vh;font-family:"Segoe UI","Malgun Gothic",sans-serif;text-shadow:0 1px 3px black;line-height:1.05}
-.pad .plugin .text{align-items:end;padding-bottom:8%;font-size:2.45vh}
-.pad .plugin img{object-fit:contain;transform:scale(.75) translateY(-11%)}
-.pad .plugin:after{content:"iCUE";font:600 1.65vh "Segoe UI";padding:.3vh .8vh;background:#182a39;color:#bad2eb;position:absolute;right:.7vh;top:.5vh;border-radius:.5vh}
 .pad button:active{filter:brightness(1.2);transform:scale(.95)}
 section.empty{background-color:#080c12}
 section.empty button{background:#0f151c}
@@ -43,11 +41,11 @@ section.empty .note{background:#101823f2;box-shadow:none;font-size:2.5vh;opacity
 #msg:empty{display:none}
 </style></head><body><nav aria-label="장면">
 <button data-num="1" title="시계 · 달력 · 날씨" aria-label="1페이지 시계 · 달력 · 날씨">1</button>
-<button data-num="2" title="스트림덱" aria-label="2페이지 스트림덱">2</button>
-<button data-num="3" title="웹앱" aria-label="3페이지 웹앱">3</button>
+<button data-num="2" title="PC · 네트워크 · 오디오" aria-label="2페이지 PC · 네트워크 · 오디오">2</button>
+<button data-num="3" title="AI 작업 · 사용량 · 승인 대기" aria-label="3페이지 AI 작업 · 사용량 · 승인 대기">3</button>
 <button data-num="4" title="Edge Music" aria-label="4페이지 Edge Music">4</button>
-<button data-num="5" title="AI 작업 · 사용량 · 승인 대기" aria-label="5페이지 AI 작업 · 사용량 · 승인 대기">5</button>
-<button data-num="6" title="PC · 네트워크 · 오디오" aria-label="6페이지 PC · 네트워크 · 오디오">6</button>
+<button data-num="5" title="웹앱" aria-label="5페이지 웹앱">5</button>
+<button data-num="6" title="채팅 · 최근 알림" aria-label="6페이지 채팅 · 최근 알림">6</button>
 <button data-num="7" title="OneDrive 사진 앨범" aria-label="7페이지 OneDrive 사진 앨범">7</button>
 <button data-num="8" title="{{siteLabel}}" aria-label="8페이지 {{siteLabel}}">8</button>
 <button data-num="9" title="손글씨 메모" aria-label="9페이지 손글씨 메모">9</button>
@@ -60,7 +58,8 @@ section.empty .note{background:#101823f2;box-shadow:none;font-size:2.5vh;opacity
 <!-- CY -->
 <script>
 const a='http://127.0.0.1:17835/',b='http://127.0.0.1:17856/',pc=a+'?view=compact';
-const pages={4:[],5:[a+'activity',a+'usage',b+'approvals'],6:[pc,b+'network',b+'mixer']};
+const webAppsPage=5,chatPage=6;
+const pages={2:[pc,b+'network',b+'mixer'],3:[a+'activity',a+'usage',b+'approvals'],4:[]};
 const buttons=[...document.querySelectorAll('[data-num]')],main=document.querySelector('main');
 const host=window.chrome.webview,notify=s=>host.postMessage(String(s)),held=new Map();
 let active=1,nt,homeView,albumView,extraView,cyView;
@@ -79,16 +78,22 @@ function show(num){
  if(num>=9&&num<=10){extraView=mountExtra(main,num);return}
  if(pages[num]){
    for(const src of pages[num]){const f=document.createElement('iframe');f.src=src;f.title=src.split('/').pop();main.append(f)}
- }else{
-   main.className='deck p'+num;
-   for(let n=0;n<(num===2?6:3);n++){
+ }else if(num===chatPage){
+   // Edge Chat owns this surface. A delayed, inert hint replaces the old live keypad.
+   main.className='chat';
+   const hint=document.createElement('span');
+   hint.textContent='채팅이 표시되지 않으면 Edge Chat을 실행해 주세요.';
+   main.append(hint);
+ }else if(num===webAppsPage){
+   main.className='deck';
+   for(let n=0;n<3;n++){
     const box=document.createElement('section');box.id='s'+n;
     box.innerHTML='<div class="pad"></div><span class="note">Stream Deck 연결 중</span>';main.append(box);
    }
  }
 }
 function update(d){
- const box=document.getElementById('s'+(active===2?(d.slot%2)*3+Math.floor(d.slot/2):d.slot/2));if(!box)return;
+ const box=document.getElementById('s'+(d.slot/2));if(!box)return;
  const pad=box.firstElementChild;
  pad.replaceChildren();
  pad.style.setProperty('--cols',d.columns);pad.style.setProperty('--rows',d.rows);pad.style.setProperty('--ratio',d.columns+'/'+d.rows);
@@ -101,17 +106,16 @@ function update(d){
   key.append(im);label.className='text';
   if(d.labels[i]){label.textContent=d.labels[i];key.append(label)}
   if(d.titles[i]!==undefined){
-   key.className='use'+(d.unit===6&&d.labels[i]?' plugin':'');
+   key.className='use';
    key.setAttribute('aria-label',d.titles[i]);key.title=d.titles[i];
-   key.onclick=e=>{if(e.isTrusted&&active===dPage(d))notify('key:'+d.unit+':'+i+':'+d.ver)};
+   key.onclick=e=>{if(e.isTrusted&&active===webAppsPage)notify('key:'+d.unit+':'+i+':'+d.ver)};
   }else key.disabled=true;
   pad.append(key);
  }
 }
-function dPage(d){return d.unit<=6?2:3}
 host.addEventListener('message',e=>{
  let d=e.data;if(d.type==='cy'){cyView?.receive(d);return}if(d.type==='album'){albumView?.receive(d);return}if(d.type==='brief'||d.type==='spectrum'){homeView?.receive(d);return}if(d.type==='notice'){info(d.notice);return}if(d.type==='page'){show(d.page);confirmPage(d.id)}
- if(d.type==='icons'&&d.page===active)for(const i of d.list)update(i);
+ if(d.type==='icons'&&active===webAppsPage&&d.page===active)for(const i of d.list)update(i);
 });
 window.addEventListener('blur',releaseAll);
 buttons.forEach(k=>k.onclick=()=>notify(k.dataset.num));

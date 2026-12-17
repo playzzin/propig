@@ -1,4 +1,4 @@
-# Installs only this user's standalone Page 2 companion. Requires PowerShell 7 and the .NET 10 SDK.
+# Installs only this user's standalone Page 6 companion. Requires PowerShell 7 and the .NET 10 SDK.
 [CmdletBinding()]
 param(
     [switch]$EnableNotifications,
@@ -12,7 +12,7 @@ $work=Join-Path $root 'output'
 $out=Join-Path $work ("chat-publish-"+[guid]::NewGuid().ToString('N'))
 $intermediate=Join-Path $work 'chat-obj'
 $local=Join-Path $env:LOCALAPPDATA 'XeneonChat'
-$version='1.1.0'
+$version='1.2.0'
 $target=Join-Path $local "App-$version"
 $link=Join-Path ([Environment]::GetFolderPath('Startup')) 'Edge Chat.lnk'
 $oldLink=Test-Path -LiteralPath $link
@@ -32,7 +32,7 @@ if(!$VerifyOnly){
     if(Test-Path -LiteralPath $target){throw 'This version already exists. No files were changed.'}
     if($oldLink){
         $previous=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
-        $oldTargets=@('1.0.0','1.0.1') | ForEach-Object {Join-Path $local "App-$_\EdgeChat.exe"}
+        $oldTargets=@('1.0.0','1.0.1','1.1.0') | ForEach-Object {Join-Path $local "App-$_\EdgeChat.exe"}
         if($previous.TargetPath -notin $oldTargets -or $previous.Arguments -or !$AutoStart){
             throw 'A different startup shortcut already exists.'
         }
@@ -88,7 +88,7 @@ if($AutoStart){
     $shortcut=$shell.CreateShortcut($link)
     $shortcut.TargetPath=$exe
     $shortcut.WorkingDirectory=$target
-    $shortcut.Description='Edge Chat for XENEON EDGE page 2'
+    $shortcut.Description='Edge Chat for XENEON EDGE page 6'
     $shortcut.Save()
     $saved=$shell.CreateShortcut($link)
     if($saved.TargetPath -ne $exe -or $saved.Arguments){throw 'Shortcut verification failed.'}

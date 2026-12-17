@@ -16,9 +16,11 @@ static class Tests
             try{
                 var at=DateTimeOffset.Now;
                 var rect=new Rectangle(-1700,830,2560,720);
-                var s=new HostState("running","XENEON EDGE",2,rect.X,rect.Y,rect.Width,rect.Height,true,at);
+                var s=new HostState("running","XENEON EDGE",6,rect.X,rect.Y,rect.Width,rect.Height,true,at,6,6);
                 Check(s.Active(at,rect)&&Page.Content(rect)==new Rectangle(-1608,830,2468,720),"navigation rail");
-                Check(Enumerable.Range(1,10).All(i=>(s with {page=i}).Active(at,rect)==(i==2)),"only page 2");
+                Check(Enumerable.Range(1,10).All(i=>(s with {page=i,shownPage=i}).Active(at,rect)==(i==6)),"only page 6");
+                Check(!(s with {shownPage=5}).Active(at,rect)&&!(s with {chatPage=0}).Active(at,rect),
+                    "no overlay on a pending transition or legacy dashboard");
                 Check(!s.Active(at.AddSeconds(6),rect)&&!s.Active(at,Rectangle.Empty)&&
                     !(s with {status="closed"}).Active(at,rect)&&!(s with {fullScreen=false}).Active(at,rect),"missing, moved and stale");
                 Check(Services.Items.Length==8 && Services.Get("doit")==null && Services.Get("duet")!.Web=="https://claude.ai/duet","Claude Duet only");

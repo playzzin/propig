@@ -7,7 +7,7 @@ using Windows.ApplicationModel;
 
 namespace XeneonDashboard;
 
-// Only the page 5 WebView may request an app switch. The loopback web
+// Only the AI activity WebView may request an app switch. The loopback web
 // service has no window-control endpoint. Never accept paths, URLs or HWNDs.
 internal sealed class TaskWindows(Func<bool> onPage,Func<bool> foreground)
 {

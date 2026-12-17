@@ -17,7 +17,7 @@ button.primary{background:var(--mint);color:#08271f;border:0}
 svg{display:block;flex:none;width:35px;height:35px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 h1,h2,p{margin:0}h1{font-size:45px;letter-spacing:-2px}h2{font-size:34px}small,.sub{font-size:24px;color:var(--muted);font-weight:500}
 section{height:100vh;width:100vw}
-.row{display:flex;align-items:center;gap:18px}.space{flex:1}.quiet{background:transparent;border-color:transparent;color:var(--muted)}.plain{background:#12212d;border-color:transparent}.lit{color:var(--mint);background:#11302f;border-color:#24534e}
+.row{display:flex;align-items:center;gap:18px}.space{flex:1}.quiet{background:transparent;border-color:transparent;color:var(--muted)}.lit{color:var(--mint);background:#11302f;border-color:#24534e}
 #main{padding:18px 35px 30px;display:grid;grid-template-columns:1.49fr 1fr;gap:34px}
 .pane{min-height:0;display:grid;grid-template-rows:94px minmax(0,1fr);row-gap:12px}
 #apps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:1fr 1fr;gap:18px}
@@ -60,7 +60,7 @@ section{height:100vh;width:100vw}
 <body>
 <section id="main">
  <div class="pane">
-  <div class="row" id="brand"><span id="brandIcon"></span><h1>채팅</h1><div class="space"></div><button class="quiet" id="prefs">연결 설정</button><button class="plain" id="deck">기존 2페이지</button></div>
+  <div class="row" id="brand"><span id="brandIcon"></span><h1>채팅</h1><div class="space"></div><button class="quiet" id="prefs">연결 설정</button></div>
   <div id="apps"></div>
  </div>
  <div class="pane" id="side">
@@ -73,7 +73,6 @@ section{height:100vh;width:100vw}
  <div class="row"><span class="space"><h2>Windows 알림</h2><small id="source">알림 연결 중</small></span><button id="allow">알림 연결</button></div>
  <div class="row"><span class="space"><h2>최근 알림</h2><small>최근 24시간 중 최대 20건을 표시합니다. 내용은 45초 뒤 또는 화면을 떠날 때 다시 가립니다.</small></span><button id="clear">여기서만 비우기</button></div>
  <p>각 타일과 알림은 PC 앱이나 기본 브라우저로 열립니다. ‘여기서만 비우기’는 실행 중인 채팅 화면에만 적용됩니다.</p>
- <p>기존 2페이지를 선택한 뒤 다른 페이지를 다녀오면 채팅이 다시 표시됩니다.</p>
 </section>
 <section id="sorting" class="dialog" hidden><h1>앱 순서 변경</h1><p>위치를 맞바꿀 앱 두 개를 차례로 눌러 주세요.</p><div id="sort"></div><footer class="row"><button id="cancelOrder">취소</button><button id="saveOrder" class="primary">순서 저장</button></footer></section>
 <div id="alert" role="status" hidden></div>
@@ -167,7 +166,6 @@ section{height:100vh;width:100vw}
  $("closePrefs").onclick=()=>send("home");
  $("allow").onclick=()=>send("switchBell");
  $("privacy").onclick=()=>send(showing?"mask":"reveal");
- $("deck").onclick=()=>send("deck");
  $("clear").onclick=()=>send("clear");
  host.addEventListener("message",({data:m})=>{
    if(m.type==="apps"){apps=m.apps;enabled=m.enabled;drawApps()}

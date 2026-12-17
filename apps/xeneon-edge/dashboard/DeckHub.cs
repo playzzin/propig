@@ -7,6 +7,7 @@ namespace XeneonDashboard;
 
 sealed class DeckHub
 {
+    public const int WebAppsPage=5;
     public record Unit(int index,string id,int columns,int rows,int page,int slot);
     sealed record Profile(string id,string dir,string[] layers);
     sealed class Panel(Unit cfg)
@@ -32,7 +33,10 @@ sealed class DeckHub
     {
         var units=JsonSerializer.Deserialize<Unit[]>(File.ReadAllBytes(Path.Combine(dir,"units.json")))!;
         var initial=Read(Path.Combine(dir,"selected.json"));
-        panels=units.ToDictionary(u=>u.index,u=>new Panel(u));
+        // units.json stores the original layout. Only the web app row moves to the new layout.
+        // Never load the retired page 2 keys or rewrite the user's Stream Deck profiles.
+        panels=units.Where(u=>u.page is 3 or WebAppsPage)
+            .ToDictionary(u=>u.index,u=>new Panel(u with {page=WebAppsPage}));
         foreach(string d in Directory.EnumerateDirectories(Path.Combine(el,"ProfilesV3"),"*.sdProfile")){
             var root=Read(Path.Combine(d,"manifest.json"));
             string key=Str(root["Device"]?["UUID"]);

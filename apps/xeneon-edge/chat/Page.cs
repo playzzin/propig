@@ -6,12 +6,13 @@ using Windows.Devices.Display.Core;
 namespace EdgeChat;
 
 record HostState(string? status, string? monitor, int page, int X, int Y, int Width, int Height,
-    bool fullScreen, DateTimeOffset updated)
+    bool fullScreen, DateTimeOffset updated, int shownPage, int chatPage)
 {
     public bool Active(DateTimeOffset now, Rectangle monitorBounds)
     {
         var lag = (now - updated).TotalSeconds;
-        return status == "running" && monitor == "XENEON EDGE" && fullScreen && page == 2 &&
+        return status == "running" && monitor == "XENEON EDGE" && fullScreen &&
+               chatPage == 6 && page == chatPage && shownPage == page &&
                lag is >= -1 and <= 5 && monitorBounds == new Rectangle(X, Y, Width, Height);
     }
 }
@@ -36,7 +37,7 @@ sealed class Page
     public void CheckBoard(nint window)
     {
         // Restore only our board, never the host, and never fight an unrelated foreground window.
-        if(hostWindow==0 || !IsWindowVisible(window) || !HostPresent || Edge.IsEmpty || Suppressed)return;
+        if(hostWindow==0 || !IsWindowVisible(window) || !HostPresent || Edge.IsEmpty)return;
         var work=Work;
         var top=At(new Point(work.Left+45,work.Top+35));
         if(top==hostWindow || (top==window && !IsTopmost(window)))RaiseBoard(window);
@@ -46,7 +47,6 @@ sealed class Page
     public Rectangle Edge { get; private set; }
     public int Current { get; private set; }
     public bool HostPresent { get; private set; }
-    public bool Suppressed { get; set; }
     public Rectangle Work => Content(Edge);
     public static Rectangle Content(Rectangle edge)
     {
@@ -99,7 +99,6 @@ sealed class Page
                 last=JsonSerializer.Deserialize<HostState>(file);
                 stamp=modified;
                 Current=last?.page??0;
-                if(Current!=2) Suppressed=false;
                 probe=0;
             }
             if(Edge.IsEmpty) return false;
@@ -107,10 +106,10 @@ sealed class Page
                 HostPresent=HostVisible(Edge);
                 probe=Environment.TickCount64+850;
             }
-            return !Suppressed && HostPresent && last?.Active(DateTimeOffset.Now,Edge)==true;
+            return HostPresent && last?.Active(DateTimeOffset.Now,Edge)==true;
         } catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException) {
             // Concurrent WriteAllText rewrites the whole file. Retain only a very recent sample.
-            return !Suppressed && HostPresent && last?.Active(DateTimeOffset.Now,Edge)==true &&
+            return HostPresent && last?.Active(DateTimeOffset.Now,Edge)==true &&
                    (DateTimeOffset.Now-last.updated).TotalMilliseconds<2200;
         }
     }

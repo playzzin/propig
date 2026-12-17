@@ -3,7 +3,9 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <AssemblyName>EdgeChat</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
+    <!-- install.ps1 redirects intermediate output. Keep earlier in-tree builds out of the compile glob. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

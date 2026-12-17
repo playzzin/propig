@@ -25,6 +25,8 @@ static class Program
         return screens.Length==1?screens[0]:null;
     }
     public const int PageCount=10;
+    public const int ActivityPage=3;
+    public const int ChatPage=6;
     public static int Knob(int page,string text)
     {
         if(text.Length==0||!char.IsDigit(text[^1]))return page;
@@ -128,7 +130,11 @@ sealed class DashboardWindow:Form
             item.Shown=shown;
             item.ElapsedMs=Environment.TickCount64-item.started;
         }
-        if(id==changeId)shownPage=shown;
+        if(id==changeId && shown==page){
+            shownPage=shown;
+            // Let Edge Chat attach only after the new surface has been painted.
+            Report();
+        }
     }
     void Turned()
     {
@@ -153,7 +159,9 @@ sealed class DashboardWindow:Form
         if(page==n)return;
         if(history.Count>=64)history.Dequeue();
         history.Enqueue(new(++changeId,page,n,stamp==0?"select":lastWay,stamp));
-        page=n;versions.Clear();live.Clear();if(page is 2 or 3)hub?.Refresh(page);Music();
+        page=n;shownPage=0;versions.Clear();live.Clear();
+        if(page==DeckHub.WebAppsPage)hub?.Refresh(page);
+        Music();
         web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="page",page=n,id=changeId}));
         home?.Activate(n==1);
         photos?.Activate(n==7);
@@ -164,7 +172,7 @@ sealed class DashboardWindow:Form
     {
         if(!ready||IsDisposed)return;
         Turned();
-        if(page is 2 or 3 && hub?.Pack(page,versions) is string data)
+        if(page==DeckHub.WebAppsPage && hub?.Pack(page,versions) is string data)
             web.CoreWebView2.PostWebMessageAsJson(data);
     }
     void Watch()
@@ -202,7 +210,7 @@ sealed class DashboardWindow:Form
         var b=Bounds;
         Program.Report(new {status="running",monitor="XENEON EDGE",reconnects,page,b.X,b.Y,b.Width,b.Height,
             fullScreen=b==area&&Screen.FromControl(this).Bounds==area, WindowState=WindowState.ToString(),live,
-            turnCount,lastWay,shownPage,history,pageCount=Program.PageCount,musicStatus,cy=page==8?cy?.Status:null,album=page==7?photos?.Status:null,briefing=page==1?home?.Status:null,decks=hub?.Summary(),updated=DateTimeOffset.Now});
+            turnCount,lastWay,shownPage,history,chatPage=Program.ChatPage,pageCount=Program.PageCount,musicStatus,cy=page==8?cy?.Status:null,album=page==7?photos?.Status:null,briefing=page==1?home?.Status:null,decks=hub?.Summary(),updated=DateTimeOffset.Now});
     }
     readonly Action displayChanged;
     bool parked;
@@ -234,7 +242,7 @@ sealed class DashboardWindow:Form
             lastTurn=File.GetLastWriteTimeUtc(turn).Ticks;
             sync.Start();
             if(page==1)home?.Activate(true);
-            if(page is 2 or 3){versions.Clear();hub?.Refresh(page);}
+            if(page==DeckHub.WebAppsPage){versions.Clear();hub?.Refresh(page);}
             if(page==4)Music();
             if(page==7)photos?.Message("album:open");
             if(page==8)cy?.Activate(true);
@@ -271,7 +279,7 @@ sealed class DashboardWindow:Form
             core.Settings.IsSwipeNavigationEnabled=false;
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
             var taskWindows=new TaskWindows(
-                ()=>ready&&!parked&&!IsDisposed&&Visible&&page==5&&shownPage==5,
+                ()=>ready&&!parked&&!IsDisposed&&Visible&&page==Program.ActivityPage&&shownPage==Program.ActivityPage,
                 ()=>IsHandleCreated&&TaskWindows.GetForegroundWindow()==Handle);
             core.FrameCreated+=(_,e)=>taskWindows.Attach(e.Frame);
             core.NavigationStarting+=(_,e)=>{
@@ -299,7 +307,7 @@ sealed class DashboardWindow:Form
                 else if(page==1&&text=="home-layout-ok")home.LayoutReady=true;
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);
                 else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")||text.StartsWith("gcal:")))home.DayMessage(text);
-                else if(text.StartsWith("key:") && text.Length<36)
+                else if(page==DeckHub.WebAppsPage && !parked && text.StartsWith("key:") && text.Length<36)
                 {
                     var parts=text.Split(':');
                     if(parts.Length==4 && int.TryParse(parts[1],out var id) && int.TryParse(parts[2],out var key)&&int.TryParse(parts[3],out var v)){

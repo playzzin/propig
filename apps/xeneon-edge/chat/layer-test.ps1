@@ -1,5 +1,5 @@
 # PowerShell 7.7+. Simulated windows outside the virtual desktop. Never drive the real dashboard.
-param([string]$AssemblyPath=(Join-Path $env:LOCALAPPDATA 'XeneonChat\App-1.1.0\EdgeChat.dll'))
+param([string]$AssemblyPath=(Join-Path $env:LOCALAPPDATA 'XeneonChat\App-1.2.0\EdgeChat.dll'))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'

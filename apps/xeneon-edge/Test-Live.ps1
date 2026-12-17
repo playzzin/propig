@@ -31,7 +31,9 @@ function Get-EdgeSample {
     Confirm-EdgeValue ($screen.pageCount -eq 10 -and $screen.page -in 1..10 -and
         $screen.page -eq $screen.shownPage) 'Page switch is incomplete.'
     Confirm-EdgeValue ($overlay.ready -and $overlay.host -and $overlay.monitor -and
-        $overlay.page -eq $screen.page -and $overlay.visible -eq ($screen.page -eq 2)) 'Chat overlay and dashboard disagree.'
+        $screen.chatPage -eq 6 -and $overlay.page -eq $screen.page -and
+        $overlay.visible -eq ($screen.page -eq 6) -and $overlay.onSurface -eq $overlay.visible) 'Chat overlay and dashboard disagree.'
+    Confirm-EdgeValue (@($screen.decks | Where-Object { $_.d -le 6 }).Count -eq 0) 'Legacy keypad still loaded.'
     if ($screen.page -eq 1) {
         Confirm-EdgeValue ($screen.briefing.layoutReady -and $screen.briefing.plannerReady) 'Home is not ready.'
     }

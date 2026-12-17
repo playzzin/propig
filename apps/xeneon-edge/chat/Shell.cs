@@ -9,7 +9,7 @@ sealed partial class Shell:Form
     readonly Page page=new();
     readonly Inbox inbox=new();
     readonly System.Windows.Forms.Timer timer=new(){Interval=130};
-    readonly NotifyIcon tray=new(){Text="Edge Chat · 제논엣지 2번",Icon=SystemIcons.Application};
+    readonly NotifyIcon tray=new(){Text="Edge Chat · 제논엣지 6번",Icon=SystemIcons.Application};
     readonly WebView2 board=new(){Dock=DockStyle.Fill,DefaultBackgroundColor=Color.FromArgb(9,15,23)};
     readonly bool fixture;
     readonly string webDir;
@@ -18,7 +18,7 @@ sealed partial class Shell:Form
     int request;
     string? lastLaunch;
     long launchAt;
-    bool ready, revealing, reading, paused, starting, locked, exiting;
+    bool ready, revealing, reading, starting, locked, exiting;
     long revealUntil, nextPoll,nextReport,nextFind,nextAttempt,nextLayer;
     protected override bool ShowWithoutActivation=>true;
     public Shell(bool fixture=false)
@@ -34,11 +34,8 @@ sealed partial class Shell:Form
         Controls.Add(board);
         DpiChanged+=(_,e)=>{if(board.CoreWebView2!=null)board.ZoomFactor=96d/e.DeviceDpiNew;};
         var menu=new ContextMenuStrip();
-        menu.Items.Add("채팅 다시 표시",null,(_,_)=>{paused=false;page.Suppressed=false;});
-        menu.Items.Add("기존 2페이지 사용",null,(_,_)=>{paused=true;LeavePage();});
         menu.Items.Add("Edge Chat 종료",null,(_,_)=>Close());
         tray.ContextMenuStrip=menu;
-        tray.DoubleClick+=(_,_)=>{paused=false;page.Suppressed=false;};
         timer.Tick+=(_,_)=>TickPage();
         FormClosed+=(_,_)=>{
             exiting=true;timer.Stop();tray.Visible=false;
@@ -85,7 +82,7 @@ sealed partial class Shell:Form
             if(page.Edge.IsEmpty)page.Locate();
             nextFind=now+4000;
         }
-        bool active=page.ShouldShow() && !paused && !locked;
+        bool active=page.ShouldShow() && !locked;
         if(!active && Visible)LeavePage();
         if(!ready && !starting && now>=nextAttempt && !page.Edge.IsEmpty)InitBoard();
         if(active && ready && !Visible){
@@ -101,7 +98,7 @@ sealed partial class Shell:Form
         if(now>=nextPoll || revealing && now>revealUntil){
             if(revealing && now>revealUntil)Mask();
             nextPoll=now+(Visible?1500:6000);
-            if(ready && !locked && !paused && (Visible || options.Enabled))RefreshFeed();
+            if(ready && !locked && (Visible || options.Enabled))RefreshFeed();
         }
         if(now>=nextReport){
             nextReport=now+2500;
@@ -196,10 +193,9 @@ sealed partial class Shell:Form
             string Get(string prop)=>node.TryGetProperty(prop,out var v)?v.GetString()??"":"";
             var action=Get("action");
             if(action=="ready"){ready=true;nextPoll=0;ListApps();return;}
-            if(!ready||!Visible||locked||paused||(!fixture && !page.ShouldShow()))return;
+            if(!ready||!Visible||locked||(!fixture && !page.ShouldShow()))return;
             switch(action){
                 case "home":Home();ListApps();break;
-                case "deck":page.Suppressed=true;LeavePage();break;
                 case "mask":Mask();RefreshFeed();break;
                 case "reveal":
                     if(!options.Enabled)return;

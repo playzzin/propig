@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const read=f=>fs.readFileSync(path.join(import.meta.dirname,f),'utf8');
 const html=read('Board.html');
-const out=path.resolve('output/edge-chat-110');
+const out=path.resolve('output/edge-chat-120');
 fs.mkdirSync(out,{recursive:true});
 const apps=['kakao','slack','telegram','pickle','muse','duet','dots','grok'].map((id,i)=>({
  id,name:['카카오톡','슬랙','텔레그램','피클','뮤즈','클로드 듀엣','닷츠','그록봇'][i],
@@ -72,10 +72,10 @@ const apps=['kakao','slack','telegram','pickle','muse','duet','dots','grok'].map
    await p.locator('#sort button').nth(0).tap();await p.locator('#sort button').nth(7).tap();
    await tap('#saveOrder');assert.equal((await sent()).text,'grok,slack,telegram,pickle,muse,duet,dots,kakao');
    await home();
-   await tap('#deck');assert.equal((await sent()).action,'deck');
+   assert.equal(await p.locator('#deck').count(),0);
    await emit({type:'feed',enabled:true,list:[],source:'Allowed',revealing:false});
    await check('empty');assert.ok(await p.locator('#privacy').isDisabled());
    assert.deepEqual(bad,[]);
-   console.log('PASS 2468x720, 8 external-only targets, 5 full alerts, no grouping, hidden content, settings, ordering, deck, 0 network');
+   console.log('PASS 2468x720, 8 external-only targets, 5 full alerts, no grouping, hidden content, settings, ordering, no legacy deck, 0 network');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
