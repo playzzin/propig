@@ -24,6 +24,7 @@ static class CloudTests
     }
     static async Task Play()
     {
+        await MailTests.Run(Expect);
         var root=Directory.CreateTempSubdirectory("xeneon-cloud-tests-").FullName;
         var dir=Path.Combine(root,"Briefing");
         var cloud=new FakeGoogle();GoogleHttp.Transport=cloud;
@@ -34,11 +35,18 @@ static class CloudTests
         await vault.StoreAsync("identity",GoogleTasksLogin.IdentityHash("person@example.test"));
         Expect(!Directory.EnumerateFiles(Path.Combine(dir,"GoogleTasks")).Any(f=>File.ReadAllText(f).Contains("refresh")),"sign-in is encrypted");
         JsonElement view=default;var receipts=new Dictionary<string,string?>();
+        int mailReads=0;
+        Task<MailSnapshot> FakeMail(string folder,string account,CancellationToken stop){
+            mailReads++;
+            if(mailReads>1)throw new UnauthorizedAccessException();
+            return Task.FromResult(new MailSnapshot("person@example.test",42,
+                [new("1234abcd","Fixture","Test subject",null,true)],[],DateTimeOffset.Now));
+        }
         using var home=new Briefing(root,json=>{
             var d=JsonSerializer.Deserialize<JsonElement>(json);
             if(d.GetProperty("type").GetString()!="brief")return;
             view=d;if(d.GetProperty("receipt").GetString() is string r)receipts[r]=d.GetProperty("refusal").GetString();
-        });
+        }){ReadMail=FakeMail};
         async Task Until(Func<bool> done,string what,int seconds=12){
             var end=DateTime.UtcNow.AddSeconds(seconds);
             while(!done()){if(DateTime.UtcNow>end)throw new Exception("timeout: "+what);await Task.Delay(20);}
@@ -56,6 +64,17 @@ static class CloudTests
         home.Activate(true);
         await Until(()=>view.ValueKind==JsonValueKind.Object&&Todo().GetProperty("items").GetArrayLength()==1&&State()=="idle","first automatic sync");
         Expect(Todo().GetProperty("signed").GetBoolean()&&Todo().GetProperty("link").GetString()=="linked"&&cloud.Lists.Count==3,"signed in without a browser");
+
+        JsonElement Mail()=>view.GetProperty("mail");
+        home.Activate(false);home.Activate(true);
+        Expect(Mail().GetProperty("count").GetInt32()==42&&Mail().GetProperty("recent").ValueKind==JsonValueKind.Null,"count only on home");
+        home.MailMessage("mail:show");
+        Expect(Mail().GetProperty("recent").GetArrayLength()==1&&!view.GetRawText().Contains("person@example.test"),"headers on request only");
+        home.MailMessage("mail:hide");home.MailMessage("mail:refresh");
+        Expect(mailReads==1&&!JsonSerializer.Serialize(home.Status).Contains("Test subject"),"no hidden refresh or mail on disk status");
+        home.MailMessage("mail:show");home.MailMessage("mail:refresh");
+        Expect(mailReads==2&&Mail().GetProperty("state").GetString()=="link"&&Mail().GetProperty("count").ValueKind==JsonValueKind.Null,"clear stale inbox on permission failure");
+        home.MailMessage("mail:hide");
 
         var note=Plan(new{op="put",id="",item=new{kind="note",title="자동 전송"}});
         Expect(receipts[note]==null&&Todo().GetProperty("waiting").GetInt32()==1,"saved at once, then waiting");

@@ -287,7 +287,7 @@ sealed class DashboardWindow:Form
             };
             home=new Briefing(Program.DataFolder,json=>{
                 if(ready && page==1 && !IsDisposed)core.PostWebMessageAsJson(json);
-            });
+            }){ReadMail=MailReader.Read};
             home.InitReminders(()=>!parked&&!IsDisposed&&Visible&&Bounds==area&&Screen.FromControl(this).Bounds==area?area:null);
             photos=new PhotoAlbum(Program.DataFolder,json=>{
                 if(ready&&page==7&&!IsDisposed)core.PostWebMessageAsJson(json);
@@ -305,6 +305,7 @@ sealed class DashboardWindow:Form
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
                 else if(page==1&&text=="home-layout-ok")home.LayoutReady=true;
+                else if(page==1&&shownPage==1&&!parked&&text.StartsWith("mail:"))home.MailMessage(text);
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);
                 else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")||text.StartsWith("gcal:")))home.DayMessage(text);
                 else if(page==DeckHub.WebAppsPage && !parked && text.StartsWith("key:") && text.Length<36)

@@ -36,12 +36,12 @@ function mountPlanner(app, picture, condition) {
   const keyOf=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
   const dateOf=s=>new Date(s+'T12:00:00');
   const textOf=d=>(d.getMonth()+1)+'월 '+d.getDate()+'일';
-  const names={tasks:'오늘 할 일',events:'오늘 일정',notes:'오늘 메모',habits:'오늘 습관',weather:'날씨',calendar:'달력',weekly:'이번 주 일정',alarms:'알람'};
+  const names={tasks:'오늘 할 일',events:'오늘 일정',notes:'오늘 메모',habits:'오늘 습관',mail:'받은 메일',weather:'날씨',calendar:'달력',weekly:'이번 주 일정',alarms:'알람'};
 
   const monthOf=d=>d.slice(0,7)+'-01';
   const hm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
   today=keyOf(screenNow);
-  const state={view:'calendar',day:today,month:monthOf(today),mode:'hour',hour:0,period:'today'};
+  const state={view:'calendar',day:today,month:monthOf(today),mode:'hour',hour:0,period:'today',mailTab:'recent'};
   function paintIcons(){
     for(const el of all('[data-lucide]')){
       const svg=homeIcons[el.dataset.lucide];
@@ -155,7 +155,14 @@ function mountPlanner(app, picture, condition) {
     const dayList=calendar[today]||[];
     const next=dayList.find(e=>!e.full&&e.end>screenNow)||dayList[0];
     const due=habits.filter(a=>planned(a,today)),n=due.filter(a=>marked(a,today)).length;
+    const mail=data.mail;
+    const badge=Number.isInteger(mail?.count)?mail.count.toLocaleString('ko-KR')+'통':'–';
+    const stamp=mail?.updated?hm(new Date(mail.updated)):'';
+    const caption=mail?.state==='loading'?'Gmail 확인 중':stamp?'안 읽음 · '+stamp+' 확인':
+      mail?.state==='offline'?'다시 확인':mail?.state==='account'?'계정 확인':mail?.state==='setup'||mail?.state==='link'?'연결 확인':'Gmail 확인 중';
+    get('[data-open=mail]').dataset.unread=String(mail?.count>0);
     const rows={
+      mail:[caption,badge],
       tasks:[remaining[0]?.title||(tasks.length?'모두 완료':'할 일 추가'),tasks.length-remaining.length+' / '+tasks.length],
       events:[next?next.time+' '+next.title:covered(today)?'일정 없음':'캘린더 확인',dayList.length+'건'],
       notes:[notes[0]?.title.split(String.fromCharCode(10))[0]||'빠른 메모',notes.length+'개'],
@@ -173,7 +180,15 @@ function mountPlanner(app, picture, condition) {
     }
   }
   function change(patch){
+    const wasMail=state.view==='mail';
     Object.assign(state,patch);
+    const isMail=state.view==='mail';
+    if(wasMail!==isMail){
+      if(!isMail&&data.mail)data.mail={...data.mail,recent:null,unread:null};
+      state.mailTab='recent';
+    }
+    if(isMail&&patch.view==='mail')notify('mail:show');
+    if(wasMail&&!isMail)notify('mail:hide');
     draw(true);
   }
   all('[data-open]').forEach(node=>{
@@ -293,7 +308,7 @@ function mountPlanner(app, picture, condition) {
     modal.hidden=false;modal.replaceChildren();
     modal.append(make('strong','',title),make('p','',detail));
     const row=make('div','edit-row');
-    const close=()=>{modal.hidden=true;modal.replaceChildren();};
+    const close=()=>{modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;};
     for(const [label,fn,style] of actions)row.append(btn(style||'',label,()=>{close();fn?.();},label));
     modal.append(row);
   }
@@ -653,6 +668,38 @@ function mountPlanner(app, picture, condition) {
     $('issue').textContent='{{city}} · '+(current?(age(c.time)>45?'이전 ':'')+c.time.slice(11,16)+' 기준':'갱신 대기');
     get('.hub-forecast').setAttribute('aria-label','날씨 예보 '+get('.hub-forecast').innerText);
   }
+  function mailList(){
+    const mail=data.mail;
+    switches('mailTab',[['recent','최근'],['unread','안 읽음']]);
+    const refresh=btn('mail-refresh','메일 새로고침',()=>notify('mail:refresh'));
+    refresh.innerHTML='<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10A8.2 8.2 0 0 0 5 7L3 10M3 4v6h6M4 14a8.2 8.2 0 0 0 15 3l2-3m0 6v-6h-6"/></svg>';
+    refresh.disabled=mail?.state==='loading'||mail?.state==='setup';
+    tools.append(refresh);
+    const issue={
+      offline:'Gmail을 불러오지 못했어요.\n잠시 후 새로고침을 눌러 주세요.',
+      link:'Codex의 Gmail 연결을 확인해 주세요.',
+      setup:'아래 Google 연결에서 일정 계정을 연결해 주세요.',
+      account:'Gmail과 일정의 Google 계정이 달라요.\nCodex의 Gmail 연결을 확인해 주세요.'
+    }[mail?.state];
+    if(issue){empty(issue);return;}
+    const rows=mail?.[state.mailTab];
+    if(!rows){empty('Gmail을 확인하고 있어요.');return;}
+    if(!rows.length){empty(state.mailTab==='unread'?'안 읽은 메일이 없어요.':'받은 메일이 없어요.');return;}
+    for(const m of rows){
+      const at=m.sent?new Date(m.sent):null;
+      const when=!at?'':keyOf(at)===today?hm(at):keyOf(at)===shift(today,-1)?'어제':textOf(at);
+      const title=make('span','',m.subject), sender=make('b','',m.sender);
+      title.dir=sender.dir='auto';
+      const detail=()=>{
+        const stamp=at?at.toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})+'\n\n':'';
+        dialog(m.sender,stamp+m.subject,[['닫기'],['Gmail에서 열기',()=>notify('mail:open:'+m.id),'primary']]);
+        modal.dataset.mail=m.id;
+      };
+      const row=btn('mail-row'+(m.unread?' unread':''),(m.unread?'안 읽음, ':'')+m.sender+', '+m.subject,detail,
+        make('i','mark'),sender,make('time','',when),title);
+      body.append(row);
+    }
+  }
   function draw(reset=false){
     const pos=reset?0:body.scrollTop;
     tools.replaceChildren();body.replaceChildren();
@@ -664,12 +711,16 @@ function mountPlanner(app, picture, condition) {
     else if(state.view==='weekly')drawWeek();
     else if(state.view==='weather')forecast();
     else if(state.view==='habits')habitView();
+    else if(state.view==='mail')mailList();
     else entries();
     paintIcons();body.scrollTop=pos;
   }
   function receive(d){
     if(disposed)return;
     data=d;loaded=true;screenNow=new Date();
+    if(modal.dataset.mail&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===modal.dataset.mail)){
+      modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;
+    }
     ingest();
     if(d.receipt&&d.receipt===pending?.id){
       clearTimeout(sendTimer);const done=pending.after;pending=null;

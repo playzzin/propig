@@ -27,7 +27,7 @@ sealed partial class Briefing:IDisposable
         Directory.CreateDirectory(dir);
         send=post;board=new HomeBoard(dir);
         ReadTodo();StartCloud();weather=Cache(DisplayProfile.CachePrefix+"-sky.json");air=Cache(DisplayProfile.CachePrefix+"-particles.json");
-        poll.Tick+=(_,_)=>Refresh();
+        poll.Tick+=(_,_)=>{Refresh();RefreshMail();};
         audio.Tick+=(_,_)=>{
             if(!enabled)return;
             var data=bands.Current;
@@ -37,7 +37,7 @@ sealed partial class Briefing:IDisposable
         };
     }
     public object Status=>new{
-        homeVersion="1.0.0",layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
+        homeVersion="1.1.0",mail=MailState,layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
         calendar=calendar.HasValue,lastSync=SyncStamp(),sync=SyncState,tasks=TaskState,lastTaskSync=todo.lastSync,analyser=bands.Available,frames=bands.Frames
     };
     static string? When(JsonElement? data){
@@ -75,7 +75,7 @@ sealed partial class Briefing:IDisposable
         lastCalendar=write;calendar=updated;CalendarChanged();return true;
     }
     void Publish(){
-        if(!disposed&&enabled)send(JsonSerializer.Serialize(new{type="brief",board=board.Data,blocked=board.Blocked,receipt,refusal,weather,air,calendar,todo=ListView(),state=SyncState}));
+        if(!disposed&&enabled)send(JsonSerializer.Serialize(new{type="brief",board=board.Data,blocked=board.Blocked,receipt,refusal,weather,air,calendar,todo=ListView(),mail=MailView(),state=SyncState}));
     }
     async void Refresh()
     {
@@ -96,8 +96,8 @@ sealed partial class Briefing:IDisposable
     public void Activate(bool on)
     {
         enabled=on;
-        if(!on){poll.Stop();audio.Stop();bands.Stop();return;}
-        ReadCalendar();Publish();Refresh();
+        if(!on){PauseMail();poll.Stop();audio.Stop();bands.Stop();return;}
+        ReadCalendar();Publish();Refresh();RefreshMail();
         if(todo.lastSync is not {} last||DateTimeOffset.Now-last>TimeSpan.FromMinutes(1))Soon(0);
         poll.Start();audio.Start();
     }

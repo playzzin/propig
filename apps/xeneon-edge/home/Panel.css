@@ -32,7 +32,23 @@
 #home [data-open="events"],#home [data-view="events"]{--kind:var(--blue)}
 #home [data-open="notes"],#home [data-view="notes"]{--kind:var(--amber)}
 #home [data-open="habits"],#home [data-view="habits"]{--kind:var(--violet)}
-#home .hub-menu{display:grid;grid-template-rows:repeat(4,1fr);padding:.66cqw;gap:.3cqw}
+#home [data-open="mail"],#home [data-view="mail"]{--kind:var(--coral)}
+#home .hub-menu{display:grid;grid-template-rows:repeat(5,minmax(0,1fr));padding:.57cqw .66cqw;gap:.22cqw}
+#home .hub-menu .hub-square{width:2.14em}
+#home .hub-menu .hub-name{font-size:.98em;gap:.02em}
+#home .hub-menu [data-open="mail"][data-unread=true] b{color:var(--kind);font-variant-numeric:tabular-nums}
+#home .hub-info[data-view="mail"] #hub-tools button{font-size:.79em}
+#home .hub-info[data-view="mail"] #hub-tools .mail-refresh{width:9.3vh;padding:0}
+#home #hub-content .mail-row{display:grid;flex:none;grid-template-columns:.48em minmax(0,1fr) auto;grid-template-rows:1fr 1fr;align-items:center;gap:0 .44em;height:15.65vh;padding:.35em .32em .35em .1em;border-top:1px solid var(--line);border-radius:0;text-align:left}
+#home .mail-row .mark{grid-row:1/3;width:.34em;aspect-ratio:1;border-radius:50%}
+#home .mail-row.unread .mark{background:var(--kind)}
+#home .mail-row b,#home .mail-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#home .mail-row b{font-size:.9em;font-weight:550}
+#home .mail-row.unread b{font-weight:750}
+#home .mail-row time{font-size:.69em;color:var(--mut);font-variant-numeric:tabular-nums}
+#home .mail-row span{grid-column:2/-1;color:var(--mut);font-size:.79em}
+#home .mail-row.unread span{color:var(--ink)}
+#home #h-dialog[data-mail] strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #home .hub-menu button{display:grid;grid-template-columns:auto 1fr auto auto;gap:.56em;text-align:left;padding:.3em .58em;position:relative}
 #home .hub-menu button[aria-pressed="true"]{background:color-mix(in srgb,var(--kind) 12%,var(--sheet))}
 #home .hub-menu button[aria-pressed="true"] b,#home .hub-menu button[aria-pressed="true"]>svg{color:var(--kind)}

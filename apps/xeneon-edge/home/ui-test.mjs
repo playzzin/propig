@@ -82,7 +82,55 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.deepEqual(await page.locator('#wk-days small').allTextContents(),[...'월화수목금토일']);
   assert.equal(await label('#hub-title'),'2026년 12월');
   assert.deepEqual(await page.locator('.wk-metrics b').allTextContents(),['20%','61%','보통47','좋음12']);
+  const recent=[
+    {id:'11223344',sender:'하늘 디자인',subject:'12월 시안 검토 요청',sent:time,unread:true},
+    {id:'22334455',sender:'모임 운영팀',subject:'연말 일정과 참석 안내',sent:today+'T08:42',unread:true},
+    {id:'33445566',sender:'기록 보관소',subject:'주간 활동 보고서가 도착했습니다',sent:'2026-12-13T18:04',unread:false},
+    {id:'44556677',sender:'정하늘',subject:'다음 주 회의 자료와 변경된 일정 공유',sent:'2026-12-12T15:30',unread:false}
+  ];
+  const summary={state:'ready',count:1248,updated:time};
+  await send({...brief,mail:summary});
+  await count('.hub-menu button',5);
+  assert.equal(await label('[data-open=mail] b'),'1,248통');
+  assert.equal(await page.locator('#home').innerText().then(t=>t.includes('하늘 디자인')),false);
+  await tap('[data-open=mail]');
+  assert.equal(await page.evaluate(()=>sent.at(-1)),'mail:show');
+  const mail={...summary,recent,unread:recent.slice(0,2)};
+  await send({...brief,mail});
+  await count('.mail-row',4);await count('.mail-row.unread',2);
+  assert.equal(await label('.mail-row b'),'하늘 디자인');
+  assert.equal(await label('.mail-row span'),'12월 시안 검토 요청');
+  await shot('mail');
+  assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.hub-menu button')].every(el=>
+    el.clientHeight>=90&&el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1)));
+  await byName('안 읽음','#hub-tools');await count('.mail-row',2);
+  await tap('.mail-row');await count('#h-dialog:not([hidden])',1);
+  assert.match(await label('#h-dialog'),/12월 시안/);
+  assert.equal(await page.evaluate(()=>sent.filter(x=>x.startsWith('mail:open')).length),0);
+  await byName('Gmail에서 열기','#h-dialog');
+  assert.equal(await page.evaluate(()=>sent.at(-1)),'mail:open:11223344');
+  await byName('메일 새로고침','#hub-tools');assert.equal(await page.evaluate(()=>sent.at(-1)),'mail:refresh');
+  await send({...brief,mail:{...mail,count:0,unread:[]}});
+  assert.match(await label('#hub-content'),/안 읽은 메일이 없어요/);
+  await byName('최근','#hub-tools');
+  const hostile={...recent[0],sender:'보낸 사람'.repeat(40),subject:'<img src=x onerror=alert()>'.repeat(10)};
+  await send({...brief,mail:{...mail,recent:Array(12).fill(hostile)}});
+  await count('.mail-row',12);await count('.mail-row img',0);
+  assert.ok(await page.locator('#hub-content').evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth));
+  await page.locator('.mail-row').last().scrollIntoViewIfNeeded();
+  assert.ok(await page.locator('#hub-content').evaluate(el=>el.scrollTop>0));
+  await send({...brief,mail:{...mail,recent:[hostile]}});
+  await tap('.mail-row');await shot('mail-detail');
+  await send({...brief,mail:{state:'account'}});
+  await count('#h-dialog[hidden]',1);await count('.mail-row',0);
+  assert.match(await label('#hub-content'),/계정이 달라요/);
+  await send({...brief,mail:{state:'offline'}});
+  assert.equal(await label('[data-open=mail] b'),'–');
+  assert.match(await label('#hub-content'),/불러오지 못했어요/);
   await tap('[data-open=weekly]');await count('.wk-agenda',7);
+  assert.equal(await page.evaluate(()=>sent.filter(x=>x.startsWith('mail:')).at(-1)),'mail:hide');
+  await send(brief);
+  console.log('PASS inbox totals, recent/unread, long subjects, stale/account errors, safe detail and explicit open');
   assert.match(await label('.wk-agenda'),/오전 회의/);
   await shot('week');
   await tap('#wk-next'); await tap('#wk-today');
