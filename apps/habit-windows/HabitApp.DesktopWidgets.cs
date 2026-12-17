@@ -787,6 +787,11 @@ internal sealed partial class HabitApp
             manager.Refresh();
         };
         window.Closing += (_, _) => RememberBounds(window);
+        window.ClosingAccepted += () =>
+        {
+            if (window.UnloadRequested && !exiting && !suspendingWidgets)
+                WindowRequests.Dismiss(entry.Surface, choices.StartInManager);
+        };
         window.Closed += (_, _) =>
         {
             trackedPlacements.Remove(window);
@@ -796,7 +801,6 @@ internal sealed partial class HabitApp
             RefreshLayoutControls();
             if (window.UnloadRequested && !exiting && !suspendingWidgets)
             {
-                WindowRequests.Dismiss(entry.Surface, choices.StartInManager);
                 if (GeuttunDeckRoutes.IsDeck(entry.Surface)) pendingDecks.Remove(entry.Id);
                 if (entry == WidgetEntry.QuickLauncher && pendingPanel == entry.Id) pendingPanel = null;
                 RememberOpen(false);

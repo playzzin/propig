@@ -417,6 +417,39 @@ internal static partial class WidgetSessionChecks
                 Queue(WidgetEntry.QuickLauncher.Id);
                 await Drain();
                 Check(Launcher(), "A fresh launch must work immediately.");
+                // The native window can disappear well before WPF finishes cleanup.
+                // A launch from this point on should reopen it, even if a pre-close
+                // activation is still in the dispatcher queue.
+                async Task ReopenWhileClosing(ProPigWindow window, string id, Func<ProPigWindow?> find)
+                {
+                    bool queued = false;
+                    window.IsVisibleChanged += (_, _) =>
+                    {
+                        if (window.IsVisible || queued) return;
+                        queued = true;
+                        Queue(id);
+                    };
+                    Queue(id);
+                    window.RequestClose();
+                    await Drain();
+                    Check(queued && find() is { IsVisible: true } next && !ReferenceEquals(window, next),
+                        $"A new {id} launch after the old window disappeared must survive cleanup.");
+                }
+                await ReopenWhileClosing(Dock(), WidgetEntry.QuickLauncher.Id, () => Launcher() ? Dock() : null);
+                await ReopenWhileClosing(XL()!, PcWidgetWindows.StartScreen, XL);
+
+                var kept = Dock();
+                var pending = new List<string>();
+                void Cancel(object? sender, System.ComponentModel.CancelEventArgs args) => args.Cancel = true;
+                kept.Closing += Cancel;
+                inbox.Post(app.Dispatcher, pending.Add, WidgetEntry.QuickLauncher.Id);
+                kept.RequestClose();
+                kept.Closing -= Cancel;
+                await Drain();
+                Check(ReferenceEquals(kept, Dock()) && kept.IsVisible &&
+                    pending.SequenceEqual([WidgetEntry.QuickLauncher.Id]),
+                    "A cancelled close cannot invalidate a pending launch.");
+                Console.WriteLine("PASS fresh deck and launcher opens during teardown, and cancelled close preserves queued requests.");
                 var deck = XL();
                 var dock = Dock();
                 for (int i = 0; i < 20; i++) { Queue(PcWidgetWindows.StartScreen); Queue(WidgetEntry.QuickLauncher.Id); }

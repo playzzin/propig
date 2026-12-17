@@ -85,6 +85,15 @@ internal sealed partial class ProPigWindow : Window
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
     internal bool UnloadRequested { get; private set; }
     internal event Action? WidgetCollapseChanged;
+    internal event Action? ClosingAccepted;
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        // Run after every veto (including an unsaved editor), before the HWND
+        // disappears. A new activation can arrive while Closed is still pending.
+        if (!e.Cancel) ClosingAccepted?.Invoke();
+    }
 
     public ProPigWindow(string title, double width, double height, string? surfaceName = null, string closeButtonLabel = "닫기")
     {

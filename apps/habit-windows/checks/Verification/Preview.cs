@@ -151,9 +151,9 @@ internal sealed partial class Preview
             view.ApplyPresentation(placement);
             window.SetLauncherScale(placement.ScalePercent);
         };
+        window.ClosingAccepted += () => WindowRequests.Dismiss(DesktopSurface.QuickLauncher);
         window.Closed += (_, _) =>
         {
-            WindowRequests.Dismiss(DesktopSurface.QuickLauncher);
             dock = null;
             launcher = null;
             view.Dispose();
