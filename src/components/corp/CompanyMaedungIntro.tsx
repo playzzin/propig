@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useRef, useState, type CSSProperties } from 'react';
 import CompanyWhyGeuttun, { preloadWhyGeuttun } from './CompanyWhyGeuttun';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './CompanyMaedungIntro.module.css';
 
 const marqueeWords = ['현장 ERP', '인력 연결', '대시보드 위젯', '창업 웹툰', '업무 자동화', '웃음 한 스푼'];
@@ -19,7 +20,9 @@ const confetti = Array.from({ length: 22 }, (_, index) => {
   };
 });
 
-export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: string; onShowMap: () => void }) {
+export default function CompanyMaedungIntro({ logoUrl, onShowMap, onStart }: {
+  logoUrl?: string; onShowMap: () => void; onStart: () => void;
+}) {
   const [take, setTake] = useState(0);
   const [why, setWhy] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
@@ -27,7 +30,7 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
     setWhy(false);
     requestAnimationFrame(() => startRef.current?.focus({ preventScroll: true }));
   };
-  const name = Array.from('그뚠');
+  const name = Array.from(SITE_MODE_NAMES.corp);
   const tagline = 'Maedung Entertainer';
 
   return (
@@ -43,7 +46,7 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
         <span className={styles.halo} aria-hidden="true" />
         <div className={styles.logo}>
           {logoUrl ? (
-            <img src={logoUrl} alt="그뚠 로고" />
+            <img src={logoUrl} alt={`${SITE_MODE_NAMES.corp} 로고`} />
           ) : (
             <Image src="/images/corp/global-intro/orbit.webp" alt="그뚠 캐릭터 그뚠이" width={760} height={695} />
           )}
@@ -60,7 +63,7 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
 
       <div className={styles.copy}>
         <p className={styles.kicker}>Company Intro</p>
-        <h3 className={styles.name} aria-label="그뚠">
+        <h3 className={styles.name} aria-label={SITE_MODE_NAMES.corp}>
           {name.map((letter, index) => (
             <span key={letter + index} style={{ '--i': index } as CSSProperties} aria-hidden="true">{letter}</span>
           ))}
@@ -76,12 +79,12 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
           aria-expanded={why}
           onPointerEnter={preloadWhyGeuttun}
           onFocus={preloadWhyGeuttun}
-          onClick={() => setWhy(true)}
+          onClick={() => { onStart(); setWhy(true); }}
         >
           <span className={styles.startIcon} aria-hidden="true">▶</span>
           <span className={styles.startText}>
             <b>START</b>
-            <small>왜 그뚠을 선택해야 할까요?</small>
+            <small>왜 {SITE_MODE_NAMES.corp}를 선택해야 할까요?</small>
           </span>
         </button>
       </div>

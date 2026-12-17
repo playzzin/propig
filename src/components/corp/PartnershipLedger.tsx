@@ -1,6 +1,7 @@
 import { ledgers } from './partnershipLedgerData';
 import { money, sponsorshipReceipt, sponsorshipTotal, type PartnershipStoryId } from './partnershipStory';
 import styles from './PartnershipLedger.module.css';
+import { ClipCue } from './tour/PartnerExtras';
 
 export function PartnershipLedger({ id }: { id: PartnershipStoryId }) {
   const { entries, basis } = ledgers[id];
@@ -28,7 +29,10 @@ export function PartnershipLedger({ id }: { id: PartnershipStoryId }) {
           <h3>후원금 사용 내역</h3>
           <dl>
             {sponsorshipReceipt.map(([item, price]) => (
-              <div key={item}><dt>{item}</dt><dd>{price.toLocaleString('ko-KR')}원</dd></div>
+              <div key={item}>
+                <dt>{item}{item === '영수증 보관함' && <ClipCue />}</dt>
+                <dd>{price.toLocaleString('ko-KR')}원</dd>
+              </div>
             ))}
           </dl>
           <p>남은 후원금 <b>{money(total('actual') - sponsorshipTotal)}</b></p>

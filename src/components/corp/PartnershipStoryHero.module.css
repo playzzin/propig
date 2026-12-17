@@ -48,6 +48,10 @@
 .chapters button:focus-visible, .inquiry > button:focus-visible { outline: 3px solid #005879; outline-offset: 3px; }
 .inquiry { display: grid; gap: 16px; min-width: 0; }
 .inquiry > button { background: #ffe6a1; min-height: 52px; font-size: 16px; }
+@media (min-width: 961px) {
+  .hero { grid-template-rows: auto auto 1fr; }
+  .inquiry { grid-column: 2; grid-row: 2; }
+}
 @media (max-width: 960px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
   .inquiry { margin-top: 8px; }

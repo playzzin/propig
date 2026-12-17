@@ -2,7 +2,10 @@
 
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useSystem } from '@/contexts/SystemContext';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useCorpHydrated } from './motion/Motion';
+import { MapCompass } from './tour/StudioExtras';
+import { useTourPaused } from './tour/Tour';
 import CompanyGlobalAmbient from './CompanyGlobalAmbient';
 import CompanyMaedungIntro from './CompanyMaedungIntro';
 import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryActionArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
@@ -276,8 +279,9 @@ function pauseView(current: IntroView, startedAt: number | null): IntroView {
   return { ...current, status: 'paused', elapsed: current.elapsed + elapsed };
 }
 
-export default function CompanyGlobalIntroduction() {
+export default function CompanyGlobalIntroduction({ onPin }: { onPin: (pin: { label: string; color: string }) => void }) {
   const interactive = useCorpHydrated();
+  const suspended = useTourPaused();
   const [view, setView] = useState<IntroView>(startingView);
   const beganAt = useRef<number | null>(null);
   const heroRef = useRef<HTMLElement>(null);
@@ -311,9 +315,9 @@ export default function CompanyGlobalIntroduction() {
   const showCompanyReel = view.kind === 'chapter' && view.status === 'complete' && chapter?.id === 'wake';
   const sceneCopy = showCompanyReel
     ? {
-      region: '회사 소개 · 그뚠',
-      title: '그뚠, Maedung Entertainer입니다.',
-      description: '방구석에서 꾼 꿈을 현장의 도구와 이야기로 만듭니다. 왜 하필 그뚠이어야 하는지는 위 화면의 START를 눌러 직접 확인해 보세요.',
+      region: `회사 소개 · ${SITE_MODE_NAMES.corp}`,
+      title: `${SITE_MODE_NAMES.corp}, Maedung Entertainer입니다.`,
+      description: `방구석에서 꾼 꿈을 현장의 도구와 이야기로 만듭니다. 위 화면의 START를 눌러 ${SITE_MODE_NAMES.corp}를 선택할 이유를 확인해 보세요.`,
     }
     : { region: chapter ? `${chapter.label} · ${selected.label}` : selected.label, title: scene.title, description: scene.description };
   const titleWords = sceneCopy.title.split(' ');
@@ -364,7 +368,7 @@ export default function CompanyGlobalIntroduction() {
     let scrolling = false;
     let settled = 0;
     const updatePlayback = () => {
-      if (motion.matches && !document.hidden && !scrolling && ratio >= 0.4) {
+      if (!suspended && motion.matches && !document.hidden && !scrolling && ratio >= 0.4) {
         if (!autoStarted.current) {
           autoStarted.current = true;
           setView(current => (
@@ -378,7 +382,7 @@ export default function CompanyGlobalIntroduction() {
         }
         return;
       }
-      if (!motion.matches || document.hidden || scrolling || ratio < 0.15) {
+      if (suspended || !motion.matches || document.hidden || scrolling || ratio < 0.15) {
         const startedAt = beganAt.current;
         setView(current => {
           const next = pauseView(current, startedAt);
@@ -416,7 +420,7 @@ export default function CompanyGlobalIntroduction() {
       motion.removeEventListener('change', updatePlayback);
       document.removeEventListener('visibilitychange', updatePlayback);
     };
-  }, []);
+  }, [suspended]);
 
   function tiltStage(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerType !== 'mouse') return;
@@ -438,6 +442,7 @@ export default function CompanyGlobalIntroduction() {
   function selectRegion(region: IntroRegion, regionScope = scope) {
     autoStarted.current = true;
     autoPaused.current = false;
+    onPin({ label: region.shortLabel ?? region.label, color: region.color });
     setView(current => ({ kind: 'region', scope: regionScope, region, revision: current.revision + 1 }));
   }
 
@@ -476,7 +481,7 @@ export default function CompanyGlobalIntroduction() {
       aria-labelledby="company-introduction-title"
       aria-busy={!interactive}
       data-intro-chapter={chapter?.id}
-      data-paused={isPaused}
+      data-paused={isPaused || suspended}
       data-tour-state={view.kind === 'chapter' ? view.status : 'explore'}
       style={regionStyle}
     >
@@ -491,7 +496,7 @@ export default function CompanyGlobalIntroduction() {
               <PaperPlane />
             </span>
           </h1>
-          <p className={styles.instructions}>그뚠상사는 건설 현장의 일을 줄이는 ERP와 협업 도구, 일상을 돕는 위젯과 캐릭터 콘텐츠를 만듭니다.</p>
+          <p className={styles.instructions}>{SITE_MODE_NAMES.corp}는 건설 현장의 일을 줄이는 ERP와 협업 도구, 일상을 돕는 위젯과 캐릭터 콘텐츠를 만듭니다.</p>
         </div>
         <div id="company-global-stage" className={styles.art} onPointerMove={tiltStage} onPointerLeave={resetTilt}>
           <div className={styles.tilt}>
@@ -538,7 +543,7 @@ export default function CompanyGlobalIntroduction() {
 
       <div className={styles.explorer}>
         <div className={styles.mapToolbar}>
-          <p>{showCompanyReel ? '그뚠 · Maedung Entertainer' : caption}</p>
+          <p>{showCompanyReel ? `${SITE_MODE_NAMES.corp} · Maedung Entertainer` : caption}</p>
           <div className={styles.mapChoices} role="group" aria-label="지도 범위 선택">
             <button type="button" disabled={!interactive} data-map-select="korea" aria-pressed={scope === 'korea'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.korea.origin, 'korea')}>전국 지도</button>
             <button type="button" disabled={!interactive} data-map-select="world" aria-pressed={scope === 'world'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.world.origin, 'world')}>세계 지도</button>
@@ -664,7 +669,9 @@ export default function CompanyGlobalIntroduction() {
               </g>
             </svg>
           </div>
-          {showCompanyReel && <CompanyMaedungIntro logoUrl={companyLogo} onShowMap={() => selectRegion(introMaps.korea.origin, 'korea')} />}
+          {showCompanyReel && <CompanyMaedungIntro logoUrl={companyLogo}
+            onStart={() => onPin({ label: 'START', color: '#ffda76' })}
+            onShowMap={() => selectRegion(introMaps.korea.origin, 'korea')} />}
         </div>
 
         <div className={styles.regionList} role="group" aria-label={scope === 'korea' ? '전국 지도 지역 선택' : '세계지도 지역 선택'}>
@@ -700,6 +707,7 @@ export default function CompanyGlobalIntroduction() {
           </div>
         </div>
         <p className={styles.attribution}>
+          <MapCompass />
           <span>
             <a href="https://www.mapchart.net/asia-detailed.html">MapChart 대한민국</a> · <a href="https://www.mapchart.net/world.html">MapChart 세계</a>
           </span>

@@ -1,4 +1,5 @@
 import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 
 const img = (name: string) => `/images/corp/partnership/gddooni/${name}.webp`;
@@ -46,7 +47,7 @@ export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: 
     : partner ? `${prefix} ${partner.wanted} 보고 연락드립니다`
       : `${prefix} 유형은 몰라도 같이 해보고 싶어요`;
   const body = [
-    partner ? '안녕하세요. 그뚠상사 제휴 게시판을 보고 연락드립니다.'
+    partner ? `안녕하세요. ${SITE_MODE_NAMES.corp} 제휴 게시판을 보고 연락드립니다.`
       : '안녕하세요. 아직 제휴의 이름은 못 정했지만 함께 풀고 싶은 문제가 있어 연락드립니다.',
     '',
     `관심 있는 제휴: ${partner?.label ?? '아직 못 정함'}`,
@@ -67,7 +68,7 @@ export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: 
   };
 }
 
-/** 그뚠상사 제휴 구함 게시판 — 사업·광고·투자·후원 */
+/** 제휴 구함 게시판 — 사업·광고·투자·후원 */
 export const PARTNER_WANTED: PartnerWanted[] = [
   {
     id: 'business',
@@ -188,7 +189,7 @@ export const CHEMISTRY_QUIZ: { q: string; good: boolean }[] = [
 ];
 
 export const MOU_CLAUSES = [
-  ['갑과 을', '갑(그뚠상사)과 을(당신)은 서로에게 거짓말하지 않는다'],
+  ['갑과 을', `갑(${SITE_MODE_NAMES.corp})과 을(당신)은 서로에게 거짓말하지 않는다`],
   ['나쁜 소식', '나쁜 소식은 24시간 안에, 좋은 소식은 바로 공유한다'],
   ['망했을 때', '망하면 같이 라면을 먹고, 다음 판을 같이 고민한다'],
   ['잘됐을 때', '잘되면 그뚠이가 국밥을 산다 (특 사이즈)'],

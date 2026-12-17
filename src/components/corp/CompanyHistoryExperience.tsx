@@ -316,6 +316,7 @@ export function CompanyHistoryExperience({
         <nav className="history-chapters" aria-label="시기별 이야기 바로가기">
           {items.map((item, index) => (
             <button key={item.id} type="button" aria-current={activeIndex === index ? 'step' : undefined}
+              data-next={activeIndex + 1 === index || undefined}
               aria-controls={`history-chapter-${item.id}`}
               onClick={() => activateMilestone(index, true)}>
               <span>{String(index + 1).padStart(2, '0')}</span>{item.phase}
@@ -349,7 +350,7 @@ export function CompanyHistoryExperience({
               >
                 <span className="history-ghost-year" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                 <span className="history-node" aria-hidden="true" />
-                <div className="history-card">
+                <div className="history-card" data-next={activeIndex + 1 === index || undefined}>
                   <div className="history-card-top">
                     <div>
                       <span className="history-chapter-label">CHAPTER {String(index + 1).padStart(2, '0')}</span>
@@ -463,6 +464,27 @@ const HistoryPage = styled.main<{ $embedded: boolean }>`
   .history-chapters button > span { flex: 0 0 auto; color: #71869f; font-size: 12px; font-variant-numeric: tabular-nums; }
   .history-chapters button:hover, .history-chapters button[aria-current='step'] { color: #f8fafc; border-color: color-mix(in srgb, var(--active-history-accent) 50%, #a0b3ca20); background: color-mix(in srgb, var(--active-history-accent) 8%, transparent); }
   .history-chapters button[aria-current='step'] > span { color: var(--active-history-accent); }
+  .history-chapters button[data-next] { position: relative; }
+  .history-chapters button[data-next]::after, .history-card[data-next]::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    bottom: 3px;
+    right: 3px;
+    width: 11px;
+    height: 11px;
+    background: #ffda76;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+    transform-origin: bottom right;
+  }
+  .history-card[data-next]::after { right: 7px; bottom: 7px; height: 22px; width: 22px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .history-card[data-next]::after { animation: history-dogear .35s ease-out; }
+  }
+  @keyframes history-dogear {
+    from { opacity: .3; transform: rotate(-18deg) scale(.45); }
+    64% { transform: rotate(5deg) scale(1.2); }
+  }
   .history-period-note { margin: 14px 0 0; color: #8e9fb6; font-size: 12px; line-height: 1.7; }
 
   .history-timeline { position: relative; margin-top: 50px; padding: 0 0 24px; }

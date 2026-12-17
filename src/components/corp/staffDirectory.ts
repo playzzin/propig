@@ -1,4 +1,5 @@
 import { BarChart3, Clapperboard, Code2, Compass, FlaskConical, Globe2, HeartHandshake, Landmark, Megaphone, Palette, ShieldCheck, UsersRound, Workflow, type LucideIcon } from 'lucide-react';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 export type PersonLevel = '경영진' | '총괄본부장' | '본부장' | '팀장' | '센터장';
 
@@ -60,7 +61,7 @@ export const PROFILE_ATLAS_PATHS = [
 
 export const CEO: Person = {
   id: 'ceo',
-  name: '그냥돼지',
+  name: SITE_MODE_NAMES.corp,
   role: 'CEO',
   title: '대표이사',
   description: '사람의 판단과 AI의 실행력을 연결해 회사의 비전, 우선순위, 최종 의사결정을 책임집니다.',

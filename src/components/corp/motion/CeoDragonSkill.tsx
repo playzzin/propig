@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuietMotion, useScene } from './Motion';
+import { TourCue, useClue } from '../tour/Tour';
 import styles from './CeoDragonSkill.module.css';
 
 /* 대표이력서 · 기술정보 — 특수기술 '도룡지기(屠龍之技)'.
@@ -62,14 +63,20 @@ const LEDGER = [
 ] as const;
 
 /** 장면이 시작된 뒤 박자표대로 몇 번째 박자인지 돌려준다. 움직임을 줄인 환경에서는 마지막 박자. */
-function useBeat(marks: readonly number[], quiet: boolean) {
-  const [beat, setBeat] = useState(quiet ? marks.length - 1 : 0);
+function useBeat(marks: readonly number[], quiet: boolean, running: boolean) {
+  const [beat, setBeat] = useState(0);
+  const elapsed = useRef(0);
   useEffect(() => {
-    if (quiet) return undefined;
-    const timers = marks.slice(1).map((at, i) => window.setTimeout(() => setBeat(i + 1), at));
-    return () => timers.forEach(window.clearTimeout);
-  }, [marks, quiet]);
-  return beat;
+    if (!running || quiet || marks.length < 2) return;
+    const began = performance.now();
+    const timers = marks.slice(1).flatMap((at, i) => at <= elapsed.current ? [] :
+      [window.setTimeout(() => setBeat(i + 1), at - elapsed.current)]);
+    return () => {
+      elapsed.current += performance.now() - began;
+      timers.forEach(window.clearTimeout);
+    };
+  }, [marks, running, quiet]);
+  return quiet ? marks.length - 1 : beat;
 }
 
 /** 4프레임 스트립. loop 는 계속 반복, once 는 한 번 재생하고 마지막 프레임에서 멈춘다. */
@@ -92,7 +99,9 @@ function Hp({ who, tone, kind }: { who: string; tone: 'hero' | 'foe' | 'fly'; ki
 
 /* ───────── 장면 ───────── */
 
-function Arena({ id, quiet }: { id: ActId; quiet: boolean }) {
+type Playback = { quiet: boolean; running: boolean };
+
+function Arena({ id, quiet, running }: Playback & { id: ActId }) {
   if (id === 'sigh') {
     return (
       <div className={styles.arena} data-act={id}>
@@ -116,12 +125,12 @@ function Arena({ id, quiet }: { id: ActId; quiet: boolean }) {
     );
   }
 
-  if (id === 'fly') return <FlyArena quiet={quiet} />;
-  return <BattleArena id={id} quiet={quiet} />;
+  if (id === 'fly') return <FlyArena quiet={quiet} running={running} />;
+  return <BattleArena id={id} quiet={quiet} running={running} />;
 }
 
-function BattleArena({ id, quiet }: { id: 'summon' | 'fight' | 'ko'; quiet: boolean }) {
-  const beat = useBeat(id === 'fight' ? FIGHT_BEATS : [0], quiet);
+function BattleArena({ id, quiet, running }: Playback & { id: 'summon' | 'fight' | 'ko' }) {
+  const beat = useBeat(id === 'fight' ? FIGHT_BEATS : [0], quiet, running);
   const fight = id === 'fight';
 
   let hero: ReactNode = <Strip key="ready" id="geuttun-sword-ready" ms={1200} />;
@@ -175,8 +184,8 @@ function BattleArena({ id, quiet }: { id: 'summon' | 'fight' | 'ko'; quiet: bool
   );
 }
 
-function FlyArena({ quiet }: { quiet: boolean }) {
-  const beat = useBeat(FLY_BEATS, quiet);
+function FlyArena({ quiet, running }: Playback) {
+  const beat = useBeat(FLY_BEATS, quiet, running);
   const hero = beat === 0 ? <Strip key="victory" id="geuttun-sword-victory" ms={1600} />
     : beat === 1 ? <Strip key="scared" id="geuttun-sword-scared" ms={520} />
     : beat === 2 ? <Strip key="flail" id="geuttun-sword-flail" ms={440} />
@@ -206,14 +215,27 @@ export default function CeoDragonSkill() {
   const [step, setStep] = useState(0);
   const [take, setTake] = useState(0);
   const act = ACTS[step] ?? ACTS[0];
+  const [held, setHeld] = useState(false);
+  const [canReview, revealPencil] = useClue('03B');
+  const progress = useRef({ step, take, elapsed: 0 });
+  const running = playing && !held && !quiet && visible;
 
   useEffect(() => {
-    if (!playing || quiet || !visible || !act.ms) return undefined;
-    const id = window.setTimeout(() => setStep(value => Math.min(value + 1, last)), act.ms);
-    return () => window.clearTimeout(id);
-  }, [act, playing, quiet, visible, take, last]);
+    if (!running || !act.ms) return;
+    const elapsed = progress.current.step === step && progress.current.take === take ? progress.current.elapsed : 0;
+    const began = performance.now();
+    const id = window.setTimeout(() => setStep(value => Math.min(value + 1, last)), Math.max(0, act.ms - elapsed));
+    return () => {
+      window.clearTimeout(id);
+      progress.current = { step, take, elapsed: elapsed + performance.now() - began };
+    };
+  }, [act, running, step, take, last]);
+  useEffect(() => {
+    if (step >= 2) revealPencil();
+  }, [step, take, revealPencil]);
 
   const jump = (next: number) => {
+    setHeld(false);
     setPlaying(true);
     setStep(next);
     setTake(value => value + 1);
@@ -221,7 +243,7 @@ export default function CeoDragonSkill() {
 
   return (
     <div ref={ref} className={styles.box} data-motion-scene data-dragon-skill role="group" aria-label="특수기술 도룡지기 — 풍자 모션">
-      <div className={styles.stage}>
+      <div className={styles.stage} data-hold={held || undefined}>
         <div className={styles.bar}>
           <span className={styles.barTitle}>도룡지기</span>
           {playing ? (
@@ -240,7 +262,7 @@ export default function CeoDragonSkill() {
 
         {playing ? (
           <div key={`${act.id}-${take}`} className={styles.act}>
-            <Arena id={act.id} quiet={quiet} />
+            <Arena id={act.id} quiet={quiet} running={running} />
             <div className={styles.caption} aria-live="polite">
               <span className={styles.kicker}>{act.kicker}</span>
               <strong className={styles.title}>{act.title}</strong>
@@ -269,6 +291,35 @@ export default function CeoDragonSkill() {
             </div>
           </div>
         )}
+      </div>
+      <div className={styles.editBar}>
+        {playing && !quiet && <button type="button" onClick={() => setHeld(value => !value)}>
+          {held ? '계속 재생' : '일시정지'}
+        </button>}
+        <button type="button" onClick={() => jump(step === last ? 0 : last)}>
+          {step === last ? '첫 장면 보기' : '결말로 건너뛰기'}
+        </button>
+        <span className={styles.scales}>
+          <svg viewBox="0 0 82 46" aria-hidden="true" stroke="#092d2a" strokeWidth="3">
+            {[3, 24, 45].map(x => (
+              <g key={x} transform={`translate(${x} 0)`}>
+                <path fill="#70b45c" d="M0 13Q3 3 18 8L32 33Q21 48 7 34Z" />
+                <path fill="none" d="M7 16 14 30" stroke="#d7efa6" />
+              </g>
+            ))}
+          </svg>
+          {canReview && <TourCue plain egg="03B" label="빨간 연필 살펴보기" className={styles.pencil}>
+            <svg viewBox="0 0 82 46" aria-hidden="true" stroke="#522922" strokeWidth="2" strokeLinejoin="round">
+              <g transform="rotate(-20 40 23)">
+                <path d="M6 23 21 14H75V32H21Z" fill="#ffdeb1" />
+                <path d="M6 23 14 19V27Z" fill="#a82523" />
+                <path d="M22 14H72V32H22L27 23Z" fill="#ea4639" />
+                <path d="M62 14H69V32H62Z" fill="#ffe393" />
+                <path d="M28 20H59" stroke="#ffb279" strokeWidth="3" />
+              </g>
+            </svg>
+          </TourCue>}
+        </span>
       </div>
     </div>
   );

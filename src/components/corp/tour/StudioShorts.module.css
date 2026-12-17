@@ -1,0 +1,420 @@
+/* Static declarations are also the final composition of each manual cut. */
+.flight, .cards, .house, .proof, .banquet, .night {
+  position: absolute;
+  inset: 0;
+  color: #27324a;
+  font-size: 4cqw;
+  line-height: 1.16;
+  isolation: isolate;
+}
+.set, .actor {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.actor { object-fit: contain; visibility: hidden; }
+.actor[data-on="true"] { visibility: visible; }
+.traveler, .lead, .author, .diner, .witness { position: absolute; aspect-ratio: 1; }
+
+/* A paper plane takes its own route without moving the real map. */
+.traveler { width: 36%; bottom: 11%; left: 2%; }
+.flight[data-beat="2"] .traveler { animation: recoil .54s ease-out; }
+@keyframes recoil {
+  20% { transform: translateY(-10%) rotate(-6deg); }
+  67% { transform: translateY(2%) rotate(2deg); }
+}
+.atlas { animation: atlas 1.72s cubic-bezier(.2,.54,.2,1); }
+@keyframes atlas { from { transform: translateX(-341px); } }
+.flightPath { animation: trace 1.93s linear both; }
+@keyframes trace { to { stroke-dashoffset: -378; } }
+.steam { animation: vapor 1.78s ease-out both; }
+@keyframes vapor { to { transform: translateY(-38px); opacity: 0; } }
+.flight[data-beat="2"] .steam, .flight[data-beat="3"] .steam { opacity: 0; animation: none; }
+.plane {
+  position: absolute;
+  width: 24%;
+  left: 66%;
+  top: 8%;
+  transform: rotate(-10deg);
+  filter: drop-shadow(0 .75cqw 0 #133a5736);
+  animation: launch .85s ease-in both;
+}
+@keyframes launch {
+  0% { transform: translate(-200%, 126%) rotate(-40deg) scale(.47); }
+  47% { transform: translate(-112%, 16%) rotate(17deg) scale(.8); }
+}
+.flight[data-beat="1"] .plane {
+  transform: translate(-78%, 83%) rotate(14deg);
+  animation: return 1.05s linear both;
+}
+@keyframes return {
+  0% { transform: rotate(-10deg); }
+  24% { transform: translate(156%, 22%) rotate(16deg) scale(.75); }
+  24.1% { transform: translate(-388%, 67%) rotate(-14deg) scale(.65); }
+  63% { transform: translate(-204%, 30%) rotate(18deg) scale(.82); }
+}
+.flight:is([data-beat="2"], [data-beat="3"]) .plane {
+  transform: translateY(126%) rotate(7deg);
+  animation: none;
+}
+.flight[data-beat="2"] .plane { animation: land .59s ease-out; }
+@keyframes land {
+  0% { transform: translate(-78%, 83%) rotate(14deg); }
+  38% { transform: translateY(140%) rotate(27deg); }
+  68% { transform: translateY(105%) rotate(0deg); }
+}
+.splash { position: absolute; left: 60%; top: 24%; width: 37%; animation: splash .76s .12s both; }
+@keyframes splash {
+  0% { transform: translateY(61%) scale(.25); opacity: 0; }
+  36% { transform: translateY(-9%); opacity: 1; }
+  100% { transform: translateY(40%); opacity: 0; }
+}
+.turnaround {
+  position: absolute;
+  left: 36%;
+  top: 39%;
+  color: #7d2c22;
+  padding: 1.3cqw 2.2cqw;
+  background: #ffda76;
+  border: .6cqw solid;
+  border-radius: 1.2cqw;
+  transform: rotate(-7deg);
+  animation: punch .28s cubic-bezier(.17,.92,.39,1.43);
+}
+
+/* Registration is fixed on the photo, only the responsibility changes. */
+.deck {
+  position: absolute;
+  width: 31%;
+  height: 72%;
+  left: 34.5%;
+  top: 14%;
+}
+.card {
+  background: #fff9e8;
+  position: absolute;
+  inset: 0;
+  border-radius: 2cqw;
+  border: .55cqw solid #173438;
+  box-shadow: .7cqw 1.2cqw 0 #0e342856;
+  display: grid;
+  align-content: space-between;
+  overflow: hidden;
+  text-align: center;
+}
+.card > b { font-size: 3.9cqw; color: var(--ink); padding-top: 1.75cqw; }
+.card > strong { color: #fff; background: var(--ink); font-size: 4cqw; padding-block: 1.45cqw; }
+.headshot {
+  width: 62%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  position: absolute;
+  top: 23%;
+  left: 19%;
+  background: #dfebe9;
+  border: .34cqw solid #39585a;
+  border-radius: 50%;
+}
+.badgePose, .reflection {
+  position: absolute;
+  width: 183%;
+  left: -39%;
+  top: 2%;
+  aspect-ratio: 1;
+}
+.cards[data-beat="0"] .card {
+  transform: translateX(calc((var(--slot) - 1.5) * 46%)) rotate(calc((var(--slot) - 1.5) * 14deg));
+  animation: collate .85s cubic-bezier(.63,.05,.25,1) both;
+}
+@keyframes collate {
+  0%, 48% { transform: translateX(calc((var(--slot) - 1.5) * 46%)) rotate(calc((var(--slot) - 1.5) * 14deg)); }
+  100% { transform: none; }
+}
+.cards[data-beat="1"] .card:not(:first-child) {
+  animation: job .16s calc(var(--slot) * .24s) ease-out backwards;
+}
+@keyframes job {
+  from { opacity: 0; clip-path: inset(0 50% 0 50%); }
+  to { opacity: 1; clip-path: inset(0); }
+}
+.cards[data-beat="2"] .deck {
+  transform: translateX(-61%);
+  animation: space .38s ease-out;
+}
+@keyframes space { from { transform: none; } }
+.mirror {
+  position: absolute;
+  width: 34%;
+  top: 19%;
+  right: 16%;
+  aspect-ratio: 1;
+  background: #d2edf0;
+  border: 1.5cqw solid #e6b43e;
+  box-shadow: 0 0 0 .7cqw #684328, 1.6cqw 2.2cqw 0 #08272663;
+  transform-origin: left center;
+  overflow: hidden;
+  border-radius: 50%;
+  animation: unfold .4s .22s cubic-bezier(.25,.88,.33,1.23) backwards;
+}
+.mirror::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  height: 150%;
+  width: 14%;
+  border-inline: 4cqw solid #fffc;
+  border-right-width: 1cqw;
+  transform: translateX(36cqw) skew(-28deg);
+  animation: polish .42s .53s ease-in-out backwards;
+}
+@keyframes polish { from { transform: translateX(-17cqw) skew(-28deg); } }
+.reflection { overflow: hidden; transform: scaleX(-1); }
+.reflection > img { width: 400%; max-width: none; height: 100%; transform: translateX(-50%); animation: confer .96s .15s steps(1, end) backwards; }
+@keyframes confer { 0% { transform: none; } 39% { transform: translateX(-25%); } 77% { transform: translateX(-50%); } }
+@keyframes unfold { from { transform: perspective(110cqw) rotateY(-90deg); } }
+.cards[data-beat="3"] .deck { transform: translateX(-77%) rotate(-6deg) scale(.68); }
+.cards[data-beat="3"] .card:nth-child(1) { transform: rotate(-8deg); }
+.cards[data-beat="3"] .card:nth-child(2) { transform: rotate(-4deg); }
+.minutes {
+  position: absolute;
+  display: grid;
+  inset: 15% 8.5% 15% 34%;
+  background: #fff9e8;
+  border: .5cqw solid #173438;
+  border-radius: 1.5cqw;
+  box-shadow: 1cqw 1cqw 0 #12373180;
+  padding: .7cqw 2.2cqw;
+  animation: notes .25s ease-out;
+}
+.minutes > span {
+  display: grid;
+  grid-template-columns: 42% 58%;
+  align-items: center;
+  font-size: 3.66cqw;
+  letter-spacing: -.06em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.minutes > span + span { border-top: .25cqw dashed #b5c0b5; }
+.minutes b { color: var(--ink); }
+@keyframes notes { from { translate: 10% 0; opacity: 0; } }
+
+/* Seven seats share one spotlight sweep. Hands are independent of the audience. */
+.lead {
+  left: 34.5%;
+  top: 0;
+  width: 31%;
+  transform-origin: 50% 90%;
+}
+.house[data-beat="1"] .lead { animation: acknowledge .38s ease-out; }
+.house[data-beat="2"] .lead { animation: recoil .44s ease-out; }
+.house[data-beat="3"] .lead { transform: scaleX(-1); }
+@keyframes acknowledge { from { transform: rotateX(32deg); } }
+.followSpot { opacity: 0; }
+.house:is([data-beat="2"], [data-beat="3"]) .followSpot { opacity: 1; }
+.house[data-beat="2"] .followSpot { animation: sweep .45s ease-out; transform-origin: 15% 5%; }
+@keyframes sweep { from { opacity: .1; transform: rotate(-34deg) scaleX(.35); } }
+.row {
+  position: absolute;
+  display: flex;
+  bottom: -1%;
+  left: 0;
+  width: 100%;
+  height: 39%;
+  background: #221b32;
+}
+.house:is([data-beat="2"], [data-beat="3"]) .row { background: #7b5059; }
+.seat {
+  position: relative;
+  flex: 1;
+  margin-inline: .5%;
+}
+.seat::after {
+  content: '';
+  position: absolute;
+  inset: 70% 0 -3% 0;
+  background: #8d2a41;
+  border-radius: 30% 30% 0 0;
+  border: .6cqw solid #4a1933;
+  box-shadow: inset 0 1cqw 0 #bf4556;
+}
+.spectator {
+  position: absolute;
+  inset: -5% -7%;
+  overflow: hidden;
+  filter: brightness(0);
+}
+.spectator > img { width: 150%; max-width: none; height: auto; position: absolute; left: -25%; top: 2%; }
+.house:is([data-beat="2"], [data-beat="3"]) .spectator { filter: none; }
+.house[data-beat="2"] .spectator { animation: revealCrowd .31s .12s ease-out backwards; }
+@keyframes revealCrowd { from { transform: translateY(18%); filter: brightness(.24); } }
+.house[data-beat="3"] .seat:nth-child(odd) .spectator { transform: scaleX(-1); }
+.clap {
+  width: 86%;
+  position: absolute;
+  top: 18%;
+  left: 7%;
+  visibility: hidden;
+  z-index: 1;
+}
+.house[data-beat="1"] .clap { visibility: visible; animation: cheer .44s var(--delay) both; }
+.leftHand { transform: translate(4px, 32px) rotate(-10deg); transform-origin: 30% 66%; }
+.rightHand { transform: translate(54px, 32px) scaleX(-1) rotate(-10deg); transform-origin: 30% 66%; }
+.house[data-beat="1"] .leftHand { animation: clapLeft .21s var(--delay) 2; }
+.house[data-beat="1"] .rightHand { animation: clapRight .21s var(--delay) 2; }
+@keyframes cheer {
+  0% { transform: translateY(44%); opacity: 0; }
+  20%, 80% { transform: translateY(-8%); opacity: 1; }
+  100% { transform: translateY(28%); opacity: 0; }
+}
+@keyframes clapLeft { 65% { transform: translate(17px, 32px) rotate(16deg); } }
+@keyframes clapRight { 65% { transform: translate(37px, 32px) scaleX(-1) rotate(16deg); } }
+
+/* A proofreading proof, never an edit to the real résumé. */
+.author { width: 32%; left: 1%; bottom: 4%; }
+.proof[data-beat="2"] .author { animation: recoil .48s .36s ease-out; }
+.proof[data-beat="3"] .author { animation: acknowledge .37s ease-out; }
+.dragon {
+  position: absolute;
+  aspect-ratio: 1;
+  width: 53%;
+  top: -10%;
+  right: -3%;
+  overflow: hidden;
+  transform-origin: 50% 89%;
+}
+.dragon > img { width: 400%; max-width: none; height: 100%; }
+.glasses { width: 100%; height: 100%; position: absolute; inset: 0; }
+.proof[data-beat="0"] .glasses { transform: translate(6%, -14%) rotate(4deg); }
+.proof[data-beat="1"] .glasses { animation: specs .52s cubic-bezier(.55,.18,.39,1.48); }
+@keyframes specs { from { transform: translate(6%, -14%) rotate(4deg); } }
+.proof[data-beat="2"] .dragon { animation: scrutiny .9s ease-in-out; }
+@keyframes scrutiny { 44% { transform: rotate(-9deg); } }
+.script {
+  overflow: hidden;
+  position: absolute;
+  left: 31%;
+  bottom: 6%;
+  width: 42%;
+  height: 31%;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  background: #fff9e9;
+  color: #2c3752;
+  border: .55cqw solid #614339;
+  border-radius: 1cqw;
+  transform: rotate(-5deg);
+  font-size: 6cqw;
+  box-shadow: 1.2cqw 1.2cqw 0 #6a3b30a6;
+}
+.script > b { color: #21613b; transform: translateX(-24%); }
+.correction { position: absolute; width: 75%; right: 1%; }
+.correction path { stroke-dasharray: 1; animation: correct .69s .15s linear backwards; }
+@keyframes correct { from { stroke-dashoffset: 1; } }
+.script > em {
+  position: absolute;
+  right: 2%;
+  top: 12%;
+  bottom: 12%;
+  width: 64%;
+  border: .52cqw solid currentColor;
+  display: grid;
+  place-items: center;
+  background: #ffda76;
+  font-size: 4.7cqw;
+  color: #ab372a;
+  font-style: normal;
+  font-weight: 900;
+  animation: sealEdit .35s cubic-bezier(.32,.59,.34,1.18);
+}
+@keyframes sealEdit { from { transform: translateY(120%) rotate(-9deg); } }
+.redPen {
+  position: absolute;
+  width: 26%;
+  left: 73%;
+  top: 71%;
+  transform: rotate(-19deg);
+  transform-origin: 2% 50%;
+}
+.proof[data-beat="1"] .redPen { transform: translate(-108%, -10%) rotate(-49deg); animation: readyPen .5s .23s ease-out backwards; }
+.proof[data-beat="2"] .redPen { animation: mark .99s cubic-bezier(.4,.12,.61,.93); }
+@keyframes readyPen { from { transform: rotate(-19deg); } }
+@keyframes mark {
+  0%, 13% { transform: translate(-108%, -10%) rotate(-49deg); }
+  25% { transform: translate(-90%, 45%) rotate(-52deg); }
+  36% { transform: translate(-81%, -59%) rotate(-47deg); }
+  44% { transform: translate(-73%, 59%) rotate(-53deg); }
+  60% { transform: translate(-32%, -48%) rotate(-40deg); }
+  68% { transform: translate(-69%, 49%) rotate(-51deg); }
+  83% { transform: translate(-35%, -19%) rotate(-54deg); }
+}
+
+/* A quiet beat between the last plug and the two wooden chopsticks. */
+.banquet[data-beat="0"] .cables { visibility: hidden; }
+.banquet[data-beat="1"] .cables { animation: wire .36s steps(20, end) backwards; }
+@keyframes wire { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.counter {
+  position: absolute;
+  left: 4%;
+  bottom: 8%;
+  height: 26%;
+  width: 31%;
+  display: grid;
+  place-items: center;
+  color: #7f382e;
+  font-size: 4.9cqw;
+  letter-spacing: -.06em;
+}
+.banquet[data-beat="1"] .counter { animation: punch .23s .69s backwards; }
+.diner { width: 27%; right: -.5%; bottom: 2%; }
+.banquet[data-beat="2"] .diner { animation: recoil .42s .43s; }
+.sticks { position: absolute; width: 15%; left: 65%; top: 64%; }
+.banquet[data-beat="2"] .chopstick { animation: chopsticks .57s .2s ease-in both; }
+.banquet[data-beat="2"] .sticks > g + g .chopstick { animation-delay: .25s; }
+@keyframes chopsticks {
+  0% { opacity: 0; transform: translate(62px, -189px) rotate(11deg); }
+  20% { opacity: 1; }
+  63%, 100% { transform: none; }
+  80% { transform: translate(-4px, -11px) rotate(-5deg); }
+}
+
+/* A photographed frame, with no screen-wide flash. */
+.witness { width: 31%; top: 25%; right: 4%; }
+.night[data-beat="1"] .witness { animation: recoil .53s .12s; }
+.night[data-beat="0"] .indicator { animation: armed .4s ease-in-out 2; }
+@keyframes armed { 60% { fill: #ffda76; } }
+.signal { visibility: hidden; }
+.night[data-beat="1"] .signal { visibility: visible; animation: transmit .4s ease-out both; }
+@keyframes transmit { to { transform: translateX(-54px); opacity: 0; } }
+.night[data-beat="1"] .smiles { animation: eyeContact .21s .15s ease-out backwards; }
+@keyframes eyeContact {
+  from { opacity: 0; transform: skewX(-2deg); }
+  60% { opacity: 1; transform: skewX(1deg); }
+}
+.tail {
+  width: 38%;
+  position: absolute;
+  aspect-ratio: 200/165;
+  left: -9%;
+  bottom: -15%;
+  transform: rotate(9deg);
+  filter: drop-shadow(0 0 .5cqw #f4d58f);
+}
+.night[data-beat="2"] .tail { animation: cross .91s ease-in-out; }
+@keyframes cross {
+  0% { transform: translate(301%, 32%) rotate(-16deg); }
+  62% { transform: translate(104%, -12%) rotate(34deg); }
+}
+.photo {
+  position: absolute;
+  inset: 3%;
+  border: .95cqw solid #fff9e8;
+  border-bottom-width: 2.5cqw;
+  border-radius: .45cqw;
+}
+.night[data-beat="2"] .photo { animation: develop .33s .82s ease-out backwards; }
+@keyframes develop { from { transform: scale(1.09); opacity: 0; } }
+@keyframes punch { from { scale: 1.55; opacity: 0; } }

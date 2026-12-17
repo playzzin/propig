@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import styled from 'styled-components';
 import { ceoCharacterStages as stages } from './ceoCharacterStages';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 export default function CeoCharacterAside() {
   const stage = useRef<HTMLElement>(null);
@@ -23,7 +24,7 @@ export default function CeoCharacterAside() {
     return () => observer.disconnect();
   }, []);
 
-  return <CharacterStage ref={stage} aria-label="그냥돼지의 솔직한 한마디" data-entered={entered}>
+  return <CharacterStage ref={stage} aria-label={`${SITE_MODE_NAMES.corp} 대표의 솔직한 한마디`} data-entered={entered}>
     <div className="speech" aria-live="polite" aria-atomic="true">
       <div key={step} className="speech-copy">
         <p>{current.line}<br /><strong>{current.emphasis}</strong></p>

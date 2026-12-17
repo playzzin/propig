@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { getCareerTrack } from '@/constants/careersExperience';
-import { useQuietMotion, useScene } from './motion/Motion';
-import { CareerFacts, CareersBrief } from './CareersBrief';
+import { useNearbyArt, useQuietMotion, useScene } from './motion/Motion';
+import { useArrival } from './tour/Tour';
+import { OfficeBadge } from './CorpGuide';
+import { CareerFacts, CareersBrief, fields } from './CareersBrief';
+import { JobPin, useDiscoveryPair, VacancyDesk } from './tour/WorkshopExtras';
 import styles from './CareersGddooniBoard.module.css';
 import {
   GDDOONI_JOBS,
@@ -22,6 +25,7 @@ const POSTER_TICK = 1100;
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
 export default function CareersGddooniBoard() {
+  const badgeColor = useArrival('jobs');
   const [activeId, setActiveId] = useState<GddooniJobId>('rookie');
   const [ready, setReady] = useState(false);
   const [tick, setTick] = useState(0);
@@ -94,7 +98,10 @@ export default function CareersGddooniBoard() {
     <section className={styles.board} aria-labelledby="careers-title" aria-busy={!ready}>
       <header className={styles.head} data-motion-scene>
         <div className={styles.headCopy}>
-          <p className={styles.kicker}>그뚠상사 · 채용정보</p>
+          <p className={styles.kicker}>
+            그뚠상사 · 채용정보
+            {badgeColor && <OfficeBadge blank color={badgeColor} />}
+          </p>
           <h1 id="careers-title" className={styles.title}>
             <span>열정만 가져오세요.</span>
             <span className={styles.titleHot}>월급은… 같이 찾아봐요.</span>
@@ -250,7 +257,14 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
   const track = getCareerTrack(JOB_TO_TRACK[job.id]);
   const [real, setReal] = useState(false);
   const [paused, setPaused] = useState(slide !== 0);
+  const photos = useDiscoveryPair('10B');
+  const showPhoto = (index: number) => {
+    setPaused(true);
+    photos.record(index);
+    onPhoto(index);
+  };
   const { ref: galleryRef, visible } = useScene<HTMLDivElement>();
+  const { ref: thumbsRef, near } = useNearbyArt<HTMLDivElement>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
   const [hold, setHold] = useState(false);
   const style: Style = { '--c': job.color, '--ink': job.ink };
@@ -277,7 +291,8 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
           poster?.scrollIntoView({ block: 'center', behavior: 'instant' });
         }}>↑ 공고 목록</button>
       </div>
-      <div className={styles.sheetBody}>
+      <div className={styles.sheetBody} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}
+        onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
         <CareerFacts job={job} />
         <p className={styles.requirements}>{track.summary} {track.mission}</p>
         <Link href={`/corp/careers/apply?job=${job.id}`} className={styles.sheetApply} data-apply-sheet onNavigate={onApply}>
@@ -300,19 +315,20 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
               key={current.src}
               src={current.src}
               alt={`${job.title} 그뚠이: ${current.caption}`}
-              loading="lazy"
+              loading="eager"
+              decoding="async"
               data-visible
               data-fx={FX[slide % FX.length]}
               onError={() => { setPaused(true); setFailedPhoto(current.src); }}
             />
           )}
-          <span className={styles.sheetStamp}>{job.tag}</span>
+          <span className={styles.sheetStamp}><JobPin job={job.id} />{job.tag}</span>
           <span key={slide} className={styles.sheetCaption}>
             <b>{String(slide + 1).padStart(2, '0')}</b>{current?.caption}
           </span>
           {!reduced && visible && !hold && !paused ? <i key={`bar-${slide}`} className={styles.sheetTimer} aria-hidden="true" /> : null}
         </div>
-        <div className={styles.thumbs} role="group" aria-label="공고 사진 넘기기" onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
+        <div ref={thumbsRef} className={styles.thumbs} role="group" aria-label="공고 사진 넘기기" onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
           {job.frames.map((item, k) => (
             <button
               key={item.src}
@@ -320,7 +336,7 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
               disabled={!ready}
               aria-pressed={k === slide}
               aria-label={`${k + 1} / ${job.frames.length} · ${item.caption}`}
-              onClick={() => { setPaused(true); onPhoto(k); }}
+              onClick={() => showPhoto(k)}
               onKeyDown={(event) => {
                 const last = job.frames.length - 1;
                 const keys: Record<string, number> = {
@@ -332,13 +348,12 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
                 const target = keys[event.key];
                 if (target === undefined) return;
                 event.preventDefault();
-                setPaused(true);
-                onPhoto(target);
+                showPhoto(target);
                 event.currentTarget.parentElement?.querySelectorAll('button')[target]?.focus();
               }}
             >
               <span aria-hidden="true">{k + 1}</span>
-              <img src={item.src} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} />
+              {near && <img src={item.src} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} />}
             </button>
           ))}
         </div>
@@ -347,6 +362,7 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
             {paused ? '사진 자동 넘김 재생' : '사진 자동 넘김 정지'}
           </button>
         )}
+        <VacancyDesk job={job.id} count={photos.count} detail={fields[job.id].work} />
       </div>
       <div className={styles.sheetBody}>
         <p className={styles.parody}>그뚠이의 패러디 공고 · 아래 내용은 모두 농담이에요.</p>
