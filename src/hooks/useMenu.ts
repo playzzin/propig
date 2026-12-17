@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { MenuItem, Role, Position, SiteDataType } from '@/types/menu';
 import { menuService } from '@/services/menuService';
+import { resolveSiteModeName } from '@/constants/siteHome';
 import type { ManagedUserMenuAccess, ManagedUserPermissions } from '@/types/userAccess';
 import { filterMenuItemsForAccess } from '@/utils/menuAccess';
 
@@ -163,9 +164,17 @@ export function useMenu({ siteId, userRole, position, permissions, menuAccess }:
     }
   }, [filteredMenu]);
 
+  // Apply the company label to cached and live menus without rewriting the stored site.
+  const displaySites = useMemo(() => {
+    const corp = siteData.corp;
+    if (!corp) return siteData;
+    const name = resolveSiteModeName('corp', corp.name);
+    return name === corp.name ? siteData : { ...siteData, corp: { ...corp, name } };
+  }, [siteData]);
+
   return {
     filteredMenu,
-    siteData,
+    siteData: displaySites,
     isLoading,
     error,
     activePath: pathname || '',

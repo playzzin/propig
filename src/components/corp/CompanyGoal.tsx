@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { companyGoals, lots, routes, type Goal, type Scene } from './companyGoals';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useQuietMotion, useScene } from './motion/Motion';
 import styles from './CompanyGoal.module.css';
 
@@ -208,7 +209,7 @@ function Film({ goal }: { goal: Goal }) {
 export default function CompanyGoal() {
   return (
     <section id="company-goals" tabIndex={-1} className={styles.section} aria-labelledby="company-goals-title">
-      <h2 id="company-goals-title">그뚠상사의 목표</h2>
+      <h2 id="company-goals-title">{SITE_MODE_NAMES.corp}의 목표</h2>
       {companyGoals.map(goal => <Film key={goal.number} goal={goal} />)}
     </section>
   );

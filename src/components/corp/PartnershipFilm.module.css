@@ -2,6 +2,9 @@
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
+@media (min-width: 961px) {
+  .column { grid-column: 1; grid-row: 2 / 4; }
+}
 .player {
   --result: #ffe59c;
   --progress: 0;
@@ -29,6 +32,41 @@
 .hud span + span b { color: var(--accent); }
 .hud span + span b[data-loss] { color: #ff9080; }
 .stage { aspect-ratio: 16/9; isolation: isolate; position: relative; overflow: hidden; background: #152132; }
+.slate {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 50% 38%, #435678, #111d2e 78%);
+  pointer-events: none;
+}
+.slate b {
+  position: relative;
+  display: flex;
+  gap: 2cqw;
+  align-items: center;
+  padding: 4cqw 3cqw 2cqw;
+  margin-top: 4cqw;
+  font-size: 4cqw;
+  color: #fff4d8;
+  background: #10192a;
+  border: .48cqw solid #080e19;
+  border-radius: 1cqw;
+  box-shadow: 0 .8cqw #080e19;
+  rotate: -5deg;
+}
+.slate b::before, .slate b::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2.5cqw;
+  background: repeating-linear-gradient(var(--stripe, 55deg), var(--accent) 0 3cqw, #10192a 3cqw 6cqw);
+}
+.slate b::after { --stripe: -55deg; top: -3.4cqw; transform-origin: left bottom; rotate: -13deg; }
+.player[data-kind='receipt'] .slate b { translate: 16cqw 10cqw; }
+.slate svg { width: 4.6cqw; height: 4.6cqw; color: var(--accent); fill: currentColor; rotate: 20deg; }
 .stage > img, .overlay, .effects { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .stage > img { transition: none; object-fit: cover; object-position: 50% 36%; }
 .stage > img[data-next] { visibility: hidden; }
@@ -219,7 +257,10 @@
   .player, .player * { animation: none !important; transition: none !important; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .player:not([data-still]) .stage > img[data-current] { animation: blend .4s ease-in both, glide var(--length) linear both; }
+  /* A dissolve needs a previous frame. On entry and after a seek the
+     photograph should already be visible, even while playback is paused. */
+  .player:not([data-still]) .stage > img[data-current] { animation: glide var(--length) linear both; }
+  .player:not([data-still]) .stage > img + img[data-current] { animation: blend .4s ease-in both, glide var(--length) linear both; }
   .stage > img[data-half='real'] { --zoom: 1.055; --to-zoom: 1.10; --offset: -1%; --to-offset: -2%; }
   .stage > img[data-half='hope'] { --zoom: 1; --to-zoom: 1.055; --offset: 0%; --to-offset: -1%; }
   .stage > img[data-camera='1'] { --dir: -1; }

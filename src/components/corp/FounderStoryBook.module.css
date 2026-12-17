@@ -65,7 +65,8 @@
 .front > .corner { right: 0; }
 .back > .corner { left: 0; }
 .corner::before { position: absolute; bottom: 0; width: 46%; aspect-ratio: 1; content: ''; transition: scale 240ms var(--ease); }
-.front > .corner::before { right: 0; background: linear-gradient(135deg, transparent 0 49%, #b7aa8b 49% 51%, #efe5cf 51% 100%); box-shadow: -2px -2px 4px #0000001f; transform-origin: 100% 100%; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.front > .corner::before { right: 0; background: linear-gradient(135deg, transparent 0 49%, #915925 49% 51%, #ffda76 51% 100%); box-shadow: -2px -2px 4px #0000001f; transform-origin: 100% 100%; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.leaf[data-top] .front > .corner::before { width: max(46%, 18px); }
 .back > .corner::before { left: 0; background: linear-gradient(225deg, transparent 0 49%, #b7aa8b 49% 51%, #efe5cf 51% 100%); box-shadow: 2px -2px 4px #0000001f; transform-origin: 0 100%; clip-path: polygon(0 0, 100% 100%, 0 100%); }
 
 /* ───────── 표지 ───────── */

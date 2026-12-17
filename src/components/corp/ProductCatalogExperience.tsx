@@ -9,6 +9,7 @@ import styles from './ProductCatalogExperience.module.css';
 import ProductMotionShowcase from '@/components/corp/ProductMotionShowcase';
 import ProductPackageStore, { type PackageFilter } from './ProductPackageStore';
 import { findProductCategory } from './productCatalogData';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 /**
  * 제품소개 페이지: 위쪽 제품 쇼릴 + 아래쪽 "제품구매" 패키지 스토어.
@@ -122,7 +123,7 @@ export default function ProductCatalogExperience() {
       <SkipLink href="#product-catalog" onClick={followCatalogLink}>제품구매로 건너뛰기</SkipLink>
       <header className={styles.intro} data-motion-scene>
         <div className={styles.copy}>
-          <h1 id="product-title">그뚠 <span>제품소개</span></h1>
+          <h1 id="product-title">{SITE_MODE_NAMES.corp} <span>제품소개</span></h1>
           <p>가정용 IoT 설치부터 기업과 창작자를 위한 업무 자동화·웹앱 개발·영상 제작까지 맡습니다.</p>
         </div>
         <div className={styles.actions}>

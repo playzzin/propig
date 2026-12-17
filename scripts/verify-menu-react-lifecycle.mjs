@@ -24,6 +24,7 @@ const sites = Object.fromEntries(['corp', 'blog', 'shop', 'admin'].map((id) => [
   name: id, menu: [{ id: `${id}-home`, text: id, path: `/${id}` }],
 }]));
 let access = { isLoading: false, access: { role: 'guest', position: 'staff', permissions: {}, siteAccess: {} } };
+sites.corp.name = '그냥돼지';
 sites.blog.menu.push({ id: 'blog-bookmarks', text: '북마크', path: '/bookmarks' });
 sites.shop.menu.push({ id: 'shop-habit', text: '습관', path: '/habit-tracker' });
 sites.admin.menu.push({ id: 'admin-habit', text: '습관', path: '/habit-tracker' });
@@ -77,6 +78,16 @@ let renderer;
 const tree = () => React.createElement(MenuProvider, null, React.createElement(Probe));
 await act(async () => { renderer = create(tree()); });
 assert.equal(current.currentSite, 'corp');
+assert.equal(current.siteData.corp.name, '그뚠엔터');
+assert.equal(sites.corp.name, '그냥돼지', 'the source menu stays unchanged');
+assert.equal(current.siteData.blog, sites.blog);
+assert.equal(current.siteData.shop, sites.shop);
+for (const name of ['그냥 돼지', '그냥되지', '기업 관리', '그뚠엔터']) {
+  await act(async () => { subscriptions.get('corp')({ ...sites.corp, name }); });
+  assert.equal(current.siteData.corp.name, '그뚠엔터');
+}
+await act(async () => { subscriptions.get('corp')({ ...sites.corp, name: '파트너 센터' }); });
+assert.equal(current.siteData.corp.name, '파트너 센터', 'a custom name survives live updates');
 assert.equal(loadCount, 1);
 await act(async () => { current.setCurrentSite('blog'); });
 assert.equal(current.currentSite, 'blog', 'manual mode must survive the old corp pathname');
