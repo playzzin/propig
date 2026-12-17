@@ -25,13 +25,15 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private readonly StackPanel body = new() { Margin = new Thickness(10, 9, 10, 6) };
     private readonly StackPanel groups = new(), form = new();
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ContentPresenter sheetHistory = new();
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock dropHint = new();
     private readonly Button drop;
     private readonly bool compact;
     private readonly Grid managerRoot;
-    private readonly ContentPresenter placementHeader = new(), placementActions = new();
+    private readonly Border sheetHeader = new();
+    private readonly ContentPresenter placementActions = new();
     private readonly Border formFrame;
     private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> groupButtons = new(StringComparer.Ordinal);
@@ -44,7 +46,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private int lifetime;
     private (string Group, int? Index)? lastRun;
     private long lastRunAt;
-    private record struct At(int Lifetime, long Revision);
+    private readonly record struct At(int Lifetime, long Revision, QuickLauncherStore.EditProof? SourceProof);
+    private At VisibleStamp() => new(lifetime, state?.Revision ?? 0, state?.SourceProof);
 
     internal QuickLauncherView(QuickLauncherStore store, Func<bool> current, Action<ProcessStartInfo>? start = null,
         Func<string, uint>? activate = null, Func<IDataObject?>? readClipboard = null, bool compact = true,
@@ -69,7 +72,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         root.RowDefinitions.Add(new());
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        root.Children.Add(placementHeader);
+        root.Children.Add(sheetHeader);
         Grid.SetRow(scroll, 1);
         Grid.SetRow(placementActions, 2);
         scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
@@ -85,7 +88,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         formFrame.Margin = new Thickness(0, 6, 0, 2);
         formFrame.Visibility = Visibility.Collapsed;
         body.Children.Add(formFrame);
-        body.Children.Add(catalogHeading = MakeHeading());
+        catalogHeading = MakeHeading();
+        if (!compact) body.Children.Add(catalogHeading);
         body.Children.Add(groups);
         status.Margin = new Thickness(13, 3, 13, 6);
         status.FontSize = 11;
@@ -93,8 +97,12 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         status.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         Identify(status, "QuickLauncherStatus", "런처 상태");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        Grid.SetRow(status, 3);
-        root.Children.Add(status);
+        var footer = new DockPanel();
+        DockPanel.SetDock(sheetHistory, Dock.Right);
+        footer.Children.Add(sheetHistory);
+        footer.Children.Add(status);
+        Grid.SetRow(footer, 3);
+        root.Children.Add(footer);
         managerRoot = root;
         Content = compact ? MakeDock() : root;
         if (compact) root.PreviewKeyDown += OnKeyDown;
@@ -183,7 +191,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         drag = null;
         ClearHighlight();
         busy = false;
-        body.IsEnabled = true;
+        sheetHeader.IsEnabled = body.IsEnabled = true;
         lastRun = null;
         readAttempted = false;
         state = null;
@@ -216,9 +224,9 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private At? Position()
     {
         if (!readAttempted) RefreshSession();
-        return !busy && !DockInputBlocked && Live && state != null ? new(lifetime, state.Revision) : null;
+        return !busy && !DockInputBlocked && Live && state != null ? VisibleStamp() : null;
     }
-    private bool Valid(At at) => Live && lifetime == at.Lifetime && state?.Revision == at.Revision;
+    private bool Valid(At at) => Live && state != null && at == VisibleStamp();
 
     private void Reload()
     {
@@ -407,7 +415,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     {
         if(value) ClearKnobSelection();
         busy = value;
-        body.IsEnabled = !value;
+        sheetHeader.IsEnabled = body.IsEnabled = !value;
         if (dockList != null) dockList.IsEnabled = !value;
         RefreshNavigationAvailability();
     }
@@ -435,6 +443,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         message = store.WithBackupNotice(message);
         status.Text = message;
         status.Visibility = Visibility.Visible;
+        ShowSheetHistory(offerUndo && !warning);
         status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
         AutomationProperties.SetName(status, message);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
@@ -483,7 +492,11 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             e.Handled=true;return;
         }
         if (e.Key == Key.Escape && compact && ManagerWindow != null && !formFrame.IsVisible)
-        { ManagerWindow.Close(); e.Handled = true; return; }
+        {
+            // A focused group name consumes the first Escape to cancel its draft.
+            if (sheetGroup != null && e.OriginalSource is TextBox) return;
+            ManagerWindow.Close(); e.Handled = true; return;
+        }
         if (e.Key == Key.Escape && formFrame.IsVisible)
         {
             var destination = formGroup;

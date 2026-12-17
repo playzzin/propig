@@ -353,8 +353,7 @@ internal static partial class LauncherFeatureChecks
         var fixedResult=await engine.Restore(group,()=>true,Start,_=>false,Deck,default,repair.Result.Steps);
         Pass(fixedResult.Steps is [{Index:2,Failed:false}] && fixedResult.Moves.Single().After.Frame.Display==Screens[1].Id
             && launches==before+1,"repair only failed seat and change display, successful windows skipped");
-        var undo=store.UndoForNextEdit(s.Revision);
-        store.Remove(s.Revision,group.Id);
+        var (_, undo) = store.ReversibleEdit(() => store.Remove(s.Revision,group.Id), s.SourceProof);
         Pass(undo().Groups.Single().Id==group.Id,"workspace delete and undo preserve link");
     }
 

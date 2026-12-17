@@ -11,9 +11,10 @@ internal sealed partial class QuickLauncherView
     // selection and the next action available even at the very last slot.
     private void LayoutPlacement(UIElement summary, UIElement actions, TextBlock? message = null)
     {
-        if (compact && ManagerWindow != null && form.Children[0] is TextBlock title)
+        if (compact && ManagerWindow != null && sheetHeader.Child is TextBlock title)
         {
-            form.Children.RemoveAt(0);
+            sheetHeader.Child = null;
+            title.MinHeight = 0;
             var head = new StackPanel { Margin = new(11, 10, 11, 0) };
             title.Margin = new(1, 1, 36, 9);
             head.Children.Add(title);
@@ -21,7 +22,7 @@ internal sealed partial class QuickLauncherView
             var foot = new StackPanel { Margin = new(11, 0, 11, 9) };
             if (message != null) foot.Children.Add(message);
             foot.Children.Add(actions);
-            placementHeader.Content = head;
+            sheetHeader.Child = head;
             placementActions.Content = foot;
         }
         else

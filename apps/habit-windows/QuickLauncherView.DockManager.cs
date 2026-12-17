@@ -115,12 +115,12 @@ internal sealed partial class QuickLauncherView
 
     private void SetAppearance(LauncherAppearance value, string? returnTo = null)
     {
+        if (state == null || Position() is not {} at) return;
         try
         {
-            if (state == null || Position() is not {} at) return;
             bool localPose = state.ActiveProfileId != QuickLauncherStore.DefaultProfileId;
             if (localPose && value.Mascot != appearance.Mascot)
-                state = store.SetProfileMascot(at.Revision,value.Mascot);
+                state = RememberEdit(at, () => store.SetProfileMascot(at.Revision, value.Mascot), "프로필 캐릭터를 바꿨어요.");
             else
                 accountAppearance = store.SaveAppearance(localPose ? value with { Mascot = accountAppearance.Mascot } : value);
             SetDockAppearance(accountAppearance);
@@ -128,6 +128,7 @@ internal sealed partial class QuickLauncherView
             if (ManagerWindow != null) ApplySheetPalette();
             if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,returnTo ?? "QuickLauncherConfigMascot-"+appearance.Mascot);
         }
+        catch (QuickLauncherStore.HistoryConflict error) { Report(at, error); }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
 
@@ -188,13 +189,14 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with
+                var edited = next with
                 {
                     Title = title, Icon = next.Action == "web" ? iconId : null, DeckImage = choseIcon ? null : next.DeckImage
-                });
+                };
+                state = RememberEdit(at, () => store.EditItem(at.Revision, group.Id, index, edited), "항목을 변경했어요.");
                 CloseForm();
                 RenderGroups();
-                Say("항목을 변경했습니다.");
+                Say("항목을 변경했어요.", offerUndo: state.Revision != at.Revision);
                 FocusGroup(group.Id);
             }
             catch (Exception error) when (Expected(error)) { Report(at, error); }

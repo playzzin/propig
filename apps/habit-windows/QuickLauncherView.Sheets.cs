@@ -15,6 +15,8 @@ namespace ProPig.Habits;
 internal sealed partial class QuickLauncherView
 {
     private UIElement? catalogHeading;
+    private GroupCard? groupHeading;
+    private bool GroupNamePending => groupHeading is { RenamePending: true, IsVisible: true };
     private string? sheetGroup;
     private bool standaloneForm, sheetPositionQueued;
     private Border? sheetFrame;
@@ -63,6 +65,7 @@ internal sealed partial class QuickLauncherView
             owner.LocationChanged -= Changed; owner.SizeChanged -= Resized; owner.DpiChanged -= Dpi;
             if (!ReferenceEquals(ManagerWindow, surface)) return;
             ManagerWindow = null; sheetFrame = null; standaloneForm = false; sheetGroup = null;
+            groupHeading = null;
             layers.Children.Remove(managerRoot);
             surface.Content = null; CloseForm(false);
             groupButtons.Clear(); groups.Children.Clear();
@@ -81,7 +84,8 @@ internal sealed partial class QuickLauncherView
         PaintSheetResources(ManagerWindow.Resources);
         managerRoot.Background = Brushes.Transparent;
         if (sheetFrame != null) { sheetFrame.Background = Colors.Sheet; sheetFrame.BorderBrush = Colors.SheetEdge; }
-        body.Margin = new Thickness(11, 10, 11, 9);
+        body.Margin = new Thickness(11, 6, 11, 5);
+        scroll.Margin = new Thickness(0, 4, 0, 4);
         formFrame.Background = Brushes.Transparent; formFrame.BorderThickness = new Thickness(0);
         formFrame.Padding = new Thickness(0); formFrame.Margin = new Thickness(0);
     }
@@ -94,6 +98,10 @@ internal sealed partial class QuickLauncherView
         r["QrDim"] = r["HabitMuted"] = p.SheetDim;
         r["QrEdge"] = r["HabitLine"] = r["HabitControlLine"] = p.SheetEdge;
         r["QrSlot"] = r["GeuttunBrushSurfaceRaised"] = p.Slot;
+        r["GeuttunBrushChromeScrollTrack"] = p.Slot;
+        r["GeuttunBrushChromeScrollThumb"] = p.SheetDim;
+        r["GeuttunBrushChromeScrollThumbHover"] = p.SheetInk;
+        r["GeuttunBrushChromeListFocus"] = p.Accent;
         r["QrHover"] = r["GeuttunBrushAccentSoft"] = p.Hover;
         r["QrAccent"] = r["HabitMint"] = r["GeuttunBrushAccentBorder"] = p.Accent;
         r["QrOnAccent"] = p.Accent is SolidColorBrush solid ? GeuttunDeckEditor.OnColor(solid) : Brushes.White;
@@ -105,23 +113,27 @@ internal sealed partial class QuickLauncherView
         if (ManagerWindow is not {} window) return;
         bool showingForm = formFrame.Visibility == Visibility.Visible;
         drop.Visibility = !showingForm && sheetGroup == null ? Visibility.Visible : Visibility.Collapsed;
-        if (catalogHeading != null) catalogHeading.Visibility = drop.Visibility;
+        // Keep the title beside the close button, outside the pannable region.
+        if (!showingForm) sheetHeader.Child = sheetGroup == null ? catalogHeading : groupHeading;
         groups.Visibility = showingForm ? Visibility.Collapsed : Visibility.Visible;
         MeasureSheet(window);
-        if (form.Children.Count > 0 && form.Children[0] is TextBlock title) title.Margin = new Thickness(1, 1, 36, 9);
         QueueSheetPosition();
     }
 
     private void MeasureSheet(Window window)
     {
-        bool placing = placementHeader.Content != null;
+        bool placing = placementActions.Content != null;
         var width = showingConfiguration || placing ? 354 : formFrame.Visibility == Visibility.Visible ? 311 : 321;
         // Respect text zoom as far as the current work area permits, including
         // on a secondary touch panel. Vertical overflow stays pannable.
         double limit = Math.Min(window.MaxWidth / width, window.MaxHeight / (placing ? 300 : 210));
-        double zoom = Math.Min(sheetScale, Math.Max(1, limit));
-        if (managerRoot.LayoutTransform is not ScaleTransform scale || Math.Abs(scale.ScaleX - zoom) > .001)
-            managerRoot.LayoutTransform = new ScaleTransform(zoom, zoom);
+        // Scale the close button with its panel. A 34-DIP action then measures at
+        // least 44 DIPs on a touch layout whenever there is enough work area.
+        double desired = touchNavigation ? Math.Max(1.3, sheetScale) : sheetScale;
+        double zoom = Math.Min(desired, Math.Max(1, limit));
+        if (sheetFrame?.Child is FrameworkElement layers &&
+            (layers.LayoutTransform is not ScaleTransform scale || Math.Abs(scale.ScaleX - zoom) > .001))
+            layers.LayoutTransform = new ScaleTransform(zoom, zoom);
         window.Width = width * zoom;
     }
 
@@ -168,13 +180,49 @@ internal sealed partial class QuickLauncherView
     [DllImport("user32.dll", EntryPoint = "SetWindowPos")]
     private static extern bool MoveLauncherSheet(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 
+    private void ShowSheetHistory(bool offer)
+    {
+        sheetHistory.Content = null;
+        if (!offer || ManagerWindow == null || sheetGroup == null || state == null ||
+            formFrame.Visibility == Visibility.Visible || showingConfiguration) return;
+        var at = VisibleStamp();
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 10, 7) };
+        void Add(bool redo, LastEdit? step)
+        {
+            if (step?.Revision != at.Revision) return;
+            var caption = redo ? "다시 실행" : "실행 취소";
+            var gesture = redo ? "Ctrl+Y" : "Ctrl+Z";
+            var action = Command(caption, redo ? "QuickLauncherSheetRedo" : "QuickLauncherSheetUndo",
+                $"{caption} ({gesture}) · {step.Description}", () =>
+                {
+                    if (sheetHistory.Content == row && sheetHistory.IsVisible && Position() == at)
+                        UndoEdit(at, redo);
+                });
+            action.Margin = new(4, 0, 0, 0);
+            action.MinHeight = 44;
+            AutomationProperties.SetAcceleratorKey(action, gesture);
+            row.Children.Add(action);
+        }
+        Add(false, lastEdit);
+        Add(true, redoEdit);
+        if (row.Children.Count != 0)
+        {
+            sheetHistory.Content = row;
+            sheetHistory.Visibility = Visibility.Visible;
+        }
+    }
+
     private GroupCard FocusedGroup(At at, LauncherGroup group)
     {
         var card = Identify(new GroupCard { Tag = group.Id, AllowDrop = true, Background = Brushes.Transparent },
             "QuickLauncherGroup-" + group.Id, group.Name);
         var list = new StackPanel();
         card.Child = list;
-        var header = new DockPanel { Margin = new Thickness(0, 0, 28, 6) };
+        var header = new DockPanel { Margin = new Thickness(11, 10, 44, 0) };
+        AddSheetPortrait(header, 34);
+        var titleCard = Identify(new GroupCard { Tag = group.Id, Child = header, Background = Brushes.Transparent },
+            "QuickLauncherGroupTitle-" + group.Id, group.Name + " 제목");
+        WireDrop(titleCard, group.Id);
         var menuButton = Command("⋯", "QuickLauncherMenu-" + group.Id, group.Name + " 더보기", () => { });
         menuButton.MinWidth = 34;
         menuButton.FontSize = 16;
@@ -182,8 +230,9 @@ internal sealed partial class QuickLauncherView
         menuButton.Margin = new(5, 0, 0, 0);
         var popup = MakeMenu(at, group, focused: true);
         // Single-item details already show rename, add and clear. Only offer extra actions when available.
-        menuButton.Visibility = group.Items.Count > 1 || state!.Groups.Count > 1 ||
-            retryGroup is { } retry && retry.Group == group.Id ? Visibility.Visible : Visibility.Collapsed;
+        var canMerge = group.Workspace == null && state!.Groups.Any(other => other.Id != group.Id && other.Workspace == null);
+        menuButton.Visibility = group.Items.Count > 1 || canMerge || retryGroup is { } retry && retry.Group == group.Id
+            ? Visibility.Visible : Visibility.Collapsed;
         if (menuButton.Visibility == Visibility.Visible) card.ContextMenu = popup;
         menuButton.ContextMenu = popup;
         menuButton.Click += (_, _) => { if (!busy && Valid(at)) { popup.PlacementTarget = menuButton; popup.Placement = PlacementMode.Bottom; popup.IsOpen = true; } };
@@ -193,22 +242,43 @@ internal sealed partial class QuickLauncherView
         name.SetResourceReference(StyleProperty, "QuickSheetField");
         void Rename()
         {
-            if (!Valid(at) || busy || name.Text.Trim() == group.Name) return;
+            if (!Valid(at) || busy || !groups.IsAncestorOf(card) || name.Text.Trim() == group.Name) return;
             Save(at, () => store.Rename(at.Revision, group.Id, name.Text), "실행 그룹 이름을 변경했습니다.", group.Id);
         }
         name.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; Rename(); }
-            else if (e.Key == Key.Escape && name.Text != group.Name) { e.Handled = true; name.Text = group.Name; }
+            else if (e.Key == Key.Escape && Valid(at) && groups.IsAncestorOf(card))
+            {
+                e.Handled = true;
+                if (name.Text != group.Name) name.Text = group.Name;
+                else ManagerWindow?.Close();
+            }
         };
         // Keep a deliberate save control for touch and keyboard users; changing focus alone saves nothing.
         var saveName = Command("저장", "QuickLauncherGroupNameSave-" + group.Id, "실행 그룹 이름 저장", Rename, true);
         saveName.MinWidth = 48;
         saveName.Margin = new(5, 0, 0, 0);
-        saveName.Visibility = Visibility.Collapsed;
-        name.TextChanged += (_, _) => saveName.Visibility = name.Text.Trim() == group.Name ? Visibility.Collapsed : Visibility.Visible;
+        var cancel = Command("취소", "QuickLauncherGroupNameCancel-" + group.Id, "이름 변경 취소 (Esc)", () =>
+        {
+            if (!busy && Valid(at) && groups.IsAncestorOf(card)) { name.Text = group.Name; name.Focus(); }
+        });
+        cancel.Margin = new(5, 0, 0, 0);
+        var menuVisibility = menuButton.Visibility;
+        cancel.Visibility = saveName.Visibility = Visibility.Collapsed;
+        name.TextChanged += (_, _) =>
+        {
+            if (!groups.IsAncestorOf(card)) return;
+            var dirty = titleCard.RenamePending = name.Text.Trim() != group.Name;
+            cancel.Visibility = saveName.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+            menuButton.Visibility = dirty ? Visibility.Collapsed : menuVisibility;
+            sheetHistory.Visibility = dirty ? Visibility.Collapsed : Visibility.Visible;
+            card.IsEnabled = !dirty;
+        };
+        DockPanel.SetDock(cancel, Dock.Right); header.Children.Add(cancel);
         DockPanel.SetDock(saveName, Dock.Right); header.Children.Add(saveName); header.Children.Add(name);
-        list.Children.Add(header);
+        groupHeading = titleCard;
+        if (formFrame.Visibility != Visibility.Visible) sheetHeader.Child = titleCard;
         var info = new DockPanel { Margin = new(1, 1, 0, 7) };
         foreach (bool move in new[] { false, true })
         {
@@ -231,33 +301,48 @@ internal sealed partial class QuickLauncherView
         info.Children.Add(badge);
         info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
-        AddToWorkspace();
-        void AddToWorkspace()
+        var links = new Grid { Margin = new(-2, 0, -2, 7) };
+        list.Children.Add(links);
+        void Link(string title, string id, string hint, Action click, bool narrow = false)
         {
-            var row=LauncherTools.Row(LauncherTools.Action(group.Workspace==null?"현재 창 배치 추가":"작업 환경 · 화면 변경",
-                ()=>_ = SaveWorkspace(at,group)));
-            if (group.Items.Count>0)
-                row.Children.Add(LauncherTools.Action("그뚠뎃에 연결",()=>ConnectDeck(at,group),true));
-            if (LauncherWorkspaceSession.Find(store,state!,group)!=null)
-                row.Children.Add(LauncherTools.Action("작업 결과",()=>WorkspaceDetails(at,group)));
-            list.Children.Add(row);
+            var action = Command(title, "QuickLauncherGroup" + id + "-" + group.Id, hint, () =>
+            {
+                if (Valid(at) && !busy && groups.IsAncestorOf(card)) LauncherTools.Safe(click);
+            });
+            action.Margin = new(2, 0, 2, 0);
+            action.Padding = new(5, 2, 5, 2);
+            Grid.SetColumn(action, links.ColumnDefinitions.Count);
+            links.ColumnDefinitions.Add(new() { Width = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            links.Children.Add(action);
         }
+        Link(group.Workspace == null ? "창 배치 추가" : "창 배치 수정", "Workspace", "현재 창과 모니터 배치 설정",
+            () => _ = SaveWorkspace(at, group));
+        if (group.Items.Count > 0)
+            Link("그뚠뎃에 연결", "Connect", "그뚠뎃의 빈 키에 이 그룹 연결", () => ConnectDeck(at, group));
+        if (LauncherWorkspaceSession.Find(store, state!, group) != null)
+            Link("작업 결과", "Result", "작업 결과 확인 및 다시 시도", () => WorkspaceDetails(at, group), true);
         for (int i = 0; i < group.Items.Count; i++) list.Children.Add(MakeMember(at, group, i));
         if (group.Items.Count == 0) list.Children.Add(Label("이곳에 파일이나 링크를 놓으세요.", 11, "HabitMuted"));
         var rule = new Border { Height = 1, Margin = new Thickness(1, 6, 1, 5) };
         rule.SetResourceReference(Border.BackgroundProperty, "QrEdge"); list.Children.Add(rule);
-        var footer = new WrapPanel();
+        var footer = new UniformGrid { Rows = 1, Margin = new(-2, 0, -2, 0) };
+        void AddAction(Button button)
+        {
+            button.Margin = new(2, 2, 2, 2);
+            footer.Children.Add(button);
+        }
         var open = group.Items.Count > 1 ? "모두 열기" : "열기";
         var run = Command(open, "QuickLauncherRun-" + group.Id, group.Name + " " + open,
             () => { if (Valid(at)) _ = Run(at, group.Id, null); }, primary: true);
         run.MinWidth = 60;
         var append = Command("+ 추가", "QuickLauncherGroupAppend-" + group.Id, "이 그룹에 항목 추가", () => ShowInput(at, group.Id));
         groupButtons[group.Id] = group.Items.Count > 0 ? run : append;
-        if (group.Items.Count > 0) AddTo(footer, run);
-        AddTo(footer, append);
-        if (group.Items.Count == 0) AddTo(footer, Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id,
+        if (group.Items.Count > 0) AddAction(run);
+        AddAction(append);
+        if (group.Items.Count == 0) AddAction(Command("칸 비우기…", "QuickLauncherClearEmpty-" + group.Id,
             "빈 실행 그룹을 삭제하고 칸 비우기", () => ShowRemove(at, group, null)));
-        if (group.Items.Count >= 2) AddTo(footer, Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
+        if (group.Items.Count >= 2 && group.Workspace == null)
+            AddAction(Command("그룹 풀기", "QuickLauncherSplit-" + group.Id, "그룹 풀기", () => ConfirmUngroup(at, group)));
         list.Children.Add(footer);
         if (group.Items.Count > 1)
         {

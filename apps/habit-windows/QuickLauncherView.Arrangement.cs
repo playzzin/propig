@@ -28,6 +28,7 @@ internal sealed partial class QuickLauncherView
         bool changed = touchNavigation != touch;
         touchNavigation = touch;
         dockRoom = naturalRoom;
+        if (changed && ManagerWindow != null) LayoutSheet();
         if (!Live || !IsVisible || dockFolded || state == null ||
             !changed && QuickLauncherArrangement.VisibleCount(state, dockRoom, touch) == CountPerPage) return;
         drag = null;
@@ -455,7 +456,7 @@ internal sealed partial class QuickLauncherView
         arrangement=QuickLauncherArrangement.Create(recovery ? "square" : state?.Layout,per,(state?.Profiles.Count ?? 0)>1);
         dockList.Width=arrangement.Size.Width; dockList.Height=arrangement.Size.Height;
         dockList.Children.Clear(); dockButtons.Clear(); slotFocus.Clear();
-        var at=new At(lifetime,state?.Revision ?? 0);
+        var at = VisibleStamp();
         string name=state?.Profiles.FirstOrDefault(p=>p.Id==state.ActiveProfileId)?.Name ?? "기본";
         var caption=new TextBlock { Text=name, Foreground=DockInk, FontSize=11,FontWeight=FontWeights.SemiBold,
             TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=TextAlignment.Center };

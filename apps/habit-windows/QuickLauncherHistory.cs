@@ -7,13 +7,11 @@ internal sealed partial class QuickLauncherStore
 {
     // Each image is account-local, contains no UI objects and never leaves the
     // view. Revisions alone cannot detect a file swapped back by a backup tool.
-    internal readonly record struct EditProof(long Revision, WindowsLaunchTarget.FileIdentity? File, string? Digest);
+    internal sealed record EditProof(long Revision, WindowsLaunchTarget.FileIdentity? File, string? Digest);
     internal sealed record EditImage(byte[] Bytes, EditProof Proof, WindowsLaunchTarget.FileIdentity? DeckFile);
-    internal EditProof? WrittenProof { get; private set; }
 
-    private EditProof Proof(ProfilesFile data, byte[]? bytes = null)
+    private static EditProof Proof(ProfilesFile data, WindowsLaunchTarget.FileIdentity? identity, byte[]? bytes = null)
     {
-        var identity = WindowsLaunchTarget.ReadFileIdentity(FilePath);
         if (identity is { Changed: not 0 }) return new(data.Revision, identity, null);
         return new(data.Revision, null, Convert.ToHexString(SHA256.HashData(bytes ?? JsonSerializer.SerializeToUtf8Bytes(data))));
     }
@@ -21,7 +19,8 @@ internal sealed partial class QuickLauncherStore
     private EditImage ImageOf(ProfilesFile data)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data);
-        return new(bytes, Proof(data, bytes), WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath));
+        return new(bytes, Proof(data, WindowsLaunchTarget.ReadFileIdentity(FilePath), bytes),
+            WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath));
     }
 
     internal sealed class HistoryConflict() : InvalidOperationException("다른 창에서 변경된 내용이 있어요. 최신 배치를 다시 확인해 주세요.");
@@ -110,11 +109,12 @@ internal sealed partial class QuickLauncherView
         redoSteps.Clear();
     }
 
-    private void UpdateHistory(long revision)
+    private void UpdateHistory(LauncherState current)
     {
+        var revision = current.Revision;
         // Preserve one usable undo even for an image-heavy profile. For normal
         // profiles the complete history is capped at 20 steps and 12 MiB.
-        if (store.WrittenProof is not { } proof || proof.Revision != revision)
+        if (current.SourceProof is not { } proof || proof.Revision != revision)
         {
             ForgetEdits();
             return;
@@ -145,7 +145,7 @@ internal sealed partial class QuickLauncherView
                     dockPage = top.FirstSlot / previousCount;
                 }
                 else rememberedPages[saved.ActiveProfileId] = top.FirstSlot;
-                UpdateHistory(saved.Revision);
+                UpdateHistory(saved);
                 return saved;
             }, top.Description);
         }
@@ -155,13 +155,13 @@ internal sealed partial class QuickLauncherView
 
     private LauncherState RememberEdit(At at, Func<LauncherState> write, string description)
     {
-        var (next, before) = store.RecordEdit(write, editTip);
+        var (next, before) = store.RecordEdit(write, at.SourceProof);
         if (next.Revision == at.Revision + 1 && before != null)
         {
             if (editTip != before.Proof) ForgetEdits();
             redoSteps.Clear();
             undoSteps.Add(new(before, description, dockPage * CountPerPage));
-            UpdateHistory(next.Revision);
+            UpdateHistory(next);
         }
         return next;
     }

@@ -113,7 +113,7 @@ internal sealed partial class QuickLauncherView
         if (Position() is not { } at) return;
         var name = state.Profiles.First(p => p.Id == target).Name;
         pendingPartner = null;
-        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, target, automatic),
+        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, target, automatic, at.SourceProof),
             $"‘{name}’ 프로필로 전환했습니다.", false, automatic: automatic);
     }
 

@@ -14,6 +14,7 @@ internal sealed partial class QuickLauncherView
     private sealed class GroupCard : Border
     {
         internal bool IsDock { get; init; }
+        internal bool RenamePending { get; set; }
         internal Border? BeforeGuide { get; set; }
         internal Border? AfterGuide { get; set; }
         protected override AutomationPeer OnCreateAutomationPeer() => new GroupPeer(this);
@@ -98,7 +99,7 @@ internal sealed partial class QuickLauncherView
         {
             if (Position() is { } at) ShowInput(at, null);
         });
-        var bar = new DockPanel { Margin = new Thickness(1, 9, 1, 5) };
+        var bar = new DockPanel { Margin = compact ? new Thickness(12, 9, 45, 0) : new Thickness(1, 9, 1, 5) };
         DockPanel.SetDock(add, Dock.Right);
         add.MinHeight = 35;
         bar.Children.Add(add);
@@ -123,7 +124,11 @@ internal sealed partial class QuickLauncherView
 
     private void RenderGroups()
     {
-        if ((lastEdit ?? redoEdit)?.Revision != state?.Revision) ForgetEdits();
+        sheetHistory.Content = null;
+        groupHeading = null;
+        if (ManagerWindow != null && formFrame.Visibility != Visibility.Visible)
+            sheetHeader.Child = sheetGroup == null ? catalogHeading : null;
+        if (editTip != state?.SourceProof) ForgetEdits();
         if (compact) RenderDock();
         groupButtons.Clear();
         groups.Children.Clear();
@@ -141,6 +146,7 @@ internal sealed partial class QuickLauncherView
         expanded.RemoveWhere(id => state.Groups.All(g => g.Id != id));
         if (state.Groups.Count == 0)
         {
+            if (sheetGroup != null) { sheetGroup = null; LayoutSheet(); }
             var empty = Label("첫 바로가기를 만들어 보세요.\n파일을 끌어 놓거나 주소를 복사해 Ctrl+V를 누르세요.", 12, "HabitMuted");
             empty.TextWrapping = TextWrapping.Wrap;
             empty.TextAlignment = TextAlignment.Center;
@@ -149,7 +155,7 @@ internal sealed partial class QuickLauncherView
             groups.Children.Add(Identify(empty, "QuickLauncherEmpty", empty.Text));
             return;
         }
-        var at = new At(lifetime, state.Revision);
+        var at = VisibleStamp();
         if (compact && sheetGroup != null)
         {
             var group = state.Groups.FirstOrDefault(g => g.Id == sheetGroup);
@@ -311,13 +317,14 @@ internal sealed partial class QuickLauncherView
         popup.Opened += (_,_) => again.Visibility = retryGroup is {} retry && retry.At == at && retry.Group == group.Id
             ? Visibility.Visible : Visibility.Collapsed;
         popup.Items.Add(again);
-        popup.Items.Add(Item(group.Workspace==null?"현재 창 배치 추가…":"작업 환경 · 화면 변경…",()=>_ = SaveWorkspace(at,group)));
-        var details=Item("작업 결과 · 다시 시도…",()=>WorkspaceDetails(at,group));
-        popup.Items.Add(details);
-        popup.Opened+=(_,_)=>details.Visibility=LauncherWorkspaceSession.Find(store,state!,group)!=null ?
-            Visibility.Visible : Visibility.Collapsed;
         if (!focused)
         {
+            popup.Items.Add(Item(group.Workspace == null ? "현재 창 배치 추가…" : "작업 환경 · 화면 변경…",
+                () => _ = SaveWorkspace(at, group)));
+            var details = Item("작업 결과 · 다시 시도…", () => WorkspaceDetails(at, group));
+            popup.Items.Add(details);
+            popup.Opened += (_, _) => details.Visibility = Valid(at) && LauncherWorkspaceSession.Find(store, state!, group) != null
+                ? Visibility.Visible : Visibility.Collapsed;
             popup.Items.Add(Item("이 그룹에 항목 추가…", () => ShowInput(at, group.Id)));
             popup.Items.Add(Item("이름 변경…", () => ShowGroupName(at, group)));
         }
@@ -364,18 +371,28 @@ internal sealed partial class QuickLauncherView
         var label = Label(heading, 13);
         label.TextWrapping = TextWrapping.Wrap;
         label.FontWeight = FontWeights.SemiBold;
-        form.Children.Add(label);
-        if (compact) LayoutSheet();
+        if (compact && ManagerWindow != null)
+        {
+            label.Margin = new(12, 10, 46, 0);
+            label.MinHeight = 30;
+            label.MaxHeight = 56;
+            label.ToolTip = heading;
+            sheetHeader.Child = label;
+            LayoutSheet();
+        }
+        else form.Children.Add(label);
         scroll.ScrollToHome();
     }
 
     private void CloseForm(bool returnToParent = true)
     {
+        sheetHistory.Content = null;
         var wasForm = formFrame.Visibility == Visibility.Visible;
         showingConfiguration = false;
         profileActionPending = false;
         profileDraftField = null;
-        placementHeader.Content = placementActions.Content = null;
+        sheetHeader.Child = null;
+        placementActions.Content = null;
         form.Children.Clear();
         StopImport();
         formFrame.Visibility = Visibility.Collapsed;

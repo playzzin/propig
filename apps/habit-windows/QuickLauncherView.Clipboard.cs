@@ -67,11 +67,13 @@ internal sealed partial class QuickLauncherView
     {
         if (key is not (Key.C or Key.X or Key.V or Key.Z or Key.Y) || source is TextBox ||
             input?.IsKeyboardFocusWithin == true || Position() is not { } at || state == null) return false;
+        if (GroupNamePending) return false;
         if (profileActionPending) return true;
         if (key is Key.Z or Key.Y)
         {
             if ((key == Key.Y ? redoEdit : lastEdit)?.Revision != at.Revision ||
-                ManagerWindow != null && !showingConfiguration || formFrame.IsVisible && !showingConfiguration) return false;
+                !showingConfiguration && (formFrame.IsVisible ||
+                    ManagerWindow != null && (sheetHistory.Content == null || !sheetHistory.IsVisible))) return false;
             if (!repeat) UndoEdit(at, redo: key == Key.Y);
             return true;
         }

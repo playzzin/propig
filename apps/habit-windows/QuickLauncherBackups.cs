@@ -79,8 +79,8 @@ internal sealed partial class QuickLauncherView
         {
             if (!Current() || dates.SelectedItem is not ComboBoxItem { Tag: DateTimeOffset stamp } ||
                 profiles.SelectedItem is not ComboBoxItem { Tag: string id }) return;
-            ChangeConfiguration(at,()=>store.RestoreBackup(at.Revision,stamp,id),
-                "새 프로필로 복원했습니다. 그뚠뎃 키와 자동 전환 앱은 필요할 때 다시 연결하세요.",true);
+            ChangeProfile(at, () => store.RestoreBackup(at.Revision, stamp, id),
+                "새 프로필로 복원했어요. 그뚠뎃 키와 자동 전환 앱은 필요할 때 다시 연결하세요.");
         });
         restore.IsEnabled = false;
         panel.Children.Add(restore);

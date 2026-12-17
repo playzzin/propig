@@ -97,14 +97,16 @@ internal sealed partial class QuickLauncherStore
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
         string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
-        Action<ProfilesFile>? inspect = null)
+        Action<ProfilesFile>? inspect = null, EditProof? expected = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
         bool changed = false;
+        WindowsLaunchTarget.FileIdentity? source = null;
         void Apply(ProfilesFile data)
         {
             if (revision != data.Revision) throw new InvalidOperationException(Stale);
+            if (expected != null && expected != Proof(data, source)) throw new HistoryConflict();
             if (recording is { } request && ReferenceEquals(this, request.Owner)) request.Capture(data);
             int previous = data.Version;
             var before = Active(data);
@@ -126,10 +128,14 @@ internal sealed partial class QuickLauncherStore
         }
         try
         {
+            // A restored backup can have the same revision as the visible profile.
+            // Associate this result with the exact file that supplied its rows.
+            EditProof? written = null;
             var saved = file.ReadOrUpdate(() => new() { Version = 2, ActiveProfileId = DefaultProfileId,
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
                 edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed,
-                afterWrite: data => WrittenProof = Proof(data));
+                afterWrite: data => written = Proof(data, WindowsLaunchTarget.ReadFileIdentity(FilePath)),
+                observeSource: stream => source = WindowsLaunchTarget.ReadFileIdentity(stream.SafeFileHandle));
             if (changed) GroupsChanged?.Invoke(FilePath);
             inspect?.Invoke(saved);
             if (collect != null)
@@ -141,7 +147,7 @@ internal sealed partial class QuickLauncherStore
             var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
-                SourcePath = FilePath, ActiveProfileId = active.Id,
+                SourcePath = FilePath, SourceProof = written ?? Proof(saved, source), ActiveProfileId = active.Id,
                 Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)
                     { Layout = p.Layout, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
                 AppSwitchPaused = saved.AppSwitchPaused, ManualProfileId = saved.ManualProfileId,
@@ -251,14 +257,15 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState SelectProfile(long revision, string id, bool automatic = false) => ProfilesAccess(revision, data =>
+    internal LauncherState SelectProfile(long revision, string id, bool automatic = false, EditProof? expected = null) =>
+        ProfilesAccess(revision, data =>
     {
         var p = Profile(data, id);
         if (data.ActiveProfileId == p.Id && (automatic || data.ManualProfileId == null)) return false;
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    }, automatic:automatic);
+    }, automatic:automatic, expected:expected);
 
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {

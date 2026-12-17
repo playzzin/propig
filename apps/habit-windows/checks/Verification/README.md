@@ -17,7 +17,7 @@ foreach ($exe in "Geuttun.Verify.exe","Geuttun.Launcher.Verify.exe") {
 ## 실행 범위
 
 - `Geuttun.Verify.exe`는 32키 홈을, `Geuttun.Launcher.Verify.exe`는 런처를 엽니다. 한 프로그램에서 두 창을 관리하며 다시 실행하면 기존 창으로 이동합니다.
-- 연습 프로필은 `%LOCALAPPDATA%\GeuttunVerification\20261217-r5`에 따로 저장합니다. 두 창 사이에서 키를 복사하는 동안 원본 창과 프로필을 유지해 주세요. 텍스트 편집에는 Windows의 일반 편집 명령이 적용됩니다.
+- 연습 프로필은 검증본 번호별로 `%LOCALAPPDATA%\GeuttunVerification\20261217-r10`과 같은 별도 폴더에 저장합니다. 번호는 `Program.cs`의 `Revision`과 같습니다. 두 창 사이에서 키를 복사하는 동안 원본 창과 프로필을 유지해 주세요. 텍스트 편집에는 Windows의 일반 편집 명령이 적용됩니다.
 - 연습 키로 이동, 편집, 타이머, 프로필 전환, 연결된 런처 열기를 확인할 수 있습니다. 앱·URL·시스템 명령 실행은 화면 안내로 대체합니다. 실행 중인 앱의 로그인 채널과 전역 노브 단축키를 사용하지 않습니다.
 - `--self-check`는 매번 새 임시 폴더를 사용합니다. 지정한 곳에 예제 화면만 남기려면 검사 전에 `GEUTTUN_VERIFY_CAPTURES` 환경 변수를 빈 캡처 폴더로 지정합니다.
 - `--self-check-displays`는 자체 검사에 이어 모든 연결 화면에서 숨겨진 연습용 런처를 옮기고 재실행해 실제 픽셀 위치, 크기, 배율, 프로필을 확인합니다. 화면을 분리하거나 다른 앱 창을 옮기지 않습니다.
@@ -29,6 +29,8 @@ foreach ($exe in "Geuttun.Verify.exe","Geuttun.Launcher.Verify.exe") {
 3. F1으로 사용법, Ctrl+,로 런처 설정을 엽니다. 설정에서 배치와 크기를 바꾸고 창을 닫았다 다시 열어 확인합니다.
 4. 런처 버튼이나 프로필을 그뚠뎃에 연결한 뒤 실행 취소 또는 다시 실행으로 연결 대상이 사라지는 경우에는 안내를 확인합니다. 연결을 직접 해제한 뒤 다시 시도할 수 있습니다.
 5. 저장 오류는 아래의 격리된 검사에서 재현합니다. 설치본의 설정 파일이나 계정 자료로 장애를 재현하지 않습니다.
+6. 런처 버튼에서 F2를 눌러 항목을 편집합니다. 이름과 주소를 바꾼 뒤 하단의 **실행 취소**로 두 값을 함께 되돌리고 **다시 실행**으로 복원합니다. 그룹 이름을 쓰는 동안에는 Esc를 한 번 눌러 입력만 취소할 수 있습니다.
+7. ‘넓게 · 터치’에서는 편집 창의 버튼도 커집니다. 짧은 화면에서 목록을 아래로 내려도 제목과 닫기 버튼이 목록을 덮지 않는지 확인합니다.
 
 ## Windows 회귀 검사
 
@@ -38,7 +40,7 @@ dotnet build $project -c Release
 if ($LASTEXITCODE) { throw "검사 프로젝트 빌드 실패" }
 dotnet run --project $project -c Release --no-build
 if ($LASTEXITCODE) { throw "Windows 기본 검사 실패" }
-foreach ($case in "--deck-benchmark","--deck-artwork-benchmark","--launcher-workload","--deck-lifecycle","--deck-transitions","--deck-usage","--deck-recovery","--launcher-ux","--launcher-touch","--deck-display","--launcher-devices") {
+foreach ($case in "--deck-benchmark","--deck-artwork-benchmark","--launcher-workload","--deck-lifecycle","--deck-transitions","--deck-usage","--deck-recovery","--launcher-ux","--launcher-touch","--launcher-share","--launcher-link","--deck-display","--launcher-devices") {
     dotnet run --project $project -c Release --no-build -- $case
     if ($LASTEXITCODE) { throw "$case 검사 실패" }
 }

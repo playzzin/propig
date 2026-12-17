@@ -33,6 +33,7 @@ internal sealed record LauncherState(int Version, long Revision, List<LauncherGr
 {
     public long Revision { get; set; } = Revision;
     [JsonIgnore] internal string? SourcePath { get; set; }
+    [JsonIgnore] internal QuickLauncherStore.EditProof? SourceProof { get; init; }
     [JsonIgnore] internal string ActiveProfileId { get; init; } = QuickLauncherStore.DefaultProfileId;
     [JsonIgnore] internal IReadOnlyList<LauncherProfile> Profiles { get; init; } = [];
     [JsonIgnore] internal bool AppSwitchPaused { get; init; }

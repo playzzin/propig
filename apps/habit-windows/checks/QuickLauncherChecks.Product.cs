@@ -18,7 +18,13 @@ internal static partial class QuickLauncherChecks
 {
     internal static bool TryProduct(string[] args)
     {
-        if (args is ["--launcher-ux"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-ux-child", 240_000);
+        if (args is ["--launcher-ux"])
+        {
+            DesktopLayerChecks.RunOnFixtureDesktop("--launcher-freshness-child", 90_000);
+            DesktopLayerChecks.RunOnFixtureDesktop("--launcher-ux-child", 240_000);
+        }
+        else if (args is ["--launcher-freshness"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-freshness-child", 90_000);
+        else if (args is ["--launcher-freshness-child"]) Native(CheckFirstEdit);
         else if (args is ["--launcher-ux-child"]) DesktopLayerChecks.RunSta(() => LauncherUx(false));
         else if (args is ["--launcher-touch"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-touch-child", 160_000);
         else if (args is ["--launcher-touch-child"]) DesktopLayerChecks.RunSta(() => LauncherUx(true));
@@ -408,7 +414,7 @@ internal static partial class QuickLauncherChecks
         var store = new QuickLauncherStore(root, "linked-history");
         var deck = store.LinkedDeck;
         var (newButton, empty) = store.RecordEdit(() => store.Add(0, null, "문서", [Web(FirstUrl)]), null);
-        var before = store.WrittenProof!.Value;
+        var before = newButton.SourceProof!;
         var id = newButton.Groups.Single().Id;
         var page = deck.LinkPages().First(p => p.Vacant.Length != 0);
         int slot = page.Vacant[0];
@@ -426,20 +432,20 @@ internal static partial class QuickLauncherChecks
         deck.SetKey(page.Page, slot, null);
         var (undone, redo) = store.ReplayEdit(before, empty!);
         Check(undone.Groups.Count == 0, "Undo after intentionally unlinking the key.");
-        var (restored, _) = store.ReplayEdit(store.WrittenProof!.Value, redo);
+        var (restored, _) = store.ReplayEdit(undone.SourceProof!, redo);
         Check(restored.Groups.Single().Id == id, "Redo restores the same launcher address.");
 
         var (newProfile, original) = store.RecordEdit(() => store.AddProfile(restored.Revision, "작업실"), null);
-        var current = store.WrittenProof!.Value;
+        var current = newProfile.SourceProof!;
         var active = deck.ActiveProfile(deck.Read());
         deck.SetLauncherProfile(active, newProfile.ActiveProfileId);
         RejectLinked(() => store.ReplayEdit(current, original!));
         deck.SetLauncherProfile(active, null);
         var single = store.ReplayEdit(current, original!).State;
         Check(single.Profiles.Count == 1, "Undo after unlinking a paired profile.");
-        var (_, withButton) = store.RecordEdit(() => store.Remove(single.Revision, id), null);
-        var (back, clearAgain) = store.ReplayEdit(store.WrittenProof!.Value, withButton!);
-        var proof = store.WrittenProof!.Value;
+        var (without, withButton) = store.RecordEdit(() => store.Remove(single.Revision, id), null);
+        var (back, clearAgain) = store.ReplayEdit(without.SourceProof!, withButton!);
+        var proof = back.SourceProof!;
         store.LinkToDeck(back.Revision, back.ActiveProfileId, id, page, slot, false);
         RejectLinked(() => store.ReplayEdit(proof, clearAgain));
         deck.SetKey(page.Page, slot, null);
@@ -471,11 +477,11 @@ internal static partial class QuickLauncherChecks
         {
             var (next, before) = store.RecordEdit(() => store.Batch(doc.Revision, source, ids, Batch.Move, 6), null);
             Check(next.Groups.Count(g => ids.Contains(g.Id) && g.Slot is 6 or 7) == 2, "Position after move.");
-            var (undo, inverse) = store.ReplayEdit(store.WrittenProof!.Value, before!);
+            var (undo, inverse) = store.ReplayEdit(next.SourceProof!, before!);
             Check(Key(undo) == fingerprint, "Undo all moved records.");
-            var (redo, revert) = store.ReplayEdit(store.WrittenProof!.Value, inverse);
+            var (redo, revert) = store.ReplayEdit(undo.SourceProof!, inverse);
             Check(Key(redo) == Key(next), "Redo preserves key ids.");
-            doc = store.ReplayEdit(store.WrittenProof!.Value, revert).State;
+            doc = store.ReplayEdit(redo.SourceProof!, revert).State;
             Check(Key(new QuickLauncherStore(root, "batch-transaction").Read()) == fingerprint, "Reopen after save and restore.");
         }
         var target = store.AddProfile(doc.Revision, "두 번째");

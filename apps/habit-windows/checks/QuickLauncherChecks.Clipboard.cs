@@ -29,8 +29,9 @@ internal static partial class QuickLauncherChecks
         move = move with { Group = model.Destination(b.Revision, home).Groups.Single() };
         Reject(() => model.PlaceButton(b.Revision, move, second, 4));
         Check(model.Read().Revision == b.Revision, "Invalid transfers leave both profiles intact.");
-        var oldUndo = model.UndoForNextEdit(b.Revision);
-        b = model.PlaceButton(b.Revision, move with { Move = false }, second, 4);
+        var (copyState, oldUndo) = model.ReversibleEdit(
+            () => model.PlaceButton(b.Revision, move with { Move = false }, second, 4), b.SourceProof);
+        b = copyState;
         b = model.PlaceButton(b.Revision, move, home, 8);
         Check(b.Groups.Single().Id == group.Id && b.Groups.Single().Slot == 8, "Moving in place keeps XL identity.");
         Reject(() => oldUndo());

@@ -69,16 +69,14 @@ internal sealed partial class QuickLauncherStore
         }, forceBackup: copy.Move);
     }
 
-    // One-step undo only. A revision written by another window or a later user edit invalidates it.
-    internal Func<LauncherState> UndoForNextEdit(long revision)
+    // Cross-window operations have a single rollback, bound to the exact edit.
+    // Capture the previous file under the same lock as the write.
+    internal (LauncherState Saved, Func<LauncherState> Undo) ReversibleEdit(
+        Func<LauncherState> write, EditProof? expected)
     {
-        var before = Snapshot(revision);
-        return () => ProfilesAccess(checked(revision + 1), data =>
-        {
-            data.Profiles = before.Profiles;
-            data.ActiveProfileId = before.ActiveProfileId;
-            data.ManualProfileId = before.ManualProfileId;
-            return true;
-        }, forceBackup: true);
+        var (saved, before) = RecordEdit(write, expected);
+        if (before == null || saved.SourceProof == null || saved.Revision != before.Proof.Revision + 1)
+            throw new HistoryConflict();
+        return (saved, () => ReplayEdit(saved.SourceProof, before).State);
     }
 }

@@ -31,7 +31,7 @@ internal sealed partial class QuickLauncherView
         if (all.Length < 2) { ShowLauncherConfiguration(LauncherTab.Profiles); return; }
         var from = Array.FindIndex(all,p => p.Id == state.ActiveProfileId);
         var next = all[(from + Math.Sign(delta) + all.Length) % all.Length];
-        ChangeConfiguration(at, () => store.SelectProfile(at.Revision,next.Id), $"‘{next.Name}’ 프로필을 열었습니다.", showingConfiguration);
+        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, next.Id, expected: at.SourceProof), $"‘{next.Name}’ 프로필을 열었습니다.", showingConfiguration);
     }
 
     private void ChangeConfiguration(At at, Func<LauncherState> change, string message, bool keepSheet, string draft = "", string? focusId = null,
@@ -41,6 +41,7 @@ internal sealed partial class QuickLauncherView
         try
         {
             var previous = state.ActiveProfileId;
+            var previousMascot = state.ProfileMascot;
             var next = change();
             bool switched = previous != next.ActiveProfileId;
             if (switched)
@@ -52,7 +53,7 @@ internal sealed partial class QuickLauncherView
                 lifetime++; // A delayed editor or drop from the old profile must never act on the new one.
             }
             state = next;
-            if (switched) SetDockAppearance(accountAppearance);
+            if (switched || previousMascot != next.ProfileMascot) SetDockAppearance(accountAppearance);
             if ((switched || revealSlot != null) && !keepSheet && ManagerWindow != null) ManagerWindow.Close();
             RenderGroups();
             if (revealSlot is { } slot)
@@ -107,7 +108,10 @@ internal sealed partial class QuickLauncherView
         Button Option(string caption,string id,string detail,Action click,bool selected=false)
         {
             Button? b=null;
-            b=Command(caption,id,detail,()=>{if(Valid(at)&&showingConfiguration&&form.IsAncestorOf(b!))click();});
+            b = Command(caption, id, detail, () =>
+            {
+                if (Valid(at) && showingConfiguration && (form.IsAncestorOf(b!) || sheetHeader.IsAncestorOf(b!))) click();
+            });
             b.Margin = new Thickness(2); b.Padding = new Thickness(5,3,5,3); b.MinHeight = 35;
             if (selected)
             {
@@ -127,7 +131,7 @@ internal sealed partial class QuickLauncherView
         var selected = state.Profiles.FirstOrDefault(p => p.Id == profileAction);
         profileActionPending = creatingProfile || selected != null;
         DrawSettingsHeader(at, active, Option);
-        var tabs = new UniformGrid { Columns = 3, Margin = new(-2, 9, -2, 1) };
+        var tabs = new UniformGrid { Columns = 3, Margin = new(-2, 0, -2, 1) };
         form.Children.Add(tabs);
         var sections = new[] { (LauncherTab.Buttons, "버튼"), (LauncherTab.Character, "그뚠이"), (LauncherTab.Profiles, "프로필") };
         foreach (var (tab, label) in sections)
@@ -364,7 +368,7 @@ internal sealed partial class QuickLauncherView
                 {
                     CancelSelection();
                     if (other.Id != active.Id && Valid(at) && form.IsAncestorOf(profiles))
-                        Apply(() => store.SelectProfile(at.Revision, other.Id), "프로필을 전환했습니다.", "QuickLauncherConfigProfile", true);
+                        Apply(() => store.SelectProfile(at.Revision, other.Id, expected: at.SourceProof), "프로필을 전환했습니다.", "QuickLauncherConfigProfile", true);
                 }
                 void Manage(bool delete)
                 {
@@ -589,7 +593,7 @@ internal sealed partial class QuickLauncherView
                     {
                         var row = new DockPanel();
                         var remove = Option("연결 해제","QuickLauncherUnlink-"+app,app+" 연결 해제",()=>
-                            Apply(()=>store.LinkProfileApp(at.Revision,active.Id,app,false),"앱 연결을 해제했습니다.",linkKey));
+                            Apply(() => RememberEdit(at, () => store.LinkProfileApp(at.Revision, active.Id, app, false), "앱 연결 해제"),"앱 연결을 해제했습니다.",linkKey));
                         DockPanel.SetDock(remove,Dock.Right);row.Children.Add(remove);
                         var label = Label(app,12);label.ToolTip=app;label.VerticalAlignment=VerticalAlignment.Center;
                         row.Children.Add(label);links.Children.Add(row);

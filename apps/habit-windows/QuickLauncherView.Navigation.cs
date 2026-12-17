@@ -10,19 +10,25 @@ internal sealed partial class QuickLauncherView
 {
     private static readonly FontFamily SheetIcons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-    private void DrawSettingsHeader(At at, LauncherProfile active, Func<string, string, string, Action, bool, Button> option)
+    private void AddSheetPortrait(DockPanel bar, double size)
     {
-        if (form.Children[0] is not TextBlock title) return;
-        form.Children.RemoveAt(0);
-        var bar = new DockPanel { Margin = new(0, 0, 30, 1) };
-        form.Children.Add(bar);
         if (!SystemParameters.HighContrast && QuickLauncherCompanion.Supports(appearance.Mascot) &&
             (readSkinImage == null ? QuickLauncherCompanion.Portrait(appearance.Mascot) : readSkinImage(appearance.Mascot, "portrait")) is { } face)
         {
-            var mascot = new Image { Source = face, Width = 40, Height = 40, Margin = new(0, 0, 9, 0), Stretch = Stretch.Uniform };
+            var mascot = new Image { Source = face, Width = size, Height = size, Margin = new(0, 0, 8, 0), Stretch = Stretch.Uniform,
+                IsHitTestVisible = false };
             RenderOptions.SetBitmapScalingMode(mascot, BitmapScalingMode.HighQuality);
             bar.Children.Add(mascot);
         }
+    }
+
+    private void DrawSettingsHeader(At at, LauncherProfile active, Func<string, string, string, Action, bool, Button> option)
+    {
+        if (sheetHeader.Child is not TextBlock title) return;
+        title.MinHeight = 0;
+        var bar = new DockPanel { Margin = new(11, 10, 44, 1) };
+        sheetHeader.Child = bar;
+        AddSheetPortrait(bar, 40);
         if (!profileActionPending && (lastEdit ?? redoEdit)?.Revision == at.Revision)
         {
             var history = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
