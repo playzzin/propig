@@ -42,7 +42,12 @@ internal static partial class QuickLauncherChecks
         var host = new Window { Width = 448, Height = 508, ShowInTaskbar = false };
         try
         {
-            if (touchOnly) { CheckTouchLauncher(temp.FullName); return; }
+            if (touchOnly)
+            {
+                CheckPlacementSheet(temp.FullName);
+                CheckTouchLauncher(temp.FullName);
+                return;
+            }
             CheckPageReturn(temp.FullName);
             CheckCrossWindowHistory(temp.FullName);
             CheckTransactions(temp.FullName);

@@ -44,6 +44,7 @@ internal static class DeckProductUsageChecks
         try
         {
             var store = new GeuttunDeckStore(folder.FullName, null, GeuttunDeckKind.XL);
+            CheckEditingRoom(Path.Combine(folder.FullName, "editor"));
             FirstRun(store);
             HundredCycles(store, folder.FullName);
             CheckConcurrentEdit(folder.FullName);
@@ -51,6 +52,100 @@ internal static class DeckProductUsageChecks
             CheckHomeFeedback(Path.Combine(folder.FullName, "home"));
         }
         finally { app.Shutdown(); folder.Delete(true); }
+    }
+
+    private static void CheckEditingRoom(string folder)
+    {
+        var store = new GeuttunDeckStore(folder, null, GeuttunDeckKind.XL);
+        var page = store.AddPage("모든 키").ActivePageId;
+        var view = new GeuttunDeckView(store, () => true, _ => throw new InvalidOperationException());
+        var host = new Window { Content = view, Width = 940, Height = 404, WindowStyle = WindowStyle.None, ShowInTaskbar = false };
+        void Drain() => host.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Button Command(string name) => view.FindName(name) as Button ?? throw new InvalidOperationException(name + " missing");
+        void Press(Button button)
+        {
+            Need(button.IsEnabled && button.IsVisible, button.Name + " unavailable.");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Drain();
+        }
+        void Reach(Button button)
+        {
+            Need(button.IsVisible, button.Name + " hidden.");
+            button.BringIntoView();
+            Drain();
+            var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), host);
+            var hit = host.InputHitTest(center) as DependencyObject;
+            Need(hit != null && (hit == button || button.IsAncestorOf(hit)),
+                $"{button.Name} is unreachable at {host.ActualHeight}, y={center.Y}.");
+        }
+        void Fill(int first, int count)
+        {
+            for (int i = first; i < count; i++)
+                store.SetKey(page, i, new GeuttunDeckKey($"도구 {i+1}", "next-page", "", "#5C4580", "globe"), null);
+        }
+
+        try
+        {
+            host.Show();
+            Drain();
+            Press(Command("Edit"));
+            foreach (int height in new[] { 404, 365, 460, 610 })
+            {
+                host.Height = height;
+                Drain();
+                Reach(Command("FirstFreeKey"));
+                if (height == 404) GeuttunDeckEditorFlowChecks.Capture(host, "usage-low-editor.png");
+                Reach(Command("FirstFreeLauncher"));
+                Reach(Command("FirstFreeKey"));
+            }
+            Press(Command("Edit"));
+            Fill(0, 32);
+            Press(Command("Edit"));
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-full-grid.png");
+            var before = File.ReadAllBytes(store.FilePath);
+            Need(!Command("FirstFreeKey").IsVisible, "Full grid still offers an occupied key.");
+            var more = Command("FullGrid");
+            var add = Command("FullPage");
+            Reach(add);
+            Reach(more);
+            Press(more);
+            var options = (UniformGrid)view.FindName("GridChoices");
+            var expand = options.Children.OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "XLGrid-10x5");
+            Need(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Opening the layout picker changed keys.");
+            Press(expand);
+            Need(Command("FirstFreeKey").IsVisible && !more.IsVisible && !add.IsVisible, "Expanded layout must offer its first free key.");
+            Press(Command("Edit"));
+            Fill(32, 50);
+            Press(Command("Edit"));
+            Need(!more.IsVisible && !Command("FirstFreeKey").IsVisible, "No expansion beyond 50 keys.");
+            Reach(add);
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-full-page.png");
+            void NewPage(bool save)
+            {
+                bool opened = false;
+                host.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    var modal = host.OwnedWindows.OfType<Window>().Single();
+                    opened = true;
+                    var name = Visuals<TextBox>(modal).Single();
+                    name.Text = "다음 작업";
+                    var choice = Visuals<Button>(modal).Single(b => save ? b.IsDefault : b.IsCancel);
+                    choice.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, choice));
+                }));
+                Press(add);
+                Need(opened, "The page dialog did not open.");
+            }
+            before = File.ReadAllBytes(store.FilePath);
+            NewPage(false);
+            Need(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Cancel must not change the full page.");
+            NewPage(true);
+            var saved = store.Read();
+            Need(saved.Pages.Single(p => p.Id == page).Keys.Count == 50 &&
+                saved.Pages.Single(p => p.Id == saved.ActivePageId) is { Name: "다음 작업", Keys.Count: 0 } &&
+                Command("FirstFreeKey").IsVisible && !add.IsVisible, "The original keys and new page must be separate.");
+            Console.WriteLine("PASS editor actions reachable at four heights, full 32/50-key grids, expand, cancel and add page without losing keys.");
+        }
+        finally { host.Close(); }
     }
 
     private static void CheckHomeFeedback(string folder)

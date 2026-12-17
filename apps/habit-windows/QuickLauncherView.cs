@@ -31,6 +31,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private readonly Button drop;
     private readonly bool compact;
     private readonly Grid managerRoot;
+    private readonly ContentPresenter placementHeader = new(), placementActions = new();
     private readonly Border formFrame;
     private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> groupButtons = new(StringComparer.Ordinal);
@@ -64,13 +65,19 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         AutomationProperties.SetName(this, "그뚠 런처");
         var root = new Grid { AllowDrop = true };
         root.SetResourceReference(BackgroundProperty, "GeuttunBrushSurface");
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new());
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        root.Children.Add(placementHeader);
+        Grid.SetRow(scroll, 1);
+        Grid.SetRow(placementActions, 2);
         scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
         scroll.PanningMode = PanningMode.VerticalOnly;
         AutomationProperties.SetAutomationId(scroll, "QuickLauncherScroll");
         scroll.Content = body;
         root.Children.Add(scroll);
+        root.Children.Add(placementActions);
         drop = MakeDropZone();
         body.Children.Add(drop);
         formFrame = Surface(form, "GeuttunBrushSurfaceSunken");
@@ -86,7 +93,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         status.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         Identify(status, "QuickLauncherStatus", "런처 상태");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        Grid.SetRow(status, 1);
+        Grid.SetRow(status, 3);
         root.Children.Add(status);
         managerRoot = root;
         Content = compact ? MakeDock() : root;
@@ -424,6 +431,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     private void Say(string message, bool warning = false, LauncherGroup? cleared = null, bool offerUndo = false)
     {
+        showingButtonCopy = false;
         message = store.WithBackupNotice(message);
         status.Text = message;
         status.Visibility = Visibility.Visible;

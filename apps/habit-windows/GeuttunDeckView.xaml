@@ -400,12 +400,20 @@
                             <StackPanel Visibility="{Binding Visibility, ElementName=InspectorEmpty}" Margin="0,10,0,0">
                                 <TextBlock x:Name="InspectorEmpty" Text="편집할 키를 선택하세요." TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
                                 <StackPanel x:Name="EmptyKeyActions" Margin="0,10,0,0">
-                                    <Button x:Name="FirstFreeKey" Style="{DynamicResource HabitPrimaryButton}" MinHeight="32"
-                                            AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
-                                    <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,5,0,0"/>
-                                    <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2,4,2,0"
-                                            AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="실행 그룹 연결…"
-                                            ToolTip="런처의 실행 그룹을 첫 빈 키에 연결해 항목을 한 번에 열기"/>
+                                    <StackPanel x:Name="FreeSlotActions">
+                                        <Button x:Name="FirstFreeKey" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44"
+                                                AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
+                                        <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,5,0,0"/>
+                                        <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2,4,2,0" MinHeight="44"
+                                                AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="실행 그룹 연결…"
+                                                ToolTip="런처의 실행 그룹을 첫 빈 키에 연결해 항목을 한 번에 열기"/>
+                                    </StackPanel>
+                                    <Button x:Name="FullPage" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44"
+                                            Visibility="Collapsed" Content="＋ 페이지 추가…" AutomationProperties.AutomationId="XLFullPage"
+                                            AutomationProperties.Name="새 페이지 추가"/>
+                                    <Button x:Name="FullGrid" Style="{DynamicResource XlChip}" MinHeight="44" Margin="0,5,0,0"
+                                            Visibility="Collapsed" Content="키 배열 변경…" AutomationProperties.AutomationId="XLFullGrid"
+                                            ToolTip="배열을 키워 화면 전용 키 사용"/>
                                 </StackPanel>
                             </StackPanel>
                             <ContentPresenter x:Name="InspectorContent">

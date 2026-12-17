@@ -14,6 +14,7 @@ internal sealed partial class QuickLauncherView
     private sealed record LastEdit(long Revision, Func<LauncherState> Restore, string Description);
     private readonly Action<IDataObject> writeClipboard;
     private LauncherClip? clip;
+    private bool showingButtonCopy;
     private LastEdit? lastEdit;
     private bool profileActionPending;
     private bool InProfiles => showingConfiguration && launcherTab == LauncherTab.Profiles;
@@ -30,7 +31,13 @@ internal sealed partial class QuickLauncherView
                 state?.ActiveProfileId == copied.Profile && store.Read().Revision == at.Revision,
                 key: () => ProgramTransfer.AsKey(copied.Profile, copied.Group)) : null;
         if (InProfiles) DrawConfiguration("", message, "QuickLauncherProfileSelect-" + focusProfile);
-        else Say(message);
+        else
+        {
+            Say(message);
+            // Keep any backup warning added by Say. Only the ordinary
+            // clipboard hint becomes redundant in the destination picker.
+            showingButtonCopy = next.Button != null && status.Text == message;
+        }
     }
 
     private void CopyProfile(At at, string id, bool move = false)

@@ -47,7 +47,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
         DeckTools.Click += (_, _) => host?.OpenDeckTools(DeckTools);
-        PageMenu.Click += (_, _) => ShowPageMenu();
+        PageMenu.Click += (_, _) => ManagePages();
         GroupParent.Click += (_, _) => LeaveCurrentGroup();
         GroupExit.Click += (_, _) => LeaveCurrentGroup();
         Previous.Click += (_, _) => Step(-1);
@@ -352,7 +352,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         IOException io when (io.HResult & 0xffff) is 39 or 112 =>
             "저장 공간이 부족해요. 여유 공간을 확보한 후 다시 시도해 주세요.",
         UnauthorizedAccessException or System.Security.SecurityException =>
-            "설정 폴더에 접근할 수 없어요. 폴더 권한을 확인해 주세요.",
+            "설정 파일을 사용 중이거나 접근 권한이 없어요. 파일을 닫고 권한을 확인해 주세요.",
         IOException or TimeoutException =>
             "파일을 읽거나 저장할 수 없습니다. 경로와 쓰기 권한을 확인해 주세요.",
         _ => error.Message
@@ -606,14 +606,20 @@ internal sealed partial class GeuttunDeckView : UserControl
         return item;
     }
 
-    private void ShowPageMenu()
+    private void ManagePages(bool addPage = false)
     {
-        if (!current() || !FlushInspectorEdit() || Page is not { IsGroup: false } page || state == null ||
+        if (!current() || editorDialogOpen || RegistrationInProgress || InWidgetSettings || !FlushInspectorEdit() ||
+            Page is not { IsGroup: false } page || state == null ||
             Window.GetWindow(this) is not { } owner) return;
         GeuttunDeckStore.PageEdit expected;
         try { expected = store.BeginPageEdit(state); }
         catch (Exception error) when (ExpectedError(error)) { Say("! " + ErrorText(error), warning: true, retry: true); return; }
         var count = GeuttunDeckStore.VisiblePages(state).Count;
+        if (addPage)
+        {
+            if (count < GeuttunDeckStore.MaxPages) EditPageName(owner, null, expected);
+            return;
+        }
         var menu = new ContextMenu { PlacementTarget = PageMenu, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null, expected), count < GeuttunDeckStore.MaxPages, "\uE710");
         AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page, expected), icon: "\uE70F");

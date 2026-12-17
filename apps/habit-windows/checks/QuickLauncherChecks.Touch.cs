@@ -9,6 +9,134 @@ using ProPig.Habits;
 
 internal static partial class QuickLauncherChecks
 {
+    private static void CheckPlacementSheet(string root)
+    {
+        var store = new QuickLauncherStore(root, "placement-sheet");
+        var data = store.Read();
+        void Fill(int n)
+        {
+            for (int i = 0; i < n; i++)
+                data = store.Add(data.Revision, null, $"도구 {i+1}", [Web($"https://example.org/tools/{i}")]);
+        }
+        Fill(24);
+        var full = data.ActiveProfileId;
+        var items = data.Groups.ToArray();
+        data = store.AddProfile(data.Revision, "한 칸 남음");
+        var one = data.ActiveProfileId;
+        Fill(23);
+        data = store.AddProfile(data.Revision, "비어 있음");
+        var empty = data.ActiveProfileId;
+        store.SelectProfile(data.Revision, full);
+        var before = File.ReadAllBytes(store.FilePath);
+        var host = new Window { Width = 374, Height = 370, ShowInTaskbar = false };
+        // In the branch with deck transfer support, choosing Copy also
+        // publishes a clipboard ticket before showing the destination grid.
+        IDataObject? clipboard = null;
+        bool locked = false;
+        using var dock = new QuickLauncherView(store, () => host.IsVisible, _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), readClipboard: () => clipboard,
+            writeClipboard: value => clipboard = locked ? throw new IOException("Busy test clipboard.") : value);
+        dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { });
+        host.Content = dock;
+        Button ButtonFor(string id) => Find<Button>(dock.ManagerWindow!, id);
+        void Press(string id)
+        {
+            var action = ButtonFor(id);
+            Check(action.IsEnabled, "Unavailable: " + id);
+            Click(action);
+            Pump();
+        }
+        void Hit(string id)
+        {
+            var target = ButtonFor(id);
+            var sheet = dock.ManagerWindow!;
+            var box = target.TransformToAncestor(sheet).TransformBounds(new Rect(target.RenderSize));
+            var element = sheet.InputHitTest(new Point(box.X + box.Width / 2, box.Y + box.Height / 2)) as DependencyObject;
+            Check(box.Width >= 44 && box.Height >= 44 && element != null && (element == target || target.IsAncestorOf(element)),
+                $"Touch placement {id} at {box} in {sheet.RenderSize}.");
+        }
+        void VerifySlots(string prefix)
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                var id = prefix + i;
+                var button = ButtonFor(id);
+                Check(button.ActualHeight >= 44 && button.ActualWidth >= 44, $"Slot {id} is only {button.RenderSize}.");
+                if (button.IsEnabled)
+                {
+                    button.BringIntoView();
+                    Pump();
+                    Hit(id);
+                }
+            }
+        }
+        try
+        {
+            host.Show();
+            Pump();
+            ChooseDockMenu(dock, "QuickLauncherManage");
+            var sheet = Manager(dock, "QuickLauncherSelectBatch");
+            Press("QuickLauncherSelectBatch");
+            sheet.SizeToContent = SizeToContent.Manual;
+            sheet.Height = 334;
+            Pump();
+            var list = Find<ScrollViewer>(sheet, "QuickLauncherScroll");
+            Check(list.ScrollableHeight > 0, "Exercise the last row on a short display.");
+            Press("LauncherBatchPick-" + items[0].Id);
+            list.ScrollToEnd();
+            Pump();
+            GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-batch-last.png");
+            Hit("LauncherBatchPick-" + items[23].Id);
+            Press("LauncherBatchPick-" + items[23].Id);
+            Hit("LauncherBatchCopy");
+            Hit("LauncherBatchMove");
+            Hit("LauncherBatchAll");
+            Press("LauncherBatchCopy");
+            string Hint() => Find<TextBlock>(sheet, "LauncherBatchPreview").Text;
+            Check(Hint().Contains("다른 프로필") && !ButtonFor("LauncherBatchApply").IsEnabled,
+                "A full profile needs a different destination, not fewer items.");
+            GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-batch-full.png");
+            Press("LauncherBatchProfile-" + one);
+            Check(Hint().Contains("1개") && !ButtonFor("LauncherBatchApply").IsEnabled,
+                "Show remaining space before committing the batch.");
+            Press("LauncherBatchProfile-" + empty);
+            VerifySlots("LauncherBatchStart-");
+            Press("LauncherBatchStart-22");
+            Check(Hint().Contains("23, 24"), "Last batch target preview.");
+            Hit("LauncherBatchApply");
+            Hit("LauncherBatchBack");
+            Press("LauncherBatchBack");
+            Check(Find<TextBlock>(sheet, "LauncherBatchCount").Text.Contains("2개 선택"), "Lost the selection when going back.");
+            CloseManager(dock);
+            Button CurrentKey() => Find<Button>(dock, "QuickLauncherRun-" + items[0].Id);
+            Check(GeuttunDeckInspectorChecks.SendKey(CurrentKey(), Key.F2), "Open a single shortcut.");
+            sheet = Manager(dock, "QuickLauncherCopyButton");
+            Press("QuickLauncherCopyButton");
+            Press("QuickLauncherDestination-" + empty);
+            Check(!Find<TextBlock>(sheet, "QuickLauncherStatus").IsVisible, "Don't repeat a copy hint in the placement picker.");
+            VerifySlots("QuickLauncherPlace-");
+            Hit("QuickLauncherCancel");
+            GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-place.png");
+            CloseManager(dock);
+            if (clipboard != null)
+            {
+                locked = true;
+                Check(GeuttunDeckInspectorChecks.SendKey(CurrentKey(), Key.F2), "Reopen the same shortcut.");
+                sheet = Manager(dock, "QuickLauncherCopyButton");
+                Press("QuickLauncherCopyButton");
+                Press("QuickLauncherDestination-" + empty);
+                var warning = Find<TextBlock>(sheet, "QuickLauncherStatus");
+                Check(warning.IsVisible && warning.Text.Contains("클립보드") && ButtonFor("QuickLauncherPlace-0").IsEnabled,
+                    "Keep a real clipboard error and manual placement available.");
+                CloseManager(dock);
+                Console.WriteLine("PASS blocked in-memory clipboard preserves warning and manual target selection.");
+            }
+            Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Browsing destinations changed stored shortcuts.");
+            Console.WriteLine("PASS launcher batch tools stay available at the last item, full/one/empty profile guidance and 2 x 24 touch targets.");
+        }
+        finally { host.Close(); }
+    }
+
     private static void TouchSheet(QuickLauncherView dock, Window sheet)
     {
         var area = Find<ScrollViewer>(sheet, "QuickLauncherScroll");

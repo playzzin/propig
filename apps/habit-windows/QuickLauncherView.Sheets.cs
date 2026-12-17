@@ -114,10 +114,11 @@ internal sealed partial class QuickLauncherView
 
     private void MeasureSheet(Window window)
     {
-        var width = showingConfiguration ? 354 : formFrame.Visibility == Visibility.Visible ? 311 : 321;
+        bool placing = placementHeader.Content != null;
+        var width = showingConfiguration || placing ? 354 : formFrame.Visibility == Visibility.Visible ? 311 : 321;
         // Respect text zoom as far as the current work area permits, including
         // on a secondary touch panel. Vertical overflow stays pannable.
-        double limit = Math.Min(window.MaxWidth / width, window.MaxHeight / 210);
+        double limit = Math.Min(window.MaxWidth / width, window.MaxHeight / (placing ? 300 : 210));
         double zoom = Math.Min(sheetScale, Math.Max(1, limit));
         if (managerRoot.LayoutTransform is not ScaleTransform scale || Math.Abs(scale.ScaleX - zoom) > .001)
             managerRoot.LayoutTransform = new ScaleTransform(zoom, zoom);

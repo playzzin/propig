@@ -38,6 +38,86 @@ internal static class GeuttunProfileRecoveryChecks
             foreach (var child in Buttons(VisualTreeHelper.GetChild(root, i))) yield return child;
     }
 
+    private sealed class TestProfile
+    {
+        public int Number { get; set; }
+    }
+
+    // Release a real Windows sharing lock at the first failed move. A timer
+    // could pass without ever hitting a conflict on a slower build runner.
+    private static void CheckReplacement(string root)
+    {
+        foreach (var scenario in new[] { "release", "hold", "external", "early", "new", "stage", "readonly" })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, scenario)).FullName;
+            var path = Path.Combine(folder, "profile.json");
+            var file = new WidgetSettingsFile<TestProfile>(path, 4096);
+            if (scenario != "new") file.ReadOrUpdate(() => new(), data => data.Number = 10);
+            void Substitute(string target)
+            {
+                File.WriteAllText(path + ".swap", "{\"Number\":99}");
+                File.Move(path + ".swap", target, true);
+            }
+            if (scenario == "readonly") File.SetAttributes(path, FileAttributes.ReadOnly);
+            using var held = scenario is "release" or "hold" or "external" or "stage"
+                ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+            int edits = 0, saved = 0, failures = 0;
+            var owner = Environment.CurrentManagedThreadId;
+            Exception? injectionError = null;
+            void OnError(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs args)
+            {
+                if (Environment.CurrentManagedThreadId != owner || args.Exception is not (IOException or UnauthorizedAccessException)
+                    || (args.Exception.HResult & 65535) is not (5 or 32 or 33) || ++failures != 1 || held == null || scenario == "hold") return;
+                try
+                {
+                    held.Dispose();
+                    if (scenario == "external") Substitute(path);
+                    if (scenario == "stage") Substitute(Directory.GetFiles(folder, "*.tmp").Single());
+                }
+                catch (Exception error) { injectionError = error; }
+            }
+
+            Exception? refused = null;
+            var watch = Stopwatch.StartNew();
+            AppDomain.CurrentDomain.FirstChanceException += OnError;
+            try
+            {
+                file.ReadOrUpdate(() => new(), data =>
+                {
+                    edits++;
+                    data.Number++;
+                    if (scenario is "early" or "new") Substitute(path);
+                }, afterWrite: _ => saved++);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            { refused = error; }
+            finally
+            {
+                AppDomain.CurrentDomain.FirstChanceException -= OnError;
+                watch.Stop();
+                if (scenario == "readonly")
+                {
+                    var attributes = File.GetAttributes(path);
+                    File.SetAttributes(path, FileAttributes.Normal);
+                    Need(attributes.HasFlag(FileAttributes.ReadOnly), "Read-only protection removed.");
+                }
+            }
+
+            if (injectionError != null) throw new InvalidOperationException(scenario, injectionError);
+            var success = scenario == "release";
+            Need(edits == 1 && saved == (success ? 1 : 0) && success == (refused == null),
+                $"{scenario}: expected one edit and only a transient lock to commit. Error: {refused?.GetType().Name}");
+            var expected = scenario is "new" or "early" or "external" ? 99 : success ? 11 : 10;
+            Need(file.ReadOrUpdate(() => new()).Number == expected, $"{scenario}: overwritten profile.");
+            Need(held == null || failures is >= 1 and <= 4, $"{scenario}: missing conflict or unbounded retries.");
+            Need(watch.ElapsedMilliseconds < 750, $"{scenario}: dispatcher blocked.");
+            var pending = Directory.GetFiles(folder, "*.tmp");
+            Need(scenario == "stage" ? pending.Length == 1 && File.ReadAllText(pending[0]) == "{\"Number\":99}" : pending.Length == 0,
+                $"{scenario}: removed a foreign file or left partial data.");
+            Console.WriteLine($"PASS profile move {scenario}, edits={edits}, writes={saved}, contention={failures}, ms={watch.ElapsedMilliseconds}.");
+        }
+    }
+
     private static void Check()
     {
         if (!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
@@ -50,6 +130,7 @@ internal static class GeuttunProfileRecoveryChecks
         var root = Directory.CreateTempSubdirectory("geuttun-rescue-");
         try
         {
+            CheckReplacement(root.FullName);
             var deck = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
             var dock = deck.LinkedLauncher;
             deck.AddProfile("영구 보존");

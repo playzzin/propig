@@ -43,7 +43,42 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
-    private void Commit(T settings)
+    private static InvalidDataException FileChanged() =>
+        new("저장 파일이 바뀌었어요. 최신 설정을 다시 읽고 확인해 주세요.");
+
+    private void MoveProfile(string temporary, WindowsLaunchTarget.FileIdentity stage,
+        WindowsLaunchTarget.FileIdentity? original)
+    {
+        // On Windows an open destination can make MoveFileEx report
+        // ACCESS_DENIED instead of SHARING_VIOLATION. Only retry the rename,
+        // never the edit, backup, serialization or notification.
+        for (int attempt = 0; ; attempt++)
+        {
+            if (WindowsLaunchTarget.ReadFileIdentity(temporary) != stage ||
+                original != null && WindowsLaunchTarget.ReadFileIdentity(path) != original) throw FileChanged();
+            try
+            {
+                // No replace on first creation, even if another program
+                // populated this path between the read and the flush.
+                File.Move(temporary, path, overwrite: original != null);
+                return;
+            }
+            catch (IOException e) when (original == null && (e.HResult & 0xffff) is 80 or 183)
+            {
+                throw FileChanged();
+            }
+            catch (Exception e) when (attempt < 2 &&
+                (e is UnauthorizedAccessException || e is IOException && (e.HResult & 0xffff) is 32 or 33))
+            {
+                // Keep the UI delay short. Never modify file attributes or
+                // delete the destination to work around a permissions error.
+                if (original != null && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) throw;
+                Thread.Sleep(attempt == 0 ? 8 : 20);
+            }
+        }
+    }
+
+    private void Commit(T settings, WindowsLaunchTarget.FileIdentity? original)
     {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
@@ -51,6 +86,7 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
         var unique = profileByteLimit.HasValue;
         var temporary = unique ? Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp") : path + ".tmp";
         bool staged = false;
+        WindowsLaunchTarget.FileIdentity? stage = null;
         try
         {
             using (var writer = new FileStream(temporary, unique ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
@@ -60,15 +96,21 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
                 if (profileByteLimit is int limit && writer.Length > limit)
                     throw new InvalidDataException("프로필 용량 한도를 넘었어요. 큰 키 이미지를 줄인 뒤 다시 저장해 주세요.");
                 writer.Flush(flushToDisk: true);
+                if (unique) stage = WindowsLaunchTarget.ReadFileIdentity(writer.SafeFileHandle) ?? throw FileChanged();
             }
-            File.Move(temporary, path, overwrite: true);
+            if (stage is { } verified) MoveProfile(temporary, verified, original);
+            else File.Move(temporary, path, overwrite: true);
             staged = false;
         }
         finally
         {
             if (unique && staged)
             {
-                try { File.Delete(temporary); }
+                try
+                {
+                    if (stage == null || WindowsLaunchTarget.ReadFileIdentity(temporary) == stage)
+                        File.Delete(temporary);
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
         }
@@ -81,6 +123,7 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
         {
             bool exists;
             T settings;
+            WindowsLaunchTarget.FileIdentity? original = null;
             using (var reader = OpenExisting())
             {
                 exists = reader != null;
@@ -88,6 +131,8 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
                 {
                     if (profileByteLimit is int limit && reader.Length > limit)
                         throw new InvalidDataException("프로필 파일이 너무 커서 열 수 없어요. 원본은 그대로 보관했어요.");
+                    if (profileByteLimit.HasValue && change != null)
+                        original = WindowsLaunchTarget.ReadFileIdentity(reader.SafeFileHandle) ?? throw FileChanged();
                     try { settings = JsonSerializer.Deserialize<T>(reader) ?? throw new JsonException("Invalid widget settings."); }
                     catch (JsonException) when (replaceInvalid) { settings = create(); }
                     observeSource?.Invoke(reader);
@@ -99,7 +144,7 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
             change?.Invoke(settings);
             if ((change != null || !exists && persistNew) && (shouldWrite == null || shouldWrite()))
             {
-                Commit(settings);
+                Commit(settings, original);
                 afterWrite?.Invoke(settings);
             }
             return settings;

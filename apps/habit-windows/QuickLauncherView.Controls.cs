@@ -375,6 +375,7 @@ internal sealed partial class QuickLauncherView
         showingConfiguration = false;
         profileActionPending = false;
         profileDraftField = null;
+        placementHeader.Content = placementActions.Content = null;
         form.Children.Clear();
         StopImport();
         formFrame.Visibility = Visibility.Collapsed;

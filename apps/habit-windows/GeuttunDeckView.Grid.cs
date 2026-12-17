@@ -26,6 +26,14 @@ internal sealed partial class GeuttunDeckView
         Unloaded += (_,_) => GridPicker.IsOpen = false;
         FirstFreeKey.Click += (_,_) => AddToFirstFree();
         FirstFreeLauncher.Click += (_,_) => AddToFirstFree("launcher-group");
+        FullPage.Click += (_,_) =>
+        {
+            if (FullPage.IsVisible && FirstFreeSlot() < 0) ManagePages(addPage: true);
+        };
+        FullGrid.Click += (_,_) =>
+        {
+            if (FullGrid.IsVisible && FirstFreeSlot() < 0) OpenGridPicker();
+        };
         foreach (var (id, label, glyph) in GeuttunDeckEditor.QuickActions)
         {
             var face = new StackPanel();
@@ -47,10 +55,18 @@ internal sealed partial class GeuttunDeckView
     private void RefreshFirstFree()
     {
         var first = FirstFreeSlot();
-        EmptyKeyActions.Visibility = editing && first >= 0 ? Visibility.Visible : Visibility.Collapsed;
-        FirstFreeKey.Content = $"+  {first+1}번 빈 키에 추가";
-        InspectorEmpty.Text = first < 0 ? "바꿀 키를 선택하거나 왼쪽 위에서 배열을 늘려 보세요." :
-            "편집할 키를 선택하거나 아래에서 바로 추가하세요. 파일과 링크는 키에 끌어 놓아도 돼요.";
+        EmptyKeyActions.Visibility = editing && Page != null ? Visibility.Visible : Visibility.Collapsed;
+        FreeSlotActions.Visibility = first >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool full = editing && first < 0 && Page != null && state != null;
+        bool addPage = full && Page?.IsGroup == false && GeuttunDeckStore.VisiblePages(state!).Count < GeuttunDeckStore.MaxPages;
+        bool expand = full && buttons.Count < GeuttunDeckGrid.Maximum;
+        FullPage.Visibility = addPage ? Visibility.Visible : Visibility.Collapsed;
+        FullGrid.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+        if (first >= 0) FirstFreeKey.Content = $"+  {first+1}번 빈 키에 추가";
+        InspectorEmpty.Text = first >= 0 ? "키를 선택하거나 아래에서 추가하세요.\n파일과 링크는 빈 키에 끌어 놓을 수 있어요." :
+            addPage ? "빈 키가 없어요.\n새 페이지를 추가해도 현재 키는 그대로 남아요." :
+            expand ? "현재 배열에 빈 키가 없어요.\n더 큰 배열에서 빈 키를 확인해 보세요." :
+            "빈 키가 없어요. 사용하지 않는 키를 선택한 뒤 ‘비우기’를 눌러 주세요.";
     }
 
     private void AddToFirstFree(string? action = null)

@@ -24,7 +24,7 @@ internal sealed partial class QuickLauncherView
         var countLabel = Identify(Label("", 12, "HabitMuted"), "LauncherBatchCount", "선택한 바로가기 수");
         AutomationProperties.SetLiveSetting(countLabel, AutomationLiveSetting.Polite);
         var picks = new List<(LauncherGroup Group, Button Button, TextBlock Label)>();
-        var tools = new UniformGrid { Columns = 3, Margin = new(-2, 6, -2, 7) };
+        var actions = new List<Button>();
         Button bulk = null!;
         bulk = Command("전체 선택", "LauncherBatchAll", "모두 선택하거나 선택 해제 (Ctrl+A)", () =>
         {
@@ -33,12 +33,10 @@ internal sealed partial class QuickLauncherView
             else selected.UnionWith(groups.Select(g => g.Id));
             Refresh();
         });
-        bulk.MinHeight = 35;
+        bulk.MinHeight = 45;
         DockPanel.SetDock(bulk, Dock.Right);
         top.Children.Add(bulk);
         top.Children.Add(countLabel);
-        body.Children.Add(top);
-        body.Children.Add(tools);
         void Next(BatchAction action)
         {
             if (Here() && selected.Count > 0) ReviewBatch(at, selected, action, state!.ActiveProfileId);
@@ -46,11 +44,16 @@ internal sealed partial class QuickLauncherView
         foreach (var (kind, label) in new[] { (BatchAction.Move, "이동"), (BatchAction.Copy, "복사"), (BatchAction.Clear, "비우기…") })
         {
             var action = Command(label, "LauncherBatch" + kind, "선택한 바로가기 " + label, () => Next(kind));
-            action.Margin = new(2);
-            action.MinHeight = 36;
-            tools.Children.Add(action);
+            actions.Add(action);
         }
-        body.PreviewKeyDown += (_, e) =>
+        var cancel = Command("취소", "QuickLauncherCancel", "선택 취소", () =>
+        {
+            if (!Here()) return;
+            CloseForm();
+            FocusGroup(null);
+        });
+        var tools = PlacementTools([.. actions, cancel]);
+        void SelectionKey(object sender, KeyEventArgs e)
         {
             if (!Here() || e.Handled) return;
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
@@ -63,7 +66,10 @@ internal sealed partial class QuickLauncherView
                 if (!e.IsRepeat) Next(BatchAction.Clear);
                 e.Handled = true;
             }
-        };
+        }
+        body.PreviewKeyDown += SelectionKey;
+        top.PreviewKeyDown += SelectionKey;
+        tools.PreviewKeyDown += SelectionKey;
         foreach (var group in groups)
         {
             var name = $"{group.Slot + 1}번  ·  {group.Name}";
@@ -73,7 +79,7 @@ internal sealed partial class QuickLauncherView
                 if (!selected.Remove(group.Id)) selected.Add(group.Id);
                 Refresh();
             });
-            pick.MinHeight = 38;
+            pick.MinHeight = 45;
             pick.Margin = new(0, 0, 0, 4);
             var text = Label(name);
             text.Width = 220;
@@ -87,7 +93,7 @@ internal sealed partial class QuickLauncherView
             countLabel.Text = $"{groups.Length}개 중 {selected.Count}개 선택";
             AutomationProperties.SetName(countLabel, countLabel.Text);
             bulk.Content = selected.Count == groups.Length ? "선택 해제" : "전체 선택";
-            foreach (Button button in tools.Children) button.IsEnabled = selected.Count != 0;
+            foreach (var button in actions) button.IsEnabled = selected.Count != 0;
             foreach (var (g, button, text) in picks)
             {
                 bool chosen = selected.Contains(g.Id);
@@ -99,8 +105,7 @@ internal sealed partial class QuickLauncherView
             }
         }
         Refresh();
-        AddCancel(FormActions());
-        LayoutSheet();
+        LayoutPlacement(top, tools);
         bulk.Focus();
     }
 
@@ -120,11 +125,11 @@ internal sealed partial class QuickLauncherView
         bool Here() => !busy && Valid(at) && form.IsAncestorOf(body);
         var names = Label(string.Join(" · ", chosen.Select(g => g.Name)), 12, "HabitMuted");
         names.ToolTip = names.Text;
-        body.Children.Add(names);
         var hint = Identify(Label("", 12), "LauncherBatchPreview", "변경될 칸");
+        AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
         hint.TextWrapping = TextWrapping.Wrap;
         hint.TextTrimming = TextTrimming.None;
-        hint.Margin = new(0, 7, 0, 0);
+        hint.Margin = new(0, 2, 0, 0);
         int first = -1;
         void Apply()
         {
@@ -139,8 +144,7 @@ internal sealed partial class QuickLauncherView
             else
                 ChangeConfiguration(at, () => RememberEdit(at, Write, message), message, false, revealSlot: first);
         }
-        var confirm = Command(verb, "LauncherBatchApply", $"{selected.Count}개 {verb}", Apply, !clear);
-        confirm.MinHeight = 36;
+        var confirm = Command(verb, "LauncherBatchApply", $"{selected.Count}개 {verb}", Apply);
         if (clear)
         {
             hint.Text = "선택한 칸의 바로가기와 그룹을 모두 비울까요? 원본 파일과 앱은 그대로 남습니다.";
@@ -162,13 +166,18 @@ internal sealed partial class QuickLauncherView
                     chip.Margin = new(2);
                     chip.Content = Label((active ? "✓ " : "") + p.Name);
                     chip.MaxWidth = 150;
-                    chip.MinHeight = 35;
-                    if (active) chip.SetResourceReference(BorderBrushProperty, "QrAccent");
+                    chip.MinHeight = 45;
+                    if (active)
+                    {
+                        chip.SetResourceReference(BorderBrushProperty, "QrAccent");
+                        chip.SetResourceReference(BackgroundProperty, "QrHover");
+                        AutomationProperties.SetItemStatus(chip, "선택됨");
+                    }
                     chips.Children.Add(chip);
                 }
                 body.Children.Add(chips);
             }
-            var tiles = new UniformGrid { Columns = 6, Margin = new(-2, 6, -2, 1) };
+            var tiles = PlacementGrid();
             body.Children.Add(tiles);
             var buttons = new List<Button>();
             for (int index = 0; index < QuickLauncherStore.MaxGroups; index++)
@@ -177,8 +186,11 @@ internal sealed partial class QuickLauncherView
                 var slots = QuickLauncherStore.BatchSlots(target.Groups, selected, start, move);
                 bool fits = slots.Length == selected.Count && slots[0] == start;
                 bool unchanged = move && chosen.Select(g => g.Slot!.Value).SequenceEqual(slots);
-                var button = Command((start + 1).ToString(), "LauncherBatchStart-" + start,
-                    $"{start + 1}번 칸부터 {verb}", () =>
+                var taken = target.Groups.FirstOrDefault(g => g.Slot == start && (!move || !selected.Contains(g.Id)));
+                string detail = taken != null ? $"{start + 1}번 칸 · {taken.Name}" :
+                    unchanged ? $"{start + 1}번 · 현재 위치" :
+                    !fits ? $"{start + 1}번부터는 빈칸이 부족해요." : $"{start + 1}번 칸부터 {verb}";
+                var button = Command((start + 1).ToString(), "LauncherBatchStart-" + start, detail, () =>
                     {
                         if (!Here() || !fits || unchanged) return;
                         first = start;
@@ -191,27 +203,29 @@ internal sealed partial class QuickLauncherView
                         }
                         hint.Text = $"{string.Join(", ", slots.Select(i => i + 1))}번 칸에 순서대로 {verb}합니다.";
                         AutomationProperties.SetName(hint, hint.Text);
+                        confirm.SetResourceReference(StyleProperty, "HabitPrimaryButton");
                         confirm.IsEnabled = true;
                     });
-                button.MinHeight = 36;
+                button.MinHeight = 45;
+                button.MinWidth = 0;
                 button.Padding = new(1);
                 button.Margin = new(2);
+                ToolTipService.SetShowOnDisabled(button, true);
                 button.IsEnabled = fits && !unchanged;
                 buttons.Add(button);
                 tiles.Children.Add(button);
             }
-            hint.Text = buttons.Any(b => b.IsEnabled) ? "시작할 칸을 선택하세요. 사용 중인 칸은 건너뜁니다." : "사용할 수 있는 빈칸이 없어요. 선택한 수를 줄여 주세요.";
+            int free = QuickLauncherStore.MaxGroups - target.Groups.Count;
+            hint.Text = buttons.Any(b => b.IsEnabled) ? "시작할 칸을 선택하세요. 사용 중인 칸은 건너뜁니다." :
+                move ? "옮길 곳이 없어요. 먼저 한 칸을 비워 주세요." :
+                free > 0 ? $"빈칸이 {free}개예요. ‘이전’에서 {free}개 이하로 선택해 주세요." :
+                target.Profiles.Count > 1 ? "빈칸이 없어요. 다른 프로필을 선택해 주세요." :
+                    $"24칸을 모두 쓰고 있어요. {selected.Count}칸을 비운 뒤 복사해 주세요.";
             confirm.IsEnabled = false;
         }
         AutomationProperties.SetName(hint, hint.Text);
-        body.Children.Add(hint);
-        var actions = FormActions();
         var back = Command("이전", "LauncherBatchBack", "선택한 바로가기 다시 확인", () => { if (Here()) ChooseBatch(at, selected); });
-        back.MinHeight = 36;
-        AddTo(actions, back);
-        AddTo(actions, confirm);
-        LayoutSheet();
+        LayoutPlacement(names, PlacementTools(back, confirm), hint);
         back.Focus();
-        scroll.ScrollToHome();
     }
 }
