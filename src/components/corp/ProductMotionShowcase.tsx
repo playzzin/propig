@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEventHandler, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEventHandler, type ReactNode } from 'react';
 import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, Pause, Play } from 'lucide-react';
 import styled from 'styled-components';
 import { useScene } from './motion/Motion';
+import { ParcelDispatch, useDiscoveryPair } from './tour/WorkshopExtras';
 import { ProductBrief } from './ProductBrief';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import ProductContentStudio from './ProductContentStudio';
@@ -32,15 +33,6 @@ const CHAPTER_RANGES = new Map(CHAPTERS.map(({ id }) => {
   return [id, { start: SHOWREEL_STARTS[start], duration }];
 }));
 
-function updateProgress(root: HTMLElement | null, frame: PlaybackFrame) {
-  if (!root) return;
-  const elapsed = SHOWREEL_STARTS[frame.index] + frame.elapsedMs;
-  const range = CHAPTER_RANGES.get(frame.step.chapterId)!;
-  root.style.setProperty('--scene-progress', String(frame.elapsedMs / frame.step.durationMs));
-  root.style.setProperty('--chapter-progress', String((elapsed - range.start) / range.duration));
-  root.style.setProperty('--tour-progress', String(elapsed / SHOWREEL_TOTAL_MS));
-}
-
 // Keep the selected platform and its film together in the page's own scroll area.
 function revealAd() {
   const figure = document.querySelector('#reseller-film figure');
@@ -60,6 +52,9 @@ function revealAd() {
 
 export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink: MouseEventHandler<HTMLAnchorElement> }) {
   const rootRef = useRef<HTMLElement>(null);
+  const sceneBar = useRef<HTMLElement>(null);
+  const chapterBar = useRef<HTMLElement>(null);
+  const tourBar = useRef<HTMLElement>(null);
   const { ref: stageRef, visible } = useScene<HTMLDivElement>();
   const timelineRef = useRef<PlaybackFrame>(INITIAL_FRAME);
   const pendingFilmScroll = useRef<'ad' | 'youtube' | null>(null);
@@ -69,6 +64,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const [frame, setFrame] = useState<PlaybackFrame>(INITIAL_FRAME);
   const [playing, setPlaying] = useState(true);
   const [staticScene, setStaticScene] = useState(false);
+  const selections = useDiscoveryPair('05B');
   const reducedMotion = useSyncExternalStore(subscribeMotion, getMotion, getServerMotion);
   const running = playing && visible && !reducedMotion;
   const chapter = CHAPTERS.findIndex(item => item.id === frame.step.chapterId);
@@ -84,6 +80,26 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const preloadNext = running && frame.elapsedMs >= frame.step.durationMs - NEXT_SCENE_PRELOAD_MS;
   const second = Math.floor((SHOWREEL_STARTS[frame.index] + frame.elapsedMs) / 1000);
 
+  const updateProgress = useCallback((position: PlaybackFrame) => {
+    const { step, elapsedMs, index } = position;
+    const elapsed = SHOWREEL_STARTS[index] + elapsedMs;
+    const range = CHAPTER_RANGES.get(step.chapterId)!;
+    const scene = String(elapsedMs / step.durationMs);
+    // Updating inherited variables across the room, parcel and package list
+    // took longer than a frame on slow phones. Only the bars need all three.
+    sceneBar.current?.style.setProperty('--scene-progress', scene);
+    chapterBar.current?.style.setProperty('--chapter-progress', String((elapsed - range.start) / range.duration));
+    tourBar.current?.style.setProperty('--tour-progress', String(elapsed / SHOWREEL_TOTAL_MS));
+    // The other films use this clock for video and storyboard synchronization.
+    if (step.chapterId !== 'iot') rootRef.current?.style.setProperty('--scene-progress', scene);
+  }, []);
+
+  useLayoutEffect(() => {
+    // A manual jump can mount a different chapter's controls while paused.
+    if (current.id === 'iot') rootRef.current?.style.removeProperty('--scene-progress');
+    updateProgress(timelineRef.current);
+  }, [current.id, frame.cycle, updateProgress]);
+
   useEffect(() => {
     if (chapterFocusRef.current !== null) {
       document.getElementById(`product-film-chapter-${chapterFocusRef.current}`)?.focus({ preventScroll: true });
@@ -92,7 +108,6 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   }, [chapter]);
 
   useEffect(() => {
-    updateProgress(rootRef.current, timelineRef.current);
     const motion = window.matchMedia(motionQuery);
     const stopForMotionPreference = () => { setPlaying(false); setStaticScene(true); };
     motion.addEventListener('change', stopForMotionPreference);
@@ -116,7 +131,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
         next = { index, step: SHOWREEL_STEPS[index], elapsedMs: 0, cycle: old.cycle + 1, tourCycle: old.tourCycle + (index === 0 ? 1 : 0) };
       }
       timelineRef.current = next;
-      updateProgress(rootRef.current, next);
+      updateProgress(next);
       if (next.cycle !== old.cycle || Math.floor(next.elapsedMs / 1000) !== Math.floor(old.elapsedMs / 1000)) {
         setFrame({ ...next, elapsedMs: Math.floor(next.elapsedMs / 1000) * 1000 });
       }
@@ -124,7 +139,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     };
     request = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(request);
-  }, [running]);
+  }, [running, updateProgress]);
 
   useEffect(() => {
     if (!preloadNext || !nextStep.images) return;
@@ -146,7 +161,6 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     const next = { ...resolved, elapsedMs, cycle: timelineRef.current.cycle + 1, tourCycle: timelineRef.current.tourCycle };
     timelineRef.current = next;
     setFrame(next);
-    updateProgress(rootRef.current, next);
     const animate = resume && !getMotion();
     setStaticScene(!animate);
     setPlaying(animate);
@@ -241,7 +255,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     setPlaying(false);
     setStaticScene(false);
     setFrame(next);
-    updateProgress(rootRef.current, next);
+    updateProgress(next);
   };
   const controlContentPlayback = (next: boolean) => {
     // A viewer can explicitly play a film with reduced motion while the tour stays still.
@@ -259,6 +273,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     if (index === null) return;
     event.preventDefault();
     chapterFocusRef.current = index === chapter ? null : index;
+    selections.record(index);
     seek({ chapterId: CHAPTERS[index].id }, false);
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
@@ -280,13 +295,14 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
         aria-pressed={chapter === index}
         onClick={event => {
           if (chapter !== index && document.activeElement === event.currentTarget) chapterFocusRef.current = index;
+          selections.record(index);
           seek({ chapterId: item.id });
         }}
         data-active={chapter === index}
         data-complete={index < chapter}
       >
         <strong>{item.label}</strong>
-        <span className="chapter-line" aria-hidden="true"><i /></span>
+        <span className="chapter-line" aria-hidden="true"><i ref={chapter === index ? chapterBar : undefined} /></span>
         <ChevronRight size={16} aria-hidden="true" />
       </ChapterButton>
       )}
@@ -305,7 +321,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                 <div>
                   <span>NOW</span><strong data-current-step-label>{frame.step.label}</strong>
                   <small>{timecode(frame.elapsedMs / 1000)} / {timecode(frame.step.durationMs / 1000)}</small>
-                  <i className="scene-progress" aria-hidden="true"><i /></i>
+                  <i className="scene-progress" aria-hidden="true"><i ref={sceneBar} /></i>
                 </div>
                 <div><span>다음</span><b data-next-step-label>{nextStep.label}</b></div>
               </SequenceStatus>
@@ -333,8 +349,9 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
               </Playback>
               <ExecutionLink href="#company-introduction-execution" aria-label="실행 과정 살펴보기"><span>실행 과정</span><ArrowDown size={15} aria-hidden="true" /></ExecutionLink>
             </Transport>
-            <TourProgress role="progressbar" aria-label="전체 상세 장면 진행률" aria-valuemin={0} aria-valuemax={SHOWREEL_TOTAL_MS / 1000} aria-valuenow={second} aria-valuetext={`${SHOWREEL_STEPS.length}개 중 ${frame.index + 1}번째 장면, ${frame.step.label}`}><i /></TourProgress>
+            <TourProgress role="progressbar" aria-label="전체 상세 장면 진행률" aria-valuemin={0} aria-valuemax={SHOWREEL_TOTAL_MS / 1000} aria-valuenow={second} aria-valuetext={`${SHOWREEL_STEPS.length}개 중 ${frame.index + 1}번째 장면, ${frame.step.label}`}><i ref={tourBar} /></TourProgress>
           </FilmTop>
+          <ParcelDispatch category={current.id} count={selections.count} playing={playing} still={staticScene} onCatalogLink={onCatalogLink} />
           <Stage
             ref={stageRef}
             data-motion-scene

@@ -20,11 +20,15 @@
   min-width: 0;
 }
 
-.frame {
+.viewer {
   container: iotframe / inline-size;
   position: relative;
-  overflow: hidden;
+  min-width: 0;
   align-self: start;
+}
+.frame {
+  position: relative;
+  overflow: hidden;
   aspect-ratio: 16 / 9;
   border: 1px solid #2a4566;
   border-radius: 16px;
@@ -645,6 +649,8 @@
 .bubble {
   position: absolute;
   z-index: 7;
+  left: clamp(20%, var(--speaker), 80%);
+  box-sizing: border-box;
   width: max-content;
   max-width: 34%;
   margin: 0;
@@ -675,6 +681,33 @@
 @keyframes bubbleIn {
   from { transform: translate(-50%, -80%) scale(.6); opacity: 0; }
   to { transform: translate(-50%, -100%) scale(1); opacity: 1; }
+}
+
+/* These captions live above the camera transform, the device pins and the light effects. */
+.exchange {
+  position: absolute;
+  bottom: 43%;
+  left: 6%;
+  width: 63%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  justify-items: start;
+}
+.exchange .bubble {
+  position: relative;
+  min-width: 0;
+  left: 0;
+  max-width: 100%;
+  transform: none;
+  animation-name: reply;
+}
+.exchange .bubble + .bubble { margin-left: 8%; max-width: 92%; }
+.exchange .bubble:not(.momBubble, .policeBubble) { justify-self: end; }
+.exchange .policeBubble::after { left: 20%; }
+@keyframes reply {
+  from { transform: translateY(7px) scale(.9); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 
 /* 방 안의 기기 표시: 평소엔 은은하게, 누르거나 바뀔 때만 이름이 보인다 */
@@ -783,7 +816,7 @@
   letter-spacing: .06em;
 }
 .cctvLabel i { width: .6em; height: .6em; border-radius: 50%; background-color: #ef4444; animation: blink 2.4s ease-in-out infinite; }
-.film[data-away='true'] .cctv { opacity: 1; }
+.film[data-away='true'][data-outside='none'] .cctv { opacity: 1; }
 .film[data-away='true'] .world { filter: saturate(.85) contrast(1.06); }
 
 /* 집 밖 장면 */
@@ -825,6 +858,7 @@
 .outsideTag svg { color: #f87171; }
 .outsideBubble {
   position: absolute;
+  top: var(--bubble-y);
   width: max-content;
   max-width: 44%;
   margin: 0;
@@ -871,6 +905,8 @@
 
 .jarvis {
   position: absolute;
+  z-index: 12;
+  pointer-events: none;
   top: 3.4%;
   left: 2.4%;
   display: flex;
@@ -888,6 +924,7 @@
   backdrop-filter: blur(8px);
   animation: jarvisIn .5s cubic-bezier(.2, .9, .3, 1) both;
 }
+.jarvis[data-rest='true'] { display: none; }
 .jarvis b { display: inline-block; margin-right: .5em; color: var(--cyan); font-size: 1em; font-weight: 800; letter-spacing: .06em; }
 .jarvis em { display: block; margin-top: .2em; font-style: normal; font-weight: 650; color: #eaf6ff; word-break: keep-all; }
 @keyframes jarvisIn {
@@ -995,7 +1032,7 @@
 .remoteToast {
   position: absolute;
   left: 50%;
-  bottom: 4%;
+  bottom: 28%;
   display: inline-flex;
   align-items: center;
   gap: .45em;
@@ -1305,18 +1342,73 @@
     transform-origin: 0 0;
     transform: translateX(clamp(-33.333%, calc(50% - var(--fxn) * 1.33333%), 0%)) scale(1.33333);
   }
+  /* Open out to the entire 16:9 CCTV feed when guests enter on the far left. */
+  .world[data-wide='true'] { transform: translateY(16.6667%) scale(1); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .jarvis { width: 64%; padding: 6px 8px; gap: 6px; }
   .orb { width: 20px; height: 20px; }
   .clock { padding: 4px 6px; }
   .clock b { font-size: 16px; }
   .clock small { letter-spacing: 0; }
-  .bubble { max-width: 44%; padding: .35em .6em; }
   .chip { padding: .25em .45em; }
   .device[data-active='true']:not(:hover, :focus-visible) .chip { opacity: 0; }
-  .pip { width: 46%; }
-  .outsideBubble { max-width: 60%; }
 }
+
+/* A separate, stable status line lets even the shortest crop show the cast and the command. */
+@container iotframe (max-width: 740px) {
+  .jarvis, .jarvis[data-rest='true'] {
+    display: flex;
+    position: relative;
+    inset: auto;
+    width: auto;
+    min-height: 66px;
+    box-sizing: border-box;
+    align-items: center;
+    padding: 6px 10px;
+    margin: 6px 0 0;
+    gap: 8px;
+    box-shadow: none;
+    backdrop-filter: none;
+    animation: none;
+  }
+  .jarvis > span:last-child { flex: 1; line-height: 1.35; }
+  .jarvis em { margin-top: 1px; }
+  .jarvis[data-rest='true'] .wave i { animation: none; }
+  .jarvis[data-rest='true'] em { color: #c3dcfa; }
+  .bubble {
+    left: clamp(34%, var(--speaker), 66%);
+    max-width: 62%;
+    padding: .37em .65em;
+    font-size: clamp(12px, 3.8cqw, 14px);
+  }
+  .exchange { left: 4%; width: 74%; }
+  .exchange .bubble { font-size: clamp(12px, 3.5cqw, 14px); }
+  .alert {
+    top: 4%;
+    left: 2.4%;
+    max-width: calc(94% - 104px);
+    word-break: keep-all;
+    padding: .45em .67em;
+    border-radius: 12px;
+    transform: none;
+    animation-name: reply;
+    line-height: 1.35;
+  }
+  .pip { width: 47%; gap: 4px; grid-template-columns: 27% minmax(0, 1fr); }
+  .pip small { white-space: normal; line-height: 1.2; }
+  .cctvLabel { font-size: 11px; letter-spacing: 0; }
+  .remoteToast { bottom: 40%; max-width: 90%; padding: .45em .65em; border-radius: 12px; }
+  .outsideBubble { top: max(58px, 18%); max-width: 57%; padding: .5em .75em; }
+}
+@container iotframe (max-width: 340px) {
+  .jarvis, .jarvis[data-rest='true'] { min-height: 78px; }
+  .jarvis .orb { display: none; }
+  .pip { grid-template-columns: 25% minmax(0, 1fr); }
+  .exchange { width: 88%; }
+  .exchange .bubble + .bubble { margin-left: 4%; max-width: 96%; }
+}
+[data-motion-lite] .sunbeam { display: none; }
+[data-motion-lite] .orb, [data-motion-lite] .wave i { animation: none; }
+[data-motion-lite] .room { transition-duration: .45s; }
 
 
 /* 영화관: 조명이 어두워지고 스크린이 내려오며 빔이 비춘다 */

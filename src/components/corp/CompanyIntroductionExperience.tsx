@@ -14,6 +14,8 @@ import CyengMotion from './CyengMotion';
 import GeuttunAppMotion from './GeuttunAppMotion';
 import GeuttunStoryMotion from './GeuttunStoryMotion';
 import JeongukMotion from './JeongukMotion';
+import { CardClip, Ticket } from './tour/StudioExtras';
+import { markTransfer, useClue, useTour } from './tour/Tour';
 import styles from './CompanyIntroductionExperience.module.css';
 
 const artwork = '/images/corp/introduction-day';
@@ -31,7 +33,7 @@ type Pitch = {
 };
 
 type Brand = {
-  id: string;
+  id: 'cyeng' | 'jeonguk' | 'geuttun' | 'geuttun-story';
   name: string;
   category: string;
   brief: string;
@@ -218,6 +220,60 @@ const workSteps = [
   { title: '운영에 맞춰 다듬습니다', pose: 'dance', item: 'star', example: '청연 ERP · 일지에서 월별 인력 합계까지 이어 보기', description: '실제로 쓰면서 발견한 불편을 반영해 기록과 확인에 드는 수고를 줄입니다.' },
 ] as const;
 
+type Pin = { label: string; color: string };
+const sheets: Record<Brand['id'], string> = {
+  cyeng: '정산표', jeonguk: '견적 요청서', geuttun: '바탕화면 위젯', 'geuttun-story': '웹툰 한 컷',
+};
+
+function WorkLog({ brand, pin, visits, complete }: {
+  brand: Brand; pin: Pin; visits: number; complete: boolean;
+}) {
+  return (
+    <div className={styles.workLog} data-tour-hero="02" data-motion-scene>
+      <svg className={styles.sheet} viewBox="0 0 132 103" aria-hidden="true" fill="none" stroke="#17243b" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M9 87Q47 100 121 80" stroke="#edbb51" strokeWidth="7" />
+        <g className={styles.pageFold}>
+          <path d="M16 11 117 7 121 83 19 91Z" fill="#fffdf7" />
+          <path d="M16 11 117 7 118 26 17 29Z" fill="currentColor" />
+          <path d="M29 7V17M49 6V16M70 5V15M91 4V14" strokeWidth="5" />
+          <g className={styles.fields}>
+            {brand.id === 'cyeng' && <>
+              <path d="M31 40 103 37 105 74 32 77Z M32 52 103 49 M32 65 103 62 M56 40 57 76 M81 38 82 74" />
+              <path d="M65 68 69 72 77 60 67 66" fill="#ffda76" stroke="currentColor" />
+            </>}
+            {brand.id === 'jeonguk' && <>
+              <path d="M32 41H70M32 52H63M32 63H50M32 74H49" />
+              <path d="M63 55 107 47 111 74 67 82Z" fill="#ffda76" />
+              <path d="M63 55 89 67 107 47" />
+            </>}
+            {brand.id === 'geuttun' && <>
+              <rect x="29" y="37" width="77" height="36" rx="4" fill="#dceefd" />
+              <path d="M61 73V79H74V73M53 79H82" />
+              <rect x="69" y="44" width="31" height="22" rx="3" fill="#ffda76" />
+              <path d="M75 51H94M75 59H83" />
+              <circle cx="42" cy="50" r="6" fill="currentColor" />
+            </>}
+            {brand.id === 'geuttun-story' && <>
+              <path d="M30 39H60V75H30ZM65 39H104V75H65Z" />
+              <path d="M32 59 39 56 38 49 46 54 50 46 52 54 58 55 53 60 55 67 48 64 42 70 41 61Z" fill="#ffda76" strokeWidth="2" />
+              <path d="M76 63C56 33 116 35 100 60Q96 65 91 65L85 71V65Z" fill="#fff" strokeWidth="2" />
+              <path d="M78 54H79M85 54H86M92 54H93" />
+            </>}
+          </g>
+        </g>
+        <path d="M20 43Q5 24 5 17A15 15 0 1 1 35 17Q35 24 20 43Z" fill={pin.color} />
+        <circle cx="20" cy="17" r="6" fill="#fffdf7" />
+      </svg>
+      <div className={styles.sheetCopy}>
+        <small>{pin.label} · 작업일지</small>
+        <strong>{sheets[brand.id]}</strong>
+        <p>{brand.brief} <span>· {brand.status}</span></p>
+      </div>
+      <CardClip visits={visits} complete={complete} />
+    </div>
+  );
+}
+
 export default function CompanyIntroductionExperience() {
   const page = useMotionPage();
   const origin = useRef<DOMRect | null>(null);
@@ -226,6 +282,18 @@ export default function CompanyIntroductionExperience() {
   const logo = useRef<HTMLImageElement>(null);
   const quiet = useQuietMotion();
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(brands[0] ?? null);
+  const [pin, setPin] = useState<Pin>({ label: '그뚠이', color: '#ffda76' });
+  const { resetVersion } = useTour();
+  const [complete, revealClip] = useClue('02B');
+  const [opened, setOpened] = useState<{ version: number; ids: Brand['id'][] }>({ version: resetVersion, ids: [] });
+  const visited = resetVersion === opened.version ? opened.ids : [];
+  function openBrand(brand: Brand) {
+    setSelectedBrand(brand);
+    if (complete || visited.includes(brand.id)) return;
+    const ids = [...visited, brand.id];
+    setOpened({ version: resetVersion, ids });
+    if (ids.length === brands.length) revealClip();
+  }
 
   useLayoutEffect(() => {
     const from = origin.current;
@@ -252,9 +320,9 @@ export default function CompanyIntroductionExperience() {
   }, [selectedBrand, quiet]);
 
   return (
-    <main ref={page} id="content-area" aria-label="회사소개" className={styles.page}>
+    <main ref={page} id="content-area" aria-label="회사소개" className={styles.page} style={{ '--visited-pin': pin.color } as CSSProperties}>
       <PageTrail />
-      <CompanyGlobalIntroduction />
+      <CompanyGlobalIntroduction onPin={setPin} />
       <section id="company-overview" aria-labelledby="overview-title" className={styles.overview} tabIndex={-1}>
         <h2 id="overview-title">{SITE_MODE_NAMES.corp} 한눈에</h2>
         <p>현장에서 반복하는 일은 도구로 줄이고, 사장님이 겪은 시행착오는 이야기로 남깁니다.</p>
@@ -263,7 +331,7 @@ export default function CompanyIntroductionExperience() {
             <button type="button" key={brand.id} data-tone={brand.tone} onClick={event => {
               selectedCard.current = event.currentTarget;
               origin.current = null;
-              setSelectedBrand(brand);
+              openBrand(brand);
               requestAnimationFrame(() => {
                 detail.current?.focus({ preventScroll: true });
                 detail.current?.scrollIntoView({ block: 'start', behavior: quiet ? 'instant' : 'smooth' });
@@ -308,7 +376,8 @@ export default function CompanyIntroductionExperience() {
                 onClick={event => {
                   selectedCard.current = event.currentTarget;
                   origin.current = event.currentTarget.querySelector('img')?.getBoundingClientRect() ?? null;
-                  setSelectedBrand(selectedBrand?.id === brand.id ? null : brand);
+                  if (selectedBrand?.id === brand.id) setSelectedBrand(null);
+                  else openBrand(brand);
                 }}
               >
                 <span className={styles.selfSticker} data-tone={brand.tone}>
@@ -326,7 +395,7 @@ export default function CompanyIntroductionExperience() {
         </div>
         <div ref={detail} tabIndex={-1} role="region" aria-labelledby={selectedBrand ? 'brand-detail-title' : undefined} data-motion-scene id="company-brand-detail" hidden={!selectedBrand} className={styles.brandDetail}>
           {selectedBrand && (
-            <div key={selectedBrand.id} className={styles.brandStory}>
+            <div key={selectedBrand.id} className={styles.brandStory} data-tone={selectedBrand.tone}>
               <div className={styles.detailHeader}>
                 <h3 id="brand-detail-title"><Image ref={logo} src={selectedBrand.image} alt="" width={36} height={36} />{selectedBrand.name}</h3>
                 <button type="button" onClick={() => {
@@ -338,6 +407,7 @@ export default function CompanyIntroductionExperience() {
                   <X size={16} aria-hidden="true" />닫기
                 </button>
               </div>
+              <WorkLog brand={selectedBrand} pin={pin} visits={visited.length} complete={complete} />
               {selectedBrand.id === 'cyeng' ? <CyengMotion /> : null}
               {selectedBrand.id === 'jeonguk' ? <JeongukMotion /> : null}
               {selectedBrand.id === 'geuttun' ? <GeuttunAppMotion /> : null}
@@ -353,11 +423,16 @@ export default function CompanyIntroductionExperience() {
               </p>
               <div className={styles.brandLinks}>
                 <Link data-motion-scene href="/corp/partnership/investment" className={styles.investLink}><Coins size={18} aria-hidden="true" />{selectedBrand.pitch ? selectedBrand.link : selectedBrand.tone === 'live' ? '투자하고 확장시키기' : '투자하고 상용화시키기'} <span data-motion-arrow aria-hidden="true">↗</span></Link>
-                {!selectedBrand.pitch && <Link href={selectedBrand.href} className={styles.textLink}>{selectedBrand.link} <span data-motion-arrow aria-hidden="true">↗</span></Link>}
+                {!selectedBrand.pitch && <Link href={selectedBrand.href} className={styles.textLink}
+                  onNavigate={selectedBrand.id === 'cyeng' ? () => markTransfer('erp') : undefined}>
+                  {selectedBrand.id === 'cyeng' && <Ticket />}
+                  {selectedBrand.link} <span data-motion-arrow aria-hidden="true">↗</span>
+                </Link>}
               </div>
             </div>
           )}
         </div>
+        {!selectedBrand && complete && <CardClip visits={visited.length} complete />}
       </section>
 
       <CompanyGoal />

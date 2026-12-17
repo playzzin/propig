@@ -1,11 +1,13 @@
 'use client';
 
 import { Stamp, useQuietMotion, useScene } from './motion/Motion';
+import { takeCoffeeStamp, TourCue, useTour } from './tour/Tour';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import Image from 'next/image';
 import { ChevronDown, Cpu, Fuel, MapPin, MonitorSmartphone, Pause, Play, RotateCcw, ScanBarcode, SkipBack, SkipForward, Star, Tv } from 'lucide-react';
+import { Cable, Clapperboard, CodeXml, Handshake, Headset, Mic, Paintbrush } from 'lucide-react';
 import styles from './CeoGreeting.module.css';
 import {
   CEO_ACTS, CEO_DAY, CEO_GIG_TOASTS, CEO_ORG, CEO_PARTNERS, CEO_PAY_DEDUCTIONS, CEO_PAY_GROSS, CEO_PAY_STEP_MS,
@@ -64,18 +66,47 @@ function Opening({ s }: { s: number }) {
   );
 }
 
+const JOB_PROPS = [CodeXml, Paintbrush, Clapperboard, Mic, Handshake, Cable, Headset];
+
+function Backstage() {
+  return (
+    <svg viewBox="0 0 240 220" fill="none" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"
+      className={styles.backstage}>
+      <g className={styles.double}>
+        <ellipse cx="113" cy="190" rx="74" ry="12" fill="#080918" />
+        <path fill="#100e22" stroke="#785e60" strokeWidth="2"
+          d="M75 76Q42 59 65 36L56 30 73 28 70 16 86 22Q118 1 136 33Q159 42 143 72L159 89 177 71Q201 62 195 89Q177 125 157 115Q171 142 156 166L157 192H123L108 165 93 191H63L68 154Q45 122 69 106L38 90Q19 67 34 58Q45 53 56 72L75 76" />
+        <path className={styles.eyes} d="M99 43Q108 34 113 46M120 46Q130 30 137 43" stroke="#ffe69a" strokeWidth="6" />
+        <path d="M44 42 31 26M35 49 14 44" stroke="#ffdc71" strokeWidth="6" />
+      </g>
+      <g className={styles.hanger} stroke="#fdd176" strokeWidth="7">
+        <path d="M171 25Q169 12 181 12Q198 14 191 25L181 34V44L131 76H229L181 44" />
+      </g>
+      <g className={styles.jacket} strokeWidth="4" stroke="#181d36">
+        <path d="M83 32 48 44 16 136 46 146 70 88 63 178 113 188 125 163 132 188 177 180 169 90 196 147 224 136 194 45 160 30 119 45Z" fill="var(--tone)" />
+        <path d="M88 32 121 102 155 32 121 46Z" fill="#fff9e7" />
+        <path d="M81 29 70 65 86 65 78 73 122 117 158 75 150 65 169 62 156 28 121 99Z" fill="#ffdc72" />
+        <path d="M122 117V164M143 132H162" />
+        <circle cx="108" cy="140" r="5" fill="#ffda76" />
+      </g>
+    </svg>
+  );
+}
+
 function Roles({ s, t }: { s: number; t: number }) {
   const index = Math.min(CEO_ROLES.length - 1, Math.floor(t / CEO_ROLE_MS));
   const role = CEO_ROLES[index] ?? CEO_ROLES[0];
   const done = t >= CEO_ROLES.length * CEO_ROLE_MS;
+  const Prop = JOB_PROPS[index] ?? CodeXml;
   return (
     <>
       <p className={styles.actTitle}><small>ACT 2</small>만능 엔터테이너</p>
       <div className={styles.jobCard} key={`job-${index}`} style={{ '--tone': role.tone } as Vars}>
-        <small>오늘의 직업 {index + 1}</small>
+        <small>오늘의 직업 {index + 1} <Prop className={styles.jobProp} aria-hidden /></small>
         <b>{role.title}</b>
       </div>
       <div className={styles.roleStage} key={`role-${index}`} style={{ '--tone': role.tone } as Vars}>
+        <Backstage />
         <i className={styles.poof} aria-hidden><i /><i /><i /><i /><i /></i>
         <img src={role.image} alt={`${role.title} 복장을 한 그뚠이`} draggable={false} />
       </div>
@@ -98,9 +129,16 @@ function Roles({ s, t }: { s: number; t: number }) {
 }
 
 function Org({ s }: { s: number }) {
-  const avatar = (
-    <span className={styles.avatar}><img src={CEO_SHOW_MEDIA.star} alt="" draggable={false} /></span>
-  );
+  const question = s >= 3.5 && s < 5.8;
+  const avatar = (seat: number) => {
+    const reacts = seat === 0 ? s >= 4.8 : s >= 3.8 + seat * .08;
+    const pose = seat === 0 ? 'shock' : seat % 2 ? 'ok' : 'hello';
+    return (
+      <span className={styles.avatar} data-answer={reacts || undefined}>
+        <img src={reacts ? `/images/corp/story/emoticons/thumb/${pose}.webp` : CEO_SHOW_MEDIA.star} alt="" draggable={false} />
+      </span>
+    );
+  };
   return (
     <>
       <p className={styles.actTitle}><small>ACT 3</small>{SITE_MODE_NAMES.corp} 조직도</p>
@@ -108,19 +146,20 @@ function Org({ s }: { s: number }) {
         <svg className={styles.orgLines} viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden>
           <path d="M50 12 V20 M14 20 H86 M14 20 V26 M38 20 V26 M62 20 V26 M86 20 V26 M50 34 V40 M8 40 H92 M8 40 V46 M22.6 40 V46 M37.3 40 V46 M50 40 V46 M62.6 40 V46 M77.3 40 V46 M92 40 V46" pathLength={100} />
         </svg>
-        <p className={styles.node} data-level="top" style={{ '--k': 0 } as Vars}>{avatar}<span><small>{CEO_ORG.top}</small>그뚠이</span></p>
+        <p className={styles.node} data-level="top" style={{ '--k': 0 } as Vars}>{avatar(0)}<span><small>{CEO_ORG.top}</small>그뚠이</span></p>
         <div className={styles.chiefs}>
           {CEO_ORG.chiefs.map((chief, index) => (
-            <p key={chief} className={styles.node} style={{ '--k': index + 1 } as Vars}>{avatar}<span><small>{chief}</small>그뚠이</span></p>
+            <p key={chief} className={styles.node} style={{ '--k': index + 1 } as Vars}>{avatar(index + 1)}<span><small>{chief}</small>그뚠이</span></p>
           ))}
         </div>
         <div className={styles.teams}>
           {CEO_ORG.teams.map((team, index) => (
-            <p key={team} className={styles.node} data-level="team" style={{ '--k': index + 5 } as Vars}>{avatar}<span><small>{team}</small>그뚠이</span></p>
+            <p key={team} className={styles.node} data-level="team" style={{ '--k': index + 5 } as Vars}>{avatar(index + 5)}<span><small>{team}</small>그뚠이</span></p>
           ))}
         </div>
       </div>
-      {s >= 4.8 ? <b className={styles.stamp}>전 직원 1명 · 겸직 12개</b> : null}
+      {question && <p className={styles.caption}>{s < 4.8 ? '반대하시는 분?' : '…아, 전부 저네요.'}</p>}
+      {s >= 5.4 ? <b className={styles.stamp}>전 직원 1명 · 겸직 12개</b> : null}
       {s >= 5.8 ? <p className={styles.caption}>회의는 혼자, 결재도 혼자, 회식도… 혼자.</p> : null}
     </>
   );
@@ -369,6 +408,32 @@ function Ending({ s, onReplay, onLetter }: { s: number; onReplay: () => void; on
   );
 }
 
+function CoffeeSeal() {
+  const { coffee, paused, resetVersion } = useTour();
+  const { ref, visible } = useScene<HTMLSpanElement>(.35);
+  const [printed, setPrinted] = useState<number | null>(null);
+  const reduced = useQuietMotion();
+  useEffect(() => {
+    if (!visible || paused || coffee !== 'pending') return;
+    // Wait for the actual seal to land. Leaving the letter or opening another scene defers the extra print.
+    const timer = window.setTimeout(() => {
+      if (!document.hidden && takeCoffeeStamp()) setPrinted(resetVersion);
+    }, reduced ? 0 : 1360);
+    return () => window.clearTimeout(timer);
+  }, [visible, paused, coffee, reduced, resetVersion]);
+  return (
+    <>
+      <span ref={ref} className={styles.ink} aria-hidden="true"><Stamp delay={1100}>{SITE_MODE_NAMES.corp.slice(0, 2)}<br />{SITE_MODE_NAMES.corp.slice(2)}</Stamp></span>
+      {printed === resetVersion && (
+        <span data-tour-coffee="" className={styles.caffeine} role="status">
+          <b>결재는 한 건입니다.</b>
+          <i data-seal={SITE_MODE_NAMES.corp} />
+        </span>
+      )}
+    </>
+  );
+}
+
 export default function CeoGreeting() {
   const reduced = useQuietMotion();
   const [{ act, t }, dispatch] = useReducer(playheadReducer, { act: 0, t: 0 });
@@ -444,7 +509,7 @@ export default function CeoGreeting() {
 
       <div className={styles.stageWrap}>
       <div
-        ref={stageRef} data-motion-scene
+        ref={stageRef} data-motion-scene data-tour-hero="03"
         className={styles.stage}
         data-act={current.id}
         data-reduced={reduced}
@@ -476,6 +541,14 @@ export default function CeoGreeting() {
       </div>
 
       <div className={styles.controls}>
+        <TourCue egg="03A" label="손바닥 표식 살펴보기" plain className={styles.applause}>
+          <svg viewBox="0 0 64 56" aria-hidden="true" stroke="#412d34" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" fill="#ffdc83">
+            <path d="M8 52Q-2 36 4 29L8 22 7 11Q11 7 14 14L17 22 18 8Q23 4 24 10L25 20 31 10Q37 7 36 15L28 43 23 49Z" fill="#ef9f5b" />
+            <path d="M29 50 15 27Q15 19 23 24L29 30 28 10Q32 5 35 11L37 21 39 6Q45 3 46 10V23L51 10Q57 9 57 15L53 26 59 21Q65 19 62 29L52 49Z" />
+            <path d="M38 39 35 32 39 35V29L42 33 44 28 46 34 50 31 49 39Q44 43 38 39" stroke="#b93d2e" fill="#b93d2e" />
+          </svg>
+          짝짝짝
+        </TourCue>
         <ol className={styles.chapters}>
           {CEO_ACTS.map((item, index) => (
             <li key={item.id}>
@@ -512,7 +585,7 @@ export default function CeoGreeting() {
           <span className={styles.signature}>
             <Image src="/images/corp/founder-story/geuttun-signature.png" alt="그뚠이 손글씨 사인" width={1774} height={887} sizes="360px" className={styles.signatureImage} />
           </span>
-          <span className={styles.ink} aria-hidden="true"><Stamp delay={1100}>{SITE_MODE_NAMES.corp.slice(0, 2)}<br />{SITE_MODE_NAMES.corp.slice(2)}</Stamp></span>
+          <CoffeeSeal />
         </footer>
       </article>
     </section>

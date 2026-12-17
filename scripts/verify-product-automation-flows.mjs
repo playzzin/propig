@@ -230,9 +230,14 @@ try {
       await page.screenshot({ path: path.join(output, `content-${viewport.width}-blog.png`) });
       result.contentSmoke.push({ channel: '블로그', keyboardScroll: 'pass' });
       await studio.getByRole('tab', { name: 'Instagram', exact: true }).click();
+      const sheet = await studio.locator('[data-comic-panel] img').elementHandle();
       await studio.getByRole('button', { name: '웹툰 이전 컷', exact: true }).click();
       const comic = studio.locator('[data-comic-panel="12"]');
       await comic.waitFor();
+      const panelImage = comic.locator('img');
+      assert.equal(await panelImage.evaluate((image, previous) => image === previous, sheet), true, 'Changing crops retains the original comic sheet.');
+      await sheet.dispose();
+      await panelImage.evaluate(image => image.decode());
       const comicGeometry = await comic.evaluate(element => {
         const box = element.getBoundingClientRect();
         const image = element.querySelector('img');

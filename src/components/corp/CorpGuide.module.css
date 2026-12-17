@@ -25,6 +25,13 @@
 .guide .card .copy { font-size:14px; line-height:1.52; color:#415264; letter-spacing:-.02em; overflow-wrap:anywhere; }
 .guide .card strong { display:block; color:#15293f; font-weight:850; font-size:18px; line-height:1.3; margin-bottom:4px; }
 .guide .card:focus-visible { outline:3px solid #ffcd57; outline-offset:3px; }
+.guide .seal { display:inline-block; margin-left:9px; border:2px solid #b93d2e; color:#922518; background:#ffda76; border-radius:5px; padding:1px 6px; font:900 13px/1.2 system-ui; rotate:-8deg; }
+.badge { display: inline-block; width: 66px; height: 34px; margin-left: 8px; rotate: -6deg; vertical-align: middle; }
+.badge[data-tour-arrival] { position: absolute; top: -5px; left: calc(100% + 5px); rotate: 4deg; }
+@media (prefers-reduced-motion:no-preference) {
+  .badge[data-tour-arrival] { animation: passBadge .52s cubic-bezier(.2,.83,.26,1.18) both; }
+  @keyframes passBadge { from { transform: translate(-75%, -8%) rotate(-12deg); opacity: 0; } 62% { transform: translateX(9%) rotate(3deg); opacity:1; } }
+}
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   .guide .card:hover { transform:translateY(-4px); background-color:#ffedba; }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import styles from './Motion.module.css';
+import { useTourPaused } from '../tour/Tour';
 
 const preference = '(prefers-reduced-motion: reduce)';
 const motionScenes = 'section, article, [data-motion-scene]';
@@ -27,16 +28,28 @@ export function useQuietMotion() {
 export function useMotionPage(existing?: RefObject<HTMLElement | null>, enabled = true) {
   const local = useRef<HTMLElement>(null);
   const rootRef = existing ?? local;
+  const paused = useTourPaused();
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !enabled) return;
+    root.toggleAttribute('data-tour-paused', paused);
+    return () => root.removeAttribute('data-tour-paused');
+  }, [rootRef, paused, enabled]);
   useEffect(() => {
     const root = rootRef.current;
     if (!enabled || !root) return;
     root.classList.add(styles.scope);
+    // On constrained devices, trim ambient effects only. Story cues keep their timing.
+    const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+    const lite = device.connection?.saveData || (device.deviceMemory ?? 8) <= 2 ||
+      (device.hardwareConcurrency || 8) <= 4 || window.matchMedia('(update: slow)').matches;
+    root.toggleAttribute('data-motion-lite', lite);
     const onVisibility = () => root.toggleAttribute('data-motion-paused', document.hidden);
     const press = (event: PointerEvent | KeyboardEvent) => {
       if (event instanceof KeyboardEvent && (event.repeat || !['Enter', ' '].includes(event.key))) return;
       if (event instanceof PointerEvent && event.button !== 0) return;
       const control = event.target instanceof Element && event.target.closest('button:enabled, a[href]');
-      if (!control || control.getAttribute('aria-disabled') === 'true' || window.matchMedia(preference).matches) return;
+      if (!control || control.hasAttribute('data-tour-egg') || control.getAttribute('aria-disabled') === 'true' || window.matchMedia(preference).matches) return;
       control.animate([
         { scale: '1' }, { scale: '.97', offset: .53 }, { scale: '1.012', offset: .8 }, { scale: '1' },
       ], { duration: 220, easing: 'ease-out' });
@@ -78,6 +91,7 @@ export function useMotionPage(existing?: RefObject<HTMLElement | null>, enabled 
       observer.disconnect();
       mutations.disconnect();
       root.classList.remove(styles.scope);
+      root.removeAttribute('data-motion-lite');
       root.removeAttribute('data-motion-paused');
       root.querySelectorAll('[data-motion-paused]').forEach(node => node.removeAttribute('data-motion-paused'));
     };
@@ -85,9 +99,32 @@ export function useMotionPage(existing?: RefObject<HTMLElement | null>, enabled 
   return rootRef;
 }
 
+// The scrollport here is main, not the window. Browser lazy loading alone can
+// fetch several screens of overlapping artwork before the first interaction.
+// Prepare only the pictures a little ahead of the reader. Keep both controls
+// and the box that reserves the picture's space in the initial document.
+export function useNearbyArt<T extends HTMLElement>(container?: RefObject<T | null>) {
+  const local = useRef<T>(null);
+  const ref = container ?? local;
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || near) return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      setNear(true);
+    }, { root: node.closest('main'), rootMargin: '380px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref, near]);
+  return { ref, near };
+}
+
 // For scenes that also have a JS playhead, expose both first entry and current visibility.
 export function useScene<T extends HTMLElement>(threshold = 0) {
   const ref = useRef<T>(null);
+  const paused = useTourPaused();
   const [seen, setSeen] = useState(false);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -110,7 +147,7 @@ export function useScene<T extends HTMLElement>(threshold = 0) {
       document.removeEventListener('visibilitychange', update);
     };
   }, [threshold]);
-  return { ref, seen, visible };
+  return { ref, seen, visible: visible && !paused };
 }
 
 export function PageTrail() {
@@ -161,8 +198,8 @@ export function PageTrail() {
   return (
     <div className={styles.rail} ref={ref} aria-hidden="true" data-page-trail="">
       <span>
-        <img src="/images/corp/products/iot/gddooni-walk.webp" width="34" height="34" alt="" />
-        <img src="/images/corp/products/iot/gddooni-sleep.webp" width="42" height="42" alt="" />
+        <img src="/images/corp/products/iot/gddooni-walk.webp" width="34" height="34" alt="" loading="lazy" fetchPriority="low" decoding="async" />
+        <img src="/images/corp/products/iot/gddooni-sleep.webp" width="42" height="42" alt="" loading="lazy" fetchPriority="low" decoding="async" />
       </span>
     </div>
   );

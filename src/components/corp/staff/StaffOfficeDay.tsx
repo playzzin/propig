@@ -3,6 +3,7 @@
 import { Camera, Pause, Play } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { TypeLine, useQuietMotion, useScene } from '../motion/Motion';
+import { TourCue, useClue, useTour } from '../tour/Tour';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import common from '../StaffGddooniExperience.module.css';
 import { StaffSprite, itemSrc, useStaffMobile, useStaffPreload } from './StaffSprite';
@@ -158,6 +159,58 @@ function statusText(scene: Scene, tick: number) {
   return tick >= RETURNED.at + FLIGHT ? '반려 1건' : '결재 진행 중';
 }
 
+function DeskShelf({ lunch, remote }: { lunch: boolean; remote: boolean }) {
+  return (
+    <div className={styles.shelf}>
+      <span>
+        {!lunch && (
+          <svg viewBox="0 0 104 70" width="104" height="70" aria-hidden="true">
+            <g stroke="#122239" strokeWidth="3" strokeLinejoin="round">
+              <path d="M9 54H91L83 61H17Z" fill="#e8dfc8" />
+              <path d="M16 49A34 34 0 0 1 84 49Z" fill="#81a3c1" />
+              <path d="M30 39Q32 30 42 27" stroke="#c1e0ee" fill="none" strokeLinecap="round" />
+              <circle cx="50" cy="12" r="6" fill="#ffda76" />
+            </g>
+          </svg>
+        )}
+        {lunch && (
+          <TourCue plain egg="04A" label="예약 번호표 살펴보기" className={styles.reservation}>
+            <svg viewBox="0 0 104 70" width="104" height="70" aria-hidden="true">
+              <g className={styles.order} transform="rotate(7 46 33)">
+                <path d="M26 11H78V62L71 58 65 63 58 58 51 63 44 58 37 63 32 58 26 62Z" fill="#fff9df" stroke="#442b2e" strokeWidth="2" />
+                <text x="52" y="53" fill="#a32d2c" fontWeight="900" fontSize="22" textAnchor="middle">101</text>
+              </g>
+              <path d="M12 32 18 4 90 4 96 32Z" stroke="#17253c" strokeWidth="3" fill="#ffda76" />
+              <text x="54" y="26" textAnchor="middle" fill="#432d2e" fontSize="18" fontWeight="950">예약</text>
+            </svg>
+          </TourCue>
+        )}
+      </span>
+      <span className={styles.lastDesk}>
+        <svg viewBox="0 0 114 68" width="114" height="68" aria-hidden="true">
+          <path d="M7 28H105V35H7ZM12 35H21V62H12ZM91 35H101V62H91Z" fill="#c2916a" stroke="#0b1225" strokeWidth="2" />
+          <path d="M49 17H62V25H70V28H41V25H49Z" fill="#769ebd" />
+          <rect x="31" y="2" width="49" height="21" rx="3" fill="#12283d" stroke="#75b2cf" strokeWidth="3" />
+          <path d="M20 19H29V26H20Z" fill="#ffda76" />
+        </svg>
+        {remote && (
+          <TourCue plain egg="04B" label="책상 아래 리모컨 살펴보기" className={styles.remote}>
+            <svg viewBox="0 0 70 44" aria-hidden="true" width="70" height="44">
+              <g transform="rotate(-11 35 23)">
+                <rect x="12" y="16" width="47" height="22" rx="7" fill="#dee6e7" stroke="#101d37" strokeWidth="2" />
+                <circle className={styles.light} cx="24" cy="27" r="7" fill="#ff644c" stroke="#75312c" strokeWidth="2" />
+                <circle cx="42" cy="27" r="3" fill="#14253e" />
+                <circle cx="51" cy="27" r="3" fill="#14253e" />
+                <path d="M20 11V5M14 13 9 7M27 11 32 6" stroke="#ffda76" strokeLinecap="round" strokeWidth="3" />
+              </g>
+            </svg>
+          </TourCue>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export function StaffOfficeDay() {
   const { ref, visible } = useScene<HTMLDivElement>();
   useStaffPreload(ref, 'nod', 'hello', 'eat', 'sit', 'stamp', 'cry', 'leave', 'overtime');
@@ -165,6 +218,9 @@ export function StaffOfficeDay() {
   const mobile = useStaffMobile();
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const [auto, setAuto] = useState<boolean>();
+  const { resetVersion, found } = useTour();
+  const [lunchVisit, setLunchVisit] = useState<number | null>(null);
+  const [remote, revealRemote] = useClue('04B');
   const [{ index, tick, take }, setTime] = useState({ index: 0, tick: 0, take: 0 });
   const automatic = auto ?? !quiet;
   const running = automatic && visible;
@@ -172,6 +228,12 @@ export function StaffOfficeDay() {
   const scene = DAY[index];
   const still = quiet || tick === END;
   const step = still ? END : tick;
+  const lunch = scene.id === 'lunch' || lunchVisit === resetVersion || found.includes('04A');
+  useEffect(() => {
+    if (!visible || scene.id !== 'lunch') return;
+    const frame = requestAnimationFrame(() => setLunchVisit(resetVersion));
+    return () => cancelAnimationFrame(frame);
+  }, [visible, scene.id, resetVersion]);
 
   useEffect(() => {
     if (!running) return;
@@ -184,7 +246,11 @@ export function StaffOfficeDay() {
   }, [running, quiet, take]);
 
   // 멈춘 채 다른 시간을 고르면 그 장면의 결과를 보여 주고, 다시 재생할 때 처음부터 시작한다.
-  const select = (next: number) => setTime(current => ({ index: next, tick: automatic ? 0 : END, take: current.take + 1 }));
+  const select = (next: number) => {
+    if (DAY[next]?.id === 'lunch') setLunchVisit(resetVersion);
+    if (DAY[next]?.id === 'night') revealRemote();
+    setTime(current => ({ index: next, tick: automatic ? 0 : END, take: current.take + 1 }));
+  };
   const toggle = () => {
     if (tick === END) setTime(current => ({ ...current, tick: 0 }));
     setAuto(!automatic);
@@ -233,6 +299,7 @@ export function StaffOfficeDay() {
             </div>
             <Seats scene={scene.id} tick={step} mobile={mobile} play={play} />
           </div>
+          <DeskShelf lunch={lunch} remote={remote} />
           <div className={styles.caption} aria-live="polite" aria-atomic="true">
             <span className={styles.sr}>{scene.time} {scene.title}, {scene.tag}. {scene.line}</span>
             <div aria-hidden="true">

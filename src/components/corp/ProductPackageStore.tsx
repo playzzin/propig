@@ -5,7 +5,8 @@ import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { RollingNumber, TypeLine, useQuietMotion, useScene } from './motion/Motion';
+import { TypeLine, useNearbyArt, useQuietMotion, useScene } from './motion/Motion';
+import { useArrival } from './tour/Tour';
 import {
   ArrowRight,
   Package,
@@ -111,9 +112,11 @@ const SPARKS = [
  */
 function LayeredScene({ layers, alt, wide = false }: { layers: PackageLayers; alt: string; wide?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const { ref, near } = useNearbyArt<HTMLSpanElement>();
   if (failed) {
     return <span className={styles.sceneFallback}><Package aria-hidden="true" />{alt}<small>그림을 불러오지 못했어요. 아래에서 구성을 확인하세요.</small></span>;
   }
+  if (!near) return <span ref={ref} className={styles.scene} data-wide={wide ? '' : undefined} role="img" aria-label={alt} />;
   return (
     <span
       className={styles.scene}
@@ -343,7 +346,7 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
           <span className={styles.pointer} aria-hidden="true">
             <img src="/images/corp/products/global/ddunddun-point.webp" width={80} height={80} alt="" loading="lazy" decoding="async" />
           </span>
-          <h2 id="package-drawer-title">{pkg.name}</h2>
+          <h2 id="package-drawer-title" data-wrapping={wrapping || undefined}>{pkg.name}</h2>
           <button ref={closeRef} type="button" className={styles.close} onClick={onClose} aria-label="닫기"><X aria-hidden="true" /></button>
         </header>
         <div ref={drawer} className={styles.drawer} role="region" aria-label="패키지 상세" tabIndex={0}>
@@ -408,9 +411,9 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
           <div className={styles.total} aria-live="polite">
             <small>예상 금액 (VAT 별도 · 상담 후 확정)</small>
             <strong>
-              {once ? <span><RollingNumber value={formatManwon(once)} /></span> : null}
+              {once ? <span key={`once-${once}`} className={styles.subtotal}>{formatManwon(once)}</span> : null}
               {once && monthly ? <i>+</i> : null}
-              {monthly ? <span><RollingNumber value={'월 ' + formatManwon(monthly)} /></span> : null}
+              {monthly ? <span key={`monthly-${monthly}`} className={styles.subtotal}>월 {formatManwon(monthly)}</span> : null}
               <em>부터</em>
             </strong>
           </div>
@@ -433,6 +436,7 @@ function PackageDrawer({ pkg, onClose }: { pkg: ProductPackage; onClose: () => v
 
 export default function ProductPackageStore({ filter, onFilter }: { filter: PackageFilter; onFilter: (next: PackageFilter) => void }) {
   const quiet = useQuietMotion();
+  const fromCompany = useArrival('erp');
   const [openId, setOpenId] = useState<string | null>(null);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
   const visible = useMemo(() => (filter === 'all' ? PRODUCT_PACKAGES : PRODUCT_PACKAGES.filter((p) => p.category === filter)), [filter]);
@@ -518,6 +522,17 @@ export default function ProductPackageStore({ filter, onFilter }: { filter: Pack
                 <span className={styles.cardBody}>
                   <span className={styles.cardCat}>
                     {category?.label}
+                    {fromCompany && pkg.id === 'pkg-cy-erp' && (
+                      <span className={styles.erpTicket} data-tour-arrival="erp">
+                        <svg aria-hidden="true" viewBox="0 0 28 22">
+                          <path d="M1 1h26v14l-6 6H1Z" fill="#ffda76" stroke="#744126" strokeWidth="2" />
+                          <path d="M21 21v-6h6" fill="none" stroke="#744126" strokeWidth="2" />
+                          <circle cx="11" cy="11" r="6" fill="none" stroke="#b93d2e" strokeWidth="2" />
+                          <path d="M8 11l2 2 4-4" stroke="#b93d2e" strokeWidth="2" fill="none" />
+                        </svg>
+                        청연 ERP
+                      </span>
+                    )}
                     {pkg.badge && <span className={styles.ribbon}>{pkg.badge}</span>}
                     <span className={styles.period}><Clock3 aria-hidden="true" />{pkg.period}</span>
                   </span>

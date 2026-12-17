@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { readTour, subscribe } from './tour/tourState';
 import styles from './CompanyGlobalAmbient.module.css';
 
 type Rgb = [number, number, number];
@@ -120,7 +121,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night
     if (!canvas || !context) return;
     const ctx = context;
 
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let still = reduced.matches;
     const day = time === 'day';
     const C = (night: string, light: string) => (day ? light : night);
     const color: Rgb = [...targetColor.current];
@@ -1174,7 +1176,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night
     }
 
     function start() {
-      if (still || frame || !visible || document.hidden) return;
+      if (still || frame || !visible || document.hidden || readTour().paused) return;
       lastFrame = 0;
       frame = window.requestAnimationFrame(loop);
     }
@@ -1192,7 +1194,14 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night
     }
 
     function onVisibility() {
-      if (document.hidden) stop(); else start();
+      if (document.hidden || readTour().paused) stop(); else start();
+    }
+
+    function onMotion() {
+      still = reduced.matches;
+      if (!still) return start();
+      stop();
+      draw(0);
     }
 
     const resizer = new ResizeObserver(resize);
@@ -1202,6 +1211,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night
       if (visible) start(); else stop();
     });
     watcher.observe(canvas);
+    const unsubscribe = subscribe(onVisibility);
+    reduced.addEventListener('change', onMotion);
     window.addEventListener('pointermove', follow, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     resize();
@@ -1211,6 +1222,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night
       stop();
       resizer.disconnect();
       watcher.disconnect();
+      unsubscribe();
+      reduced.removeEventListener('change', onMotion);
       window.removeEventListener('pointermove', follow);
       document.removeEventListener('visibilitychange', onVisibility);
     };

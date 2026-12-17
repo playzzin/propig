@@ -6,6 +6,8 @@ import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './PartnershipGddooniBoard.module.css';
 import { CHEMISTRY_QUIZ, MOU_CLAUSES, PARTNER_EMAIL, PARTNER_IMAGES, PARTNER_WANTED, getPartnerInquiry, type InquiryProduct, type PartnerWanted } from './partnershipGddooni';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
+import { SynergyBookmark } from './tour/PartnerExtras';
+import { useNearbyArt } from './motion/Motion';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
@@ -27,6 +29,8 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
   const [torn, setTorn] = useState<Record<string, number[]>>({});
   const [note, setNote] = useState('');
   const selected = useRef<PartnershipChapterId | null>(null);
+  const { ref: postersRef, near: postersNear } = useNearbyArt<HTMLUListElement>();
+  const { ref: endingRef, near: endingNear } = useNearbyArt<HTMLDivElement>();
 
   useEffect(() => {
     if (selected.current === active.id) {
@@ -75,7 +79,12 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
 
       <div className={styles.cork}>
         <p className={styles.corkLabel}>{SITE_MODE_NAMES.corp} 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
-        <ul className={styles.posters} data-motion-scene>
+        {product && (
+          <p className={styles.product} data-inquiry-note="">
+            관심 제품 · {product.name}
+          </p>
+        )}
+        <ul ref={postersRef} className={styles.posters} data-motion-scene>
           {PARTNER_WANTED.map((item, index) => {
             const tornList = torn[item.id] ?? [];
             const left = TAB_COUNT - tornList.length;
@@ -89,7 +98,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
                 <span className={styles.pin} aria-hidden="true" />
                 <button type="button" className={styles.posterHit} data-partner-id={item.id} aria-controls="partnership-sheet" aria-pressed={item.id === active.id} onClick={() => select(item.id)}>
                   <span className={styles.stamp}>{item.tag}</span>
-                  <span className={styles.posterImage}><img src={item.image} alt="" loading="lazy" /></span>
+                  <span className={styles.posterImage}>{postersNear && <img src={item.image} alt="" loading="lazy" />}</span>
                   <span className={styles.posterKicker}>{item.label}</span>
                   <strong className={styles.posterTitle}>{item.wanted}</strong>
                   <span className={styles.posterSpecs}>
@@ -120,8 +129,8 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
         <MouContract product={product} partner={active} />
       </div>
 
-      <div className={styles.ending} data-motion-scene>
-        <img src={PARTNER_IMAGES.fail} alt="셔터 내린 가게 앞에서 컵라면을 먹으며 엄지를 든 그뚠이" loading="lazy" />
+      <div ref={endingRef} className={styles.ending} data-motion-scene>
+        {endingNear ? <img src={PARTNER_IMAGES.fail} alt="셔터 내린 가게 앞에서 컵라면을 먹으며 엄지를 든 그뚠이" loading="lazy" /> : <span aria-hidden="true" />}
         <div>
           <p className={styles.endingKicker}>그뚠이의 제휴 철학</p>
           <h3>망해도 웃으면서,<br />그래도 같이 해볼래요?</h3>
@@ -142,6 +151,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
 }
 
 function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: number; product?: InquiryProduct }) {
+  const { ref: sheetArtRef, near: sheetArtNear } = useNearbyArt<HTMLDivElement>();
   const [real, setReal] = useState(false);
   const inquiry = getPartnerInquiry(item, product);
   return (
@@ -151,13 +161,13 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
           <p className={styles.sheetKicker}>제휴 구함 No.{String(index + 1).padStart(3, '0')}</p>
           <button type="button" onClick={() => reveal(document.querySelector(`[data-partner-id="${item.id}"]`), 'center')}>↑ 포스터로</button>
         </div>
-        <h3 id="partnership-sheet-title" className={styles.sheetTitle}>{item.label} · {item.wanted}</h3>
+        <h3 id="partnership-sheet-title" className={styles.sheetTitle}><span>{item.label}</span> · {item.wanted}</h3>
         <p className={styles.brief}>{item.brief}</p>
         {product && <p className={styles.product}>관심 제품 · {product.name}</p>}
       </header>
-      <div className={styles.sheetGallery}>
+      <div ref={sheetArtRef} className={styles.sheetGallery}>
         <div className={styles.sheetImage}>
-          <img loading="lazy" src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />
+          {sheetArtNear && <img loading="lazy" src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />}
           <span className={styles.sheetStamp}>{item.tag}</span>
         </div>
         <span className={styles.sheetCaption}>{item.caption}</span>
@@ -173,12 +183,16 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
           <div><dt>마감</dt><dd>{item.closing}</dd></div>
         </dl>
         <div className={styles.sheetMeeting}>
-          <img src={PARTNER_IMAGES.meeting} alt="" loading="lazy" />
+          {sheetArtNear ? <img src={PARTNER_IMAGES.meeting} alt="" loading="lazy" /> : <span aria-hidden="true" />}
           <p>미팅 전날 그뚠이는 거울 앞에서 넥타이와 싸웁니다. <b>편하게 오세요.</b></p>
         </div>
         <div className={styles.sheetLists}>
           <section><h4>그뚠이가 드리는 것</h4><ul>{item.gives.map((line) => <li key={line}>{line}</li>)}</ul></section>
-          <section><h4>이런 파트너 찾아요</h4><ul>{item.wants.map((line) => <li key={line}>{line}</li>)}</ul></section>
+          <section>
+            <h4>이런 파트너 찾아요</h4>
+            <ul>{item.wants.map((line) => <li key={line}>{line}</li>)}</ul>
+            {item.id === 'business' && <SynergyBookmark />}
+          </section>
           <section><h4>우대 사항</h4><ul>{item.prefers.map((line) => <li key={line}>{line}</li>)}</ul></section>
         </div>
         <div className={styles.translator}>

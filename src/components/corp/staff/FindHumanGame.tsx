@@ -89,6 +89,13 @@ const Field = memo(function Field({ index, cols, answer, playing, visible, hint,
             <StaffSprite priority={human} src={human ? 'face-human' : 'face-clone'} size="100%" seq="hold1"
               thumb={human && playing && !quiet ? 'face-clone' : undefined}
               repeat ms={human ? speed : 2200} play={playing && visible && !wrong && (human || flash)} />
+            {found && (
+              <svg className={styles.survivor} viewBox="0 0 88 56" aria-hidden="true">
+                <path d="M14 9 33 24 44 5 55 24 74 9 68 43Q44 35 20 43Z" fill="#ffda76" stroke="#4d2d24" strokeWidth="4" strokeLinejoin="round" />
+                <path d="M39 29 44 22 49 29 44 35Z" fill="#b93d2e" />
+                <path d="M7 31 5 40M2 34 10 37M80 20 84 31M77 27 87 24" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+            )}
             {playing && misses.at(-1) === i && <i aria-hidden="true">저는 AI입니다</i>}
           </button>
         );

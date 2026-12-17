@@ -20,7 +20,9 @@ const confetti = Array.from({ length: 22 }, (_, index) => {
   };
 });
 
-export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: string; onShowMap: () => void }) {
+export default function CompanyMaedungIntro({ logoUrl, onShowMap, onStart }: {
+  logoUrl?: string; onShowMap: () => void; onStart: () => void;
+}) {
   const [take, setTake] = useState(0);
   const [why, setWhy] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
@@ -77,7 +79,7 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
           aria-expanded={why}
           onPointerEnter={preloadWhyGeuttun}
           onFocus={preloadWhyGeuttun}
-          onClick={() => setWhy(true)}
+          onClick={() => { onStart(); setWhy(true); }}
         >
           <span className={styles.startIcon} aria-hidden="true">▶</span>
           <span className={styles.startText}>

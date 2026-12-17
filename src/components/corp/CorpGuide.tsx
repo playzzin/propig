@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useQuietMotion, useScene } from './motion/Motion';
 import styles from './CorpGuide.module.css';
+import { markTransfer, TourBookButton } from './tour/Tour';
 
 const routes = {
   company: ['company/introduction', '회사소개', '네 브랜드 중 누가 서버비를 낼까요?', 'think', 'bulb'],
@@ -74,22 +75,47 @@ export function GddooniReaction({ pose, item, size = 64, className = '' }: React
   );
 }
 
-export function CorpGuide({ page }: { page: Page }) {
+export function OfficeBadge({ color = '#ffda76', blank }: { color?: string; blank?: boolean }) {
+  return (
+    <svg viewBox="0 0 82 42" aria-hidden="true" className={styles.badge}
+      data-tour-arrival={blank ? 'jobs' : undefined} data-trim={color}>
+      <rect x="2" y="5" width="78" height="35" rx="6" fill="#fff4d6" stroke="#19253c" strokeWidth="3"/>
+      <path fill={color} d="M4 14v-3a4 4 0 0 1 4-4h66a4 4 0 0 1 4 4v3Z"/>
+      <path fill="none" stroke="#19253c" strokeWidth="4" strokeLinecap="round" d="M35 5H47"/>
+      <rect x="9" y="17" width="20" height="18" rx="3" fill="#fff" stroke="#645447"
+        strokeWidth="1.6" strokeDasharray={blank ? '3 2' : undefined}/>
+      {!blank && <path fill="#19253c" d="M12 33a7 7 0 0 1 14 0Zm3-10a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/>}
+      <text x="34" y="32" fill="#963221" fontSize="17" fontWeight="900">6F</text>
+      <path d="M60 25h13m-6-5 6 5-6 5" stroke="#19253c" strokeWidth="2" fill="none"/>
+    </svg>
+  );
+}
+
+export function CorpGuide({ page, divisionColor }: { page: Page; divisionColor?: string }) {
   return (
     <section id="corp-guide" aria-label="그뚠이 길잡이" className={styles.guide}>
       <h2>그뚠이 길잡이</h2>
       <div className={styles.links}>
         {next[page].map(id => {
           const [path, label, line, pose, item] = routes[id];
+          const prop = page === 'ceo' && id === 'staff' ? 'staff' : page === 'staff' && id === 'jobs' ? 'jobs' : null;
           return (
-            <Link key={id} href={'/corp/' + path} prefetch={false} className={styles.card}>
+            <Link key={id} href={'/corp/' + path} prefetch={false} className={styles.card}
+              onNavigate={() => { if (prop) markTransfer(prop, divisionColor); }}>
               <GddooniReaction pose={pose} item={item} />
-              <span className={styles.copy}><strong>{label}</strong>{line}</span>
+              <span className={styles.copy}>
+                <strong>{label}
+                  {prop === 'jobs' && <OfficeBadge color={divisionColor} />}
+                  {prop === 'staff' && <i className={styles.seal} aria-hidden="true">2F</i>}
+                </strong>
+                {line}
+              </span>
               <ArrowUpRight size={19} aria-hidden="true" />
             </Link>
           );
         })}
       </div>
+      <TourBookButton />
     </section>
   );
 }
