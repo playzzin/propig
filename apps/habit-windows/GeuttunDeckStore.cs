@@ -95,7 +95,7 @@ internal sealed partial class GeuttunDeckStore
         legacyPause = new(ReadLegacyPause);
         Model = catalog.Deck;
         FilePath = PathFor(directory, account, kind);
-        file = new(FilePath, profileByteLimit: MaxFileBytes);
+        file = new(FilePath, profileByteLimit: MaxFileBytes, readOptions: ReadOptions);
         history = GeuttunDeckHistory.For(FilePath);
         snapshots = new(FilePath, snapshotTime ?? TimeProvider.System);
     }
@@ -116,6 +116,18 @@ internal sealed partial class GeuttunDeckStore
             GeuttunDeckModel.For(kind).FileName);
 
     internal GeuttunDeckState Read() => displayed = Load();
+
+    // Created under the file mutex, scoped to this deck. A small profile
+    // can continue sharing the default metadata and skip the image table.
+    private JsonSerializerOptions? artworkReader;
+    private JsonSerializerOptions? ReadOptions(long length)
+    {
+        if (length < 16 * 1024) return null;
+        return artworkReader ??= new JsonSerializerOptions
+        {
+            Converters = { new GeuttunDeckStoredArtwork.Converter(reuseText: true) }
+        };
+    }
 
     private int ValidatedVersion(Stream stream)
     {

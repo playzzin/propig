@@ -11,7 +11,8 @@ internal sealed class WidgetSettingsBusyException() : IOException("다른 창에
         interactive && System.Windows.Threading.Dispatcher.FromThread(Thread.CurrentThread) != null ? 125 : 2000;
 }
 
-internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit = null) where T : class
+internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit = null,
+    Func<long, JsonSerializerOptions?>? readOptions = null) where T : class
 {
     internal bool Exists => File.Exists(path);
 
@@ -133,7 +134,11 @@ internal sealed class WidgetSettingsFile<T>(string path, int? profileByteLimit =
                         throw new InvalidDataException("프로필 파일이 너무 커서 열 수 없어요. 원본은 그대로 보관했어요.");
                     if (profileByteLimit.HasValue && change != null)
                         original = WindowsLaunchTarget.ReadFileIdentity(reader.SafeFileHandle) ?? throw FileChanged();
-                    try { settings = JsonSerializer.Deserialize<T>(reader) ?? throw new JsonException("Invalid widget settings."); }
+                    try
+                    {
+                        settings = JsonSerializer.Deserialize<T>(reader, readOptions?.Invoke(reader.Length))
+                            ?? throw new JsonException("Invalid widget settings.");
+                    }
                     catch (JsonException) when (replaceInvalid) { settings = create(); }
                     observeSource?.Invoke(reader);
                 }
