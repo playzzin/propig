@@ -221,6 +221,7 @@ internal static partial class QuickLauncherChecks
     {
         CheckMonitorRestore(root);
         CheckTouchNavigation(root);
+        CheckFullProfileTouch(root);
         const double zoom = 1.3;
         var store = new QuickLauncherStore(root, "launcher-touch");
         var saved = store.SetButtonCount(0, 12);
@@ -361,6 +362,101 @@ internal static partial class QuickLauncherChecks
                 Console.WriteLine($"PASS launcher touch {layout}, 12/12 names and targets at 100/125/150/175/200% simulated work areas, min={smallest:F1} DIP, no profile rewrite.");
             }
             finally { window.Close(); }
+        }
+    }
+
+    private static void CheckFullProfileTouch(string root)
+    {
+        const double zoom = 1.3;
+        foreach (var layout in DockLayouts)
+        {
+            var store = new QuickLauncherStore(root, "full-touch-" + layout);
+            var profile = store.AddProfile(0, "두 번째 프로필");
+            profile = store.SetLayout(profile.Revision, layout);
+            profile = store.SetButtonCount(profile.Revision, 12);
+            for (int i = 0; i < QuickLauncherStore.MaxGroups; i++)
+                profile = store.AddAt(profile.Revision, i, $"항목 {i + 1}", [Web($"https://example.invalid/command/{i}")]);
+            byte[] before = File.ReadAllBytes(store.FilePath);
+            using var dock = new QuickLauncherView(store, () => true, _ => throw new InvalidOperationException("No dispatch."));
+            var box = new Viewbox { Child = dock, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            var host = new Window { Content = box, WindowStyle = WindowStyle.None, Width = 820, Height = 740,
+                ShowInTaskbar = false, UseLayoutRounding = false };
+            Size extent = Size.Empty;
+            dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { }, extent: (open, _) => extent = open);
+            string Id(int slot) => "QuickLauncherRun-" + profile.Groups.Single(g => g.Slot == slot).Id;
+            void Fit(int height)
+            {
+                var room = new Size(1280, height);
+                dock.FitDockToScreen(new Size(room.Width / zoom, room.Height / zoom), touch: true);
+                var fit = ProPigWindow.FitLauncherRectangle(new(extent.Width * zoom, extent.Height * zoom), room);
+                box.Width = fit.Width;
+                box.Height = fit.Height;
+                host.UpdateLayout();
+                Pump();
+            }
+            void CheckTarget(Button control)
+            {
+                var rect = control.TransformToAncestor(box).TransformBounds(new Rect(control.RenderSize));
+                var center = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+                Check(rect.Width >= 43.5 && rect.Height >= 43.5 && new Rect(box.RenderSize).Contains(center) &&
+                    (!control.IsEnabled || box.InputHitTest(center) is DependencyObject hit &&
+                        (control == hit || control.IsAncestorOf(hit))), $"{layout} touch target {AutomationProperties.GetName(control)} at {rect}.");
+            }
+            try
+            {
+                host.Show();
+                Pump();
+                Fit(900);
+                Check(GeuttunDeckInspectorChecks.SendKey(Find<Button>(dock, Id(0)), Key.PageDown), "Open the second page.");
+                Pump();
+                // Repeatedly rounding the anchor down to a whole page can navigate back to the first page.
+                foreach (var height in new[] { 528, 432, 336, 312, 274, 256, 312, 432, 900 })
+                {
+                    Fit(height);
+                    Check(Locate<Button>(dock, Id(12))?.IsVisible == true, $"{layout} lost shortcut 13 at {height}.");
+                }
+                foreach (var height in new[] { 312, 256 })
+                {
+                    Fit(height);
+                    dock.RevealDockGroup(profile.Groups.Single(g => g.Slot == 0).Id);
+                    Pump();
+                    var strip = QuickLauncherArrangement.IsStrip(layout);
+                    int seen = 0;
+                    int page = 1;
+                    while (true)
+                    {
+                        var caption = Find<TextBlock>(dock, strip ? "QuickLauncherStripPage" : "QuickLauncherPageLabel");
+                        Check(caption.IsVisible && caption.Text.Replace(" ", "").StartsWith($"{page}/", StringComparison.Ordinal),
+                            $"{layout} current page number {page} is missing.");
+                        foreach (var id in new[] { "QuickLauncherProfileName", "QuickLauncherProfilePrevious", "QuickLauncherProfileNext",
+                            "QuickLauncherPagePrevious", "QuickLauncherPageNext", "QuickLauncherMascot" })
+                            if (Locate<Button>(dock, id) is { IsVisible: true } control) CheckTarget(control);
+                        int first = seen;
+                        foreach (var group in profile.Groups.OrderBy(g => g.Slot))
+                            if (Locate<Button>(dock, "QuickLauncherRun-" + group.Id) is { IsVisible: true } key)
+                            {
+                                Check(group.Slot == seen, $"{layout} missing or duplicate slot {seen}.");
+                                CheckTarget(key);
+                                seen++;
+                            }
+                        Check(first < seen, "Empty page before the last shortcut.");
+                        var next = Find<Button>(dock, "QuickLauncherPageNext");
+                        if (!next.IsEnabled)
+                        {
+                            Check(seen == QuickLauncherStore.MaxGroups && caption.Text.Replace(" ", "").Split('\n')[0] == $"{page}/{page}",
+                                $"{layout} lost shortcuts or displayed an incorrect page total.");
+                            break;
+                        }
+                        Check(page < QuickLauncherStore.MaxGroups, "Too many pages.");
+                        Click(next);
+                        Pump();
+                        page++;
+                    }
+                }
+                Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "A work-area change rewrote the user's profile.");
+                Console.WriteLine($"PASS full touch {layout}, 24 ordered shortcuts at two heights, visible page count and stable anchor.");
+            }
+            finally { host.Close(); }
         }
     }
 

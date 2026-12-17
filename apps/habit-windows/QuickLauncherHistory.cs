@@ -138,12 +138,8 @@ internal sealed partial class QuickLauncherView
                     throw new InvalidOperationException("이미 바뀐 기록이에요. 현재 배치를 확인해 주세요.");
                 var (saved, inverse) = store.ReplayEdit(proof, top.Image);
                 steps.RemoveAt(steps.Count - 1);
-                opposite.Add(new(inverse, top.Description, dockPage * CountPerPage));
-                if (shownProfile == saved.ActiveProfileId)
-                {
-                    previousCount = QuickLauncherArrangement.VisibleCount(saved, dockRoom, touchNavigation);
-                    dockPage = top.FirstSlot / previousCount;
-                }
+                opposite.Add(new(inverse, top.Description, pageAnchor));
+                if (shownProfile == saved.ActiveProfileId) pageAnchor = top.FirstSlot;
                 else rememberedPages[saved.ActiveProfileId] = top.FirstSlot;
                 UpdateHistory(saved);
                 return saved;
@@ -160,7 +156,7 @@ internal sealed partial class QuickLauncherView
         {
             if (editTip != before.Proof) ForgetEdits();
             redoSteps.Clear();
-            undoSteps.Add(new(before, description, dockPage * CountPerPage));
+            undoSteps.Add(new(before, description, pageAnchor));
             UpdateHistory(next);
         }
         return next;

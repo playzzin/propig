@@ -184,7 +184,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         ClearEditSteps();
         rememberedPages.Clear();
         shownProfile = null;
-        dockPage = 0;
+        pageAnchor = 0;
         clip = null;
         lastEdit = null;
         lifetime++;
@@ -264,7 +264,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
                 if (compact) standaloneForm = true;
             }
             if(showCreated && compact && state.Groups.FirstOrDefault(g=>previous.Groups.All(old=>old.Id!=g.Id)) is {} created)
-            { focus=created.Id; dockPage=(created.Slot ?? 0)/CountPerPage; }
+            { focus=created.Id; pageAnchor = created.Slot ?? 0; }
             CloseForm();
             RenderGroups();
             Say(message, cleared: cleared, offerUndo: state.Revision != at.Revision);
@@ -359,7 +359,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
             bool created = groupId == null || insertAfter.HasValue;
             var saved = created ? state.Groups.First(g => before.Groups.All(old => old.Id != g.Id)) :
                 state.Groups.First(g => g.Id == groupId);
-            if(compact && created && saved.Slot is {} savedSlot) dockPage=savedSlot/CountPerPage;
+            if(compact && created && saved.Slot is {} savedSlot) pageAnchor = savedSlot;
             CloseForm();
             RenderGroups();
             // The notice captures a revision ticket via Position(), which rejects busy views.

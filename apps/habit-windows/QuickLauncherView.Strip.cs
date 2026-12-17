@@ -10,6 +10,7 @@ internal sealed partial class QuickLauncherView
 {
     private Canvas? stripLane;
     private Border? stripStartLine, stripEndLine;
+    private TextBlock? stripPageNumber;
     private FrameworkElement? panelFoldHandle, stripProfileFace, stripFoldFace;
     private string? stripPose;
     private Brush? stripInk;
@@ -51,6 +52,12 @@ internal sealed partial class QuickLauncherView
             Grid.SetRowSpan(stripLane,3);dockBody!.Children.Add(stripLane);
             stripStartLine=new Border { IsHitTestVisible=false };stripEndLine=new Border { IsHitTestVisible=false };
             stripLane.Children.Add(stripStartLine);stripLane.Children.Add(stripEndLine);
+            stripPageNumber = Identify(new TextBlock
+            {
+                TextAlignment = TextAlignment.Center, FontFamily = new("Segoe UI"), FontSize = 10,
+                FontWeight = FontWeights.SemiBold, IsHitTestVisible = false
+            }, "QuickLauncherStripPage", "현재 버튼 페이지");
+            stripLane.Children.Add(stripPageNumber);
         }
         stripLane.Visibility=Visibility.Visible;
         profilePlate!.Visibility=pagePlate!.Visibility=Visibility.Collapsed;
@@ -97,6 +104,7 @@ internal sealed partial class QuickLauncherView
         profileNext!.Visibility=multipleProfiles?Visibility.Visible:Visibility.Collapsed;
         pagePrev!.Visibility=pageNext!.Visibility=overflow?Visibility.Visible:Visibility.Collapsed;
         string pages=$"{dockPage+1} / {PageCount()}";
+        stripPageNumber!.Visibility = touchNavigation && overflow ? Visibility.Visible : Visibility.Collapsed;
         pagePrev.ToolTip=$"이전 버튼 페이지 · {pages} (Page Up)";
         pageNext.ToolTip=$"다음 버튼 페이지 · {pages} (Page Down)";
         AutomationProperties.SetItemStatus(pagePrev,$"버튼 페이지 {pages}");
@@ -165,6 +173,11 @@ internal sealed partial class QuickLauncherView
             {
                 Divider(stripEndLine,QuickLauncherArrangement.TouchDivider);
                 Place(pagePrev,slotSide,slotSide);
+                stripPageNumber.Text = $"{dockPage + 1}/{PageCount()}";
+                stripPageNumber.Foreground = DockInk;
+                AutomationProperties.SetName(stripPageNumber, $"버튼 페이지 {pages}");
+                double counter = QuickLauncherArrangement.CounterSpan(horizontal);
+                Place(stripPageNumber, counter, horizontal ? 16 : slotSide);
                 Place(pageNext,slotSide,slotSide);
             }
             return;

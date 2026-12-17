@@ -17,7 +17,10 @@ internal sealed partial class QuickLauncherView
     private Border? profilePlate,pagePlate;
     private readonly Dictionary<int, Button> slotFocus = [];
     private string? shownProfile;
-    private int dockPage, previousCount = 4;
+    // Keep the absolute slot across repeated zoom, monitor and KVM changes.
+    // Rounding to the first item of each intermediate page would drift toward slot 1.
+    private int pageAnchor;
+    private int dockPage => pageAnchor / CountPerPage;
     private Size lastOpen, lastFold;
     private Size dockRoom = Size.Empty;
     private bool touchNavigation;
@@ -186,7 +189,8 @@ internal sealed partial class QuickLauncherView
         ClearKnobSelection();
         int old=SlotUnder(Keyboard.FocusedElement as DependencyObject);
         int relative=old>=0 ? old%CountPerPage : 0;
-        dockPage=page; RenderDock();
+        pageAnchor = page * CountPerPage;
+        RenderDock();
         if((refocus||old>=0) && slotFocus.TryGetValue(page*CountPerPage+Math.Min(relative,slotFocus.Count-1),out var first)) first.Focus();
         // Only a deliberate page change becomes the next starting point. Automatic
         // reveals, keyboard focus recovery and display reflow stay local to this view.
@@ -206,8 +210,9 @@ internal sealed partial class QuickLauncherView
     private void RevealAbsolute(int slot)
     {
         if(!compact || slot<0 || slot>=QuickLauncherStore.MaxGroups) return;
-        int page=slot/CountPerPage;
-        if(page!=dockPage) {dockPage=page; RenderDock();}
+        int previousPage = dockPage;
+        pageAnchor = slot;
+        if (dockPage != previousPage) RenderDock();
     }
 
     internal void RevealDockGroup(string? groupId)
@@ -285,7 +290,7 @@ internal sealed partial class QuickLauncherView
         var open=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,false,multipleProfiles,overflow,touchNavigation);
         var folded=QuickLauncherArrangement.Desired(layout,CountPerPage,appearance.Mascot,true);
         bool shaped = layout is "honeycomb" or "radial";
-        var oi=QuickLauncherArrangement.OpenInsets(layout,appearance.Mascot);
+        var oi=QuickLauncherArrangement.OpenInsets(layout,appearance.Mascot,touchNavigation);
         var fi=QuickLauncherCompanion.Insets(appearance.Mascot,true);
         double x=8+oi.Left, y=8+oi.Top;
         var natural=dockFolded ? folded : open;
@@ -301,10 +306,12 @@ internal sealed partial class QuickLauncherView
         // generous touch targets without changing the compact desktop footer.
         bool pageButtons = touchNavigation && overflow;
         pagePrev!.Visibility = pageNext!.Visibility = pageButtons ? Visibility.Visible : Visibility.Collapsed;
-        pagePrev.Width = pageNext.Width = pagePrev.Height = pageNext.Height = 34;
+        const double target = QuickLauncherArrangement.PanelTarget;
+        pagePrev.Width = pageNext.Width = pagePrev.Height = pageNext.Height = pageButtons ? target : 34;
+        ((Grid)pagePlate!.Child).MaxWidth = pageButtons ? 162 : 130;
         ((Grid)pagePlate!.Child).Margin = pageButtons ? new Thickness(0, 1, 0, 1) : new Thickness(4, 1, 4, 2);
         pageLabel!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
-        var headerHeight = arrangement.ProfileHeight(multipleProfiles);
+        var headerHeight = arrangement.ProfileHeight(multipleProfiles, touchNavigation);
         dockBody.RowDefinitions[0].Height = new(headerHeight);
         profilePlate!.Visibility = multipleProfiles ? Visibility.Visible : Visibility.Collapsed;
         var headerGrid = (Grid)profilePlate.Child;
@@ -317,17 +324,16 @@ internal sealed partial class QuickLauncherView
         Grid.SetRow(profilePlate, hub ? 1 : 0);
         Panel.SetZIndex(profilePlate, 1);
         profilePlate.Width = hub ? QuickLauncherArrangement.HubProfileWidth : double.NaN;
-        profilePlate.Height = picker ? 36 : hub ? QuickLauncherArrangement.HubProfileHeight : double.NaN;
-        profilePlate.Margin = hub ? new Thickness(0, picker ? 36 : 2 * arrangement.ProfileOffset, 0, 0) : new Thickness(2,0,2,0);
+        profilePlate.Height = picker ? target + 2 : hub ? QuickLauncherArrangement.HubProfileHeight : double.NaN;
+        profilePlate.Margin = hub ? new Thickness(0, picker ? target + 2 : 2 * arrangement.ProfileOffset, 0, 0) : new Thickness(2,0,2,0);
         profilePlate.HorizontalAlignment = hub ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         profilePlate.CornerRadius = new(hub ? 12 : 11);
         headerGrid.Margin = hub || touchNavigation ? new Thickness(0) : new Thickness(5,5,5,4);
         // In the square dock the border is transparent. Give those pixels to
         // the hit target when fitting the dock to a short, high-DPI display.
         profilePlate.BorderThickness = touchNavigation && !hub ? new Thickness(0) : new Thickness(1);
-        profilePrev.Height = profileNext.Height = profileName!.Height = picker ? 34 : touchNavigation
-            ? QuickLauncherArrangement.HeaderHeight : hub ? 22 : 24;
-        profilePrev.Width = profileNext.Width = touchNavigation ? QuickLauncherArrangement.HeaderHeight : 22;
+        profilePrev.Height = profileNext.Height = profileName!.Height = touchNavigation ? target : hub ? 22 : 24;
+        profilePrev.Width = profileNext.Width = touchNavigation ? target : 22;
         headerGrid.ColumnDefinitions[0].Width = headerGrid.ColumnDefinitions[2].Width = new(arrows ? profilePrev.Width : 0);
         dockBody.RowDefinitions[2].Height = new(arrangement.BottomHeight(overflow, touchNavigation));
         pagePlate!.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
@@ -340,16 +346,16 @@ internal sealed partial class QuickLauncherView
             if(plate!=null) { plate.Background=shaped?Colors.Panel:Brushes.Transparent;
                 plate.BorderBrush=shaped?Colors.Ring:Brushes.Transparent; }
         if(hub) { profilePlate.Background=Colors.Slot; profilePlate.BorderBrush=Colors.Edge; }
-        dockShell.Width=dockBody.Width=arrangement.ShellWidth;
+        dockShell.Width=dockBody.Width=arrangement.PanelWidth(touchNavigation);
         dockShell.Height=dockBody.Height=arrangement.ShellHeight(multipleProfiles,overflow,touchNavigation);
         dockShell.Margin=dockBody.Margin=new(x,y,0,0);
         if(shaped)
         {
             if(openArt!=null) openArt.Front.Visibility=openArt.Back.Visibility=Visibility.Collapsed;
-            var size=picker ? 34 : arrangement.HubDiameter;
+            var size=picker ? target : touchNavigation ? Math.Max(target, arrangement.HubDiameter) : arrangement.HubDiameter;
             dockMascot!.Visibility=Visibility.Visible;
             dockMascot.Width=dockMascot.Height=size;
-            dockMascot.Margin=new(0,y+headerHeight+(arrangement.Size.Height-size)/2+(picker ? -19 : arrangement.PortraitOffset),0,0);
+            dockMascot.Margin=new(0,y+headerHeight+(arrangement.Size.Height-size)/2+(picker ? -(target + 2) / 2 : arrangement.PortraitOffset),0,0);
             dockMascot.Clip=new EllipseGeometry(new Point(size/2,size/2),size/2,size/2);
             dockMascot.Content=CenterControl(size);
         }
@@ -453,14 +459,12 @@ internal sealed partial class QuickLauncherView
         if(shownProfile!=state?.ActiveProfileId)
         {
             if(shownProfile!=null && state?.Profiles.Any(p=>p.Id==shownProfile)==true)
-                rememberedPages[shownProfile]=dockPage*previousCount;
+                rememberedPages[shownProfile] = pageAnchor;
             shownProfile=state?.ActiveProfileId;
-            dockPage=shownProfile==null ? 0 : rememberedPages.GetValueOrDefault(shownProfile)/per;
+            pageAnchor = shownProfile == null ? 0 : rememberedPages.GetValueOrDefault(shownProfile);
         }
-        else if(per!=previousCount) dockPage=dockPage*previousCount/per;
-        previousCount=per;
-        dockPage=Math.Clamp(dockPage,0,PageCount()-1);
-        arrangement=QuickLauncherArrangement.Create(recovery ? "square" : state?.Layout,per,(state?.Profiles.Count ?? 0)>1);
+        if (dockPage >= PageCount()) pageAnchor = (PageCount() - 1) * per;
+        arrangement=QuickLauncherArrangement.Create(recovery ? "square" : state?.Layout,per,(state?.Profiles.Count ?? 0)>1,touchNavigation);
         dockList.Width=arrangement.Size.Width; dockList.Height=arrangement.Size.Height;
         dockList.Children.Clear(); dockButtons.Clear(); slotFocus.Clear();
         var at = VisibleStamp();
@@ -478,8 +482,10 @@ internal sealed partial class QuickLauncherView
         }
         RefreshNavigationAvailability();
         int pages=PageCount();
-        pageLabel!.Text = string.Concat(Enumerable.Range(DotStart(pages, dockPage), Math.Min(pages, 5))
+        var dots = string.Concat(Enumerable.Range(DotStart(pages, dockPage), Math.Min(pages, 5))
             .Select(p => p == dockPage ? "●" : "○"));
+        pageLabel!.TextAlignment = TextAlignment.Center;
+        pageLabel.Text = touchNavigation && pages > 1 ? $"{dockPage + 1} / {pages}\n{dots}" : dots;
         pageLabel.ToolTip = $"{dockPage+1} / {pages} · 점을 누르거나 좌우로 끌어 넘기세요. 휠과 Page Up·Down도 쓸 수 있어요.";
         AutomationProperties.SetName(pageLabel,$"버튼 페이지 {dockPage+1}/{pages}");
         AutomationProperties.SetHelpText(dockList,$"{arrangement.Layout} 배치, {per}칸. 방향키로 이동하고 Page Up·Down으로 페이지를 전환합니다.");
@@ -539,8 +545,10 @@ internal sealed partial class QuickLauncherView
         else if(arrangement.Layout=="honeycomb")
         {
             // Fill the space behind the portrait so the desktop never shows through its rim.
-            Geometry cluster=new EllipseGeometry(new Point(arrangement.Size.Width/2,arrangement.Size.Height/2),
-                arrangement.HasHubProfile ? 55 : 29,arrangement.HasHubProfile ? 53 : 29);
+            var center = new Point(arrangement.Size.Width / 2, arrangement.Size.Height / 2);
+            Geometry cluster = touchNavigation && arrangement.HasHubProfile
+                ? new RectangleGeometry(new Rect(center.X - 53, center.Y - 62, 106, 124), 23, 23)
+                : new EllipseGeometry(center, arrangement.HasHubProfile ? 55 : 29, arrangement.HasHubProfile ? 53 : 29);
             foreach(var cell in arrangement.Slots)
             {
                 var hex=cell.Face().Clone();
