@@ -146,6 +146,7 @@
         </Style>
     </UserControl.Resources>
     <Grid Margin="8,3,8,6" x:Name="Layout">
+        <Grid x:Name="DeckSurface">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
@@ -485,7 +486,8 @@
         </DockPanel>
         </StackPanel>
         </Grid>
-        <Border x:Name="ReadProblem" Visibility="Collapsed" Grid.RowSpan="6" Margin="0,2"
+        </Grid>
+        <Border x:Name="ReadProblem" Visibility="Collapsed" Margin="0,2"
                 Background="{DynamicResource HabitWidgetSurface}" CornerRadius="12">
             <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
                           VerticalContentAlignment="Center" PanningMode="VerticalOnly" Focusable="False">
@@ -497,9 +499,9 @@
                     <TextBlock x:Name="RecoveryMessage" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"
                                Margin="0,6,0,16" Foreground="{DynamicResource HabitMuted}" AutomationProperties.LiveSetting="Polite"/>
                     <UniformGrid Columns="2" MaxWidth="268">
-                        <Button x:Name="ReadAgain" Style="{DynamicResource HabitPrimaryButton}" MinHeight="40"
+                        <Button x:Name="ReadAgain" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44"
                                 Margin="0,0,4,0" Content="다시 읽기"/>
-                        <Button x:Name="Recover" Style="{DynamicResource HabitButton}" MinHeight="40"
+                        <Button x:Name="Recover" Style="{DynamicResource HabitButton}" MinHeight="44"
                                 Margin="4,0,0,0" Content="백업 확인" AutomationProperties.Name="자동 백업에서 복구"
                                 Click="RecoverLayout"/>
                     </UniformGrid>

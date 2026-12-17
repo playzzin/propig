@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -150,7 +152,59 @@ internal static partial class QuickLauncherChecks
             Check(hit.Height >= (scale == 130 ? 44 : 34) && hit.Right <= sheet.ActualWidth &&
                 sheet.ActualWidth <= sheet.MaxWidth + 1 && sheet.ActualHeight <= sheet.MaxHeight + 1,
                 $"Settings at {scale}%, target {hit}, sheet {sheet.RenderSize}.");
-            if (scale == 130) GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-touch-settings.png");
+            if (scale == 130)
+            {
+                area.ScrollToEnd();
+                Pump();
+                GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-touch-settings.png");
+                ToggleButton SectionHeader(string id)
+                {
+                    var section = Find<Expander>(sheet, id);
+                    var header = (ToggleButton)section.Template.FindName("HeaderSite", section);
+                    var rect = header.TransformToAncestor(sheet).TransformBounds(new Rect(header.RenderSize));
+                    Check(rect.Height >= 44 && rect.Width >= 180 && AutomationProperties.GetName(header) == (string)section.Header,
+                        $"Settings header {id} must have a readable label and a full-width touch target, got {rect}.");
+                    return header;
+                }
+                var dial = SectionHeader("QuickLauncherKnob");
+                var center = dial.TransformToAncestor(sheet).Transform(new Point(dial.ActualWidth / 2, dial.ActualHeight / 2));
+                Check(sheet.InputHitTest(center) is DependencyObject part && (part == dial || dial.IsAncestorOf(part)) &&
+                    dial.Focus() && PressDock(dial, Key.Enter), "The whole knob header must accept input.");
+                var open = SectionHeader("QuickLauncherKnob");
+                Check(open.IsChecked == true && open.IsKeyboardFocused && PressDock(open, Key.Enter),
+                    "Enter opens the section and returns focus to the new header.");
+                var closed = SectionHeader("QuickLauncherKnob");
+                Check(closed.IsChecked == false && closed.IsKeyboardFocused,
+                    "Closing the section must retain keyboard focus.");
+                SwitchTab(sheet, "Profiles");
+                area.ScrollToEnd();
+                Pump();
+                GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content, "launcher-touch-profiles.png");
+                foreach (string id in new[] { "QuickLauncherProfileEarlier", "QuickLauncherProfileLater", "QuickLauncherProfileEdit" })
+                {
+                    var button = Find<Button>(sheet, id);
+                    var rect = button.TransformToAncestor(sheet).TransformBounds(new Rect(button.RenderSize));
+                    Check(rect.Width >= 44 && rect.Height >= 44 && rect.Right <= sheet.ActualWidth,
+                        $"Touch profile controls must be large enough for a finger, got {id} at {rect}.");
+                }
+                foreach (string id in new[] { "QuickLauncherProfileLinks", "QuickLauncherConfigManagement" })
+                {
+                    var section = SectionHeader(id);
+                    section.BringIntoView();
+                    Pump();
+                    var toggle = UIElementAutomationPeer.CreatePeerForElement(section) as IToggleProvider;
+                    Check(toggle != null && section.IsChecked == false, "Expose collapsed profile settings to assistive controls.");
+                    toggle!.Toggle();
+                    Pump();
+                    var current = SectionHeader(id);
+                    Check(current.IsChecked == true && current.IsKeyboardFocused && PressDock(current, Key.Enter) &&
+                        SectionHeader(id).IsChecked == false, "Profile sections must toggle using automation and keyboard.");
+                }
+                SwitchTab(sheet, "Buttons");
+                area.ScrollToHome();
+                Pump();
+                Console.WriteLine("PASS three touch section headers, 44 DIP minimum, full label, keyboard focus, activation and collapse.");
+            }
             if (scale == 400)
             {
                 area.ScrollToEnd();

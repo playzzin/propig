@@ -16,6 +16,60 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="QuickLauncherSection" TargetType="Expander">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <StackPanel>
+                        <ToggleButton x:Name="HeaderSite" MinHeight="36" Cursor="Hand"
+                                      FocusVisualStyle="{x:Null}" Foreground="{DynamicResource QrInk}"
+                                      Content="{TemplateBinding Header}"
+                                      AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                      IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Panel" CornerRadius="7" Padding="10,5"
+                                            Background="{DynamicResource QrSlot}" BorderBrush="{DynamicResource QrEdge}" BorderThickness="1">
+                                        <DockPanel VerticalAlignment="Center">
+                                            <Path x:Name="Chevron" DockPanel.Dock="Right" Data="M0,0 L5,5 10,0"
+                                                  VerticalAlignment="Center" Margin="8,0,1,0" StrokeThickness="1.6"
+                                                  StrokeLineJoin="Round" Stroke="{TemplateBinding Foreground}"/>
+                                            <TextBlock Text="{TemplateBinding Content}" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{TemplateBinding Foreground}" TextWrapping="Wrap"/>
+                                        </DockPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Chevron" Property="Data" Value="M0,5 L5,0 10,5"/>
+                                            <Setter TargetName="Panel" Property="Background" Value="{DynamicResource QrHover}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Panel" Property="BorderBrush" Value="{DynamicResource QrAccent}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="Panel" Property="BorderBrush" Value="{DynamicResource QrAccent}"/>
+                                            <Setter TargetName="Panel" Property="BorderThickness" Value="2"/>
+                                            <Setter TargetName="Panel" Property="Padding" Value="9,4"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="Panel" Property="Opacity" Value="0.8"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter x:Name="Body" ContentSource="Content" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True">
+                            <Setter TargetName="Body" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="QuickLauncherCellButton" TargetType="Button">
         <Setter Property="ToolTipService.InitialShowDelay" Value="650"/>
         <Setter Property="ToolTipService.ShowDuration" Value="6500"/>

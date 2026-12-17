@@ -395,13 +395,25 @@ internal sealed partial class GeuttunDeckView : UserControl
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
         if (state == null && (retry || recovering))
         {
+            // A painted overlay alone leaves the page selector in Tab order.
+            bool transferFocus = DeckSurface.IsKeyboardFocusWithin;
             ReadProblem.Visibility = Visibility.Visible;
+            DeckSurface.IsEnabled = false;
+            DeckSurface.Visibility = Visibility.Collapsed;
             RecoveryPortrait.Source ??= QuickLauncherCompanion.Portrait(QuickLauncherSkins.DefaultMascot);
             RecoveryMessage.Text = message.TrimStart('!', ' ');
             RecoveryPortrait.Visibility = ActualHeight >= 245 ? Visibility.Visible : Visibility.Collapsed;
             Footer.Visibility = Visibility.Collapsed;
+            if (transferFocus && !recovering) ReadAgain.Focus();
         }
-        else if (state != null) ReadProblem.Visibility = Visibility.Collapsed;
+        else if (state != null && ReadProblem.Visibility == Visibility.Visible)
+        {
+            bool transferFocus = ReadProblem.IsKeyboardFocusWithin;
+            DeckSurface.IsEnabled = true;
+            DeckSurface.Visibility = Visibility.Visible;
+            ReadProblem.Visibility = Visibility.Collapsed;
+            if (transferFocus) Edit.Focus();
+        }
         if (announce && message.Length > 0)
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }

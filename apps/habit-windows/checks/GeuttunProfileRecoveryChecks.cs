@@ -276,13 +276,45 @@ internal static class GeuttunProfileRecoveryChecks
                 var host = new Window { Width = 760, Height = 420, Content = view };
                 host.Show();
                 Drain();
-                Need(((Button)view.FindName("Recover")).IsVisible && ((Button)view.FindName("ReadAgain")).IsVisible,
-                    "Deck must expose two recovery options.");
+                var pages = (ComboBox)view.FindName("Pages");
+                var retry = (Button)view.FindName("ReadAgain");
+                var backup = (Button)view.FindName("Recover");
+                Need(retry.IsVisible && backup.IsVisible && retry.ActualHeight >= 44 && backup.ActualHeight >= 44,
+                    "Deck recovery actions must be at least 44 DIP high.");
+                Need(!pages.IsVisible && !pages.IsEnabled && !pages.Focus() && !pages.IsKeyboardFocusWithin &&
+                    Buttons(view).Where(b => b.IsVisible && b.IsEnabled).ToHashSet().SetEquals([retry, backup]),
+                    "The covered page selector and deck commands cannot receive focus during recovery.");
+                Need(retry.Focus() && retry.MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next)) &&
+                    backup.IsKeyboardFocused, "Tab should move directly from retry to backup.");
                 GeuttunDeckEditorFlowChecks.Capture(view, "deck-recovery.png");
                 host.Close();
             });
             Need(deck.ActiveProfile(deck.Read()) == profile && deck.Read().Pages.Single(p => p.Id == page).Keys[5].Target == "25" &&
                 deck.HistoryLabel(deck.Read()) == null, "Recovery should restore profile data and retire stale history.");
+
+            // A locked file can become available while the same window is still open.
+            var restored = File.ReadAllBytes(deck.FilePath);
+            var retryView = new GeuttunDeckView(deck, () => true, _ => throw new InvalidOperationException());
+            var retryHost = new Window { Width = 450, Height = 270, Content = retryView };
+            try
+            {
+                var retry = (Button)retryView.FindName("ReadAgain");
+                using (File.Open(deck.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    retryHost.Show();
+                    Drain();
+                    Need(retry.IsVisible && retry.Focus(), "A locked profile needs an accessible retry.");
+                    GeuttunDeckEditorFlowChecks.Capture(retryView, "deck-retry-small.png");
+                }
+                retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, retry));
+                Drain();
+                var edit = (Button)retryView.FindName("Edit");
+                Need(!retry.IsVisible && edit.IsVisible && edit.IsEnabled && edit.IsKeyboardFocused &&
+                    File.ReadAllBytes(deck.FilePath).SequenceEqual(restored), "A successful retry must restore focus without writing.");
+                GeuttunDeckEditorFlowChecks.Capture(retryView, "deck-restored-small.png");
+                Console.WriteLine("PASS recovery only exposes two 44 DIP actions, Tab reaches backup, retry restores keyboard focus without rewriting data.");
+            }
+            finally { retryHost.Close(); }
 
             Scenario(dock.FilePath, dock.FindRecovery, dock.Recover, () =>
             {

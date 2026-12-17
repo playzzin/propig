@@ -172,7 +172,15 @@ internal sealed partial class QuickLauncherView
             var content=new StackPanel { Margin=new Thickness(2,2,2,4) };
             var toggle=Identify(new Expander { Header=title,Content=content, IsExpanded=expanded,
                 Foreground=Colors.SheetInk,Background=Brushes.Transparent,BorderThickness=new Thickness(0),
-                Padding=new Thickness(0),Margin=new Thickness(0,6,0,0),Focusable=true },id,title);
+                Padding=new Thickness(0),Margin=new Thickness(0,6,0,0) },id,title);
+            toggle.SetResourceReference(StyleProperty, "QuickLauncherSection");
+            toggle.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None ||
+                    e.OriginalSource is not ToggleButton { TemplatedParent: Expander owner } || owner != toggle) return;
+                e.Handled = true;
+                if (!e.IsRepeat) toggle.IsExpanded = !toggle.IsExpanded;
+            };
             ids[id]=toggle;form.Children.Add(toggle);
             void Change(bool next)
             {
@@ -401,6 +409,7 @@ internal sealed partial class QuickLauncherView
                     pending.Tick += (_, _) => SelectProfile();
                     pending.Start();
                 }, other.Id == active.Id);
+                chip.MinWidth = 36;
                 chip.MaxWidth = 144;
                 chip.Padding = new(9, 4, 9, 4);
                 chip.Content = new TextBlock { Text = (active.Id == other.Id ? "✓ " : "") + other.Name, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -459,7 +468,7 @@ internal sealed partial class QuickLauncherView
                 managingProfile = copyingProfile = false;
                 DrawConfiguration("", null, "QuickLauncherProfileNameInput");
             });
-            start.MinWidth = 30;
+            start.MinWidth = 36;
             start.FontSize = 12;
             start.IsEnabled = state.Profiles.Count < QuickLauncherStore.MaxProfiles;
             if (!start.IsEnabled) start.ToolTip = $"프로필을 {QuickLauncherStore.MaxProfiles}개까지 만들 수 있습니다.";
@@ -483,6 +492,7 @@ internal sealed partial class QuickLauncherView
                 var key = step < 0 ? "QuickLauncherProfileEarlier" : "QuickLauncherProfileLater";
                 var move = Option(step < 0 ? "←" : "→", key, step < 0 ? "프로필 순서 바꾸기 · 한 칸 앞으로" : "프로필 순서 바꾸기 · 한 칸 뒤로",
                     () => ChangeProfile(at, () => store.MoveProfile(at.Revision, active.Id, step), "프로필 순서를 변경했습니다.", key));
+                move.MinWidth = 36;
                 move.IsEnabled = order + step >= 0 && order + step < state.Profiles.Count;
                 DockPanel.SetDock(move, Dock.Right);
                 tools.Children.Add(move);
@@ -632,8 +642,16 @@ internal sealed partial class QuickLauncherView
                 }
             }
         }
-        if(focusId != null && ids.TryGetValue(focusId,out var control) && control.IsEnabled) control.Focus();
-        else ids["QuickLauncherTab-" + launcherTab].Focus();
+        var target = focusId != null && ids.TryGetValue(focusId,out var control) && control.IsEnabled
+            ? control : ids["QuickLauncherTab-" + launcherTab];
+        // Expanding a section rebuilds the sheet. Return to its actual toggle,
+        // not an inert focus stop above the newly revealed controls.
+        if (target is Expander section)
+        {
+            section.ApplyTemplate();
+            if (section.Template?.FindName("HeaderSite", section) is ToggleButton headerToggle) target = headerToggle;
+        }
+        target.Focus();
         if (selected != null && name != null) name.SelectAll();
     }
 
