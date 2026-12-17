@@ -35,6 +35,7 @@ internal sealed partial class GeuttunDeckView
             }
             shortcutsVisible = false;
             FitWelcome();
+            if (sideTools) PaintScreenButtons();
             if (FirstFreeSlot() is >= 0 and var slot) buttons[slot].Focus();
         };
     }
@@ -47,6 +48,7 @@ internal sealed partial class GeuttunDeckView
         if (e.IsRepeat) return true;
         shortcutsVisible = !shortcutsVisible;
         FitWelcome();
+        if (sideTools) PaintScreenButtons();
         return true;
     }
 
@@ -66,11 +68,23 @@ internal sealed partial class GeuttunDeckView
         bool compact = ActualWidth < 540;
         WelcomeFace.Visibility = !compact && host?.ShowHeaderCharacter != false ? Visibility.Visible : Visibility.Collapsed;
         if (WelcomeFace.Visibility == Visibility.Visible) WelcomeFace.Source ??= QuickLauncherCompanion.Portrait("geuttun-wave");
-        WelcomeTitle.Text = shortcutsVisible ? "키 사용법" : "자주 쓰는 앱을 한곳에 모아 보세요";
-        WelcomeHint.Text = shortcutsVisible
-            ? "F2  편집     Ctrl+C / V  복사 · 붙여넣기     Ctrl+Z / Y  실행 취소 · 다시 실행     Ctrl+K  찾기"
-            : ActualWidth >= 680 ? "앱이나 파일을 빈칸에 끌어 놓으세요. 키 사용법은 F1로 볼 수 있어요."
-            : "앱이나 파일을 빈칸에 끌어 놓으세요.";
+        bool shortGuide = sideTools && shortcutsVisible;
+        WelcomeTitle.Visibility = shortGuide && ActualHeight < 274 ? Visibility.Collapsed : Visibility.Visible;
+        if (shortGuide)
+        {
+            WelcomeTitle.Text = "F2 편집    Ctrl+K 찾기";
+            WelcomeHint.Text = WelcomeTitle.Visibility == Visibility.Visible
+                ? "Ctrl+C 복사    Ctrl+V 붙여넣기\nCtrl+Z 실행 취소    Ctrl+Y 다시 실행"
+                : "F2 편집   Ctrl+C 복사   Ctrl+V 붙여넣기\nCtrl+K 찾기   Ctrl+Z/Y 실행 취소·다시 실행";
+        }
+        else
+        {
+            WelcomeTitle.Text = shortcutsVisible ? "키 사용법" : "자주 쓰는 앱을 한곳에 모아 보세요";
+            WelcomeHint.Text = shortcutsVisible
+                ? "F2  편집     Ctrl+C / V  복사 · 붙여넣기     Ctrl+Z / Y  실행 취소 · 다시 실행     Ctrl+K  찾기"
+                : ActualWidth >= 680 ? "앱이나 파일을 빈칸에 끌어 놓으세요. 키 사용법은 F1로 볼 수 있어요."
+                : "앱이나 파일을 빈칸에 끌어 놓으세요.";
+        }
         WelcomeLink.Visibility = !compact && FirstFreeSlot() >= 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

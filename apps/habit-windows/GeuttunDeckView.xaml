@@ -147,6 +147,10 @@
     </UserControl.Resources>
     <Grid Margin="8,3,8,6" x:Name="Layout">
         <Grid x:Name="DeckSurface">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition x:Name="ToolColumn" Width="0"/>
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
@@ -231,7 +235,7 @@
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
         </Grid>
-        <StackPanel Grid.Row="2">
+        <StackPanel x:Name="PageActions" Grid.Row="2">
         <Border x:Name="Welcome" Margin="5,1,5,6" Padding="10,6,6,6" CornerRadius="12"
                 Background="{DynamicResource DeckLauncherPanel}" Visibility="Collapsed">
             <Grid>
@@ -281,7 +285,7 @@
                        Foreground="{DynamicResource HabitText}"/>
         </DockPanel>
         </StackPanel>
-        <Grid Grid.Row="3">
+        <Grid x:Name="DeckWorkArea" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -445,7 +449,12 @@
                 </DockPanel>
             </GroupBox>
         </Grid>
-        <Grid x:Name="MonitorRow" Grid.Row="4" Margin="11,7,5,2">
+        <ScrollViewer x:Name="MonitorViewport" Grid.Row="4" Focusable="False"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource HabitScrollBar}"/>
+            </ScrollViewer.Resources>
+        <Grid x:Name="MonitorRow" Margin="11,7,5,2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -486,6 +495,7 @@
         </DockPanel>
         </StackPanel>
         </Grid>
+        </ScrollViewer>
         </Grid>
         <Border x:Name="ReadProblem" Visibility="Collapsed" Margin="0,2"
                 Background="{DynamicResource HabitWidgetSurface}" CornerRadius="12">

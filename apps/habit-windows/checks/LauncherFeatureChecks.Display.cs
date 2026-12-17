@@ -72,8 +72,35 @@ internal static partial class LauncherFeatureChecks
                 if(width==1280) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled-200.png");
             }
             var deckProfile = store.ActiveProfile(store.Read());
+            VerifyWorkAreas(8, 4);
+            void VerifyWorkAreas(int columns, int rows)
+            {
+                // Vary the usable height (taskbar and frame) in addition to full-screen DPI.
+                foreach (var (w, h) in new[] { (2560, 672), (1463, 411), (1463, 325), (1280, 360),
+                             (1280, 336), (1280, 312), (1280, 274), (1200, 256), (1707, 480) })
+                {
+                    view.Width = w;
+                    view.Height = h;
+                    host.UpdateLayout();
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    VerifyTouchGrid(view, columns, rows);
+                    VerifyTouchCommands(view);
+                    if (h is 274 or 312)
+                        GeuttunDeckEditorFlowChecks.Capture(view, $"work-{columns}-{w}-{h}.png");
+                    if (h >= 480) continue;
+                    if (!GeuttunDeckInspectorChecks.SendKey(view, System.Windows.Input.Key.F1))
+                        throw new InvalidOperationException("F1 did not open the touch guide.");
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    VerifyTouchGrid(view, columns, rows);
+                    VerifyTouchCommands(view);
+                    if (!GeuttunDeckInspectorChecks.SendKey(view, System.Windows.Input.Key.Escape))
+                        throw new InvalidOperationException("Esc did not dismiss the touch guide.");
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                }
+            }
             store.SetGrid(deckProfile, new(10, 5));
             view.ReloadProfiles();
+            VerifyWorkAreas(10, 5);
             view.Width = 1280;
             view.Height = 360;
             host.UpdateLayout();
@@ -94,6 +121,8 @@ internal static partial class LauncherFeatureChecks
             .Select(name => (Control)deck.FindName(name)).ToList();
         foreach (var name in new[] { "ProfileChips", "PageChips", "MonitorChips" })
             tools.AddRange(((Panel)deck.FindName(name)).Children.OfType<Button>());
+        foreach (var name in new[] { "Previous", "Next", "WelcomeLink", "WelcomeClose" })
+            if (deck.FindName(name) is Control { IsVisible: true } command) tools.Add(command);
         var boxes = new List<Rect>();
         foreach (var button in tools)
         {

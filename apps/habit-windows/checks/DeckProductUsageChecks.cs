@@ -283,6 +283,28 @@ internal static class DeckProductUsageChecks
                         && touchUndo.Height >= 44 && touchUndo.Width >= 44 && touchKey.Height >= 44 && touchKey.Width >= 44,
                         $"Touch targets at {width}x{height}, undo={touchUndo}, key={touchKey}.");
                     Console.WriteLine($"INFO {capture} at {surface.RenderSize} DIP, undo={touchUndo.Size}, key={touchKey.Size}.");
+                    if (surface == view && height <= 360)
+                    {
+                        Need(GeuttunDeckInspectorChecks.SendKey(view, Key.F1), "Show the guide after pasting.");
+                        Drain();
+                        var viewport = (ScrollViewer)view.FindName("MonitorViewport");
+                        var guide = (Button)view.FindName("WelcomeClose");
+                        Need(guide.IsVisible && viewport.ScrollableHeight == 0 && Bounds(Slot(31)) == pageKeys,
+                            $"Guide shifted the grid or clipped an action at {width}x{height}.");
+                        foreach (var command in new[] { notice, guide, (Button)view.FindName("DeckTools") })
+                        {
+                            var rect = Target(command);
+                            var point = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+                            Need(new Rect(surface.RenderSize).Contains(rect) && rect.Width >= 44 && rect.Height >= 44 &&
+                                surface.InputHitTest(point) is DependencyObject child && (child == command || command.IsAncestorOf(child)),
+                                $"Guide obscured {command.Name} at {width}x{height}.");
+                        }
+                        GeuttunDeckEditorFlowChecks.Capture(surface, capture + "-help.png");
+                        Need(GeuttunDeckInspectorChecks.SendKey(view, Key.Escape), "Close the guide.");
+                        Drain();
+                        Need(!guide.IsVisible && Bounds(Slot(31)) == pageKeys, "Grid moved after closing the guide.");
+                        FullCaptions();
+                    }
                 }
                 GeuttunDeckEditorFlowChecks.Capture(surface, capture + ".png");
                 Click(notice);
@@ -316,13 +338,46 @@ internal static class DeckProductUsageChecks
             host.Width = 900;
             host.Height = 540;
             host.Content = new Viewbox { Child = view, Stretch = Stretch.Uniform };
-            foreach (var (width, height) in new[] { (1280, 360), (2560, 720) })
+            foreach (var (width, height) in new[] { (1200, 256), (1280, 274), (1280, 360), (2560, 720) })
             {
                 view.Width = width; view.Height = height; Drain();
                 Need(view.RenderSize == new Size(width, height), $"Panel measured {view.RenderSize}, expected {width}x{height}.");
-                VerifyPaste(view, $"usage-touch-{width}");
+                VerifyPaste(view, height < 360 ? $"usage-touch-{width}-{height}" : $"usage-touch-{width}");
             }
-            Console.WriteLine("PASS Seven window sizes plus two full touch panels, separate undo targets and stable desktop labels.");
+            Console.WriteLine("PASS Seven window sizes plus four touch panels, separate undo targets and stable desktop labels.");
+
+            var profile = store.ActiveProfile(store.Read());
+            var grouped = store.CreateGroup(profile, "home", new Dictionary<int, GeuttunDeckKey?> { [5] = key });
+            var owner = grouped.Pages.Single(p => p.Id == "home").Keys[5];
+            var nested = store.OpenGroup(profile, "home", 5, owner);
+            view.Width = 1200;
+            view.Height = 256;
+            view.ReloadProfiles();
+            Drain();
+            Need(Slot(1).Focus(), "Focus the first key inside a folder.");
+            ApplicationCommands.Copy.Execute(null, Slot(1));
+            Need(Slot(15).Focus(), "Focus the destination in the folder.");
+            ApplicationCommands.Paste.Execute(null, Slot(15));
+            Drain();
+            Need(notice.IsVisible && GeuttunDeckInspectorChecks.SendKey(view, Key.F1), "Open F1 over the folder receipt.");
+            Drain();
+            var viewer = (ScrollViewer)view.FindName("MonitorViewport");
+            var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = UIElement.PreviewMouseWheelEvent, Source = row };
+            Need(viewer.ScrollableHeight > 0, "The narrow folder must leave room to scroll the receipt.");
+            GeuttunDeckEditorFlowChecks.Capture(view, "usage-folder-help.png");
+            row.RaiseEvent(wheel);
+            Drain();
+            Need(wheel.Handled && viewer.VerticalOffset > 0 && store.Read().SelectedMonitorId == nested.SelectedMonitorId,
+                "Scrolling a receipt must not select a different display.");
+            GeuttunDeckEditorFlowChecks.Capture(view, "usage-folder-undo.png");
+            Need(GeuttunDeckInspectorChecks.SendKey(view, Key.Escape), "Close F1 inside the folder.");
+            Drain();
+            Need(viewer.VerticalOffset == 0 && viewer.ScrollableHeight == 0 && store.Read().ActivePageId == nested.ActivePageId,
+                "Closing F1 must not leave the current folder or the toolbar scrolled out of view.");
+            Click(notice);
+            Need(!store.Read().Pages.Single(p => p.Id == nested.ActivePageId).Keys.ContainsKey(15), "Undo inside the folder.");
+            Console.WriteLine("PASS Folder with guide, wheel scroll, unchanged monitor selection, escape and undo.");
         }
         finally { host.Close(); }
     }
