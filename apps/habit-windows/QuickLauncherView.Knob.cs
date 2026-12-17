@@ -148,9 +148,10 @@ internal sealed partial class QuickLauncherView
         if (direction == 0)
         {
             if (index < 0) { DockNotice(wheel ? "휠로 열 항목을 먼저 고르세요." : "노브를 돌려 열 항목을 선택하세요.", false); return true; }
-            var id = ordered[index].Id;
-            ClearKnobSelection();
-            _ = Run(at,id,null);
+            var selected = ordered[index];
+            _ = Run(at, selected.Id, null, dialLabel: selected.Name);
+            // A rejected duplicate must also consume the selection.
+            if (knobGroup != null) ClearKnobSelection();
             return true;
         }
         if (index < 0)

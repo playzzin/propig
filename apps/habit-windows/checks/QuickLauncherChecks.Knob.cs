@@ -26,8 +26,65 @@ internal static partial class QuickLauncherChecks
         finally { Marshal.FreeHGlobal(header); }
     }
 
+    private static void CheckRetargetedButton(string root)
+    {
+        var store = new QuickLauncherStore(root, "retarget-launch");
+        store.SaveAppearance(new() { WheelSelection = true });
+        var state = store.AddAt(0, 0, "도구", [Web(DockUrl(0))]);
+        var id = state.Groups.Single().Id;
+        var calls = new ConcurrentQueue<string>();
+        var clock = new GeuttunDeckPressLogicChecks.ManualClock();
+        int doubleClick = System.Windows.Forms.SystemInformation.DoubleClickTime;
+        using var view = new QuickLauncherView(store, () => true, p => calls.Enqueue(p.FileName), _ => 0) { RunClock = clock };
+        var window = new Window { Width = 420, Height = 520, ShowInTaskbar = false, Content = view };
+        ButtonBase Button() => Find<ButtonBase>(view, "QuickLauncherRun-" + id);
+        try
+        {
+            window.Show();
+            Pump();
+            var oldButton = Button();
+            Popup? Notice() => (Popup?)typeof(QuickLauncherView).GetField("notification",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(view);
+            Check(view.HandleDockWheel(-120, true), "Select a single wheel target.");
+            var hint = Notice();
+            Check(hint is { IsHitTestVisible: false, IsOpen: true } && view.PressWheel(), "Launch a single wheel target.");
+            Until(() => calls.Count == 1 && oldButton.IsEnabled);
+            Check(calls.Single() == DockUrl(0), "First launch targeted an unexpected URL.");
+            clock.Advance(doubleClick - 1);
+            Click(oldButton);
+            Check(oldButton.IsEnabled && calls.Count == 1, "A second tap after dispatch opened the same link.");
+            Check(view.HandleDockWheel(-120, true) && ReferenceEquals(hint, Notice()) &&
+                AutomationProperties.GetItemStatus(oldButton) == "휠로 선택됨", "A new turn needs the same surface and a fresh ring.");
+            Check(view.PressWheel() && oldButton.IsEnabled && calls.Count == 1 && Notice() == null &&
+                AutomationProperties.GetItemStatus(oldButton) == "", "A filtered duplicate must retire the pending selection.");
+            view.RefreshWorkspaceProfile();
+            Pump();
+            var unchanged = Button();
+            Click(unchanged);
+            Check(unchanged.IsEnabled && calls.Count == 1, "Reloading an unchanged profile lost the guard.");
+            store.EditItem(state.Revision, id, 0, Web(DockUrl(1)));
+            view.RefreshWorkspaceProfile();
+            Pump();
+            var edited = Button();
+            Click(edited);
+            Check(!edited.IsEnabled || calls.Count == 2, "A newly assigned target was swallowed as a double click.");
+            Until(() => calls.Count == 2 && edited.IsEnabled);
+            Check(calls.Last() == DockUrl(1), "The newly assigned target was not used.");
+            clock.Advance(doubleClick - 1);
+            Click(edited);
+            Check(calls.Count == 2 && edited.IsEnabled, "Reassigned button opened twice.");
+            clock.Advance(1);
+            Click(edited);
+            Until(() => calls.Count == 3 && edited.IsEnabled);
+            Check(calls.Last() == DockUrl(1), "A deliberate repeat at the threshold lost its target.");
+            Console.WriteLine("PASS Launcher wheel to click, completed duplicate, reassigned button, exact expiry.");
+        }
+        finally { window.Close(); Pump(); }
+    }
+
     private static void CheckWheel(string root)
     {
+        CheckRetargetedButton(root);
         var legacy = new QuickLauncherStore(root, "legacy-wheel");
         foreach (bool enabled in new[] { true, false })
         {
@@ -280,9 +337,16 @@ internal static partial class QuickLauncherChecks
                 feedback = Tip();
                 Check(view.HandleKnob(-1) && Selected(0) && view.HandleKnob(-1) && Selected(7),"Knob wraps across sparse pages.");
                 Check(view.HandleKnob(0),"Selected group can be opened.");
-                Check(!feedback!.IsOpen, "A committed selection must retire its dial hint.");
+                Check(ReferenceEquals(feedback, Tip()) && feedback!.IsOpen && !feedback.IsHitTestVisible &&
+                    feedback.Child is Border { Child: StackPanel { Children.Count: 1 } progress } &&
+                    progress.Children[0] is TextBlock running && running.Text.Contains("실행 준비 중", StringComparison.Ordinal) &&
+                    !Selected(7), "A committed selection must retire its ring and countdown without replacing the passive window.");
                 Until(()=>started.Count==1 && Find<ButtonBase>(view,Id(7)).IsEnabled);
                 Check(started.Single().FileName==DockUrl(7),"The real launcher path opens the selected target only.");
+                Check(ReferenceEquals(feedback, Tip()) && feedback!.IsOpen &&
+                    feedback.Child is Border { Child: StackPanel { Children.Count: 1 } result } &&
+                    result.Children[0] is TextBlock done && !done.Text.Contains("실행 준비 중", StringComparison.Ordinal),
+                    "A completed launch must replace the pending caption on that same surface.");
                 view.HandleKnob(0); Pump();
                 Check(started.Count==1,"Press is consumed once.");
                 view.HandleKnob(1);

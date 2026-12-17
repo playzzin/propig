@@ -46,6 +46,7 @@ internal static class GeuttunDeckPressLogicChecks
         {
             using (var deck = new DeckFixture(root.FullName))
             {
+                deck.FastExternalTaps();
                 deck.PressVariants();
                 deck.KeyboardHoldHotkeys();
                 deck.PressWhileLaunching();
@@ -147,13 +148,19 @@ internal static class GeuttunDeckPressLogicChecks
         private bool enterDown;
         private ModifierKeys heldModifiers;
         private TaskCompletionSource<bool>? openWeb;
+        private string? lastWeb;
         internal int OrdinaryStarts { get; private set; }
 
         internal DeckFixture(string directory)
         {
             var screen = new WindowsLaunchMonitor.Display(new string('1', 32), "fixture", "검사 화면", Primary: true);
             var monitor = new WindowsLaunchMonitor(() => [screen], _ => @"C:\fixture\msedge.exe",
-                (_, _, _) => { Record("web"); return openWeb?.Task ?? Task.FromResult(true); },
+                (request, _, _) =>
+                {
+                    lastWeb = request.ArgumentList.LastOrDefault();
+                    Record("web");
+                    return openWeb?.Task ?? Task.FromResult(true);
+                },
                 activation: () => (0, null));
             var launcher = new GeuttunDeckLauncher(monitor, start: _ => OrdinaryStarts++);
             store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog)
@@ -197,6 +204,9 @@ internal static class GeuttunDeckPressLogicChecks
             store.SetKey(home, 7, Sequence("실행 중 중단", new("web", "https://example.test/fixture"), new("layouts", "")));
             store.SetKey(home, 8, Base with { Hold = new("hotkey", "Enter") });
             store.SetKey(home, 9, Base with { Hold = new("hotkey", "Win+V") });
+            store.SetKey(home, 21, Base with { Action = "web", Target = "https://example.test/quick" });
+            store.SetKey(home, 22, Base with { Action = "web", Target = "https://example.test/second" });
+            store.SetKey(home, 23, Base with { Action = "audio", Target = "speaker" });
             store.SetKey(home, 10, Base with { Action = "web", Target = "https://example.test/fixture", Double = new("audio", "mic") });
 
             view = new GeuttunDeckView(store, () => accountCurrent, _ => throw new InvalidOperationException("Unexpected widget dispatcher."), launcher)
@@ -238,6 +248,50 @@ internal static class GeuttunDeckPressLogicChecks
             store.SelectPage(home);
             view.ReloadProfiles();
             Pump();
+        }
+
+        internal void FastExternalTaps()
+        {
+            var window = System.Windows.Forms.SystemInformation.DoubleClickTime;
+            Tap(21);
+            Calls("web");
+            Advance(window - 1);
+            Tap(21);
+            Calls("web");
+            view.ReloadProfiles();
+            Tap(21);
+            Calls("web");
+            const string revised = "https://example.test/revised";
+            store.SetKey(home, 21, Base with { Action = "web", Target = revised });
+            view.ReloadProfiles();
+            Tap(21);
+            Calls("web", "web");
+            Check(lastWeb == revised, "A changed URL must run immediately, even on the same key.");
+            calls.Clear();
+            Advance(window);
+            Tap(21);
+            Calls("web");
+            Advance(window - 1);
+            Tap(21);
+            Calls("web");
+            Advance(1);
+            Tap(21);
+            Tap(22);
+            Tap(21);
+            Calls("web", "web", "web", "web");
+            view.ResetDeviceContacts();
+            Tap(21);
+            Calls("web", "web", "web", "web", "web");
+            calls.Clear();
+            Tap(23);
+            Tap(23);
+            Calls("speaker", "speaker");
+            calls.Clear();
+            Tap(10);
+            Tap(10);
+            Calls("mic");
+            calls.Clear();
+            Console.WriteLine("PASS XL fast external taps: one request within the Windows window, exact expiry, other keys, audio and assigned double taps.");
         }
 
         internal void PressVariants()

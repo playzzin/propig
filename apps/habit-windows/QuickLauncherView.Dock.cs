@@ -610,7 +610,15 @@ internal sealed partial class QuickLauncherView
             RefreshDialHint();
             return;
         }
-        StopNotice();
+        // Turning, pressing and showing a result are one continuous interaction.
+        // Keep the native window only for a matching, passive surface. Each state
+        // still owns fresh text, progress, timer and portrait restoration.
+        Border? reuse = (selecting || dialHint != null) && !warning && !offerUndo && cleared == null &&
+            notification is { IsOpen: true, IsHitTestVisible: false, Child: Border frame } &&
+            notification.PlacementTarget == dockShell && frame.Background == Colors.Sheet &&
+            frame.BorderBrush == Accent ? frame : null;
+        if (reuse != null) ResetNoticeContent();
+        else StopNotice();
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
         else if (busy) ShowPose("geuttun-cheer");
@@ -664,10 +672,26 @@ internal sealed partial class QuickLauncherView
             again.Margin = new(0,6,0,3);
             content.Children.Add(again);
         }
-        notification = new Popup { PlacementTarget = dockShell, Placement = PlacementMode.Right, AllowsTransparency = true,
-            IsHitTestVisible = interactive, Focusable = false, Child = new Border { Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
-                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), Child = content } };
-        notification.IsOpen = true;
+        var surface = reuse ?? new Border
+        {
+            Background = Colors.Sheet, BorderBrush = warning ? DockLine : Accent,
+            CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4)
+        };
+        if (selecting)
+        {
+            // Reserve two lines and the progress bar before opening the window.
+            // Longer labels and large fonts can still expand the surface.
+            surface.MinWidth = 242;
+            surface.MinHeight = 54;
+        }
+        if (selecting || reuse != null) content.VerticalAlignment = VerticalAlignment.Center;
+        surface.Child = content;
+        if (reuse == null)
+        {
+            notification = new Popup { PlacementTarget = dockShell, Placement = PlacementMode.Right, AllowsTransparency = true,
+                IsHitTestVisible = interactive, Focusable = false, Child = surface };
+            notification.IsOpen = true;
+        }
         noticeTimer = new DispatcherTimer();
         if (selecting)
         {
@@ -682,7 +706,7 @@ internal sealed partial class QuickLauncherView
         }
     }
 
-    private void StopNotice()
+    private void ResetNoticeContent()
     {
         undoClear = null;
         if (dialHint != null) RemoveSelectionRing();
@@ -691,6 +715,11 @@ internal sealed partial class QuickLauncherView
         restorePose = null;
         noticeTimer?.Stop();
         noticeTimer = null;
+    }
+
+    private void StopNotice()
+    {
+        ResetNoticeContent();
         if (notification != null) notification.IsOpen = false;
         notification = null;
     }

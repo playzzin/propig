@@ -24,6 +24,9 @@ internal sealed partial class GeuttunDeckView
     private PressContact? mousePress, spacePress;
     private readonly record struct CapPress(int Slot, int Revision, int Devices);
     private CapPress? mouseCap, spaceCap, canceledClick;
+    private readonly record struct OpenBinding(string Profile, string Page, int Slot, string Action, string Target,
+        string? Monitor, int LinkRevision);
+    private (OpenBinding Binding, long Started)? lastOpen;
     private int deviceRevision;
     private int? enterPressSlot;
     private PressSource? keyboardHold;
@@ -318,11 +321,34 @@ internal sealed partial class GeuttunDeckView
         catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
     }
 
+    private bool RepeatedOpen(PressSource source, GeuttunDeckStep? step)
+    {
+        // A shell request can return before the second release of a double click.
+        // Do not delay the first tap or combine deliberate controls or configured gestures.
+        if (step != null || source.Key.Double != null ||
+            source.Key.Action is not ("web" or "app" or "file" or "folder" or "reveal" or GeuttunDeckActions.LauncherGroup))
+        {
+            lastOpen = null;
+            return false;
+        }
+        // A redraw alone must not rearm the same URL. Keep no reference to the key's
+        // artwork. A launcher group can change its members without changing its ID.
+        var binding = new OpenBinding(source.Profile, source.Page, source.Slot, source.Key.Action,
+            source.Key.Target, state?.SelectedMonitorId, source.Key.Action == GeuttunDeckActions.LauncherGroup ? revision : 0);
+        var now = KeyClock.GetTimestamp();
+        if (lastOpen is { } last && last.Binding == binding &&
+            KeyClock.GetElapsedTime(last.Started, now).TotalMilliseconds < System.Windows.Forms.SystemInformation.DoubleClickTime)
+            return true;
+        lastOpen = (binding, now);
+        return false;
+    }
+
     private void Activate(PressSource source, GeuttunDeckStep? step = null, string? variant = null)
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
         if (step == null && (source.Key.Action == "none" || source.Key.MissingTarget() != null)) EditSlot(source.Slot);
         else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
+        else if (RepeatedOpen(source, step)) return;
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);
         else _ = RunXL(source, step, variant);
     }
@@ -362,6 +388,7 @@ internal sealed partial class GeuttunDeckView
         if (keyboardHold is { } hold && (clearContacts || !SamePressSource(hold))) keyboardHold = null;
         if (clearContacts)
         {
+            lastOpen = null;
             deviceRevision++;
             // Consume a trailing WPF Click on release, even if the USB switch kept focus.
             if (!deviceChange) mousePress = spacePress = null;

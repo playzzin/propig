@@ -44,7 +44,8 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     private bool busy, disposed, readAttempted;
     private bool showDropHint = true;
     private int lifetime;
-    private (string Group, int? Index)? lastRun;
+    internal TimeProvider RunClock { get; init; } = TimeProvider.System;
+    private (At View, string Group, int? Index)? lastRun;
     private long lastRunAt;
     private readonly record struct At(int Lifetime, long Revision, QuickLauncherStore.EditProof? SourceProof);
     private At VisibleStamp() => new(lifetime, state?.Revision ?? 0, state?.SourceProof);
@@ -379,23 +380,26 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
 
     internal Func<string, string>? PreviewExternal { get; init; }
 
-    private async Task Run(At at, string groupId, int? index, RetryGroup? retry = null)
+    private async Task Run(At at, string groupId, int? index, RetryGroup? retry = null, string? dialLabel = null)
     {
         var generation = launchGeneration;
         bool Current() => generation == launchGeneration && !DockInputBlocked && !dockFolded && IsVisible && Valid(at);
         if (busy || !Current() || retry != null &&
             (!ReferenceEquals(retryGroup,retry) || retry.At != at || retry.Group != groupId)) return;
         if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
-        var identity = (groupId, index);
-        var now = Stopwatch.GetTimestamp();
-        if (retry == null && lastRun == identity && Stopwatch.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
+        // An edited button can keep its group ID but open a different destination.
+        var identity = (at, groupId, index);
+        var now = RunClock.GetTimestamp();
+        if (retry == null && lastRun == identity && RunClock.GetElapsedTime(lastRunAt, now).TotalMilliseconds <
             System.Windows.Forms.SystemInformation.DoubleClickTime) return;
         lastRun = identity;
         lastRunAt = now;
         retryGroup = null;
+        if (dialLabel != null) RemoveSelectionRing();
         SetBusy(true);
         try
         {
+            if (dialLabel != null) DockNotice($"‘{dialLabel}’ 실행 준비 중", false);
             if (PreviewExternal != null)
             {
                 var group = state!.Groups.FirstOrDefault(g => g.Id == groupId);

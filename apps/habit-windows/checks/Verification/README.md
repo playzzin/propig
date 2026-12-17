@@ -17,7 +17,7 @@ foreach ($exe in "Geuttun.Verify.exe","Geuttun.Launcher.Verify.exe") {
 ## 실행 범위
 
 - `Geuttun.Verify.exe`는 32키 홈을, `Geuttun.Launcher.Verify.exe`는 런처를 엽니다. 한 프로그램에서 두 창을 관리하며 다시 실행하면 기존 창으로 이동합니다.
-- 연습 프로필은 검증본 번호별로 `%LOCALAPPDATA%\GeuttunVerification\20261217-r12`과 같은 별도 폴더에 저장합니다. 번호는 `Program.cs`의 `Revision`과 같습니다. 두 창 사이에서 키를 복사하는 동안 원본 창과 프로필을 유지해 주세요. 텍스트 편집에는 Windows의 일반 편집 명령이 적용됩니다.
+- 연습 프로필은 검증본 번호별로 `%LOCALAPPDATA%\GeuttunVerification\20261217-r13`과 같은 별도 폴더에 저장합니다. 번호는 `Program.cs`의 `Revision`과 같습니다. 두 창 사이에서 키를 복사하는 동안 원본 창과 프로필을 유지해 주세요. 텍스트 편집에는 Windows의 일반 편집 명령이 적용됩니다.
 - 연습 키로 이동, 편집, 타이머, 프로필 전환, 연결된 런처 열기를 확인할 수 있습니다. 앱·URL·시스템 명령 실행은 화면 안내로 대체합니다. 실행 중인 앱의 로그인 채널과 전역 노브 단축키를 사용하지 않습니다.
 - `--self-check`는 매번 새 임시 폴더를 사용합니다. 지정한 곳에 예제 화면만 남기려면 검사 전에 `GEUTTUN_VERIFY_CAPTURES` 환경 변수를 빈 캡처 폴더로 지정합니다.
 - `--self-check-displays`는 자체 검사에 이어 모든 연결 화면에서 숨겨진 연습용 런처를 옮기고 재실행해 실제 픽셀 위치, 크기, 배율, 프로필을 확인합니다. 화면을 분리하거나 다른 앱 창을 옮기지 않습니다.
@@ -41,7 +41,7 @@ dotnet build $project -c Release
 if ($LASTEXITCODE) { throw "검사 프로젝트 빌드 실패" }
 dotnet run --project $project -c Release --no-build
 if ($LASTEXITCODE) { throw "Windows 기본 검사 실패" }
-foreach ($case in "--deck-benchmark","--deck-artwork-benchmark","--launcher-workload","--launcher-save-benchmark","--deck-lifecycle","--deck-transitions","--deck-usage","--deck-recovery","--xl-artwork-compat","--launcher-ux","--launcher-touch","--launcher-share","--launcher-link","--launcher-freshness","--launcher-knob","--launcher-wheel","--deck-display","--launcher-devices") {
+foreach ($case in "--deck-benchmark","--deck-artwork-benchmark","--launcher-workload","--launcher-save-benchmark","--deck-lifecycle","--deck-transitions","--deck-usage","--xl-press-logic","--deck-recovery","--xl-artwork-compat","--launcher-ux","--launcher-touch","--launcher-share","--launcher-link","--launcher-freshness","--launcher-knob","--launcher-wheel","--deck-display","--launcher-devices") {
     dotnet run --project $project -c Release --no-build -- $case
     if ($LASTEXITCODE) { throw "$case 검사 실패" }
 }
@@ -53,4 +53,5 @@ foreach ($case in "--deck-benchmark","--deck-artwork-benchmark","--launcher-work
 `--launcher-save-benchmark`는 4MiB의 알 수 없는 확장 필드를 포함한 연습 프로필로 이름 변경을 4번 예열하고 20번 측정합니다. 끝난 뒤 저장 번호, 마지막 이름, 확장 필드 전체를 확인합니다.
 `--deck-recovery`는 파일 크기 한도와 1바이트 초과, 필수 백업 실패 시 원본 보존을 확인합니다. `--launcher-knob`는 배치 5종에서 20회씩 연속으로 돌릴 때 선택 안내 창이 하나만 유지되는지 검사합니다.
 `--launcher-wheel`은 연습용과 일반 화면의 휠 설정, 방향 전환, 방향키 이동, 반복 입력, Esc와 Enter, 7초 뒤의 선택 해제를 검사합니다. 기존 설정에서는 사용자 변경 전까지 이전 노브 사용 여부를 따릅니다.
+`--xl-press-logic`과 `--launcher-wheel`은 실행이 끝난 직후에도 같은 링크가 Windows 더블 클릭 시간 안에 두 번 열리지 않는지 확인합니다. 같은 버튼의 주소를 바꾸면 새 대상은 즉시 열려야 합니다. 두 번 누르기에 따로 지정한 동작과 연속 오디오 입력도 확인합니다.
 이 결과로 실제 앱의 시작 지연, 손가락 터치 정확도, USB 재연결, KVM 전환, Store 업데이트 보존을 판정할 수 없습니다. 해당 항목은 실기기와 별도 시험 계정에서 확인해야 합니다.
