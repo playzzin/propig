@@ -18,7 +18,7 @@ interface PartnershipHubExperienceProps {
   initialChapter?: PartnershipChapterId;
 }
 
-/** 제휴하기: 그뚠이 제휴 스토리와 그뚠상사 제휴 구함 게시판. */
+/** 제휴하기: 그뚠이 제휴 스토리와 제휴 구함 게시판. */
 export function PartnershipHubExperience({ initialChapter = 'business' }: PartnershipHubExperienceProps) {
   return (
     <Suspense fallback={<PartnershipPage chapter={initialChapter} pending />}>

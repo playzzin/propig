@@ -483,7 +483,9 @@ export default function GeuttunAppMotion() {
       <div className={styles.gallery}>
         {SCENES_GALLERY.map((g, i) => (
           <figure key={g.img} style={{ '--i': i } as Style}>
-            <img src={sceneImg(g.img)} alt={g.title} loading="lazy" />
+            {/* This gallery mounts only after choosing the app. Start all three
+                shots together so rapid scrolling never reaches a dormant image. */}
+            <img src={sceneImg(g.img)} alt={g.title} width={1200} height={900} decoding="async" />
             <figcaption><b>{g.title}</b><span>{g.line}</span></figcaption>
           </figure>
         ))}

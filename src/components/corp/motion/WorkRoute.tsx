@@ -88,6 +88,8 @@ export function WorkRoute({ steps }: { steps: readonly Step[] }) {
       if (distance < target || now < holdUntil) frame = requestAnimationFrame(advance);
     };
     const onScroll = () => {
+      // The first scroll can precede ResizeObserver. measure() sets the path and replays this scroll.
+      if (length === 0) return;
       const bottom = main.getBoundingClientRect().bottom;
       const rect = panel.getBoundingClientRect();
       const progress = Math.min(1, Math.max(0, (bottom - rect.top) / (link.offsetTop + link.offsetHeight / 2)));

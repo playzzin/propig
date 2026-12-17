@@ -101,7 +101,7 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
       const detail = catalogPage.getByRole('dialog', { name: productName, exact: true });
       await detail.waitFor();
       const quote = await readSupportMail(detail.getByRole('link', { name: '견적서 메일로 받기', exact: true }));
-      assert.equal(quote.get('subject'), `[그뚠 패키지 구매 상담] ${productName}`);
+      assert.equal(quote.get('subject'), `[그뚠엔터 패키지 구매 상담] ${productName}`);
       assert.ok(quote.get('body')?.includes(`패키지: ${productName}`));
       assert.ok(quote.get('body')?.includes(`제품 ID: ${id}`));
       const href = await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href');
@@ -134,6 +134,8 @@ async function verifyViewport(browser, viewport) {
   assert.equal(await page.locator('#partnership-inquiry').count(), 0);
   // While React replaces the server fallback, only the interactive board owns the controls.
   const board = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-board:visible');
+  assert.match(await page.locator('[data-story-chapter]:visible header').first().textContent(), /그뚠엔터 제휴극장/);
+  assert.match(await board.locator('[data-game="mou"]').textContent(), /그뚠엔터 제휴 양해각서/);
   const chapters = ['business', 'advertising', 'investment', 'sponsorship'];
   const posters = board.locator('button[data-partner-id]');
   assert.deepEqual(await posters.evaluateAll(buttons => buttons.map(button => button.dataset.partnerId)), chapters);
@@ -182,6 +184,7 @@ async function verifyViewport(browser, viewport) {
     assert.ok(await ledger.getByText(/실제 실적·수익률이 아닙니다/).isVisible());
     for (const draft of [sheetMail, current]) {
       assert.ok(draft.get('subject')?.startsWith(`[제휴-${partnerLabels[chapter].split(' ')[0]}]`));
+      assert.ok(draft.get('body')?.includes('그뚠엔터 제휴 게시판'));
       assert.ok(draft.get('body')?.includes(`관심 있는 제휴: ${partnerLabels[chapter]}`));
       assert.ok(draft.get('body')?.includes(`제품 ID: ${productId}`));
     }

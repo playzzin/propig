@@ -5,6 +5,7 @@ import { ArrowDownRight, Clapperboard } from 'lucide-react';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 import type { InquiryProduct, PartnerWanted } from './partnershipGddooni';
 import { PARTNERSHIP_STORY } from './partnershipStory';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import PartnershipBrief from './PartnershipBrief';
 import { PartnershipFilm } from './PartnershipFilm';
 import styles from './PartnershipStoryHero.module.css';
@@ -22,7 +23,7 @@ export function PartnershipStoryHero({ partner, product, onChapterChange, onInqu
     <section className={styles.hero} aria-labelledby="partnership-hub-title" data-story-chapter={chapter.id}>
       <header className={styles.header}>
         <div>
-          <p className={styles.kicker}><Clapperboard size={18} aria-hidden /> 그뚠상사 제휴극장</p>
+          <p className={styles.kicker}><Clapperboard size={18} aria-hidden /> {SITE_MODE_NAMES.corp} 제휴극장</p>
           <h1 id="partnership-hub-title">같이 해볼까요? <em>망해도 웃으면서.</em></h1>
         </div>
         <div className={styles.chapters} role="group" aria-label="제휴 분야">

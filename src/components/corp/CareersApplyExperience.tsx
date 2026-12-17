@@ -12,6 +12,7 @@ import {
 import type { CorpPageDefinition } from '@/constants/corpPages';
 import { CorpGuide, GddooniReaction } from '@/components/corp/CorpGuide';
 import { useMotionPage, useQuietMotion } from './motion/Motion';
+import { ApplicationDesk } from './tour/WorkshopExtras';
 import CareersCovenantBook from './CareersCovenantBook';
 import { CareerRoulette, PledgeChecklist, SalarySlot, WelfareGacha } from './CareersGames';
 import { GirlfriendDocuments, GirlfriendInterview, type GirlfriendOutcome } from './CareersGirlfriendInterview';
@@ -439,6 +440,9 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
   };
   const copy = stepCopy[currentStep];
   const sideMood: Mood = copy.mood;
+  // Only the desk and the next reading pose can appear at the job picker.
+  // Leave the remaining expressions for the rehearsal or the form itself.
+  const portraits: Mood[] = currentStep === 'job' ? ['desk', 'read'] : Object.keys(MOODS) as Mood[];
 
   return (
     <main ref={page} id="content-area" className={styles.page} aria-labelledby="apply-title">
@@ -519,6 +523,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
               ) : null}
             </header>
 
+            <ApplicationDesk job={job.title} compact={currentStep !== 'job'} finished={currentStep === 'form'} />
             <div className={styles.stageBody}>
               <div className={styles.stagePanel} hidden={currentStep !== 'job'}>
                 <div className={styles.jobPick}>
@@ -700,7 +705,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
             <div className={styles.interviewer} data-motion-scene data-mood={sideMood}>
               <p className={styles.interviewerLabel}>면접관 그뚠이 · <b>{MOODS[sideMood].label}</b></p>
               <div className={styles.interviewerFrame}>
-                {(Object.keys(MOODS) as Mood[]).map((key) => (
+                {portraits.map((key) => (
                   <img key={key} src={MOODS[key].image} alt={key === sideMood ? `면접관 그뚠이: ${MOODS[key].label}` : ''} data-visible={key === sideMood || undefined} loading="lazy" />
                 ))}
               </div>

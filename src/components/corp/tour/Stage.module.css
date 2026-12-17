@@ -1,0 +1,60 @@
+.movie { color: #fff7e9; background: #101e36; padding: clamp(10px, 2.2vw, 20px); }
+.heading { padding: 0 42px 14px 4px; }
+.heading small { display: block; color: #ffda76; font-size: 13px; font-weight: 850; letter-spacing: .05em; }
+.heading h2 { margin: 3px 0 0; color: inherit; font-size: clamp(19px, 3.2vw, 26px); font-weight: 900; line-height: 1.3; letter-spacing: -.045em; word-break: keep-all; }
+.panel { border: 2px solid #081227; border-radius: 15px; overflow: hidden; background: #fff6e4; box-shadow: 0 3px 0 #060e1f; }
+.art,.loading { position: relative; display: block; aspect-ratio: 16/9; width: 100%; overflow: hidden; container-type: inline-size; isolation: isolate; }
+/* This pose was drawn dropping a phone. Only the gesture belongs in these scenes. */
+.art img[src$="/shock.webp"] { clip-path: polygon(0 0,100% 0,100% 100%,0 100%,0 55%,28% 55%,28% 38%,0 38%); }
+.loading { display: grid; place-items: center; color: #ffe095; }
+.movie[aria-busy="true"] .art::after { content: "필름을 준비하고 있어요…"; position: absolute; inset: 0; display: grid; place-items: center; background: #17283d; color: #ffe095; font-size: 14px; font-weight: 800; }
+.caption { display: grid; align-content: center; gap: 4px; min-height: 5em; padding: .65em .9em; color: #17283d; font-size: clamp(15px, 2.3vw, 19px); font-weight: 800; line-height: 1.48; letter-spacing: -.03em; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
+.caption > * { grid-area: 1/1; align-self: center; min-width: 0; }
+.caption > span[aria-hidden] { visibility: hidden; }
+.caption > div, .caption > span { display: grid; gap: 4px; }
+.caption p { margin: 0; }
+.controls, .bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.controls { padding: 12px 0 10px; }
+.controls button,.bottom button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; min-height: 44px; min-width: 44px; border: 1px solid #6a8098; border-radius: 12px; padding: 6px 9px; color: #fff; background-color: #223751; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.controls button svg { width: 17px; height: 17px; }
+.controls button:not(:disabled):hover,.bottom button:hover { color: #172b45; background-color: #ffe19c; }
+.controls button:disabled { opacity: .48; cursor: default; }
+.counter { margin-left: auto; padding: 0 6px; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; color: #dbe7fc; }
+.bottom { justify-content: space-between; border-top: 1px dashed #597393; padding-top: 10px; }
+.bottom [data-tour-mark] { display: inline-flex; align-items: center; gap: 4px; color: #d4e4ff; font-size: 13px; font-weight: 780; padding: 2px 5px; }
+.bottom [data-tour-mark='stamp'],.bottom [data-tour-mark='star'] { color: #ffda76; transform: rotate(-3deg); animation: stamp .45s .1s cubic-bezier(.2,.8,.3,1) backwards; }
+.bottom [data-tour-mark='star'] { animation: none; }
+.bottom [data-tour-mark='star'] svg:last-child { animation: stamp .44s .18s cubic-bezier(.2,.8,.3,1) backwards; }
+.bottom button { background-color: #ffda76; color: #182b40; border-color: #ffda76; }
+.movie[data-frozen] .art *, .movie[data-frozen] .art *::before, .movie[data-frozen] .art *::after { animation-play-state: paused !important; }
+.movie[data-still] .art *,.movie[data-still] .art *::before,.movie[data-still] .art *::after { animation: none !important; transition: none !important; }
+@keyframes stamp { 0% { transform: scale(1.2) rotate(-12deg); opacity: 0; } 56% { transform: scale(.89) rotate(-3deg); opacity: 1; } 84% { transform: scale(1.06) rotate(-3deg); } }
+@media (max-width: 430px) {
+ .controls { gap: 4px; }
+ .controls button { font-size: 13px; gap: 3px; padding: 5px; }
+ .counter { padding: 0; font-size: 12px; }
+ .bottom { justify-content: center; gap: 8px; }
+ .bottom [data-tour-mark] { font-size: 12px; padding: 2px; }
+ .bottom button { padding: 5px 8px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+ .panel .art *, .panel .art *::before,.panel .art *::after,.bottom [data-tour-mark], .bottom [data-tour-mark] svg { animation: none !important; transition: none !important; }
+}
+
+@media (min-width: 564px) and (max-height: 730px) {
+ .movie { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 6px 16px; align-content: center; align-items: center; padding: 14px; }
+ .movie .panel,.movie .loading { grid-column: 1; grid-row: 1 / span 3; }
+ .movie .heading { grid-column: 2; padding: 0 32px 0 0; }
+ .movie .heading h2 { font-size: 21px; }
+ .movie .controls, .movie .bottom { grid-column: 2; justify-content: center; gap: 6px; }
+ .controls button { padding-inline: 5px; font-size: 13px; gap: 3px; }
+ .controls .counter { flex-basis: 100%; margin: 0; text-align: center; font-size: 13px; }
+ .caption { min-height: 4.4em; font-size: 16px; }
+}
+@media (min-width: 564px) and (max-height: 420px) {
+ .movie { padding: 9px; gap: 5px 10px; }
+ .movie .heading h2 { font-size: 18px; }
+ .movie .controls { padding-block: 3px; }
+ .movie .bottom { padding-top: 6px; }
+ .caption { min-height: 3.8em; padding: .45em .72em; font-size: 14px; }
+}

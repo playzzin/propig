@@ -35,6 +35,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { CorpEditableSection, type CorpSectionEditorState } from '@/components/corp/CorpSectionEditOverlay';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 type ExecutiveRole = 'CTO' | 'CMO' | 'CFO' | 'CLO';
 
@@ -105,8 +106,8 @@ interface StaffIntroOrgChartProps {
 
 const CEO_PROFILE: StaffProfile = {
   id: 'ceo-just-pig',
-  name: '그냥돼지',
-  englishName: 'JUST PIG',
+  name: SITE_MODE_NAMES.corp,
+  englishName: 'CEO',
   role: 'CEO · Chief Executive Officer',
   department: '대표실',
   status: '운영중',
@@ -133,7 +134,7 @@ const executiveGroups: ExecutiveGroup[] = [
       status: '운영중',
       bio: '플랫폼, AI 데이터, 제품 경험 조직의 기술 전략과 출시 품질을 총괄합니다.',
       quote: '좋은 기술은 복잡함을 감추는 것이 아니라 안전하게 관리합니다.',
-      reportsTo: 'CEO · 그냥돼지',
+      reportsTo: `CEO · ${CEO_PROFILE.name}`,
       avatarIndex: 1,
       accent: '#2f6fed',
       skills: ['기술 전략', 'AI 아키텍처', '제품 품질', '보안'],
@@ -153,7 +154,7 @@ const executiveGroups: ExecutiveGroup[] = [
       status: '운영중',
       bio: '브랜드 메시지부터 영업 전환, 고객 성공까지 모든 시장 접점을 하나의 성장 흐름으로 연결합니다.',
       quote: '고객이 보내는 신호를 놓치지 않는 것이 성장의 시작입니다.',
-      reportsTo: 'CEO · 그냥돼지',
+      reportsTo: `CEO · ${CEO_PROFILE.name}`,
       avatarIndex: 2,
       accent: '#cf5576',
       skills: ['브랜드 전략', 'Growth', '고객 데이터', '파트너십'],
@@ -173,7 +174,7 @@ const executiveGroups: ExecutiveGroup[] = [
       status: '운영중',
       bio: '재무 건전성과 운영 효율을 수치로 관리하고, 중요한 투자 판단에 신뢰할 수 있는 기준을 제공합니다.',
       quote: '숫자는 결과를 설명하고, 기준은 다음 결정을 만듭니다.',
-      reportsTo: 'CEO · 그냥돼지',
+      reportsTo: `CEO · ${CEO_PROFILE.name}`,
       avatarIndex: 3,
       accent: '#0d8f73',
       skills: ['재무 전략', 'FP&A', '예산 통제', '운영 효율'],
@@ -193,7 +194,7 @@ const executiveGroups: ExecutiveGroup[] = [
       status: '운영중',
       bio: '계약과 규제, 개인정보, 피플 정책을 함께 살펴 조직이 안전하고 지속 가능하게 성장하도록 돕습니다.',
       quote: '빠르게 움직일수록 지켜야 할 경계는 더 분명해야 합니다.',
-      reportsTo: 'CEO · 그냥돼지',
+      reportsTo: `CEO · ${CEO_PROFILE.name}`,
       avatarIndex: 4,
       accent: '#9a6b26',
       skills: ['기업 법무', '컴플라이언스', '개인정보', 'People Policy'],
@@ -669,12 +670,12 @@ export function StaffIntroOrgChart({ editor }: StaffIntroOrgChartProps = {}) {
               <CeoNode
                 type="button"
                 onClick={(event) => openProfile(CEO_PROFILE, event.currentTarget)}
-                aria-label="그냥돼지 CEO 상세 프로필 열기"
+                aria-label={`${CEO_PROFILE.name} CEO 상세 프로필 열기`}
               >
                 <ProfilePhoto profile={CEO_PROFILE} size={66} eager />
                 <NodeIdentity>
                   <span>CHIEF EXECUTIVE OFFICER</span>
-                  <strong>그냥돼지 <em>CEO</em></strong>
+                  <strong>{CEO_PROFILE.name} <em>CEO</em></strong>
                   <p>비전 · 우선순위 · 최종 책임</p>
                 </NodeIdentity>
                 <NodeStatus><span />프로필 보기</NodeStatus>

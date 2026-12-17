@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { GddooniReaction } from '@/components/corp/CorpGuide';
 import { RollingNumber, useQuietMotion, useScene } from '../motion/Motion';
+import { StaffTicket } from '../tour/StudioExtras';
 import { DIVISIONS, GENERAL_MANAGER, SUPPORT_UNITS } from '../staffDirectory';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { C_SUITE, Face, TEAM_PEOPLE, img, type Style } from './StaffShared';
 import { StaffSprite, useStaffDelay } from './StaffSprite';
 import styles from '../StaffGddooniExperience.module.css';
@@ -40,7 +42,11 @@ export function Hero() {
   return (
     <section ref={ref} data-hot={overheated || undefined} className={styles.hero} id="staff-hero" tabIndex={-1} aria-labelledby="staff-hero-title">
       <div className={styles.heroCopy}>
-        <p className={styles.kicker}><span className={styles.blink} aria-hidden="true" />그뚠상사 인사팀 · 직원소개</p>
+        <p className={styles.kicker}>
+          <StaffTicket />
+          <span className={styles.blink} aria-hidden="true" />
+          <span>{SITE_MODE_NAMES.corp} 인사팀 · 직원소개</span>
+        </p>
         <h1 id="staff-hero-title" className={styles.heroTitle}>
           <span>직원 {leads + 1}명을 공개합니다.</span>
           <span className={styles.glitch} data-text="(알고 보니 전원 그뚠이)">(알고 보니 전원 그뚠이)</span>

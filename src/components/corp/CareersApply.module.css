@@ -242,6 +242,7 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 .stageHead .resume { justify-self: start; margin-top: 4px; min-height: 44px; font-size: 14px; }
 .stageHead h2:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
 .stageBody { min-width: 0; }
+.stage:has(form:focus-within) [data-tour-hero="11"] * { animation-play-state: paused !important; transition: none !important; }
 .stagePanel { min-width: 0; animation: stageIn 460ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 .stagePanel[hidden] { display: none !important; }
 .gameStage { display: flex; justify-content: center; padding: 6px 0; }
@@ -586,3 +587,6 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 @media (prefers-reduced-motion: reduce) {
   .board *, .board *::before, .board *::after { animation-delay: 0s !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-delay: 0s !important; transition-duration: 1ms !important; }
 }
+
+[data-motion-lite] .next:not(:disabled),
+[data-motion-lite] .submit[data-ready] { animation: none; }

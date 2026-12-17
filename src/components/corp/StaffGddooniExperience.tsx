@@ -1,6 +1,7 @@
 'use client';
 
 import { CorpGuide } from '@/components/corp/CorpGuide';
+import { useState } from 'react';
 import { PageTrail, useMotionPage } from './motion/Motion';
 import { ApprovalFlow } from './staff/ApprovalFlow';
 import { AwardCeremony } from './staff/AwardCeremony';
@@ -15,6 +16,7 @@ import styles from './StaffGddooniExperience.module.css';
 
 export function StaffGddooniExperience() {
   const page = useMotionPage();
+  const [accent, setAccent] = useState<string>();
   return (
     <main ref={page} id="content-area" className={styles.page} aria-labelledby="staff-hero-title">
       <PageTrail />
@@ -23,7 +25,7 @@ export function StaffGddooniExperience() {
         <div className={styles.inner}>
           <Hero />
           <CloneParade />
-          <StaffRollCall />
+          <StaffRollCall onDivisionColor={setAccent} />
           <FindHumanGame />
           <StaffOfficeDay />
           <ApprovalFlow />
@@ -33,7 +35,7 @@ export function StaffGddooniExperience() {
           <Closing />
         </div>
       </StaffSpriteProvider>
-      <CorpGuide page="staff" />
+      <CorpGuide page="staff" divisionColor={accent} />
     </main>
   );
 }
