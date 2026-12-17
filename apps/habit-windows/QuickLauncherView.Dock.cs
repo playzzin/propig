@@ -314,6 +314,7 @@ internal sealed partial class QuickLauncherView
         bool names = appearance.ShowNames && !editingLayout;
         var strip = QuickLauncherArrangement.IsStrip(arrangement.Layout);
         double pictureSize = names ? strip ? 16 : 22 : strip ? 27 : Math.Min(33,cell.Bounds.Width-12);
+        if (names && (cell.Hex || cell.Round)) pictureSize = 19;
         var face = new Viewbox { Width = pictureSize, Height = pictureSize, Child = picture,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             StretchDirection = StretchDirection.DownOnly };
@@ -322,12 +323,20 @@ internal sealed partial class QuickLauncherView
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(face);
+            if (cell.Hex || cell.Round) stack.Margin = new Thickness(0, 0, 0, 5);
             var label = new TextBlock { Text = group.Name, FontSize = strip ? 9 : group.Name.Length >= 4 ? 9.5 : 10.5,
                 FontWeight = FontWeights.SemiBold,
-                MaxWidth = cell.Bounds.Width * (cell.Hex || cell.Round ? .69 : .9),
+                // Keep everyday Korean titles on one line. Bound their natural
+                // width before shrinking so extra-long titles use an ellipsis.
+                MaxWidth = strip ? 43 : 46,
                 TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center, Foreground = DockInk, Margin = new Thickness(0,1,0,0) };
-            stack.Children.Add(Identify(label,"QuickLauncherName-" + group.Id, group.Name));
+            stack.Children.Add(new Viewbox
+            {
+                MaxWidth = cell.Bounds.Width - (cell.Round ? 8 : cell.Hex ? 5 : strip ? 3 : 4),
+                Height = strip ? 13 : 14, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                Child = Identify(label,"QuickLauncherName-" + group.Id, group.Name)
+            });
             art.Children.Add(stack);
         }
         else art.Children.Add(face);

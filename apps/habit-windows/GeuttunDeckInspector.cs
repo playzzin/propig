@@ -114,6 +114,8 @@ internal sealed partial class GeuttunDeckView
             InspectorHost.Width = Math.Clamp(ActualWidth - 128, minPanel, InspectorWidth);
         }
         FitKeyViewport();
+        // Use the fixed panel width so a scrollbar cannot flip the column count.
+        if (editing) FirstFreePrimary.Columns = InspectorHost.Width < 258 ? 1 : 2;
         var visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         if (InspectorHost.Visibility == visibility) return;
         var restoreFocus = !editing && InspectorHost.IsKeyboardFocusWithin;

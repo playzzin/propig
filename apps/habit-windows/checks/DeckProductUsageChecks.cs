@@ -78,6 +78,17 @@ internal static class DeckProductUsageChecks
             Need(hit != null && (hit == button || button.IsAncestorOf(hit)),
                 $"{button.Name} is unreachable at {host.ActualHeight}, y={center.Y}.");
         }
+        void VisibleAction(Button button)
+        {
+            var scroll = (ScrollViewer)view.FindName("InspectorViewport");
+            var box = button.TransformToAncestor(scroll).TransformBounds(new Rect(button.RenderSize));
+            Need(button.IsVisible && box.Top >= -1 && box.Bottom <= scroll.ViewportHeight + 1 &&
+                box.Left >= -1 && box.Right <= scroll.ViewportWidth + 1 && box.Height >= 43,
+                $"Quick action {AutomationProperties.GetAutomationId(button)} needs its whole target before scrolling at {host.Width}x{host.Height}, {box}, viewport {scroll.ViewportWidth}x{scroll.ViewportHeight}.");
+            var point = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), host);
+            var target = host.InputHitTest(point) as DependencyObject;
+            Need(target != null && (target == button || button.IsAncestorOf(target)), "A quick action was covered.");
+        }
         void Fill(int first, int count)
         {
             for (int i = first; i < count; i++)
@@ -94,10 +105,33 @@ internal static class DeckProductUsageChecks
                 host.Height = height;
                 Drain();
                 Reach(Command("FirstFreeKey"));
+                VisibleAction(Command("FirstFreeKey"));
+                VisibleAction(Command("FirstFreeLauncher"));
+                var choices = (UniformGrid)view.FindName("FirstFreeActions");
+                Need(choices.Children.Count == 6, "Expected the six quick choices.");
+                foreach (Button choice in choices.Children) VisibleAction(choice);
+                if (height == 365) GeuttunDeckEditorFlowChecks.Capture(host, "usage-lowest-editor.png");
                 if (height == 404) GeuttunDeckEditorFlowChecks.Capture(host, "usage-low-editor.png");
                 Reach(Command("FirstFreeLauncher"));
                 Reach(Command("FirstFreeKey"));
             }
+            host.Width = 340;
+            Drain();
+            Reach(Command("FirstFreeKey"));
+            Reach(Command("FirstFreeLauncher"));
+            Need(Command("FirstFreeKey").ActualWidth > 110 && Command("FirstFreeLauncher").ActualWidth > 110 &&
+                 Command("FirstFreeLauncher").TranslatePoint(new Point(0, 0), host).Y >
+                 Command("FirstFreeKey").TranslatePoint(new Point(0, 0), host).Y + 40,
+                 "An extra narrow inspector must stack its two primary actions.");
+            var hint = (TextBlock)view.FindName("Feedback");
+            var label = new TextBlock { Text = hint.Text, FontSize = hint.FontSize, FontWeight = hint.FontWeight, FontFamily = hint.FontFamily };
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Need(hint.IsVisible && hint.Text.Contains("Ctrl+") && hint.ToolTip is string detail && detail.Contains("Shift+") &&
+                 hint.ActualWidth >= label.DesiredSize.Width - 1, "Narrow editing hint must fit and keep the full shortcut guide.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "usage-narrow-actions.png");
+            host.Width = 940;
+            Drain();
+            Console.WriteLine("PASS eight full quick actions before scrolling at four heights and stacked labels on a narrow window.");
             Press(Command("Edit"));
             Fill(0, 32);
             Press(Command("Edit"));

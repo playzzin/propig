@@ -41,7 +41,7 @@ internal sealed partial class GeuttunDeckView
                 FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0,0,0,4) });
             face.Children.Add(new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center });
             var button = new Button { Style = (Style)FindResource("XlChip"), Content = face, Margin = new(2),
-                Padding = new(2,7,2,7), ToolTip = $"첫 빈 키에 {label} 추가" };
+                MinHeight = 44, Padding = new(2,4,2,4), ToolTip = $"첫 빈 키에 {label} 추가" };
             AutomationProperties.SetName(button, (string)button.ToolTip);
             AutomationProperties.SetAutomationId(button, "XLFirstFree-" + id);
             button.Click += (_,_) => AddToFirstFree(id);
@@ -63,7 +63,7 @@ internal sealed partial class GeuttunDeckView
         FullPage.Visibility = addPage ? Visibility.Visible : Visibility.Collapsed;
         FullGrid.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
         if (first >= 0) FirstFreeKey.Content = $"+  {first+1}번 빈 키에 추가";
-        InspectorEmpty.Text = first >= 0 ? "키를 선택하거나 아래에서 추가하세요.\n파일과 링크는 빈 키에 끌어 놓을 수 있어요." :
+        InspectorEmpty.Text = first >= 0 ? "빈 키에 파일·링크 놓기" :
             addPage ? "빈 키가 없어요.\n새 페이지를 추가해도 현재 키는 그대로 남아요." :
             expand ? "현재 배열에 빈 키가 없어요.\n더 큰 배열에서 빈 키를 확인해 보세요." :
             "빈 키가 없어요. 사용하지 않는 키를 선택한 뒤 ‘비우기’를 눌러 주세요.";

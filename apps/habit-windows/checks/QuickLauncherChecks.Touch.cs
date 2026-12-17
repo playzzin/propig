@@ -242,6 +242,14 @@ internal static partial class QuickLauncherChecks
                             smallest = Math.Min(smallest, Math.Min(tile.Width, tile.Height));
                             var name = Find<TextBlock>(run, "QuickLauncherName-" + group.Id);
                             var text = name.TransformToAncestor(box).TransformBounds(new Rect(name.RenderSize));
+                            if (group.Name.Length <= 6)
+                            {
+                                var probe = new TextBlock { Text = name.Text, FontSize = name.FontSize,
+                                    FontFamily = name.FontFamily, FontWeight = name.FontWeight };
+                                probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                                Check(text.Height >= 9.8 && name.ActualWidth >= probe.DesiredSize.Width - .8,
+                                    $"{layout} {dpi:P0}, quick label {group.Name} was truncated at {name.ActualWidth} of {probe.DesiredSize.Width}, displayed height {text.Height}.");
+                            }
                             var bounds = tile;
                             bounds.Inflate(.8, .8);
                             Check(name.Text == group.Name && name.IsVisible && text.Height > 0 && bounds.Contains(text) &&

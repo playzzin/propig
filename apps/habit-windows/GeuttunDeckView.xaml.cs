@@ -458,7 +458,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         ActionStatus.Width = inline ? inlineStatusWidth : double.NaN;
         ActionStatus.HorizontalAlignment = inline ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         if (Feedback.ToolTip is EditingHelp)
-            Feedback.Text = inline ? "끌어서 이동 · Ctrl+끌기로 복사" : EditingHelp;
+            Feedback.Text = inline || ActualWidth < 560 ? "끌어서 이동 · Ctrl+끌기로 복사" : EditingHelp;
         LayoutNotice.Margin = new Thickness(3, inline ? 0 : 3, 3, 0);
         Footer.Margin = new Thickness(3, inline ? 0 : 4, 3, 0);
     }
