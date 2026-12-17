@@ -210,6 +210,40 @@ internal static class GeuttunProfileRecoveryChecks
         }
     }
 
+    private static void CheckLongProfilePaths(string root)
+    {
+        // An extended local path must work even if Windows long paths are
+        // disabled. The GUID staging name can be longer than the final file.
+        var deep = root;
+        while (deep.Length < 265) deep = Path.Combine(deep, new string('가', 44));
+        var deck = new GeuttunDeckStore(deep, "practice", GeuttunDeckKind.XL);
+        var launcher = deck.LinkedLauncher;
+        var page = deck.Read().ActivePageId;
+        deck.SetKey(page, 2, new("첫 저장", "timer", "20", "#225248", "clock"));
+        var first = launcher.AddAt(launcher.Read().Revision, 0, "자료", [new("웹", "web", "https://example.invalid/")]);
+        var target = first.ActiveProfileId + "/" + first.Groups.Single().Id;
+        deck.SetKey(page, 3, new("자료", "launcher-group", target, "#25413D", "arrow"));
+        var edited = launcher.AddProfile(first.Revision, "작업");
+        var again = new GeuttunDeckStore(deep, "practice", GeuttunDeckKind.XL);
+        Need(again.UsesLauncherGroup(target) && again.LinkedLauncher.Read().SourceProof == edited.SourceProof &&
+            edited.SourceProof?.File != null, "Long profile paths lost the stored link or identity.");
+        var original = File.ReadAllBytes(launcher.FilePath);
+        Refuse(() => launcher.RemoveProfile(edited.Revision, first.ActiveProfileId), "Deleted a linked profile on a long path.");
+        Need(original.SequenceEqual(File.ReadAllBytes(launcher.FilePath)), "Rejected edit changed the long-path profile.");
+
+        var path = Path.Combine(deep, "swap.json");
+        var file = new WidgetSettingsFile<TestProfile>(path, 4096);
+        file.ReadOrUpdate(() => new(), data => data.Number = 1);
+        Refuse(() => file.ReadOrUpdate(() => new(), data => data.Number = 2, beforeReplace: () =>
+        {
+            File.WriteAllText(path + ".other", "{\"Number\":7}");
+            File.Move(path + ".other", path, true);
+        }), "Replaced a newer file on a long path.");
+        Need(file.ReadOrUpdate(() => new()).Number == 7 && !Directory.EnumerateFiles(deep, "*.tmp", SearchOption.AllDirectories).Any(),
+            "External data lost or a long-path staging file remained.");
+        Console.WriteLine("PASS long local profile paths preserve both identities, links, external changes and clean staging.");
+    }
+
     private static void Check()
     {
         if (!DesktopLayerChecks.OnFixtureDesktop()) throw new InvalidOperationException();
@@ -224,6 +258,7 @@ internal static class GeuttunProfileRecoveryChecks
         {
             CheckStaging(root.FullName);
             CheckReplacement(root.FullName);
+            CheckLongProfilePaths(root.FullName);
             var deck = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
             var dock = deck.LinkedLauncher;
             deck.AddProfile("영구 보존");
