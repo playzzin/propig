@@ -45,6 +45,7 @@ internal sealed partial class GeuttunDeckStore
         if (expected.Count == 0) throw new ArgumentException("묶을 키를 선택하세요.");
         int first = anchor ?? expected.Keys.Min();
         if (!expected.ContainsKey(first)) throw new ArgumentException("키 폴더를 놓을 키를 선택하세요.");
+        List<ReservedDeckKey> reserved = [];
         return EditLayout(state =>
         {
             if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
@@ -55,19 +56,18 @@ internal sealed partial class GeuttunDeckStore
             if (expected.Any(pair => page.Keys.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new InvalidOperationException(Changed);
             var children = expected.OrderBy(pair => pair.Key == first ? -1 : pair.Key)
-                .Where(pair => pair.Value != null).Select(pair => pair.Value!).ToArray();
+                .Where(pair => pair.Value != null).Select(pair => pair.Key).ToArray();
             var capacity = GeuttunDeckGrid.For(state).Capacity;
             if (children.Length >= capacity)
                 throw new InvalidOperationException($"키 폴더에는 키를 {capacity - 1}개까지 넣을 수 있어요.");
 
-            var group = new GeuttunDeckPage(NewId(), DefaultGroupName,
-                children.Select((key, index) => (key, slot: index + 1)).ToDictionary(pair => pair.slot, pair => pair.key),
-                Group: new());
-            foreach (var slot in expected.Keys) page.Keys.Remove(slot);
+            var group = new GeuttunDeckPage(NewId(), DefaultGroupName, new(), Group: new());
+            for (int i = 0; i < children.Length; i++)
+                RelocateKey(page, children[i], group, i + 1, reserved);
             page.Keys[first] = new(DefaultGroupName, "group", group.Id, "#25413D", "folder");
             state.Pages.Add(group);
             return "키 폴더 만들기";
-        }, registration: true);
+        }, registration: true, protectedSlots: reserved);
     }
 
     internal GeuttunDeckState OpenGroup(string profileId, string pageId, int slot, GeuttunDeckKey key) => displayed = Load(state =>

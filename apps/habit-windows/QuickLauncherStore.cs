@@ -293,15 +293,25 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
+    internal LauncherState Merge(long revision, string fromGroup, string toGroup)
     {
-        var from = Find(groups, fromGroup);
-        var to = Find(groups, toGroup);
-        if (from.Id == to.Id) return false;
-        to.Items.AddRange(NewItems(from.Items, to.Items));
-        groups.Remove(from);
-        return true;
-    });
+        // A merge removes the source identity. Do not leave a linked deck button dangling.
+        var snapshot = Read();
+        if (snapshot.Revision != revision) throw new InvalidOperationException(Stale);
+        if (LinkedDeck.UsesLauncherGroup(snapshot.ActiveProfileId + "/" + fromGroup))
+            throw new InvalidOperationException("그뚠뎃에 연결된 그룹이에요. 가장자리로 끌어 순서만 바꿀 수 있어요.");
+        return Access(revision, groups =>
+        {
+            var from = Find(groups, fromGroup);
+            var to = Find(groups, toGroup);
+            if (from.Id == to.Id) return false;
+            if (from.Workspace != null || to.Workspace != null)
+                throw new InvalidOperationException("작업 환경은 다른 그룹과 합칠 수 없어요. 빈칸으로 옮겨 주세요.");
+            to.Items.AddRange(NewItems(from.Items, to.Items));
+            groups.Remove(from);
+            return true;
+        }, destructive: true);
+    }
 
     internal LauncherState Reorder(long revision, string sourceId, string targetId, bool after) => Access(revision, groups =>
     {

@@ -52,8 +52,7 @@ internal sealed class QuickLauncherArrangement
         internal bool? Edge(Point local)
         {
             var along = (local - new Point(Bounds.Width / 2, Bounds.Height / 2)) * Advance;
-            var threshold = Math.Max(6,HalfSpan - 8);
-            return along <= -threshold ? false : along >= threshold ? true : null;
+            return LauncherSlotShortcuts.InsertAfter(.5 + along / (2 * HalfSpan));
         }
     }
 

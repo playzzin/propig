@@ -138,6 +138,7 @@ internal sealed partial class GeuttunDeckView
             writeClipboard(data);
             if (!IsLoaded || !current()) return;
             copiedBinding = null;
+            RefreshDragSource();
             copiedProfiles = copy;
             var label = ids.Count == 1 ? $"‘{saved.Profiles[0].Name}’" : $"프로필 {ids.Count}개";
             Say($"✓ {label} 복사됨 · Ctrl+V로 새 프로필 만들기");

@@ -158,6 +158,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         StopAppSwitch();
         rememberedPages.Clear();
         clip = null;
+        PaintCutMark();
         lastEdit = null;
         lifetime++;
         ClearLayoutEditing(); CloseDockWindows();
@@ -333,6 +334,14 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     {
         if (busy || !Valid(at) || retry != null &&
             (!ReferenceEquals(retryGroup,retry) || retry.At != at || retry.Group != groupId)) return;
+        // The non-modal confirmation can lose focus to its owner. Enter or Space on
+        // the dock underneath must not start a program while removal is pending.
+        if (removalCancel is { IsVisible: true } cancel)
+        {
+            ManagerWindow?.Activate();
+            cancel.Focus();
+            return;
+        }
         if(compact && editingLayout) { Say("배치 편집을 마치면 바로가기를 열 수 있습니다."); return; }
         var identity = (groupId, index);
         var now = Stopwatch.GetTimestamp();
