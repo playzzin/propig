@@ -637,6 +637,44 @@ internal static partial class QuickLauncherChecks
             var staleConfirm=Find<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete");
             Click(Find<ButtonBase>(sheet,"QuickLauncherProfileCancelDelete"));Pump();Click(staleConfirm);Pump();
             Check(store.Read().Profiles.Count==2,"A canceled destructive control cannot be invoked after the form changes.");
+            var deck = store.LinkedDeck;
+            var deckId = deck.ActiveProfile(deck.Read());
+            var page = deck.LinkPages().First(p => p.Vacant.Length != 0);
+            int slot = page.Vacant[0];
+            deck.SetKey(page.Page, slot, new("연결", "launcher-group", original + "/" + group, "#23584F", "grid"));
+            PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + original), Key.Delete);
+            Until(() => Locate<TextBlock>(sheet, "QuickLauncherProfileLinked")?.IsVisible == true);
+            Check(Find<TextBlock>(sheet,"QuickLauncherProfileLinked").Text.Contains($"{slot+1}번") &&
+                Find<TextBlock>(sheet,"QuickLauncherActiveSummary").Text.Contains(seeded.Profiles.Single().Name) &&
+                (SystemParameters.HighContrast || Locate<Image>(sheet, "QuickLauncherSheetPortrait-geuttun-basic")?.IsVisible == true) &&
+                store.Read().ActiveProfileId == second, "Name the selected inactive profile, the page and the key without switching.");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-linked-key.png");
+            Click(Find<ButtonBase>(sheet, "QuickLauncherProfileCancelDelete"));Pump();
+            deck.SetKey(page.Page, slot, null);
+            deck.SetLauncherProfile(deckId, second);
+            PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second), Key.Delete);
+            Until(() => Locate<TextBlock>(sheet, "QuickLauncherProfileLinked")?.IsVisible == true);
+            var recheck = Find<ButtonBase>(sheet, "QuickLauncherProfileRecheck");
+            Check(Locate<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete") == null &&
+                Find<TextBlock>(sheet, "QuickLauncherProfileLinked").Text.Contains("연결 안 함") &&
+                (SystemParameters.HighContrast || Locate<Image>(sheet, "QuickLauncherSheetPortrait-geuttun-wave")?.IsVisible == true) &&
+                recheck.ActualHeight >= 44 && recheck.ActualWidth >= 100 &&
+                Find<ButtonBase>(sheet, "QuickLauncherProfileCancelDelete").ActualHeight >= 44,
+                "Show the link and retry path instead of offering a destructive command.");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-linked-profile.png");
+            deck.SetLauncherProfile(deckId, null);
+            Click(recheck);
+            Until(() => Locate<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete")?.IsVisible == true);
+            Check(store.Read().Profiles.Count == 2, "Rechecking never implies delete.");
+            GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-unlinked-profile.png");
+            var confirmation = Find<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete");
+            deck.SetLauncherProfile(deckId, second);
+            Click(confirmation);
+            Until(() => Locate<TextBlock>(sheet, "QuickLauncherConfigStatus")?.Text.Contains("연결") == true);
+            Check(store.Read().Profiles.Count == 2, "A link added after confirmation appeared is still protected.");
+            deck.SetLauncherProfile(deckId, null);
+            Find<Expander>(sheet,"QuickLauncherConfigManagement").IsExpanded=true;Pump();
+            Console.WriteLine("PASS linked profile blocks Delete, retry only prompts, linking during confirmation blocks the save.");
             PressDock(Find<ButtonBase>(sheet, "QuickLauncherProfileSelect-" + second), Key.Delete);
             Until(()=>Locate<ButtonBase>(sheet,"QuickLauncherProfileConfirmDelete")?.IsVisible==true);
             Click(Find<ButtonBase>(sheet, "QuickLauncherProfileConfirmDelete"));

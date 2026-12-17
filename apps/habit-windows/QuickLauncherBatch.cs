@@ -22,9 +22,9 @@ internal sealed partial class QuickLauncherStore
         destination ??= source;
         if (action != BatchAction.Copy && destination != source)
             throw new ArgumentException("다른 프로필로 가져가려면 복사를 선택하세요.");
-        if (action == BatchAction.Clear &&
-            LinkedDeck.UsesAnyLauncherGroup(ids.Select(id => source + "/" + id).ToHashSet(StringComparer.Ordinal)))
-            throw new InvalidOperationException("그뚠뎃에 연결한 버튼이 있어요. 연결을 해제하거나 해당 버튼을 선택에서 빼 주세요.");
+        var verifyDeck = action == BatchAction.Clear
+            ? ProtectDeckLinks(ids.Select(id => source + "/" + id).ToHashSet(StringComparer.Ordinal))
+            : null;
         return ProfilesAccess(revision, data =>
         {
             if (source != data.ActiveProfileId) throw new InvalidOperationException(Stale);
@@ -59,6 +59,6 @@ internal sealed partial class QuickLauncherStore
                 data.ManualProfileId = null;
             }
             return true;
-        }, forceBackup: true);
+        }, forceBackup: true, verifyDeck: verifyDeck);
     }
 }

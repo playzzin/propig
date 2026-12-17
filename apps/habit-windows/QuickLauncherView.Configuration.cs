@@ -130,7 +130,7 @@ internal sealed partial class QuickLauncherView
 
         var selected = state.Profiles.FirstOrDefault(p => p.Id == profileAction);
         profileActionPending = creatingProfile || selected != null;
-        DrawSettingsHeader(at, active, Option);
+        DrawSettingsHeader(at, selected ?? active, Option);
         var tabs = new UniformGrid { Columns = 3, Margin = new(-2, 0, -2, 1) };
         form.Children.Add(tabs);
         var sections = new[] { (LauncherTab.Buttons, "버튼"), (LauncherTab.Character, "그뚠이"), (LauncherTab.Profiles, "프로필") };
@@ -522,13 +522,37 @@ internal sealed partial class QuickLauncherView
             }
             if (selected != null && confirmDelete && state.Profiles.Count > 1)
             {
-                Hint($"‘{selected.Name}’ 프로필과 바로가기 {selected.GroupCount}개를 지울까요? 원본 파일과 앱은 그대로 남습니다.");
-                var actions = new WrapPanel();
+                // A long list of inactive profiles would push the reason and
+                // the safe action outside the viewport on a short screen.
+                tabs.Visibility = profiles.Visibility = Visibility.Collapsed;
+                string? blocked;
+                try { blocked = store.LinkedDeck.LauncherLinkNotice(removingProfile: selected.Id); }
+                catch (Exception error) when (Expected(error))
+                {
+                    blocked = "그뚠뎃 연결을 확인할 수 없어 삭제를 멈췄어요. " + GeuttunDeckView.ErrorText(error);
+                }
+                var title = Heading(blocked != null ? $"‘{selected.Name}’ 프로필을 삭제할 수 없어요" : $"‘{selected.Name}’ 프로필을 지울까요?");
+                title.TextWrapping = TextWrapping.Wrap;
+                title.TextTrimming = TextTrimming.None;
+                if (blocked != null)
+                {
+                    var notice = Identify(Hint(blocked), "QuickLauncherProfileLinked", blocked);
+                    AutomationProperties.SetLiveSetting(notice, System.Windows.Automation.AutomationLiveSetting.Polite);
+                }
+                else Hint(selected.GroupCount == 0 ? "등록한 바로가기가 없는 프로필이에요." :
+                    $"바로가기 {selected.GroupCount}개도 함께 지워져요. 원본 파일과 앱은 그대로 남습니다.");
+                var actions = new UniformGrid { Columns = 2, Margin = new Thickness(-2, 6, -2, 0) };
                 form.Children.Add(actions);
-                actions.Children.Add(Option("취소", "QuickLauncherProfileCancelDelete", "프로필 삭제 취소",
+                actions.Children.Add(Option(blocked == null ? "취소" : "목록으로", "QuickLauncherProfileCancelDelete",
+                    blocked == null ? "프로필 삭제 취소" : "프로필 목록으로 돌아가기",
                     () => DrawConfiguration("", null, "QuickLauncherProfileSelect-" + selected.Id)));
-                actions.Children.Add(Option("프로필 삭제", "QuickLauncherProfileConfirmDelete", selected.Name + " 프로필 삭제 확인",
-                    () => ChangeProfile(at, () => store.RemoveProfile(at.Revision, selected.Id), "프로필을 삭제했어요.")));
+                if (blocked != null)
+                    actions.Children.Add(Option("다시 확인", "QuickLauncherProfileRecheck", "그뚠뎃 연결 다시 확인",
+                        () => DrawConfiguration(selected.Name, null, "QuickLauncherProfileCancelDelete", true, selected.Id)));
+                else
+                    actions.Children.Add(Option("프로필 삭제", "QuickLauncherProfileConfirmDelete", selected.Name + " 프로필 삭제 확인",
+                        () => ChangeProfile(at, () => store.RemoveProfile(at.Revision, selected.Id), "프로필을 삭제했어요.")));
+                foreach (Button action in actions.Children) action.MinHeight = 44;
             }
             else if (selected != null)
             {

@@ -56,6 +56,7 @@ internal static partial class QuickLauncherChecks
             }
             CheckPageReturn(temp.FullName);
             CheckCrossWindowHistory(temp.FullName);
+            CheckLinkedRemoval(temp.FullName);
             CheckTransactions(temp.FullName);
             CheckInterruptedGroup(temp.FullName);
             var store = new QuickLauncherStore(temp.FullName, "launcher-choices");
@@ -452,6 +453,55 @@ internal static partial class QuickLauncherChecks
         deck.SetKey(page.Page, slot, new("다른 키", "web", FirstUrl, "#23584F", "grid"));
         Check(store.ReplayEdit(proof, clearAgain).State.Groups.Count == 0, "Unrelated changes must not block redo.");
         Console.WriteLine("PASS launcher undo and redo preserve newly linked deck buttons and paired profiles, unrelated edits stay independent.");
+    }
+
+    private static void CheckLinkedRemoval(string root)
+    {
+        var store = new QuickLauncherStore(root, "linked-removal");
+        var deck = store.LinkedDeck;
+        var state = store.AddProfile(0, "자료");
+        string profile = state.ActiveProfileId;
+        state = store.Add(state.Revision, null, "문서", [Web(FirstUrl)]);
+        string source = state.Groups.Single().Id;
+        state = store.Add(state.Revision, null, "참고", [Web("https://example.org/reference")]);
+        string target = state.Groups.Last().Id;
+        var page = deck.LinkPages().First(p => p.Vacant.Length != 0);
+        int slot = page.Vacant[0];
+        string address = profile + "/" + source;
+        void RejectChange(Action edit, string location)
+        {
+            var launcherBytes = File.ReadAllBytes(store.FilePath);
+            var deckBytes = File.ReadAllBytes(deck.FilePath);
+            try { edit(); throw new Exception("Editing the launcher orphaned a deck link."); }
+            catch (InvalidOperationException e) when (e.Message.Contains("연결") && e.Message.Contains(location)) { }
+            Check(launcherBytes.SequenceEqual(File.ReadAllBytes(store.FilePath)) &&
+                  deckBytes.SequenceEqual(File.ReadAllBytes(deck.FilePath)), "Both saved profiles must be unchanged.");
+        }
+        store.LinkToDeck(state.Revision, profile, source, page, slot, false);
+        string number = $"{slot + 1}번";
+        RejectChange(() => store.Merge(state.Revision, source, target), number);
+        RejectChange(() => store.RemoveProfile(state.Revision, profile), number);
+        Check(store.Merge(state.Revision, source, source).Revision == state.Revision, "Self-merge stays a no-op.");
+        deck.SetKey(page.Page, slot, new("연결", "launcher-group", address, "#23584F", "grid",
+            Hold: new("web", FirstUrl)));
+        deck.AddProfile("다른 프로필");
+        var detail = deck.LauncherLinkNotice(removingProfile: profile);
+        Check(detail?.Contains(page.Name) == true && detail.Contains(page.ProfileName), "Show the inactive profile and page.");
+        RejectChange(() => store.Merge(state.Revision, source, target), number);
+        state = store.SelectProfile(state.Revision, QuickLauncherStore.DefaultProfileId);
+        RejectChange(() => store.RemoveProfile(state.Revision, profile), number);
+        deck.SelectProfile(page.Profile);
+        deck.SetKey(page.Page, slot, null);
+        deck.SetLauncherProfile(page.Profile, profile);
+        RejectChange(() => store.RemoveProfile(state.Revision, profile), "같이 바꿀 런처 프로필");
+        deck.SetLauncherProfile(page.Profile, null);
+        state = store.SelectProfile(state.Revision, profile);
+        state = store.Merge(state.Revision, source, target);
+        Check(state.Groups.Single().Id == target && state.Groups.Single().Items.Count == 2, "Explicitly unlinked group can merge.");
+        state = store.RemoveProfile(state.Revision, profile);
+        Check(state.Profiles.Count == 1 && store.Read().ActiveProfileId == QuickLauncherStore.DefaultProfileId,
+            "Only an unlinked, explicitly confirmed profile is removed.");
+        Console.WriteLine("PASS merge and profile deletion preserve both files for active and inactive deck keys and paired profiles; unlink then retry.");
     }
 
     private static void CheckTransactions(string root)

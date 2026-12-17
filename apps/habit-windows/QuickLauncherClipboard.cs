@@ -41,8 +41,9 @@ internal sealed partial class QuickLauncherStore
     {
         VerifySlot(slot);
         // XL addresses contain the profile as well as the group ID. Don't leave a dead physical key.
-        if (copy.Move && copy.Profile != destination && LinkedDeck.UsesLauncherGroup(copy.Profile + "/" + copy.Group.Id))
-            throw new InvalidOperationException("그뚠뎃에 연결된 버튼이에요. 연결을 유지하려면 다른 프로필에 복사해 주세요.");
+        var verifyDeck = copy.Move && copy.Profile != destination
+            ? ProtectDeckLinks(new HashSet<string>(StringComparer.Ordinal) { copy.Profile + "/" + copy.Group.Id })
+            : null;
         return ProfilesAccess(revision, data =>
         {
             var target = Profile(data, destination);
@@ -66,7 +67,7 @@ internal sealed partial class QuickLauncherStore
                 data.ManualProfileId = null;
             }
             return true;
-        }, forceBackup: copy.Move);
+        }, forceBackup: copy.Move, verifyDeck: verifyDeck);
     }
 
     // Cross-window operations have a single rollback, bound to the exact edit.

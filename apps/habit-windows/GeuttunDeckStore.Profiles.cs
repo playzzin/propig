@@ -78,13 +78,38 @@ internal sealed partial class GeuttunDeckStore
     internal bool UsesLauncherGroup(string target) =>
         UsesAnyLauncherGroup(new HashSet<string>(StringComparer.Ordinal) { target });
 
-    internal bool UsesAnyLauncherGroup(IReadOnlySet<string> targets, IReadOnlySet<string>? profiles = null)
+    internal bool UsesAnyLauncherGroup(IReadOnlySet<string> targets, IReadOnlySet<string>? profiles = null) =>
+        LauncherLinkNotice(targets, profiles) != null;
+
+    // Read inactive layouts and keep the originals of partially supported keys.
+    // Do not switch the active page or alter the editor's snapshot.
+    internal string? LauncherLinkNotice(IReadOnlySet<string>? targets = null,
+        IReadOnlySet<string>? profiles = null, string? removingProfile = null)
     {
-        var state = Load();
-        return profiles is { Count: > 0 } && state.Profiles?.Any(p =>
-                   p.LauncherProfileId is { } id && profiles.Contains(id)) == true ||
-               targets.Count > 0 && PageKeys(LayoutPages(state)).SelectMany(key => key.Actions()).Any(action =>
-                   action is { Action: "launcher-group", Target: { } target } && targets.Contains(target));
+        List<ReservedDeckKey> reserved = [];
+        var state = Load(historyKeys: reserved);
+        var prefix = removingProfile == null ? null : removingProfile + "/";
+        bool PointsToLauncher(GeuttunDeckKey key) => key.Actions().Any(action =>
+            action is { Action: "launcher-group", Target: { } target } &&
+            (targets?.Contains(target) == true || prefix != null && target.StartsWith(prefix, StringComparison.Ordinal)));
+        foreach (var (id, name) in Profiles(state))
+        {
+            var profile = state.Profiles?.FirstOrDefault(p => p.Id == id);
+            if (profile?.LauncherProfileId is { } partner && (partner == removingProfile || profiles?.Contains(partner) == true))
+                return $"그뚠뎃 ‘{name}’과 연결돼 있어요.\n같이 바꿀 런처 프로필 → 연결 안 함";
+            if (prefix == null && targets is not { Count: > 0 }) continue;
+            var pages = id == ActiveProfile(state) ? state.Pages : profile?.Pages ?? [];
+            foreach (var page in pages)
+            {
+                string Location(int slot) =>
+                    $"그뚠뎃 ‘{name}’의 ‘{page.Name}’ {slot + 1}번 키와 연결돼 있어요.\n키 편집에서 연결을 먼저 바꿔 주세요.";
+                foreach (var (slot, key) in page.Keys)
+                    if (PointsToLauncher(key)) return Location(slot);
+                foreach (var hidden in reserved)
+                    if (hidden.Keys == page.Keys && PointsToLauncher(hidden.Original)) return Location(hidden.Slot);
+            }
+        }
+        return null;
     }
 
     internal static bool HasAnimatedIcons(IEnumerable<GeuttunDeckPage> pages) =>

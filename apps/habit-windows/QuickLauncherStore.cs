@@ -77,7 +77,8 @@ internal sealed partial class QuickLauncherStore
     internal LauncherState Read() => ProfilesAccess();
     private const string WorkspaceConflict = "저장한 창 배치와 맞지 않아요. ‘작업 환경 · 화면 변경’에서 대상을 확인해 주세요.";
 
-    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false) =>
+    private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false,
+        EditProof? expected = null, Action? verifyDeck = null) =>
         ProfilesAccess(revision, doc =>
         {
             var groups = Active(doc).Groups;
@@ -92,7 +93,7 @@ internal sealed partial class QuickLauncherStore
                     throw new InvalidOperationException(WorkspaceConflict);
             }
             return true;
-        }, forceBackup:destructive);
+        }, forceBackup: destructive, expected: expected, verifyDeck: verifyDeck);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
@@ -336,15 +337,24 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState Merge(long revision, string fromGroup, string toGroup) => Access(revision, groups =>
+    internal LauncherState Merge(long revision, string fromGroup, string toGroup)
     {
-        var from = Find(groups, fromGroup);
-        var to = Find(groups, toGroup);
-        if (from.Id == to.Id) return false;
-        to.Items.AddRange(NewItems(from.Items, to.Items));
-        groups.Remove(from);
-        return true;
-    });
+        var snapshot = Read();
+        if (snapshot.Revision != revision) throw new InvalidOperationException(Stale);
+        var verifyDeck = fromGroup == toGroup ? null :
+            ProtectDeckLinks(new HashSet<string>(StringComparer.Ordinal) { snapshot.ActiveProfileId + "/" + fromGroup });
+        return Access(revision, groups =>
+        {
+            var from = Find(groups, fromGroup);
+            var to = Find(groups, toGroup);
+            if (from.Id == to.Id) return false;
+            if (from.Workspace != null || to.Workspace != null)
+                throw new InvalidOperationException("작업 환경은 다른 그룹과 합칠 수 없어요. 빈칸으로 옮겨 주세요.");
+            to.Items.AddRange(NewItems(from.Items, to.Items));
+            groups.Remove(from);
+            return true;
+        }, destructive: true, expected: snapshot.SourceProof, verifyDeck: verifyDeck);
+    }
 
     internal LauncherState Reorder(long revision, string sourceId, string targetId, bool after) => Access(revision, groups =>
     {

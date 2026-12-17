@@ -7,6 +7,7 @@ namespace ProPig.Habits;
 internal sealed record LauncherProfile(string Id, string Name)
 {
     internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
+    internal string? Mascot { get; init; }
     internal int GroupCount { get; init; }
     internal IReadOnlyList<string> Apps { get; init; } = [];
 }
@@ -97,7 +98,7 @@ internal sealed partial class QuickLauncherStore
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
         string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
-        Action<ProfilesFile>? inspect = null, EditProof? expected = null)
+        Action<ProfilesFile>? inspect = null, EditProof? expected = null, Action? verifyDeck = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -121,8 +122,10 @@ internal sealed partial class QuickLauncherStore
             bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount);
             protect = () =>
             {
+                verifyDeck?.Invoke();
                 snapshots.ProtectUpgrade(previous, data.Version, input => ReadBackupFile(input).Version);
                 if (!automatic) snapshots.BeforeWrite(whileEditing: true, force: forceBackup || layoutChanged);
+                verifyDeck?.Invoke();
             };
         }
         try
@@ -149,7 +152,7 @@ internal sealed partial class QuickLauncherStore
             {
                 SourcePath = FilePath, SourceProof = written ?? Proof(saved, source), ActiveProfileId = active.Id,
                 Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)
-                    { Layout = p.Layout, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
+                    { Layout = p.Layout, Mascot = p.Mascot, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
                 AppSwitchPaused = saved.AppSwitchPaused, ManualProfileId = saved.ManualProfileId,
                 Layout = active.Layout, ButtonCount = active.ButtonCount, ProfileMascot = active.Mascot
             };
@@ -261,6 +264,22 @@ internal sealed partial class QuickLauncherStore
         return true;
     }, automatic:automatic, expected:expected);
 
+    // Never hold the deck and launcher mutexes together. Check links before
+    // entering the launcher transaction and check the deck stamp again at commit.
+    private Action ProtectDeckLinks(IReadOnlySet<string>? targets = null, string? removingProfile = null)
+    {
+        var stamp = WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath);
+        if (LinkedDeck.LauncherLinkNotice(targets, removingProfile: removingProfile) is { } notice)
+            throw new InvalidOperationException(notice);
+        return () => VerifyDeckStamp(stamp);
+    }
+
+    private void VerifyDeckStamp(WindowsLaunchTarget.FileIdentity? stamp)
+    {
+        if (stamp != WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath))
+            throw new InvalidOperationException("그뚠뎃 연결이 바뀌었어요. 확인한 뒤 다시 시도해 주세요.");
+    }
+
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {
         var profiles = data.Profiles!;
@@ -275,7 +294,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
-    }, forceBackup:true);
+    }, forceBackup: true, verifyDeck: ProtectDeckLinks(removingProfile: id));
 
     internal LauncherState SetProfileMascot(long revision, string mascot) => ProfilesAccess(revision, data =>
     {

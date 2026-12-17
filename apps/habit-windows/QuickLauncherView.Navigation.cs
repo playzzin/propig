@@ -10,25 +10,27 @@ internal sealed partial class QuickLauncherView
 {
     private static readonly FontFamily SheetIcons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-    private void AddSheetPortrait(DockPanel bar, double size)
+    private void AddSheetPortrait(DockPanel bar, double size, string? profileMascot = null)
     {
-        if (!SystemParameters.HighContrast && QuickLauncherCompanion.Supports(appearance.Mascot) &&
-            (readSkinImage == null ? QuickLauncherCompanion.Portrait(appearance.Mascot) : readSkinImage(appearance.Mascot, "portrait")) is { } face)
+        var id = profileMascot ?? appearance.Mascot;
+        if (!SystemParameters.HighContrast && QuickLauncherCompanion.Supports(id) &&
+            (readSkinImage == null ? QuickLauncherCompanion.Portrait(id) : readSkinImage(id, "portrait")) is { } face)
         {
             var mascot = new Image { Source = face, Width = size, Height = size, Margin = new(0, 0, 8, 0), Stretch = Stretch.Uniform,
                 IsHitTestVisible = false };
+            AutomationProperties.SetAutomationId(mascot, "QuickLauncherSheetPortrait-" + id);
             RenderOptions.SetBitmapScalingMode(mascot, BitmapScalingMode.HighQuality);
             bar.Children.Add(mascot);
         }
     }
 
-    private void DrawSettingsHeader(At at, LauncherProfile active, Func<string, string, string, Action, bool, Button> option)
+    private void DrawSettingsHeader(At at, LauncherProfile profile, Func<string, string, string, Action, bool, Button> option)
     {
         if (sheetHeader.Child is not TextBlock title) return;
         title.MinHeight = 0;
         var bar = new DockPanel { Margin = new(11, 10, 44, 1) };
         sheetHeader.Child = bar;
-        AddSheetPortrait(bar, 40);
+        AddSheetPortrait(bar, 40, profile.Mascot ?? accountAppearance.Mascot);
         if (!profileActionPending && (lastEdit ?? redoEdit)?.Revision == at.Revision)
         {
             var history = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -55,7 +57,7 @@ internal sealed partial class QuickLauncherView
         title.FontSize = 15;
         title.Margin = new(0, 0, 0, 2);
         identity.Children.Add(title);
-        var summary = Label($"{active.Name}  ·  바로가기 {active.GroupCount}개", 12, "HabitMuted");
+        var summary = Label($"{profile.Name}  ·  바로가기 {profile.GroupCount}개", 12, "HabitMuted");
         summary.ToolTip = summary.Text;
         identity.Children.Add(Identify(summary, "QuickLauncherActiveSummary", summary.Text));
         bar.Children.Add(identity);

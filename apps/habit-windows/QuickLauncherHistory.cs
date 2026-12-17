@@ -82,7 +82,7 @@ internal sealed partial class QuickLauncherStore
             data.ManualProfileId = before.ManualProfileId;
             data.AppSwitchPaused = before.AppSwitchPaused;
             return true;
-        }, forceBackup: true);
+        }, forceBackup: true, verifyDeck: () => VerifyDeckStamp(deck));
         return (result, inverse!);
     }
 }
