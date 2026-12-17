@@ -235,7 +235,7 @@ internal sealed partial class HabitApp
         var controller = new HabitApp(FirebaseHabits.AppDirectory);
         controller.QueueStartupPanel(panel);
         controller.Attach(app, startup);
-        activation.Listen(app.Dispatcher, controller.ActivatePanel);
+        activation.Listen(app.Dispatcher, controller.ActivatePanel, controller.WindowRequests);
         app.Run();
     }
 

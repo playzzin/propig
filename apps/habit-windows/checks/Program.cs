@@ -39,10 +39,10 @@ if (GeuttunDeckPressLogicChecks.Run(args)) return;
 if (GeuttunDeckAudioKeysChecks.Run(args)) return;
 if (GeuttunDeckActionsChecks.TryRun(args)) return;
 if (GeuttunDeckAutoProfilesChecks.TryRun(args)) return;
-if (args is ["--xl-editor-flow" or "--xl-editor-flow-child"])
+if (args is ["--xl-editor-flow"] or ["--xl-editor-flow-child", "grid" or "navigation" or "editing"])
 {
-    if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.Run(true));
-    else GeuttunDeckEditorFlowChecks.Run(false);
+    if (args.Length == 2) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.RunPart(args[1]));
+    else GeuttunDeckEditorFlowChecks.Run();
     return;
 }
 if (args is ["--xl-registration-view" or "--xl-registration-view-child" or "--xl-shortcut-view" or "--xl-shortcut-view-child"])
@@ -804,7 +804,7 @@ try
         GeuttunDeckLiveChecks.Run();
         GeuttunDeckRegistrationViewChecks.Run(false);
         GeuttunDeckShortcutViewChecks.Run(false);
-        GeuttunDeckEditorFlowChecks.Run(false);
+        GeuttunDeckEditorFlowChecks.Run();
         XLStartScreenChecks.Run();
         XLStartScreenChecks.TryRun(["--deck-edge"]);
         XLStartScreenChecks.TryRun(["--deck-launcher-only"]);

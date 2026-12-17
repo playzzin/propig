@@ -130,7 +130,7 @@ internal sealed partial class DesktopWorkspace
                     localRetry.Start();
                     break;
                 case "workspace-sign-in-failed":
-                    Fail("ProPig 계정에 연결하지 못했습니다. Windows 앱 연결을 갱신해 주세요.", renewConnection: true);
+                    Fail("그뚠뎃 계정에 연결하지 못했습니다. Windows 앱 연결을 갱신해 주세요.", renewConnection: true);
                     break;
                 case "workspace-records-changed" when connected:
                     recordsChanged?.Invoke();

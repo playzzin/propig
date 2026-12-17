@@ -10,7 +10,7 @@ namespace Geuttun.Verify;
 // sign-in, listens on the installed app's activation channel or adds shortcuts.
 internal static class Program
 {
-    private const string Revision = "5";
+    private const string Revision = "6";
     private const string Edition = "20261217-r" + Revision;
     internal const string Badge = "검증용 " + Revision;
     private const string Channel = "geuttun-verification-" + Edition;
@@ -48,7 +48,7 @@ internal static class Program
             if ((root.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Unexpected storage link.");
             var session = new Preview(root.FullName, test);
             app.MainWindow = session.Window;
-            activation?.Listen(app.Dispatcher, id => session.Open(id == WidgetEntry.QuickLauncher.Id));
+            activation?.Listen(app.Dispatcher, id => session.Open(id == WidgetEntry.QuickLauncher.Id), session.WindowRequests);
             if (test)
             {
                 session.Check(launcherFirst, displays);

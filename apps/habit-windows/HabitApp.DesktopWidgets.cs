@@ -120,6 +120,7 @@ internal sealed partial class HabitApp
     }
 
     private bool externalDockAction;
+    internal readonly PcWidgetWindows.OpenRequests WindowRequests = new();
     private readonly List<string> pendingDecks = [];
 
     internal void QueueStartupPanel(string? id)
@@ -127,10 +128,13 @@ internal sealed partial class HabitApp
         if (id == null || !catalog.Accepts(id) || PcWidgetWindows.IsRetiredTarget(id)) return;
         if (id == PcWidgetWindows.StartScreen)
         {
-            if (pendingPanel == null && pendingDecks.Count == 0) pendingStartScreen = true;
+            if ((pendingPanel == null || pendingPanel == WidgetEntry.QuickLauncher.Id) && pendingDecks.Count == 0)
+                pendingStartScreen = true;
             return;
         }
-        pendingStartScreen = false;
+        // The launcher has its own executable. Starting it must not supersede
+        // a separate request to open the deck while account restore is pending.
+        if (id != WidgetEntry.QuickLauncher.Id) pendingStartScreen = false;
         if (WidgetEntry.ById(id) is { } entry && GeuttunDeckRoutes.IsDeck(entry.Surface))
         {
             if (!pendingDecks.Contains(entry.Id)) pendingDecks.Add(entry.Id);
@@ -792,6 +796,9 @@ internal sealed partial class HabitApp
             RefreshLayoutControls();
             if (window.UnloadRequested && !exiting && !suspendingWidgets)
             {
+                WindowRequests.Dismiss(entry.Surface, choices.StartInManager);
+                if (GeuttunDeckRoutes.IsDeck(entry.Surface)) pendingDecks.Remove(entry.Id);
+                if (entry == WidgetEntry.QuickLauncher && pendingPanel == entry.Id) pendingPanel = null;
                 RememberOpen(false);
                 if (memo == null)
                     OfferReopen(uid, entry.Id, entry.Label, () => OpenManagedWidget(entry, activate: true));

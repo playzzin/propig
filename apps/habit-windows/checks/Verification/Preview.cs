@@ -15,6 +15,7 @@ internal sealed partial class Preview
     private readonly GeuttunDeckView deck;
     private readonly WidgetLayoutStore layout;
     private readonly bool test;
+    internal readonly PcWidgetWindows.OpenRequests WindowRequests = new();
     // Trial key transfers stay in this single preview process, including across the two windows.
     private IDataObject? buttonClipboard;
     private readonly TextBlock status = new()
@@ -61,6 +62,7 @@ internal sealed partial class Preview
             if (!args.Cancel && !test && dock?.IsVisible == true)
             {
                 args.Cancel = true;
+                WindowRequests.Dismiss(DesktopSurface.GeuttunXL);
                 Window.Hide();
             }
         };
@@ -151,6 +153,7 @@ internal sealed partial class Preview
         };
         window.Closed += (_, _) =>
         {
+            WindowRequests.Dismiss(DesktopSurface.QuickLauncher);
             dock = null;
             launcher = null;
             view.Dispose();

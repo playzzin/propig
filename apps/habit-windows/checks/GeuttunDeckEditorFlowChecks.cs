@@ -12,9 +12,20 @@ using ProPig.Habits;
 
 internal static partial class GeuttunDeckEditorFlowChecks
 {
-    internal static void Run(bool child)
+    internal static void Run()
     {
-        if (!child) { DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child"); return; }
+        // A round trip on every physical monitor should have its own time budget,
+        // independent of the grid and editing scenarios. Keep the 45 s limit on each.
+        foreach (string part in new[] { "grid", "navigation", "editing" })
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child " + part);
+            Console.WriteLine($"INFO XL editor {part} completed in {elapsed.ElapsedMilliseconds} ms.");
+        }
+    }
+
+    internal static void RunPart(string part)
+    {
         Check(DesktopLayerChecks.OnFixtureDesktop(),"Private fixture desktop required.");
         // Match both app entry points before WPF creates the first HWND. Otherwise a system-DPI
         // fixture reports the primary scale even on a 100% touch display.
@@ -24,6 +35,17 @@ internal static partial class GeuttunDeckEditorFlowChecks
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
         var themes = new WidgetThemeResources(app);
         var root=Directory.CreateTempSubdirectory("xl-editor-flow-");
+        if (part != "editing")
+        {
+            try
+            {
+                if (part == "grid") CheckGridPicker(root.FullName);
+                else if (part == "navigation") CheckNavigationAndCharacter(root.FullName, themes);
+                else throw new ArgumentOutOfRangeException(nameof(part));
+            }
+            finally { app.Shutdown(); root.Delete(true); }
+            return;
+        }
         var runs=0;
         var store=new GeuttunDeckStore(root.FullName,null,GeuttunDeckKind.XL){SendHotkey=(_,_)=>{runs++;return "✓";}};
         var page=store.AddPage("모아보기").ActivePageId;
@@ -58,9 +80,6 @@ internal static partial class GeuttunDeckEditorFlowChecks
             host.Show();
             host.Activate();
             Pump();
-            CheckGridPicker(root.FullName);
-            CheckNavigationAndCharacter(root.FullName, themes);
-            host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
             var tiles = Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions");
