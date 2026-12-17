@@ -117,10 +117,18 @@ internal sealed partial record WindowsLaunchTarget(string Executable, string? Fo
 
     internal static FileIdentity? ReadFileIdentity(string path)
     {
+        // FileStream handles long local paths even when the host has not
+        // opted in to long Win32 paths. Re-open the very same path when
+        // verifying a staged profile. Keep the reparse-point checks intact.
+        if (path.Length >= 260 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
+            path = @"\\?\" + Path.GetFullPath(path);
         using var handle = OpenLocal(path);
-        return TryIdentity(handle, out var id, out var attributes) &&
-            (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? id : null;
+        return ReadFileIdentity(handle);
     }
+
+    internal static FileIdentity? ReadFileIdentity(SafeFileHandle handle) =>
+        TryIdentity(handle, out var id, out var attributes) &&
+        (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? id : null;
 
     private static bool TryIdentity(SafeFileHandle handle, out FileIdentity identity, out FileAttributes attributes)
     {

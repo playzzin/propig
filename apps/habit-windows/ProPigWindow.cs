@@ -85,6 +85,15 @@ internal sealed partial class ProPigWindow : Window
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
     internal bool UnloadRequested { get; private set; }
     internal event Action? WidgetCollapseChanged;
+    internal event Action? ClosingAccepted;
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        // Run after every veto (including an unsaved editor), before the HWND
+        // disappears. A new activation can arrive while Closed is still pending.
+        if (!e.Cancel) ClosingAccepted?.Invoke();
+    }
 
     public ProPigWindow(string title, double width, double height, string? surfaceName = null, string closeButtonLabel = "닫기")
     {
@@ -154,6 +163,7 @@ internal sealed partial class ProPigWindow : Window
         get
         {
             if (deckHome != null) return deckHome.Bounds;
+            using var coordinates = HabitApp.UseMonitorDpi();
             var bounds = RestoreBounds;
             if (IsWidgetCollapsed && !bounds.IsEmpty)
             {
@@ -166,9 +176,11 @@ internal sealed partial class ProPigWindow : Window
 
     internal bool WidgetWasMaximized => deckHome?.Maximized ?? (IsWidgetCollapsed ? expandedMaximized : WindowState == WindowState.Maximized);
 
-    internal bool RestoreWidgetGeometry(Rect bounds, WidgetMonitorAnchor? anchor, Rect originalWork, bool maximized)
+    internal bool RestoreWidgetGeometry(Rect bounds, WidgetMonitorAnchor? anchor, Rect originalWork, bool maximized,
+        double? preferredLauncherZoom = null)
     {
-        var monitors = WidgetMonitors();
+        using var coordinates = HabitApp.UseMonitorDpi();
+        var monitors = WidgetMonitors(identifyDisplays: anchor?.StableId != null);
         var saved = WidgetMonitor.Restore(new DesktopWidgetPlacement
             { Left = bounds.Left, Top = bounds.Top, MonitorAnchor = anchor }, monitors);
         var monitor = saved?.Monitor ?? monitors.FirstOrDefault(screen => screen.Handle == GetMonitor(this))
@@ -176,7 +188,9 @@ internal sealed partial class ProPigWindow : Window
         var work = monitor?.Work ?? SystemParameters.WorkArea;
         var recover = saved == null || work != originalWork;
         var size = recover ? new Size(Math.Min(bounds.Width, work.Width), Math.Min(bounds.Height, work.Height)) : bounds.Size;
-        var fitted = new Rect(saved?.Position ?? bounds.TopLeft, size);
+        if (HasLauncherDock && preferredLauncherZoom is >= .5 and <= 3)
+            size = Scaled(launcherOpen, preferredLauncherZoom.Value);
+        var fitted = new Rect(saved?.Position ?? bounds.TopLeft, HasLauncherDock ? FitLauncherRectangle(size, work.Size) : size);
         if (recover) fitted = WidgetMonitor.Fit(work, fitted);
         SetWidgetSize(size, work);
         Left = fitted.Left;
@@ -189,6 +203,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal void SetWidgetSize(Size size, Rect work)
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         ExitDeckFullscreen();
         WindowState = WindowState.Normal;
         if (HasLauncherDock)
@@ -372,6 +387,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal Rect MonitorWorkArea()
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         if (ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return SystemParameters.WorkArea;
         var work = monitor.WorkPixels;
         var dpi = VisualTreeHelper.GetDpi(this);
@@ -387,6 +403,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal static IReadOnlyList<WidgetMonitor> WidgetMonitors(bool identifyDisplays = false)
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         var ids = identifyDisplays ? WindowsLaunchMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
         var monitors = new List<WidgetMonitor>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
@@ -416,12 +433,16 @@ internal sealed partial class ProPigWindow : Window
             : null;
     }
 
-    internal static Rect WidgetScreenBounds(Window window) =>
-        GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds) ? bounds.Rectangle : Rect.Empty;
+    internal static Rect WidgetScreenBounds(Window window)
+    {
+        using var coordinates = HabitApp.UseMonitorDpi();
+        return GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds) ? bounds.Rectangle : Rect.Empty;
+    }
 
     internal WidgetMonitorAnchor? CaptureMonitorAnchor(Rect bounds)
     {
         if (deckHome != null) return deckHome.Anchor;
+        using var coordinates = HabitApp.UseMonitorDpi();
         var hwnd = new WindowInteropHelper(this).Handle;
         var dpi = GetDpiForWindow(hwnd);
         if (dpi == 0 || ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return null;
@@ -444,6 +465,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal void MoveToWidgetMonitor(WidgetMonitor monitor, Rect bounds)
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         ExitDeckFullscreen();
         Width = bounds.Width;
         Height = bounds.Height;
@@ -453,6 +475,7 @@ internal sealed partial class ProPigWindow : Window
     // Mixed scaling can map the same WPF coordinates onto two physical displays.
     private void PositionOnMonitor(WidgetMonitor monitor, Rect bounds, bool clamp = true)
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         var hwnd = new WindowInteropHelper(this).Handle;
         var work = monitor.WorkPixels;
         int width = (int)Math.Round(bounds.Width * monitor.Scale), height = (int)Math.Round(bounds.Height * monitor.Scale);

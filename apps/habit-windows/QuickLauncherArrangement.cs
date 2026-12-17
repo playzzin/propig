@@ -70,46 +70,116 @@ internal sealed class QuickLauncherArrangement
     internal double ProfileOffset => (HubDiameter + HubGap) / 2;
 
     internal const double FrameMargin = 8, HeaderHeight = 35, PageHeight = 28, SettingsHeight = 28;
+    internal const double PanelTarget = 46;
     internal double ShellWidth => Math.Max(138,Size.Width+16);
+    internal double PanelWidth(bool touch) => touch ? Math.Max(168, ShellWidth) : ShellWidth;
     // A single profile needs no selector. Leave a small inset under the square dock's portrait.
-    internal double ProfileHeight(bool multiple) => Centered ? 0 : multiple ? HeaderHeight : 8;
-    internal double BottomHeight(bool overflow) => overflow ? PageHeight : Centered ? 0 : 8;
-    internal double ShellHeight(bool multiple, bool overflow) => ProfileHeight(multiple) + Size.Height + BottomHeight(overflow);
+    internal double ProfileHeight(bool multiple, bool touch = false) => Centered ? 0 : !multiple ? 8 : touch ? PanelTarget : HeaderHeight;
+    internal double BottomHeight(bool overflow, bool touch = false) => overflow ? touch ? PanelTarget + 4 : PageHeight : Centered ? 0 : 8;
+    internal double ShellHeight(bool multiple, bool overflow, bool touch = false) =>
+        ProfileHeight(multiple, touch) + Size.Height + BottomHeight(overflow, touch);
 
-    internal static Thickness OpenInsets(string layout, string? mascot)
+    internal static Thickness OpenInsets(string layout, string? mascot, bool touch = false)
     {
         if (layout != "square") return new Thickness();
         return QuickLauncherCompanion.Supports(mascot) ? QuickLauncherCompanion.Insets(mascot, false)
-            : new Thickness(0, SettingsHeight, 0, 0);
+            : new Thickness(0, touch ? PanelTarget : SettingsHeight, 0, 0);
     }
 
-    internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2,
-        StripPadding = 5, StripProfile = 28, StripSectionGap = 4, StripArrow = 17, StripSplit = 2*StripArrow;
-    internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
-    internal static int PagesFor(LauncherState? state)
+    internal const double StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2, StripSectionGap = 4;
+    internal const double StripProfileFace = 23, StripProfileArrow = 20, StripArrowDepth = 19;
+    internal readonly record struct CompactRail(double Start, double Header, double Divider, double Page, double End)
     {
-        int per = Math.Clamp(state?.ButtonCount ?? 4,1,12);
-        int last = state?.Groups.Select(g=>g.Slot ?? -1).DefaultIfEmpty(-1).Max() ?? -1;
+        internal double Length => Start + Header + Divider + (Page > 0 ? 1 + 2 * Page : 0) + End;
+    }
+
+    // Use the existing margins for the arrows. Keep the total length of each
+    // saved frame (42, 48, 80 or 86 DIP in addition to the actual shortcut row).
+    internal static CompactRail Rail(bool horizontal, bool profiles, bool pages)
+    {
+        if (!profiles) return pages ? new(3, 24, 1, 24, 3) : new(5, 28, StripSectionGap, 0, 5);
+        double page = pages ? StripArrowDepth : 0;
+        double end = pages ? 2 : 3;
+        return horizontal ? new(3, 2 * StripProfileArrow, 2, page, end)
+            : new(2, StripProfileFace + StripArrowDepth, 1, page, end);
+    }
+    internal static bool IsStrip(string? layout) => layout is "vertical" or "horizontal" || layout == null;
+    private static int LastSlot(LauncherState? state)
+    {
+        int last = -1;
+        if (state != null)
+            foreach (var group in state.Groups) last = Math.Max(last, group.Slot ?? -1);
+        return last;
+    }
+
+    internal static int PagesFor(LauncherState? state, int? perScreen = null)
+    {
+        int per = Math.Clamp(perScreen ?? state?.ButtonCount ?? 4,1,12);
+        int last = LastSlot(state);
         return Math.Clamp(Math.Max(0,last)/per+1,1,(QuickLauncherStore.MaxGroups+per-1)/per);
     }
     internal static bool HasOverflow(LauncherState? state) => PagesFor(state)>1;
 
+    // Retain the user's chosen button size on short displays. Rows are a
+    // viewport preference, never a new slot assignment or profile write.
+    internal static int VisibleCount(LauncherState? state, Size room, bool touch = false)
+    {
+        int requested = Math.Clamp(state?.ButtonCount ?? 4, 1, 12);
+        if (state == null || room.IsEmpty) return requested;
+        int last = LastSlot(state);
+        if (!IsStrip(state.Layout))
+        {
+            if (!touch || room.Width <= 0 || room.Height <= 0) return requested;
+            // Natural room already divides out the user's zoom. Keep profile and page actions
+            // as large as the shortcuts. Include the page footer if the last slot moves off page.
+            double best = 0;
+            int result = requested;
+            for (int n = requested; n > 0; n--)
+            {
+                var size = Desired(state.Layout, n, QuickLauncherSkins.DefaultMascot, false,
+                    state.Profiles.Count > 1, last >= n, true);
+                double fit = Math.Min(room.Width / size.Width, room.Height / size.Height);
+                // The wide preset can be restored at 128% after pixel rounding.
+                // Allow half a DIP for the final physical pixel at a 44 DIP target.
+                if (fit * PanelTarget * ProPigWindow.LauncherTouchThreshold >= 44 - .5) return n;
+                if (fit > best) { best = fit; result = n; }
+            }
+            return result;
+        }
+        bool horizontal = state.Layout == "horizontal";
+        double span = horizontal ? room.Width : room.Height;
+        if (!double.IsFinite(span) || span <= 0) return requested;
+        for (int n = requested; n > 1; n--)
+        {
+            var size = Desired(state.Layout, n, null, false, state.Profiles.Count > 1, last >= n, touch);
+            if ((horizontal ? size.Width : size.Height) <= span + .25) return n;
+        }
+        return 1;
+    }
+
+    internal const double TouchDivider = 2, TouchSeparation = 1;
+    internal static double CounterSpan(bool horizontal) => horizontal ? 34 : 16;
     internal static Size Desired(string? layout,int buttonCount,string? mascot,bool folded = false,
-        bool multipleProfiles = false,bool overflow = false)
+        bool multipleProfiles = false,bool overflow = false, bool touch = false)
     {
         if(IsStrip(layout))
         {
             if(folded) return new(StripBreadth,StripBreadth);
             int n=Math.Clamp(buttonCount,1,12);
-            double length=n*StripCell+(n-1)*StripGap+2*StripPadding+StripSectionGap+
-                (multipleProfiles?StripSplit:StripProfile)+(overflow?StripSectionGap+StripSplit:0);
+            // At the wide preset even the portrait and paging controls get a full
+            // cell. A 12-button dual-profile strip still fits 672 DIPs at 130%.
+            double chrome = touch
+                ? 2 * StripRim + TouchDivider + StripCell + (multipleProfiles ? StripCell + TouchSeparation : 0) +
+                    (overflow ? TouchDivider + 2 * StripCell + CounterSpan(layout == "horizontal") : 0)
+                : Rail(layout == "horizontal", multipleProfiles, overflow).Length;
+            double length = n * StripCell + (n - 1) * StripGap + chrome;
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }
-        var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot);
+        var inset = folded ? QuickLauncherCompanion.Insets(mascot,true) : OpenInsets(layout!,mascot,touch);
         if (folded) return new(74+inset.Left+inset.Right,50+inset.Top+inset.Bottom);
-        var dimensions=Create(layout,buttonCount,multipleProfiles);
-        return new(dimensions.ShellWidth+FrameMargin*2+inset.Left+inset.Right,
-            dimensions.ShellHeight(multipleProfiles,overflow)+FrameMargin*2+inset.Top+inset.Bottom);
+        var dimensions=Create(layout,buttonCount,multipleProfiles,touch);
+        return new(dimensions.PanelWidth(touch)+FrameMargin*2+inset.Left+inset.Right,
+            dimensions.ShellHeight(multipleProfiles,overflow,touch)+FrameMargin*2+inset.Top+inset.Bottom);
     }
 
     // Before the character took over the toolbar, a strip ended in a 21 DIP menu and
@@ -146,6 +216,7 @@ internal sealed class QuickLauncherArrangement
             // Both patterns are built around (0,0), including single and partially filled rings.
             var x = Math.Ceiling(Math.Max(-union.Left, union.Right) + 5);
             var y = Math.Ceiling(Math.Max(-union.Top, union.Bottom) + 5);
+            if (layout == "honeycomb" && hubProfile) y = Math.Max(65, y);
             if (layout == "radial") x = y = Math.Ceiling((slots[0].Center - new Point()).Length + 28);
             union = new(-x,-y,2*x,2*y);
         }
@@ -158,17 +229,17 @@ internal sealed class QuickLauncherArrangement
         Size = new(Math.Ceiling(union.Width),Math.Ceiling(union.Height));
     }
 
-    // Only the two centered layouts have a second geometry. No profile data is cached.
-    private static readonly ConcurrentDictionary<(string Layout, int Count, bool Hub), QuickLauncherArrangement> Designs = new();
-    internal static QuickLauncherArrangement Create(string? value,int count, bool multipleProfiles = false)
+    // Cache only layout geometry. Touch hubs reserve a separate row for the profile.
+    private static readonly ConcurrentDictionary<(string Layout, int Count, bool Hub, bool Touch), QuickLauncherArrangement> Designs = new();
+    internal static QuickLauncherArrangement Create(string? value,int count, bool multipleProfiles = false, bool touch = false)
     {
         var layout = value is "horizontal" or "honeycomb" or "square" or "radial" ? value : "vertical";
         count = Math.Clamp(count,1,12);
         var hub = multipleProfiles && layout is "radial" or "honeycomb";
-        return Designs.GetOrAdd((layout, count, hub), static key => Build(key.Layout, key.Count, key.Hub));
+        return Designs.GetOrAdd((layout, count, hub, hub && touch), static key => Build(key.Layout, key.Count, key.Hub, key.Touch));
     }
 
-    private static QuickLauncherArrangement Build(string layout, int count, bool hubProfile)
+    private static QuickLauncherArrangement Build(string layout, int count, bool hubProfile, bool touch)
     {
         double side = IsStrip(layout) ? StripCell : 46;
         double gap = IsStrip(layout) ? StripGap : 6;
@@ -184,7 +255,12 @@ internal sealed class QuickLauncherArrangement
         {
             double radius = count == 1 ? 50 : Math.Max(50,(side+8)/(2*Math.Sin(Math.PI/count)));
             // Axial buttons can sit closer to the hub. Diagonals need clearance at the capsule corners.
-            if (hubProfile) radius = Math.Max(count is 1 or 2 or 4 ? 68 : 82, radius);
+            if (hubProfile)
+            {
+                bool axial = count is 1 or 2 or 4;
+                double clearance = touch ? (axial ? 72 : 92) : (axial ? 68 : 82);
+                radius = Math.Max(clearance, radius);
+            }
             for (var i=0;i<count;i++)
             {
                 var theta = -Math.PI/2 + 2*Math.PI*i/count;
@@ -203,12 +279,14 @@ internal sealed class QuickLauncherArrangement
                 for(int i=0;i<n;i++)
                 {
                     double theta=-Math.PI/2+(ring==0 ? Math.PI/6 : 0)+Math.Round(6d*i/n)*Math.PI/3;
+                    // Two touch keys fit beside a tall profile selector on very short displays.
+                    if (touch && count <= 2) theta = i * Math.PI;
                     double cx=radius*Math.Cos(theta), cy=radius*Math.Sin(theta);
                     if (hubProfile)
                     {
                         // Stretch only the central cell. Keep the stagger, pitch and slot order.
                         if (Math.Abs(cy)<1) cx=Math.CopySign(72,cx);
-                        else cy=Math.CopySign(Math.Abs(cy)>80 ? 109 : 64,cy);
+                        else cy = Math.CopySign((touch ? 76 : 64) + (Math.Abs(cy) > 80 ? 45 : 0), cy);
                     }
                     Slot(cx-width/2,cy-height/2,width,height,
                         new(-Math.Sin(theta),Math.Cos(theta)),hex:true);

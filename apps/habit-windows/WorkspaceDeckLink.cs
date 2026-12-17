@@ -53,9 +53,10 @@ internal sealed partial class GeuttunDeckStore
 
 internal sealed partial class QuickLauncherStore
 {
-    internal void LinkToDeck(long revision,string profile,string id,LinkPage page,int slot,bool copy)
+    internal void LinkToDeck(long revision,string profile,string id,LinkPage page,int slot,bool copy, EditProof? expected = null)
     {
         var state=Destination(revision,profile);
+        if (expected != null && state.SourceProof != expected) throw new HistoryConflict();
         if(state.ActiveProfileId!=profile) throw new InvalidOperationException(Stale);
         var original=Find(state.Groups,id);
         if(original.Items.Count==0) throw new InvalidOperationException(Stale);
@@ -64,10 +65,10 @@ internal sealed partial class QuickLauncherStore
         if(copy)
         {
             if(state.Groups.Count>=MaxGroups) throw new InvalidOperationException("독립 사본을 만들 런처 빈칸이 없습니다.");
-            var undo=UndoForNextEdit(revision);
             var free=FreeInOrder(state.Groups,1).First();
             var clone=original with {Name=ShortName(original.Name," 복사본")};
-            var updated=PlaceButton(revision,new(profile,clone,false),profile,free);
+            var (updated, undo) = ReversibleEdit(
+                () => PlaceButton(revision, new(profile, clone, false), profile, free), state.SourceProof);
             group=updated.Groups.Single(g=>g.Slot==free);
             rollback=undo;
         }
@@ -218,7 +219,7 @@ internal sealed partial class QuickLauncherView
         try
         {
             LauncherWorkspaceSession.Host?.LinkReady(store,false);
-            store.LinkToDeck(at.Revision,state!.ActiveProfileId,group.Id,target,selected,copy.IsChecked==true);
+            store.LinkToDeck(at.Revision,state!.ActiveProfileId,group.Id,target,selected,copy.IsChecked==true,at.SourceProof);
             LauncherWorkspaceSession.Host?.LinkReady(store,true);
             Reload();
             Say($"{target.Name} {selected+1}번 키에 연결했습니다.");

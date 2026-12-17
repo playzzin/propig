@@ -41,8 +41,9 @@ internal sealed partial class QuickLauncherStore
     {
         VerifySlot(slot);
         // XL addresses contain the profile as well as the group ID. Don't leave a dead physical key.
-        if (copy.Move && copy.Profile != destination && LinkedDeck.UsesLauncherGroup(copy.Profile + "/" + copy.Group.Id))
-            throw new InvalidOperationException("그뚠뎃에 연결된 버튼이에요. 연결을 유지하려면 다른 프로필에 복사해 주세요.");
+        var verifyDeck = copy.Move && copy.Profile != destination
+            ? ProtectDeckLinks(new HashSet<string>(StringComparer.Ordinal) { copy.Profile + "/" + copy.Group.Id })
+            : null;
         return ProfilesAccess(revision, data =>
         {
             var target = Profile(data, destination);
@@ -66,19 +67,17 @@ internal sealed partial class QuickLauncherStore
                 data.ManualProfileId = null;
             }
             return true;
-        }, forceBackup: copy.Move);
+        }, forceBackup: copy.Move, verifyDeck: verifyDeck);
     }
 
-    // One-step undo only. A revision written by another window or a later user edit invalidates it.
-    internal Func<LauncherState> UndoForNextEdit(long revision)
+    // Cross-window operations have a single rollback, bound to the exact edit.
+    // Capture the previous file under the same lock as the write.
+    internal (LauncherState Saved, Func<LauncherState> Undo) ReversibleEdit(
+        Func<LauncherState> write, EditProof? expected)
     {
-        var before = Snapshot(revision);
-        return () => ProfilesAccess(checked(revision + 1), data =>
-        {
-            data.Profiles = before.Profiles;
-            data.ActiveProfileId = before.ActiveProfileId;
-            data.ManualProfileId = before.ManualProfileId;
-            return true;
-        }, forceBackup: true);
+        var (saved, before) = RecordEdit(write, expected);
+        if (before == null || saved.SourceProof == null || saved.Revision != before.Proof.Revision + 1)
+            throw new HistoryConflict();
+        return (saved, () => ReplayEdit(saved.SourceProof, before).State);
     }
 }

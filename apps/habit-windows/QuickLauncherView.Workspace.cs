@@ -14,6 +14,7 @@ internal sealed partial class QuickLauncherView
     private async Task SaveWorkspace(At at,LauncherGroup? group=null,int? slot=null)
     {
         if (!Valid(at) || busy) return;
+        if (PreviewExternal != null) { Say(PreviewExternal("창 배치 저장")); return; }
         try
         {
             if (group==null && state!.Groups.Count>=QuickLauncherStore.MaxGroups)
@@ -37,6 +38,7 @@ internal sealed partial class QuickLauncherView
     }
     private void WorkspaceActions(ContextMenu options,At at)
     {
+        if (PreviewExternal != null) return;
         var item=Identify(new MenuItem { Header="현재 작업 환경 저장…" },"QuickLauncherSaveWorkspace","현재 작업 환경 저장");
         item.Click+=(_,_)=>_ = SaveWorkspace(at);
         var actions=Identify(new MenuItem { Header="작업 환경 · 도구" },"QuickLauncherTools","작업 환경 · 도구");

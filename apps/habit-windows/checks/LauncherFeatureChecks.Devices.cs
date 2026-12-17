@@ -105,10 +105,11 @@ internal static partial class LauncherFeatureChecks
                 var move = new WorkspaceDeckPlacement(folded, true);
                 var edgeFrame = new WorkspaceFrame(edge.Id, .05, .04, .90, .88, 1);
                 var disconnected = screens.Where(d => d.Id != edge.Id).ToArray();
-                Pass(move.Place(window, disconnected, edgeFrame) && window.IsWidgetCollapsed && move.Holds(window),
+                Pass(move.Place(window, disconnected, edgeFrame) && window.IsWidgetCollapsed && move.Holds(window) &&
+                    move.WaitingForDisplay && move.Place(window, disconnected, edgeFrame) && move.WaitingForDisplay,
                     "missing display uses a collapsed temporary deck without committing its bounds");
                 Layout();
-                Pass(move.Place(window, screens, edgeFrame) && !window.IsWidgetCollapsed && !move.Holds(window),
+                Pass(move.Place(window, screens, edgeFrame) && !window.IsWidgetCollapsed && !move.Holds(window) && !move.WaitingForDisplay,
                     "reconnect moved the same deck from a simulated missing display to its real monitor");
                 Layout();
                 var back = WorkspaceDeckPlacement.Capture(window, screens)!;
@@ -131,6 +132,14 @@ internal static partial class LauncherFeatureChecks
                 Pass(!fresh.Undo(window, screens) && !fresh.Place(window, screens, edgeFrame) &&
                     WorkspaceFrame.Near(WorkspaceDeckPlacement.Capture(window, screens)!.Fit(edge), manual.Fit(edge)),
                     "manual movement survives both auto-rearrange and undo");
+                var fallback = new WorkspaceDeckPlacement(manual, false);
+                Pass(fallback.Place(window, disconnected, edgeFrame) && fallback.Holds(window), "temporary frame held for reconnect");
+                Layout();
+                window.SetWidgetCollapsed(false);
+                fallback.UserTookOver(window);
+                Layout();
+                Pass(!fallback.Holds(window) && fallback.Released && !fallback.Place(window, screens, edgeFrame) &&
+                    !fallback.Undo(window, screens), "user unfolding the temporary deck releases bounds and cancels later automatic movement");
             }
             else Console.WriteLine("SKIP second display unavailable for deck reconnect");
             window.Close();

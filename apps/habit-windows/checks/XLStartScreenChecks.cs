@@ -22,6 +22,7 @@ internal static class XLStartScreenChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--xl-start-screen"]) { Run(); return true; }
+        if (args is ["--deck-activation"]) { Run(activationOnly: true); return true; }
         if (args is ["--deck-edge" or "--deck-launcher-only"])
         {
             string scenario = args[0] == "--deck-edge" ? "edge" : "pair";
@@ -57,7 +58,7 @@ internal static class XLStartScreenChecks
         return true;
     }
 
-    internal static void Run()
+    internal static void Run(bool activationOnly = false)
     {
         bool Route(string[] args, bool automatic, string? expected) => PcWidgetWindows.LaunchTarget(args, automatic) == expected;
         if (!Route([],false,PcWidgetWindows.StartScreen) || !Route([],true,null) || !Route(["--startup-widgets"],true,null) ||
@@ -66,9 +67,10 @@ internal static class XLStartScreenChecks
             !Route(["--unknown"],false,"main")) throw new InvalidOperationException("Bare starts and explicit activation routes must stay distinct.");
         foreach (var value in new[]{"{}", """{"StartScreen":false}""", """{"StartScreen":"future"}""", """{"StartScreen":["main"]}"""})
             if (JsonSerializer.Deserialize<Choices>(value)!.StartInManager) throw new InvalidOperationException("Legacy or unknown preferences should open XL.");
-        foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"],
+        foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"], ["activation"], ["deck-first"], ["launcher-first"],
                     ["delayed-account"], ["delayed-success"], ["delayed-revoked"], ["delayed-close"], ["delayed-hot"], ["summon"] })
         {
+            if (activationOnly && phases[0] is not ("activation" or "deck-first" or "launcher-first" or "delayed-close")) continue;
             var profile = Directory.CreateTempSubdirectory(Prefix);
             try
             {
@@ -152,15 +154,17 @@ internal static partial class WidgetSessionChecks
         if (phase == "pair") SeedDesktopPair(directory);
         var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
         var automatic = phase is "auto" or "delayed-hot" or "pair";
-        var args = phase switch { "explicit" => new[]{"propig-widgets:quick-launcher"}, "settings" => ["propig-widgets:settings/quick-launcher"],
+        var args = phase switch { "explicit" or "launcher-first" => new[]{"propig-widgets:quick-launcher"}, "settings" => ["propig-widgets:settings/quick-launcher"],
             _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
         controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
+        if (phase == "launcher-first") controller.QueueStartupPanel(PcWidgetWindows.StartScreen);
+        if (phase == "deck-first") controller.QueueStartupPanel(WidgetEntry.QuickLauncher.Id);
         controller.Attach(app,automatic);
         int mainShows = 0;
         app.MainWindow.IsVisibleChanged += (_,_)=>{ if(app.MainWindow.IsVisible) mainShows++; };
         using var receiver = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name);
         Check(receiver.Primary,"The fixture must be the primary process in its isolated scope.");
-        receiver.Listen(app.Dispatcher,id=>{ forwards++; controller.ActivatePanel(id); });
+        receiver.Listen(app.Dispatcher,id=>{ forwards++; controller.ActivatePanel(id); }, controller.WindowRequests);
         Exception? failure = null;
         app.Startup += (_,_)=>app.Dispatcher.InvokeAsync(async () =>
         {
@@ -325,7 +329,12 @@ internal static partial class WidgetSessionChecks
                     "Before refresh, the native XL window must explain its status without binding keys or committing a speculative open.");
                 await SendManual();
                 Check(!controller.SessionRestored && ReferenceEquals(early,XL()),"Repeated activation during refresh must reuse the status window.");
-                if(phase=="delayed-close") { early.RequestClose(); Check(XL()==null,"A pending XL must be closable."); }
+                if (phase == "delayed-close")
+                {
+                    controller.ActivatePanel("geuttun-xl");
+                    early.RequestClose();
+                    Check(XL() == null, "A pending XL must be closable.");
+                }
                 if(phase=="delayed-success") gate.SetResult(new(HttpStatusCode.OK)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new
@@ -363,6 +372,107 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             await WaitFor(()=>controller.SessionRestored,"Guest restore did not finish.");
+            if (phase is "deck-first" or "launcher-first")
+            {
+                Check(XL()?.CurrentDeck != null && Launcher() && mainShows == 0,
+                    "Launching both entry points must keep both windows without showing the manager. Order " + phase);
+                return;
+            }
+            if (phase == "activation")
+            {
+                using (var cold = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name + "-cold"))
+                {
+                    using var sender = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name + "-cold");
+                    Check(cold.Primary && !sender.Primary, "The two entry points must elect a single cold-start owner.");
+                    List<string> opened = [];
+                    await Task.Run(() =>
+                    {
+                        sender.Forward(PcWidgetWindows.StartScreen);
+                        sender.Forward("geuttun-xl/page/next");
+                        sender.Forward(WidgetEntry.QuickLauncher.Id);
+                    });
+                    cold.Listen(app.Dispatcher, opened.Add, new PcWidgetWindows.OpenRequests());
+                    await WaitFor(() => opened.Count >= 2, "Both entry points must survive a slow UI start.");
+                    Check(opened.SequenceEqual([PcWidgetWindows.StartScreen, WidgetEntry.QuickLauncher.Id]),
+                        "Do not replay a hardware request issued before the windows were ready.");
+                    Console.WriteLine("PASS cold activation accepts the deck and launcher before UI startup without replaying a device key.");
+                }
+                var inbox = controller.WindowRequests;
+                void Queue(string id) => inbox.Post(app.Dispatcher, controller.ActivatePanel, id);
+                async Task Drain() => await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                ProPigWindow Dock() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == WidgetEntry.QuickLauncher.Label);
+                await WaitFor(() => XL()?.CurrentDeck != null, "Deck must be ready before a close.");
+                Queue(PcWidgetWindows.StartScreen);
+                Queue("geuttun-xl");
+                Queue("mirabox");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                XL()!.RequestClose();
+                await Drain();
+                Check(XL() == null && Launcher(), "A queued open resurrected the closed deck or lost the other launch.");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                Queue(PcWidgetWindows.StartScreen);
+                Dock().RequestClose();
+                await Drain();
+                Check(!Launcher() && XL()?.CurrentDeck != null, "A stale launcher request survived close or a new app request was dropped.");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                await Drain();
+                Check(Launcher(), "A fresh launch must work immediately.");
+                // The native window can disappear well before WPF finishes cleanup.
+                // A launch from this point on should reopen it, even if a pre-close
+                // activation is still in the dispatcher queue.
+                async Task ReopenWhileClosing(ProPigWindow window, string id, Func<ProPigWindow?> find)
+                {
+                    bool queued = false;
+                    window.IsVisibleChanged += (_, _) =>
+                    {
+                        if (window.IsVisible || queued) return;
+                        queued = true;
+                        Queue(id);
+                    };
+                    Queue(id);
+                    window.RequestClose();
+                    await Drain();
+                    Check(queued && find() is { IsVisible: true } next && !ReferenceEquals(window, next),
+                        $"A new {id} launch after the old window disappeared must survive cleanup.");
+                }
+                await ReopenWhileClosing(Dock(), WidgetEntry.QuickLauncher.Id, () => Launcher() ? Dock() : null);
+                await ReopenWhileClosing(XL()!, PcWidgetWindows.StartScreen, XL);
+
+                var kept = Dock();
+                var pending = new List<string>();
+                void Cancel(object? sender, System.ComponentModel.CancelEventArgs args) => args.Cancel = true;
+                kept.Closing += Cancel;
+                inbox.Post(app.Dispatcher, pending.Add, WidgetEntry.QuickLauncher.Id);
+                kept.RequestClose();
+                kept.Closing -= Cancel;
+                await Drain();
+                Check(ReferenceEquals(kept, Dock()) && kept.IsVisible &&
+                    pending.SequenceEqual([WidgetEntry.QuickLauncher.Id]),
+                    "A cancelled close cannot invalidate a pending launch.");
+                Console.WriteLine("PASS fresh deck and launcher opens during teardown, and cancelled close preserves queued requests.");
+                var deck = XL();
+                var dock = Dock();
+                for (int i = 0; i < 20; i++) { Queue(PcWidgetWindows.StartScreen); Queue(WidgetEntry.QuickLauncher.Id); }
+                await Drain();
+                Check(ReferenceEquals(deck, XL()) && ReferenceEquals(dock, Dock()), "Repeated launches replaced existing windows.");
+                List<string> delivered = [];
+                var separate = new PcWidgetWindows.OpenRequests();
+                void Record(string id) => separate.Post(app.Dispatcher, delivered.Add, id);
+                Record(PcWidgetWindows.StartScreen);
+                Record("geuttun-xl/page/next");
+                Record("main");
+                Record("settings/quick-launcher");
+                Record("geuttun-xl");
+                Record(WidgetEntry.QuickLauncher.Id);
+                separate.Dismiss(DesktopSurface.GeuttunXL, startInManager: true);
+                separate.Dismiss(DesktopSurface.QuickLauncher);
+                Record("geuttun-xl");
+                await Drain();
+                Check(delivered.SequenceEqual([PcWidgetWindows.StartScreen, "geuttun-xl/page/next", "main", "settings/quick-launcher", "geuttun-xl"]),
+                    "Closing both surfaces must preserve the manager, explicit settings, hardware actions and a fresh launch.");
+                Console.WriteLine("PASS closed windows reject older activations, other and fresh opens survive, and 40 repeats reuse the same windows.");
+                return;
+            }
             if (phase == "pair")
             {
                 await WaitFor(() => XL()?.CurrentDeck != null && Launcher(), "Restore deck and launcher together.");

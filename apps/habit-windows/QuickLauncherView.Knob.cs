@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
 
 namespace ProPig.Habits;
@@ -13,11 +12,12 @@ internal sealed partial class QuickLauncherView
     private QuickLauncherKnobHotkeys? knob;
     private string? knobGroup;
     private Path? knobRing;
-    private DispatcherTimer? knobExpiry;
     private bool showingKnob;
     private TextBlock? knobProbe;
     private int knobChecks;
-    private long knobSelectedAt;
+    private long knobSelectedAt, wheelAt;
+    private int pendingWheel;
+    private bool pendingSelection, wheelSelected;
     private static readonly TimeSpan SelectionLifetime = TimeSpan.FromSeconds(7);
     private void ProbeKnob(int? direction)
     {
@@ -38,7 +38,7 @@ internal sealed partial class QuickLauncherView
 
     private void SyncKnob()
     {
-        if (!appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null || recordingDial != null)
+        if (PreviewExternal != null || !appearance.KnobEnabled || !Live || !IsVisible || dockFolded || state == null || recordingDial != null)
         { StopKnob(); return; }
         var keys = appearance.KnobKeys ?? new LauncherKnobKeys();
         if (knob != null && knob.Keys != keys) StopKnob();
@@ -71,30 +71,72 @@ internal sealed partial class QuickLauncherView
         ProbeKnob(null);
         dialBlockedUntil=Environment.TickCount64+(long)settle.TotalMilliseconds;
     }
-    private void ClearKnobSelection()
+    private void ClearKnobSelection(bool continuing = false)
     {
-        knobExpiry?.Stop();
-        if (knobGroup != null)
+        if (knobGroup == null) { pendingWheel = 0; return; }
+        RemoveSelectionRing();
+        if (!continuing || dialHint == null) StopNotice();
+        else
         {
-            if (dockButtons.TryGetValue(knobGroup, out var button)) AutomationProperties.SetItemStatus(button, "");
-            StopNotice();
+            // A page change can replace the portrait while retaining the popup.
+            restorePose?.Invoke();
+            restorePose = null;
         }
+    }
+
+    private void RemoveSelectionRing()
+    {
+        pendingWheel = 0;
+        if (knobGroup != null && dockButtons.TryGetValue(knobGroup, out var button))
+            AutomationProperties.SetItemStatus(button, "");
         if (knobRing?.Parent is Panel parent) parent.Children.Remove(knobRing);
         knobRing = null;
         knobGroup = null;
     }
 
     // Direction zero is a click. Turning never activates or focuses the window.
-    internal bool HandleKnob(int direction)
+    internal bool HandleKnob(int direction) => HandleDial(direction, wheel: false);
+
+    internal bool PressWheel() => HandleDial(0, wheel: true);
+
+    internal bool HandleDockWheel(int delta, bool overButtons)
     {
-        if (DockInputBlocked || Environment.TickCount64<dialBlockedUntil || !compact || !appearance.KnobEnabled || !IsVisible || dockFolded || !Live || state == null ||
+        long now = Environment.TickCount64;
+        if (delta == 0 || DockInputBlocked || now < dialBlockedUntil || busy || !compact || !IsVisible ||
+            dockFolded || !Live || state == null || ManagerWindow != null || menu?.IsOpen == true ||
+            ProgramFinder?.IsOpen == true || importing != null || drag != null || IsMouseCaptureWithin)
+        {
+            pendingWheel = 0;
+            return false;
+        }
+
+        // High-resolution wheels send several small deltas for one step.
+        // Never complete a partial gesture on a different surface or device.
+        bool select = overButtons && appearance.UseWheel;
+        if (pendingSelection != select || now - wheelAt > 500 || Math.Sign(delta) != Math.Sign(pendingWheel))
+            pendingWheel = 0;
+        wheelAt = now;
+        pendingSelection = select;
+        int step = Mouse.MouseWheelDeltaForOneLine;
+        pendingWheel += Math.Clamp(delta, -step, step);
+        if (Math.Abs(pendingWheel) < step) return true;
+        int direction = -Math.Sign(pendingWheel);
+        pendingWheel = 0;
+        return select ? HandleDial(direction, wheel: true) : ChangePage(direction, false);
+    }
+
+    private bool HandleDial(int direction, bool wheel)
+    {
+        if (wheel ? !appearance.UseWheel : !appearance.KnobEnabled || PreviewExternal != null) return false;
+        pendingWheel = 0;
+        if (DockInputBlocked || Environment.TickCount64<dialBlockedUntil || !compact || !IsVisible || dockFolded || !Live || state == null ||
             Window.GetWindow(this) is not { IsEnabled:true, WindowState:not WindowState.Minimized } ||
             busy || editingLayout || menu?.IsOpen == true || ProgramFinder?.IsOpen == true ||
             importing != null || drag != null || highlighted != null || IsMouseCaptureWithin ||
             Mouse.LeftButton == MouseButtonState.Pressed || Position() is not {} at) return false;
         if (ManagerWindow != null)
         {
-            if (!showingConfiguration || knobProbe?.IsVisible != true) return false;
+            if (wheel || !showingConfiguration || knobProbe?.IsVisible != true) return false;
             ProbeKnob(direction);
             return true;
         }
@@ -105,10 +147,11 @@ internal sealed partial class QuickLauncherView
         int index = Array.FindIndex(ordered,g=>g.Id==knobGroup);
         if (direction == 0)
         {
-            if (index < 0) { DockNotice("노브를 돌려 열 항목을 선택하세요.", false); return true; }
-            var id = ordered[index].Id;
-            ClearKnobSelection();
-            _ = Run(at,id,null);
+            if (index < 0) { DockNotice(wheel ? "휠로 열 항목을 먼저 고르세요." : "노브를 돌려 열 항목을 선택하세요.", false); return true; }
+            var selected = ordered[index];
+            _ = Run(at, selected.Id, null, dialLabel: selected.Name);
+            // A rejected duplicate must also consume the selection.
+            if (knobGroup != null) ClearKnobSelection();
             return true;
         }
         if (index < 0)
@@ -120,22 +163,22 @@ internal sealed partial class QuickLauncherView
         else index = (index + Math.Sign(direction) + ordered.Length) % ordered.Length;
         var group = ordered[index];
         int slot = group.Slot!.Value;
-        ClearKnobSelection();
+        ClearKnobSelection(continuing: true);
         RevealAbsolute(slot);
-        if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face) return false;
+        if (!Valid(at) || !dockButtons.TryGetValue(group.Id,out var target) || target.Content is not Grid face)
+        {
+            if (dialHint != null) StopNotice();
+            return false;
+        }
         knobGroup = group.Id;
+        wheelSelected = wheel;
         knobSelectedAt = Stopwatch.GetTimestamp();
         knobRing = new Path { Data = arrangement.Slots[slot % CountPerPage].Face(2.5),
             Stroke = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Accent, StrokeThickness = 3, IsHitTestVisible = false };
         face.Children.Add(knobRing);
-        AutomationProperties.SetItemStatus(target,"노브 선택됨");
-        DockNotice($"{index+1}/{ordered.Length}  ·  {group.Name}  ·  {group.Items.Count}개\n눌러서 열기",false);
-        if (knobExpiry == null)
-        {
-            knobExpiry = new DispatcherTimer { Interval = SelectionLifetime };
-            knobExpiry.Tick += (_,_) => ClearKnobSelection();
-        }
-        knobExpiry.Start();
+        AutomationProperties.SetItemStatus(target, wheel ? "휠로 선택됨" : "노브 선택됨");
+        var hint = wheel ? "휠 또는 Enter로 열기  ·  Esc 취소" : "노브를 눌러 열기  ·  Esc 취소";
+        DockNotice($"{index+1}/{ordered.Length}  ·  {group.Name}  ·  {group.Items.Count}개\n{hint}", false, dialTurn: true);
         return true;
     }
 }

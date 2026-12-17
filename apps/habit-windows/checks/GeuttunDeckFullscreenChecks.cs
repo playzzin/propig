@@ -100,6 +100,11 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Pump();
             var prior = ProPigWindow.WidgetScreenBounds(host);
             Check(ProPigWindow.GetMonitor(host) == display.Handle, "Fixture moved to a secondary display.");
+            var windowDpi = WindowsLaunchMonitor.GetDpiForWindow(hwnd);
+            var visualDpi = VisualTreeHelper.GetDpi(host);
+            Check(windowDpi == Math.Round(display.Scale * 96) &&
+                Math.Abs(visualDpi.DpiScaleX - display.Scale) < .001 && Math.Abs(visualDpi.DpiScaleY - display.Scale) < .001,
+                $"Fullscreen starts in physical monitor coordinates. Display {display.Scale:P0}, HWND {windowDpi}, WPF {visualDpi.DpiScaleX:P0}.");
             ClickToggle();
             Check(host.IsDeckFullscreen && ProPigWindow.WidgetScreenBounds(host) == display.Pixels,
                 $"Fullscreen follows the current monitor at {display.Scale:P0}: {display.Pixels} / {ProPigWindow.WidgetScreenBounds(host)}.");

@@ -195,6 +195,14 @@ internal sealed partial class GeuttunDeckStore
             .Select(p => new MoveTarget(p.Id, p.Name, Vacancies(state, p, reserved))).ToArray();
     }
 
+    private static void RelocateKey(GeuttunDeckPage source, int slot, GeuttunDeckPage target, int next, List<ReservedDeckKey> reserved)
+    {
+        var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
+        if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
+        target.Keys.Add(next, source.Keys[slot]);
+        source.Keys.Remove(slot);
+    }
+
     internal GeuttunDeckState MoveKeys(string profile, string from, string to, IReadOnlyDictionary<int, GeuttunDeckKey> expected,
         MoveTarget? preview = null)
     {
@@ -213,14 +221,8 @@ internal sealed partial class GeuttunDeckStore
             if (free.Length < expected.Count)
                 throw new InvalidOperationException($"‘{target.Name}’ 빈칸 {free.Length}개 · {expected.Count}개가 필요해요. 이동하지 않았습니다.");
             int index = 0;
-            foreach (var (slot, key) in expected.OrderBy(pair => pair.Key))
-            {
-                int next = free[index++];
-                var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
-                if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
-                source.Keys.Remove(slot);
-                target.Keys.Add(next, key);
-            }
+            foreach (var slot in expected.Keys.Order())
+                RelocateKey(source, slot, target, free[index++], reserved);
             state.ActivePageId = target.Id;
             return $"키 {expected.Count}개 페이지 이동";
         }, protectedSlots: reserved);

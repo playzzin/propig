@@ -28,7 +28,7 @@ internal sealed partial class GeuttunDeckView
         if (compact && page != null)
         {
             var trailing = page.Keys.Keys.Where(i => i < buttons.Count).DefaultIfEmpty(-1).Max() + 1;
-            packedFree = trailing < buttons.Count && !IsBackSlot(trailing) ? trailing : FirstFreeSlot();
+            packedFree = trailing < buttons.Count && !IsBackSlot(trailing) && !page.IsReserved(trailing) ? trailing : FirstFreeSlot();
         }
         addSlot = !editing && !appearance.Classic && page is { Background: null }
             ? compact ? packedFree : FirstFreeSlot() : -1;

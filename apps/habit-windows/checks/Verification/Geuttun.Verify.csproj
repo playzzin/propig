@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>../../Assets/ProPig.ico</ApplicationIcon>
+    <AssemblyName>Geuttun.Verify</AssemblyName>
+    <Product>그뚠뎃 · 검증용</Product>
+    <Description>계정 연결 없이 별도 설정으로 키와 런처를 확인합니다.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../HabitWindows.csproj" />
+  </ItemGroup>
+  <!-- Never offer a production entry point or a status submission script in the trial directory. -->
+  <Target Name="OnlyVerificationHost" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.RelativePath)' == 'ProPig.Habits.exe' Or
+                   '%(ResolvedFileToPublish.RelativePath)' == 'ProPig.Habits.deps.json' Or
+                   '%(ResolvedFileToPublish.RelativePath)' == 'ProPig.Launcher.exe' Or
+                   '%(ResolvedFileToPublish.RelativePath)' == 'geuttun-core.exe' Or
+                   '%(ResolvedFileToPublish.RelativePath)' == 'createdump.exe' Or
+                   '%(ResolvedFileToPublish.Extension)' == '.ps1' Or
+                   '%(ResolvedFileToPublish.RelativePath)' == 'ProPig.Habits.runtimeconfig.json'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CheckVerificationEntrypoint" AfterTargets="Publish">
+    <!-- Both apphosts use one self-contained runtime, one local trial profile and one activation channel. -->
+    <Copy SourceFiles="$(PublishDir)Geuttun.Verify.exe" DestinationFiles="$(PublishDir)Geuttun.Launcher.Verify.exe" />
+    <ItemGroup>
+      <Unexpected Include="$(PublishDir)**/*.exe;$(PublishDir)**/*.ps1;$(PublishDir)**/*.cmd;$(PublishDir)**/*.bat"
+                  Exclude="$(PublishDir)Geuttun.Verify.exe;$(PublishDir)Geuttun.Launcher.Verify.exe" />
+    </ItemGroup>
+    <Error Condition="'@(Unexpected)' != '' Or !Exists('$(PublishDir)Geuttun.Verify.exe') Or !Exists('$(PublishDir)Geuttun.Launcher.Verify.exe')"
+           Text="Publish the verification host to a clean directory. Unexpected entry points: @(Unexpected)." />
+  </Target>
+</Project>

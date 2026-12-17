@@ -17,14 +17,17 @@
     <UserControl.Resources>
         <Style x:Key="XlSlot" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/><Setter Property="AllowDrop" Value="True"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="640"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="6000"/>
+            <Setter Property="ToolTipService.BetweenShowDelay" Value="100"/>
             <Setter Property="Margin" Value="2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Foreground" Value="{DynamicResource HabitText}"/><Setter Property="BorderBrush" Value="{DynamicResource WidgetFlatEdge}"/>
             <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceSunken}"/>
             <Setter Property="Template"><Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Grid>
+                    <Grid Background="Transparent">
                         <Border x:Name="Socket" Margin="2" Background="{DynamicResource GeuttunBrushBackground}" CornerRadius="9"/>
-                        <Border x:Name="Cap" Background="{TemplateBinding Background}"
+                        <Border x:Name="Cap" Background="{TemplateBinding Background}" RenderTransformOrigin="0.5,0.5"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9">
                             <Grid>
                                 <Border x:Name="Sheen" IsHitTestVisible="False" CornerRadius="8"/>
@@ -86,7 +89,6 @@
                             <Setter TargetName="Sheen" Property="Background" Value="{DynamicResource DeckLauncherHover}"/>
                         </MultiTrigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Cap" Property="Margin" Value="1"/>
                             <Setter TargetName="Sheen" Property="Background" Value="#22000000"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
@@ -123,8 +125,32 @@
                 </ControlTemplate>
             </Setter.Value></Setter>
         </Style>
+<Style x:Key="DeckKeyHint" TargetType="ToolTip">
+            <Setter Property="MaxWidth" Value="334"/>
+            <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}"/>
+            <Setter Property="Foreground" Value="{DynamicResource HabitText}"/>
+            <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceRaised}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DeckLauncherEdge}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                Padding="11,8" Margin="1" BorderThickness="1" CornerRadius="9">
+                            <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" LineHeight="18"
+                                       Foreground="{TemplateBinding Foreground}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
     <Grid Margin="8,3,8,6" x:Name="Layout">
+        <Grid x:Name="DeckSurface">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition x:Name="ToolColumn" Width="0"/>
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
@@ -144,7 +170,7 @@
             <DockPanel x:Name="ProfileRail" Grid.Column="1" LastChildFill="False">
                 <StackPanel x:Name="ProfileChips" Orientation="Horizontal" VerticalAlignment="Center"
                             AutomationProperties.Name="그뚠뎃 프로필" KeyboardNavigation.DirectionalNavigation="Contained"/>
-                <ComboBox x:Name="XlProfiles" Style="{DynamicResource XlList}" Background="{DynamicResource DeckLauncherSlot}" Width="25" MinHeight="26"
+                <ComboBox x:Name="XlProfiles" Tag="ArrowOnly" Style="{DynamicResource XlList}" Background="{DynamicResource DeckLauncherSlot}" Width="25" MinHeight="26"
                           Visibility="Collapsed" Margin="0,0,4,0" VerticalAlignment="Center" MaxDropDownHeight="300"
                           AutomationProperties.Name="그뚠뎃 프로필 전체 목록" ToolTip="모든 프로필 보기"/>
                 <Button x:Name="NewProfile" Content="＋" Width="27" FontSize="15" Padding="0" Style="{DynamicResource XlNavigation}"
@@ -167,7 +193,7 @@
                     </StackPanel>
                 </Button>
                 <Popup x:Name="FinderPopup" PlacementTarget="{Binding ElementName=FindKey}" Placement="Bottom"
-                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"/>
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="None"/>
                 <Button x:Name="ModelPitch" Style="{DynamicResource XlChip}" Margin="6,0,5,0" Padding="7,3" MinHeight="28" Background="{DynamicResource DeckLauncherSlot}"
                         AutomationProperties.AutomationId="XLGridPicker" ToolTip="현재 프로필의 키 배열 변경">
                     <StackPanel Orientation="Horizontal">
@@ -178,7 +204,7 @@
                     </StackPanel>
                 </Button>
                 <Popup x:Name="GridPicker" PlacementTarget="{Binding ElementName=ModelPitch}" Placement="Bottom" VerticalOffset="4"
-                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="None">
                     <Grid TextElement.Foreground="{DynamicResource HabitText}">
                         <Border Margin="7" Style="{DynamicResource WidgetFlyoutSurface}"/>
                         <StackPanel x:Name="GridPanel" Margin="20" Width="250" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
@@ -209,7 +235,29 @@
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
         </Grid>
-        <StackPanel Grid.Row="2">
+        <StackPanel x:Name="PageActions" Grid.Row="2">
+        <Border x:Name="Welcome" Margin="5,1,5,6" Padding="10,6,6,6" CornerRadius="12"
+                Background="{DynamicResource DeckLauncherPanel}" Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Image x:Name="WelcomeFace" Height="44" Width="52" Stretch="Uniform" Margin="0,0,9,0"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <TextBlock x:Name="WelcomeTitle" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource HabitText}"
+                               TextTrimming="CharacterEllipsis" Text="자주 쓰는 앱을 한곳에 모아 보세요"/>
+                    <TextBlock x:Name="WelcomeHint" FontSize="12" Foreground="{DynamicResource HabitMuted}"
+                               TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+                <Button x:Name="WelcomeLink" Grid.Column="2" Style="{DynamicResource HabitPrimaryButton}" MinHeight="36"
+                        VerticalAlignment="Center" Padding="12,4" Content="웹 링크 추가" AutomationProperties.Name="첫 빈칸에 웹 링크 추가"/>
+                <Button x:Name="WelcomeClose" Grid.Column="3" Style="{DynamicResource XlNavigation}"
+                        MinHeight="36" MinWidth="36" Margin="4,0,0,0" VerticalAlignment="Center"
+                        ToolTip="안내 닫기 · F1로 다시 보기" AutomationProperties.Name="빠른 안내 닫기" Content="×" FontSize="17"/>
+            </Grid>
+        </Border>
         <WrapPanel x:Name="EditorModes" Margin="3,0,3,4" Visibility="Collapsed">
             <Button x:Name="KeyMode" Content="키" Style="{DynamicResource XlChip}" AutomationProperties.Name="키 편집 탭"/>
             <Button x:Name="WidgetMode" Content="위젯" Style="{DynamicResource XlChip}" AutomationProperties.Name="위젯 편집 탭" Margin="4,0,0,0"/>
@@ -237,7 +285,7 @@
                        Foreground="{DynamicResource HabitText}"/>
         </DockPanel>
         </StackPanel>
-        <Grid Grid.Row="3">
+        <Grid x:Name="DeckWorkArea" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -354,15 +402,25 @@
                         </DockPanel>
                     <ScrollViewer x:Name="InspectorViewport" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                         <Grid>
-                            <StackPanel Visibility="{Binding Visibility, ElementName=InspectorEmpty}" Margin="0,10,0,0">
+                            <StackPanel Visibility="{Binding Visibility, ElementName=InspectorEmpty}" Margin="0,5,0,0">
                                 <TextBlock x:Name="InspectorEmpty" Text="편집할 키를 선택하세요." TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
-                                <StackPanel x:Name="EmptyKeyActions" Margin="0,10,0,0">
-                                    <Button x:Name="FirstFreeKey" Style="{DynamicResource HabitPrimaryButton}" MinHeight="32"
-                                            AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
-                                    <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,5,0,0"/>
-                                    <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2,4,2,0"
-                                            AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="실행 그룹 연결…"
-                                            ToolTip="런처의 실행 그룹을 첫 빈 키에 연결해 항목을 한 번에 열기"/>
+                                <StackPanel x:Name="EmptyKeyActions" Margin="0,6,0,0">
+                                    <StackPanel x:Name="FreeSlotActions">
+                                        <UniformGrid x:Name="FirstFreePrimary" Columns="2">
+                                            <Button x:Name="FirstFreeKey" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44" Padding="4,2" Margin="2"
+                                                    AutomationProperties.AutomationId="XLFirstFreeKey" Content="빈 키에 추가"/>
+                                            <Button x:Name="FirstFreeLauncher" Style="{DynamicResource XlChip}" Margin="2" MinHeight="44"
+                                                    AutomationProperties.AutomationId="XLFirstFreeLauncher" Content="실행 그룹 연결…"
+                                                    ToolTip="런처의 실행 그룹을 첫 빈 키에 연결해 항목을 한 번에 열기"/>
+                                        </UniformGrid>
+                                        <UniformGrid x:Name="FirstFreeActions" Columns="3" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <Button x:Name="FullPage" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44"
+                                            Visibility="Collapsed" Content="＋ 페이지 추가…" AutomationProperties.AutomationId="XLFullPage"
+                                            AutomationProperties.Name="새 페이지 추가"/>
+                                    <Button x:Name="FullGrid" Style="{DynamicResource XlChip}" MinHeight="44" Margin="0,5,0,0"
+                                            Visibility="Collapsed" Content="키 배열 변경…" AutomationProperties.AutomationId="XLFullGrid"
+                                            ToolTip="배열을 키워 화면 전용 키 사용"/>
                                 </StackPanel>
                             </StackPanel>
                             <ContentPresenter x:Name="InspectorContent">
@@ -391,9 +449,14 @@
                 </DockPanel>
             </GroupBox>
         </Grid>
-        <Grid x:Name="MonitorRow" Grid.Row="4" Margin="11,7,5,2">
+        <ScrollViewer x:Name="MonitorViewport" Grid.Row="4" Focusable="False"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource HabitScrollBar}"/>
+            </ScrollViewer.Resources>
+        <Grid x:Name="MonitorRow" Margin="11,7,5,2">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
@@ -405,7 +468,7 @@
                 <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
             </StackPanel>
             <Grid x:Name="MonitorSpace" Grid.Column="1">
-                <UniformGrid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
+                <Grid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
                              KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="그뚠뎃 실행 화면"/>
             </Grid>
             <TextBlock x:Name="ScreenNotice" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,3,0,0" VerticalAlignment="Center"
@@ -417,8 +480,7 @@
                           Stretch="Uniform" Data="M0,3 H4 M8,3 H16 M0,11 H9 M13,11 H16 M4,1 H8 V5 H4 Z M9,9 H13 V13 H9 Z"/>
                 </Button>
             </StackPanel>
-        </Grid>
-        <StackPanel Grid.Row="5">
+        <StackPanel x:Name="ActionStatus" Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Center">
         <DockPanel x:Name="LayoutNotice" Margin="3,3,3,0" HorizontalAlignment="Left" LastChildFill="False" Visibility="Collapsed">
             <Button x:Name="UndoNotice" DockPanel.Dock="Right" Content="실행 취소" Style="{DynamicResource XlChip}"
                     AutomationProperties.Name="실행 취소"/>
@@ -432,5 +494,31 @@
                        FontSize="12" Foreground="{DynamicResource HabitMuted}" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
         </StackPanel>
+        </Grid>
+        </ScrollViewer>
+        </Grid>
+        <Border x:Name="ReadProblem" Visibility="Collapsed" Margin="0,2"
+                Background="{DynamicResource HabitWidgetSurface}" CornerRadius="12">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                          VerticalContentAlignment="Center" PanningMode="VerticalOnly" Focusable="False">
+                <StackPanel Margin="14,12" MaxWidth="390" VerticalAlignment="Center">
+                    <Image x:Name="RecoveryPortrait" Height="58" Width="62" Margin="0,0,0,12" Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="저장한 키를 열 수 없어요" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"
+                               Foreground="{DynamicResource HabitText}"/>
+                    <TextBlock x:Name="RecoveryMessage" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"
+                               Margin="0,6,0,16" Foreground="{DynamicResource HabitMuted}" AutomationProperties.LiveSetting="Polite"/>
+                    <UniformGrid Columns="2" MaxWidth="268">
+                        <Button x:Name="ReadAgain" Style="{DynamicResource HabitPrimaryButton}" MinHeight="44"
+                                Margin="0,0,4,0" Content="다시 읽기"/>
+                        <Button x:Name="Recover" Style="{DynamicResource HabitButton}" MinHeight="44"
+                                Margin="4,0,0,0" Content="백업 확인" AutomationProperties.Name="자동 백업에서 복구"
+                                Click="RecoverLayout"/>
+                    </UniformGrid>
+                    <TextBlock Text="복구 전 파일은 별도로 보관해요." Margin="0,12,0,0" TextAlignment="Center"
+                               FontSize="12" Foreground="{DynamicResource HabitMuted}"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </UserControl>

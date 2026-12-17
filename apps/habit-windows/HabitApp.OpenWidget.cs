@@ -93,6 +93,7 @@ internal sealed partial class HabitApp
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
         if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !catalog.CanOpen(entry, uid)) return;
+        using var coordinates = UseMonitorDpi();
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
         {
@@ -138,7 +139,7 @@ internal sealed partial class HabitApp
                 profile != null && profile.Profiles.Count > 1, profile != null && QuickLauncherArrangement.HasOverflow(profile));
             // The original profile's placement file can predate its first v2 group edit.
             window.RestoreLauncherZoom(placement.Width, placement.ScalePercent, profile?.ActiveProfileId == QuickLauncherStore.DefaultProfileId,
-                placement.Height, profile?.Groups.Count ?? 0);
+                placement.Height, profile?.Groups.Count ?? 0, placement.LauncherSizing);
         }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);

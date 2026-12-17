@@ -36,7 +36,11 @@ internal sealed partial class GeuttunDeckView
             KeyViewport.ScrollToHorizontalOffset(KeyViewport.HorizontalOffset - Math.Sign(e.Delta) * 2 * MinimumKeyPitch);
             e.Handled = true;
         };
-        InspectorHost.SizeChanged += (_, _) => FitInspectorScroll();
+        InspectorHost.SizeChanged += (_, _) =>
+        {
+            FitInspectorScroll();
+            KeepEditorVisibleAfterResize();
+        };
         ConfigureInspectorInput();
         ConfigureMultiInspector();
         InspectorUndo.Click += (_, _) => ApplyLayoutHistory(redo: false);
@@ -110,6 +114,8 @@ internal sealed partial class GeuttunDeckView
             InspectorHost.Width = Math.Clamp(ActualWidth - 128, minPanel, InspectorWidth);
         }
         FitKeyViewport();
+        // Use the fixed panel width so a scrollbar cannot flip the column count.
+        if (editing) FirstFreePrimary.Columns = InspectorHost.Width < 258 ? 1 : 2;
         var visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         if (InspectorHost.Visibility == visibility) return;
         var restoreFocus = !editing && InspectorHost.IsKeyboardFocusWithin;
@@ -142,10 +148,36 @@ internal sealed partial class GeuttunDeckView
             }, DispatcherPriority.Loaded);
     }
 
+    private DispatcherOperation? revealResizedField;
+
+    private void KeepEditorVisibleAfterResize()
+    {
+        // The pinned save bar and the fields have separate viewports. Re-evaluate
+        // them after reflow without changing the caret or interfering with scrolling.
+        if (!InspectorViewport.IsKeyboardFocusWithin || revealResizedField is { Status: DispatcherOperationStatus.Pending })
+            return;
+        revealResizedField = Dispatcher.InvokeAsync(() =>
+        {
+            revealResizedField = null;
+            if (!editing || InWidgetSettings || inspector == null || Keyboard.FocusedElement is not TextBox input ||
+                !input.IsVisible || !inspector.Form.Scroll.IsAncestorOf(input)) return;
+            var view = InspectorViewport.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled
+                ? inspector.Form.Scroll : InspectorViewport;
+            if (view.ViewportHeight < input.ActualHeight || !view.IsAncestorOf(input)) return;
+            var field = input.TransformToAncestor(view).TransformBounds(new Rect(input.RenderSize));
+            double inset = Math.Min(5, (view.ViewportHeight - field.Height) / 2);
+            if (field.Bottom > view.ViewportHeight - inset)
+                view.ScrollToVerticalOffset(view.VerticalOffset + field.Bottom - view.ViewportHeight + inset);
+            else if (field.Top < inset)
+                view.ScrollToVerticalOffset(view.VerticalOffset + field.Top - inset);
+        }, DispatcherPriority.Loaded);
+    }
+
     private void FitInspectorScroll()
     {
-        // Keep the toolbar pinned. At short heights the form footer scrolls with the fields.
-        var wholePanel = InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 148;
+        // The quick actions don't have the key form's inner scroll viewer.
+        // Keep their last row reachable at every height, with the toolbar pinned.
+        var wholePanel = inspector == null || InWidgetSettings || HasMultiSelection || InspectorHost.ActualHeight < 148;
         InspectorViewport.Style = wholePanel ? (Style)FindResource("HabitScrollViewer") : null;
         InspectorViewport.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (inspector is { } selected)

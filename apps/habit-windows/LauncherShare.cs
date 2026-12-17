@@ -106,7 +106,7 @@ internal sealed partial class QuickLauncherStore
 {
     internal sealed record ImportReceipt(LauncherState State,Func<LauncherState> Undo);
     internal ImportReceipt ImportShare(long revision,LauncherShare bundle,Dictionary<(int Slot,int Index),LauncherItem> targets,
-        WorkspaceScan? scan,bool applyTheme,bool deck)
+        WorkspaceScan? scan,bool applyTheme,bool deck, EditProof? expected = null)
     {
         var old=ReadAppearance();
         var groups=new List<LauncherGroup>();
@@ -130,8 +130,7 @@ internal sealed partial class QuickLauncherStore
                 Workspace=row.WorkspaceIcon==null?null:new(LauncherWorkspace.Here,row.WorkspaceIcon,seats.ToArray(),row.Focus,null,row.Reconnect) });
         }
         ValidateGroups(groups,true);
-        var undo=UndoForNextEdit(revision);
-        var next=ProfilesAccess(revision,data=>
+        var (next, undo) = ReversibleEdit(() => ProfilesAccess(revision,data=>
         {
             if(data.Profiles!.Count>=MaxProfiles) throw new ArgumentException("프로필 수를 확인하세요.");
             var p=NewProfile(Guid.NewGuid().ToString("N"),AvailableName(data,bundle.Name),groups);
@@ -140,13 +139,13 @@ internal sealed partial class QuickLauncherStore
             SortGroups(p.Groups);
             data.Profiles.Add(p);data.ActiveProfileId=p.Id;data.ManualProfileId=null;
             return true;
-        },forceBackup:true);
+        },forceBackup:true), expected);
         LauncherAppearance? applied=null;
         GeuttunDeckState? added=null;
         string? before=null;
         LauncherState Restore()
         {
-            if(Read().Revision!=next.Revision) throw new InvalidOperationException(Stale);
+            if (Read().SourceProof != next.SourceProof) throw new HistoryConflict();
             if(added!=null) LinkedDeck.UndoLinkedImport(added,before!);
             if(applied!=null && ReadAppearance()==applied) SaveAppearance(old);
             return undo();

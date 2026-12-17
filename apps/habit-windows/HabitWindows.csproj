@@ -12,6 +12,7 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Compile Remove="checks/**" />
     <InternalsVisibleTo Include="ProPig.WidgetChecks" />
+    <InternalsVisibleTo Include="Geuttun.Verify" />
     <Content Include="Submit-ProPigAiStatus.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets/ProPig.ico" />
     <Resource Include="Assets/Launcher/geuttun-*.png" />

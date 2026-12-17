@@ -181,7 +181,7 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
     private static bool ConfirmKey(Window? owner, int index, string label)
     {
         var prompt = $"이 PC의 MiraBox {index + 1}번 키({label})에 등록된 동작을 실행할까요?";
-        return owner != null && MessageBox.Show(owner, prompt, "ProPig · MiraBox", MessageBoxButton.YesNo,
+        return owner != null && MessageBox.Show(owner, prompt, "그뚠뎃 · MiraBox", MessageBoxButton.YesNo,
             MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 

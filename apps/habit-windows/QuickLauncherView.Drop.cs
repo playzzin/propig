@@ -57,7 +57,9 @@ internal sealed partial class QuickLauncherView
     {
         target.AllowDrop = true;
         bool firstVacancy = ReferenceEquals(target,dockMascot) || ReferenceEquals(target,profileName);
-        bool StaleCell() => firstVacancy && (dockFolded || !ReferenceEquals(target, CharacterButton)) ||
+        bool StaleCell() => GroupNamePending ||
+            target is GroupCard { IsDock: false } && (!target.IsVisible || !managerRoot.IsAncestorOf(target)) ||
+            firstVacancy && (dockFolded || !ReferenceEquals(target, CharacterButton)) ||
             observed is {} before && (!Valid(before) || dockFolded || dockList?.IsAncestorOf(target)!=true);
         bool? Edge(DragEventArgs e)
         {
@@ -110,7 +112,10 @@ internal sealed partial class QuickLauncherView
     private DragDropEffects DropEffect(IDataObject data, string? groupId, DragDropEffects allowed, bool? edge, int? emptySlot, DragDropKeyStates modifiers)
     {
         if (busy || !Live || state == null) return DragDropEffects.None;
-        var at = new At(lifetime, state.Revision);
+        var at = VisibleStamp();
+        // A drop bubbled from a form title, confirmation or margin must never
+        // register in the first empty slot and discard the draft.
+        if (formFrame.IsVisible || DockInputBlocked || compact && dockFolded) return DragDropEffects.None;
         if (emptySlot is {} vacant && ((uint)vacant >= QuickLauncherStore.MaxGroups || state.Groups.Any(g=>g.Slot==vacant))) return DragDropEffects.None;
         try
         {

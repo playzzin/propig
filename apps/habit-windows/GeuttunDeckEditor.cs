@@ -220,8 +220,37 @@ internal static partial class GeuttunDeckEditor
         body.Children.Add(footer);
         var error = Validation();
         footer.Children.Add(error);
+        var row = new DockPanel();
+        footer.Children.Add(row);
         var navigation = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        footer.Children.Add(navigation);
+        DockPanel.SetDock(navigation, Dock.Right);
+        row.Children.Add(navigation);
+        var saveState = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(2, 0, 4, 0), FontSize = 11.5, FontWeight = FontWeights.SemiBold
+        };
+        AutomationProperties.SetAutomationId(saveState, "XLKeySaveState");
+        var retrySave = FormCommand("다시 저장");
+        retrySave.HorizontalAlignment = HorizontalAlignment.Left;
+        AutomationProperties.SetAutomationId(retrySave, "XLKeyRetrySave");
+        row.Children.Add(new Grid { Children = { saveState, retrySave } });
+        string committed = "자동 저장";
+        void Report(string text, bool retry = false)
+        {
+            if (saveState.Text == text) return;
+            saveState.Text = text;
+            saveState.ToolTip = text == "자동 저장" ? "입력을 멈추면 이 PC에 저장해요." : text;
+            saveState.SetResourceReference(TextBlock.ForegroundProperty, text switch
+            {
+                "저장됨" => "GeuttunBrushStatusApplied",
+                "확인 필요" or "대상 필요" => "GeuttunBrushStatusAttention",
+                _ => "HabitMuted"
+            });
+            retrySave.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+            saveState.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
+        }
+        Report(committed);
         void Move(string label, Action? move)
         {
             var button = FormCommand(label, () => move?.Invoke());
@@ -335,10 +364,21 @@ internal static partial class GeuttunDeckEditor
         bool updating = false, stopped = false;
 
         static bool ValidColor(string value) => value is { Length: 7 } && value[0] == '#' && value.Skip(1).All(char.IsAsciiHexDigit);
+        string EffectiveTitle(GeuttunDeckKey draft)
+        {
+            var name = draft.Title.Trim();
+            if (GeuttunDeckTargets.ValidLabel(name)) return name;
+            name = draft.Action == "web" && draft.MissingTarget() == null && Uri.TryCreate(draft.Target, UriKind.Absolute, out var url)
+                ? url.Host : Kind(draft.Action).Name;
+            return GeuttunDeckTargets.ValidLabel(name) ? name : slot;
+        }
+
         void ShowPreview()
         {
             var draft = Draft();
-            preview.Update(draft, main.TargetName);
+            bool automatic = string.IsNullOrWhiteSpace(draft.Title) && draft.Action != "none";
+            nameLabel.Text = automatic ? "키 이름 · 비우면 자동" : "키 이름";
+            preview.Update(automatic ? draft with { Title = EffectiveTitle(draft) } : draft, main.TargetName);
             refreshTiles();
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
@@ -360,22 +400,33 @@ internal static partial class GeuttunDeckEditor
             timer.Stop();
             if (stopped || updating) return true;
             var draft = Draft();
-            if (draft == baseline) return true;
-            if ((quickReplacement || draft.Action == "launcher-group") && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            if (draft == baseline)
             {
-                error.Text = baseline.Action == "none" ? "대상을 정하면 이 키에 등록됩니다." : "대상을 정하면 기존 동작이 바뀝니다.";
+                error.Text = "";
+                Report(committed);
+                return true;
+            }
+            // An empty target is an in-progress replacement, not a request to delete a
+            // working binding (or its entire child page). Keep the last committed draft.
+            var previous = baseline.ForStorage();
+            var candidate = draft.ForStorage();
+            var losesBinding = previous.Action != "none" && draft.Action != "none" &&
+                (candidate.Action == "none" || draft.Action == "sequence" && draft.MissingTarget() != null &&
+                    (previous.Action != "sequence" || (candidate.Steps?.Count ?? 0) < previous.Steps!.Count));
+            var losesGesture = previous.Hold != null && draft.Hold != null && candidate.Hold == null ||
+                               previous.Double != null && draft.Double != null && candidate.Double == null;
+            if (losesBinding || losesGesture ||
+                (quickReplacement || draft.Action == "launcher-group") && draft.Action != baseline.Action && draft.MissingTarget() != null)
+            {
+                error.Text = losesBinding || losesGesture ? "대상을 입력하면 저장됩니다. 그전까지 기존 동작은 유지됩니다." :
+                    baseline.Action == "none" ? "대상을 정하면 이 키에 등록됩니다." : "대상을 정하면 기존 동작이 바뀝니다.";
+                Report("대상 필요");
                 return true;
             }
 
             GeuttunDeckStep Clean(GeuttunDeckStep step) =>
                 GeuttunDeckKeyLogic.TargetHint(step.Action, step.Target) == null ? step : step with { Target = "" };
-            var name = draft.Title.Trim();
-            if (!GeuttunDeckTargets.ValidLabel(name))
-            {
-                name = draft.Action == "web" && draft.MissingTarget() == null && Uri.TryCreate(draft.Target, UriKind.Absolute, out var url)
-                    ? url.Host : Kind(draft.Action).Name;
-                if (!GeuttunDeckTargets.ValidLabel(name)) name = slot;
-            }
+            var name = EffectiveTitle(draft);
             // Unfinished actions are saved as none so earlier versions still open the layout; the panel keeps the choice.
             var value = (draft with
             {
@@ -386,18 +437,34 @@ internal static partial class GeuttunDeckEditor
                 Double = draft.Double == null ? null : Clean(draft.Double),
                 Steps = draft.Steps == null ? null : new(draft.Steps.Select(Clean))
             }).ForStorage();
-            if (!TrySave(() => save(value, editGroup), error)) return false;
+            if (!TrySave(() => save(value, editGroup), error))
+            {
+                Report("저장 실패", retry: true);
+                if (form.IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox input)
+                    input.Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!stopped && input.IsKeyboardFocusWithin) input.BringIntoView();
+                    }, DispatcherPriority.Loaded);
+                return false;
+            }
             savedColor = value.Color;
             quickReplacement = false;
             baseline = draft;
+            bool invalidName = !string.IsNullOrWhiteSpace(draft.Title) && !GeuttunDeckTargets.ValidLabel(draft.Title.Trim());
+            bool unfinished = draft.MissingTarget() != null || draft.Hold != null && value.Hold == null ||
+                draft.Double != null && value.Double == null;
+            committed = !ValidColor(draft.Color) || invalidName ? "확인 필요" : unfinished ? "대상 필요" : "저장됨";
+            Report(committed);
             error.Text = "";
             return true;
         }
+        retrySave.Click += (_, _) => Flush();
 
         void Changed(TextBox? field = null)
         {
             if (updating || stopped) return;
             ShowPreview();
+            Report("입력 중");
             if (field == null)
             {
                 pendingText = null;

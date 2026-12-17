@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 
@@ -8,6 +9,15 @@ namespace ProPig.Habits;
 // Keep the original MenuItems, commands, checks and keyboard behaviour in both widgets.
 internal static class WidgetFlyout
 {
+    // ContextMenu's Popup looks up resources from the placement target. Keeping this
+    // on the deck and launcher roots avoids waiting on an animated presentation
+    // on an inactive display, without changing motion elsewhere in the app.
+    internal static void UseImmediateMenus(FrameworkElement owner)
+    {
+        owner.Resources[SystemParameters.MenuPopupAnimationKey] = PopupAnimation.None;
+        owner.Resources[SystemParameters.ToolTipPopupAnimationKey] = PopupAnimation.None;
+    }
+
     private sealed class MenuGlyph : TextBlock
     {
         // The menu's label already carries its accessible name.

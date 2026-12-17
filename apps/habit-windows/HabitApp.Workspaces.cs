@@ -72,6 +72,7 @@ internal sealed partial class HabitApp
     private void QueueWorkspaceRefresh()
     {
         if(exiting || LauncherWorkspaceSession.Host!=this) return;
+        displaySettling = true;
         workspaceReconnect.Signal();
         workspaceDebounce.Stop();
         searchLauncher?.ResetPendingDial(workspaceDebounce.Interval);
@@ -87,7 +88,18 @@ internal sealed partial class HabitApp
             generation==workspaceReconnect.Generation;
         if(!Current()) return;
         var store=new QuickLauncherStore(firebase.DataDirectory,firebase.Uid);
-        if(await LauncherWorkspaceSession.Rearrange(store,false,()=>Current() && WorkspaceReady(store),automatic:true)) return;
+        bool settled = false;
+        try
+        {
+            if (WorkspaceDeckWindow is { } deck) DeckView(deck)?.RefreshLaunchScreens();
+            settled = RestoreConnectedWidgets();
+        }
+        catch (Exception error) when (WorkspaceRestore.Recoverable(error))
+        {
+            displaySettling = false;
+            System.Diagnostics.Trace.TraceWarning("Display refresh unavailable ({0}).", error.GetType().Name);
+        }
+        if(await LauncherWorkspaceSession.Rearrange(store,false,()=>Current() && WorkspaceReady(store),automatic:true) && settled) return;
         if(Current() && workspaceReconnect.Retry(generation)) workspaceDebounce.Start();
     }
 
