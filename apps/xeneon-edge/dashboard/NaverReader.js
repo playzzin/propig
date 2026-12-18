@@ -1,6 +1,6 @@
 // Executed only inside the isolated NAVER view. Use rendered lists,
-// never form values, sign-in pages, message bodies, cookies or private endpoints.
-function readNaver(tab,bind) {
+// never credentials, cookies or private endpoints. Only a tap requests a mail body.
+function readNaver(tab,bind,letter) {
   const expected={calendar:'calendar',tasks:'calendar',memo:'memo',mail:'mail'}[tab];
   if(!expected || location.origin!=='https://'+expected+'.naver.com' || !document.body)return null;
   const nodes=(root,selector)=>Array.from(root.querySelectorAll(selector));
@@ -13,16 +13,17 @@ function readNaver(tab,bind) {
   }
   // The edit path can only select a unique row in the freshly rendered list.
   // Never send DOM nodes to the home view.
+  function fingerprint(raw){
+    let a=2166136261,b=5381;
+    for(const c of raw){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0);}
+    return (a>>>0).toString(16)+'-'+(b>>>0).toString(16);
+  }
   function entry(items,item,el){
     const anchor=el.getAttribute('data-id')||el.getAttribute('data-task-id')||el.getAttribute('data-schedule-id');
     // Keep a short, stable row discriminator in memory. Calendar keys can
     // include a private address and must not be forwarded to the home screen.
     const raw=anchor||el.getAttribute('key')||el.getAttribute('taskid');
-    if(raw){
-      let a=2166136261,b=5381;
-      for(const c of raw){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0);}
-      item.anchor=(a>>>0).toString(16)+'-'+(b>>>0).toString(16);
-    }
+    if(raw)item.anchor=fingerprint(raw);
     // NAVER splits a long event into separate bars at each week boundary.
     // Keep a single handle and retain the whole visible interval.
     if(tab==='calendar'&&item.anchor){
@@ -51,6 +52,33 @@ function readNaver(tab,bind) {
     return {items:items.slice(0,limit),count:Math.min(items.length,limit),more:items.length>limit};
   }
   if(tab==='mail'){
+    // This runs only for an explicit tap. The normal poll returns headers only.
+    // Bind to the message in the rendered inbox, never a URL from the widget.
+    function identity(address){
+      try{
+        const url=new URL(address,location.href);
+        if(url.origin!==location.origin||url.username||url.password||url.search||url.hash)return '';
+        const path=url.pathname.match(/^\/v2(?:\/[^/]+)?(\/read\/\d+\/\d+)\/?$/);
+        return path?fingerprint(path[1]):'';
+      }catch{return '';}
+    }
+    if(letter?.stage==='read'){
+      if(top!==self||!letter.anchor||identity(location.href)!==letter.anchor)return null;
+      const shownViews=nodes(document,'.mail_view_inner.selected').filter(shown);
+      if(shownViews.length!==1)return null;
+      const view=shownViews[0];
+      const heading=nodes(view,'.mail_view_header h4.mail_title .text').find(shown);
+      if(!heading)return null;
+      // The detail view includes an accessible "메일 제목" prefix.
+      const title=clean(heading.innerText,256).replace(/^메일\s*제목\s*/,'');
+      if(!title||clean(title)!==letter.title)return null;
+      const bodies=nodes(view,'.mail_view_body .mail_view_contents_inner').filter(shown);
+      if(bodies.length!==1)return null;
+      const raw=bodies[0].innerText.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/g,'').trim();
+      if(!raw)return {code:'empty'};
+      return {code:'ok',body:raw.length>400000?raw.slice(0,400000)+'\n\n[긴 메일의 앞부분만 표시합니다.]':raw};
+    }
+    const matches=[];
     if(!/받은\s*메일함/.test(page) || !/메일\s*쓰기/.test(page))return null;
     // The "받은메일함" tab above the messages has no badge. Its namesake
     // in the side rail owns the folder's unread count.
@@ -72,9 +100,23 @@ function readNaver(tab,bind) {
       const readLabel=row.querySelector('.toggle_read_wrap label')?.getAttribute('aria-label')||'';
       const unread=/안\s*읽은|읽지\s*않은/.test(readLabel)||row.classList.contains('unread')||!!row.querySelector('.unread,.is_unread,[aria-label="읽음으로 표시"]')||
         nodes(row,'button').some(b=>/읽음으로 (표시|변경)|안읽은 메일/.test(text(b))&&!/안\s*읽음으로/.test(text(b)));
-      items.push({title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread});
+      const item={title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread};
+      const links=nodes(row,'a.mail_title_link').filter(shown);
+      if(links.length===1){
+        const anchor=identity(links[0].href);
+        if(anchor){
+          item.anchor=anchor;
+          if(letter?.stage==='open'&&letter.anchor===anchor&&letter.title===item.title&&letter.detail===item.detail)
+            matches.push(links[0]);
+        }
+      }
+      items.push(item);
     }
     if(!items.length&&!/(받은\s*)?메일이 없(습니다|어요)|메일함이 비어/.test(page))return null;
+    if(letter){
+      if(top!==self||letter.stage!=='open'||matches.length!==1)return {code:'changed'};
+      matches[0].click();return {code:'opened'};
+    }
     // The inbox may display a capped value with a nested plus sign ("이상").
     const more=count!=null&&(/이상|\+/.test(badge||label)||!!folder?.querySelector('.count .plus'));
     return {items,count:count===0&&items.some(m=>m.unread)?null:count,more};

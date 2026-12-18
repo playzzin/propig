@@ -239,6 +239,79 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
         return null;
     }
 
+    int letterVersion;
+    sealed record LetterResult(string code,string? body=null);
+    public void CancelLetter()=>letterVersion++;
+    public async void OpenLetter(string request,string key)
+    {
+        int version=++letterVersion,current=generation;
+        bool Live()=>!disposed&&owner.Visible&&current==generation&&version==letterVersion;
+        void Reply(string code,string? body=null){
+            if(Live())post(new {type="letter",provider="n",request,code,body});
+        }
+        if(!cards.TryGetValue("mail",out var card)||card.items.Count(i=>i.key==key)!=1){
+            Reply("changed");return;
+        }
+        var original=card.items.First(i=>i.key==key);
+        if(original.anchor==null){Reply("unavailable");return;}
+        for(int i=0;busy&&i<200&&Live();i++)await Task.Delay(100);
+        if(!Live())return;
+        if(busy){Reply("busy");return;}
+        busy=true;Publish();
+        bool opened=false;
+        try{
+            var core=await FreshReader();
+            if(!Live())return;
+            // The isolated reader is destroyed on exit. Block remote message
+            // resources and keep the official inbox application functional.
+            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested+=(_,e)=>{
+                if(!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out var url)||url.Scheme!="https"||
+                    !(url.IdnHost=="mail.naver.com"||url.IdnHost.EndsWith(".pstatic.net",StringComparison.Ordinal)||
+                      url.IdnHost.EndsWith(".naver.com",StringComparison.Ordinal))||
+                    e.ResourceContext is CoreWebView2WebResourceContext.Image or CoreWebView2WebResourceContext.Media)
+                    e.Response=core.Environment.CreateWebResourceResponse(null,403,"Blocked","");
+            };
+            var fresh=await Read(core,"mail",current);
+            if(!Live())return;
+            if(IsLogin(core.Source)){SignedOut();return;}
+            if(fresh==null){Reply("unavailable");return;}
+            Retain("mail",fresh);
+            var rows=fresh.items.Where(i=>i.anchor==original.anchor&&i.title==original.title&&i.detail==original.detail).ToArray();
+            if(rows.Length!=1){Reply("changed");return;}
+            async Task<LetterResult?> StepAsync(string stage){
+                if(!Live()||!NaverPane.Allowed(core.Source)||new Uri(core.Source).IdnHost!="mail.naver.com")return null;
+                var args=JsonSerializer.Serialize(new {stage,original.anchor,original.title,original.detail});
+                var raw=await core.ExecuteScriptAsync("("+Reader.Value+")('mail',null,"+args+")").WaitAsync(TimeSpan.FromSeconds(5));
+                if(!Live()||raw=="null"||raw.Length>2600000)return null;
+                return JsonSerializer.Deserialize<LetterResult>(raw);
+            }
+            if((await StepAsync("open"))?.code!="opened"){Reply("changed");return;}
+            opened=true;
+            bool empty=false;
+            for(int i=0;i<32&&Live();i++){
+                await Task.Delay(i==0?480:260);
+                if(!Live())return;
+                if(IsLogin(core.Source)){SignedOut();return;}
+                var result=await StepAsync("read");
+                if(result is {code:"ok",body.Length:>0 and <401000}){
+                    Reply("ok",result.body);return;
+                }
+                empty=result?.code=="empty";
+            }
+            Reply(empty?"empty":"unavailable");
+        }catch(Exception){Reply("unavailable");}
+        finally{
+            if(!disposed){
+                reader?.Dispose();reader=null;busy=false;
+                // The official inbox may mark a selected message as read.
+                if(opened&&original.unread&&generation==current)due=default;
+                Publish();
+                if(state=="waiting")Poll();else DrainMonth();
+            }
+        }
+    }
+
     public void Dispose()
     {
         disposed=true;

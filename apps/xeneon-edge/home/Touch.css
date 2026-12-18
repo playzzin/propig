@@ -101,6 +101,24 @@
 #home #h-naver-content{display:grid;place-items:center;color:var(--mut);font-size:4vh;white-space:pre-line;text-align:center}
 #home #h-setup{inset:4vh 48vh;border-radius:4vh;font-size:4vh;box-shadow:0 3vh 12vh #0007}
 #home .sheet{position:absolute;inset:2.7vh 4vh;display:flex;flex-direction:column;justify-content:center;gap:3vh;z-index:5;padding:4vh 6vh;border-radius:4vh;background:linear-gradient(130deg,#102b49,#101f37 80%);border:1px solid #aedbff5c;box-shadow:0 1vh 6vh #00112655}
+#home #h-letter{z-index:8;gap:2.8vh;padding:3.8vh 5vh;align-items:stretch}
+#home .letter-bar{display:flex;align-items:center;gap:2.5vh;flex:none;min-width:0;width:100%}
+#home #h-letter-back{display:flex;gap:1vh;align-items:center;background:#8df5d6;color:#062b37}
+#home .letter-bar button,#home .letter-steps button{font-size:3.8vh;flex:none}
+#home .letter-bar strong{display:flex;align-items:center;gap:1.3vh;font-size:4.5vh}
+#home #h-letter-sender{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e3efff;font-weight:600;font-size:4.1vh}
+#home .letter-bar time{color:var(--mut);font-size:3.4vh}
+#home .letter-content{display:grid;grid-template-columns:minmax(0,1fr) 13vh;grid-template-rows:minmax(0,1fr);min-height:0;gap:2.5vh;flex:1;width:100%}
+#home #h-letter-scroll{overflow:auto;overscroll-behavior:contain;touch-action:pan-y;user-select:text;white-space:normal;overflow-wrap:anywhere;scrollbar-color:#9dd2ee88 transparent;padding:3vh 6.4vh 6vh;background:#081d33a8;border:1px solid #a9d4ff30;border-radius:2.5vh}
+#home #h-letter-title{font:700 5.05vh/1.35 "Malgun Gothic",sans-serif;letter-spacing:-.025em;margin:0 0 2.8vh;padding-bottom:2.7vh;border-bottom:1px solid #a2c7e84d}
+#home #h-letter-text{white-space:pre-wrap;font:500 var(--letter-size,4.2vh)/1.62 "Malgun Gothic","Segoe UI",sans-serif;color:#f2f6ff;letter-spacing:0;tab-size:4}
+#home #h-letter-message{font-size:3.8vh;color:var(--mut)}
+#home #h-letter-retry{margin-top:3vh}
+#home .letter-steps{display:flex;align-items:stretch;flex-direction:column;gap:2vh}
+#home .letter-steps button{flex:1;padding:0}
+#home .letter-steps button svg{transform:rotate(90deg);width:6vh!important;height:6vh!important}
+#home .letter-steps small{text-align:center;color:var(--mut);font-size:3.1vh;font-variant-numeric:tabular-nums}
+#home #h-letter button:disabled{opacity:.39}
 #home #h-dialog{inset:14vh 83vh;z-index:7;box-shadow:0 0 0 170vh #041022aa;text-align:center;gap:3vh;align-items:center}
 #home #h-dialog p{max-height:29vh;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:4.4vh}
 #home .sheet button{min-height:10vh;padding:.37em .8em;font-size:4.2vh;font-weight:640;background:var(--inset);border-radius:2vh}

@@ -108,6 +108,29 @@
     <div id="h-keypad" aria-label="터치 키보드"></div>
   </div>
 </div>
+<section id="h-letter" class="sheet" role="dialog" aria-modal="true" aria-label="메일 본문" hidden>
+  <div class="letter-bar">
+    <button id="h-letter-back" aria-label="메일 목록으로"><i data-lucide="chevron-left" aria-hidden="true"></i>목록으로</button>
+    <strong id="h-letter-source"></strong>
+    <span id="h-letter-sender" dir="auto"></span>
+    <time id="h-letter-time"></time>
+    <button id="h-letter-smaller" aria-label="본문 글자 작게">가 −</button>
+    <button id="h-letter-larger" aria-label="본문 글자 크게">가 ＋</button>
+  </div>
+  <div class="letter-content">
+    <article id="h-letter-scroll" tabindex="0" aria-label="메일 읽기">
+      <h2 id="h-letter-title" dir="auto"></h2>
+      <div id="h-letter-message" role="status"></div>
+      <button id="h-letter-retry" hidden>다시 불러오기</button>
+      <div id="h-letter-text" dir="auto"></div>
+    </article>
+    <div class="letter-steps">
+      <button id="h-letter-up" aria-label="본문 위로"><i data-lucide="chevron-left" aria-hidden="true"></i></button>
+      <small id="h-letter-progress"></small>
+      <button id="h-letter-down" aria-label="본문 아래로"><i data-lucide="chevron-right" aria-hidden="true"></i></button>
+    </div>
+  </div>
+</section>
 <div id="h-dialog" class="sheet" role="dialog" aria-modal="true" hidden></div>
    <div id="h-setup" hidden>
     <div class="h-head"><i data-draw="tasks"></i>Google 연결<button id="h-setup-close" class="h-end" aria-label="연결 안내 닫기"><i data-draw="x"></i></button></div>

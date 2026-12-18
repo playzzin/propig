@@ -23,6 +23,25 @@ try{
   assert.equal(await read('mail',inbox),null);
   assert.equal(await read('mail',mail,'memo'),null);
   assert.equal((await read('mail',mail.replace('1,031',''))).count,null);
+  const linked=id=>row.replace('class="mail_title_link"', 'class="mail_title_link" href="/v2/a/read/0/'+id+'" onclick="event.preventDefault();document.body.dataset.opened='+id+'"');
+  const pair=inbox+'<ul class="mail_list">'+linked(122)+linked(123)+'</ul>';
+  const selected=(await read('mail',pair)).items[1];
+  const letter=(stage,fields=selected)=>page.evaluate('('+reader+')("mail",null,'+JSON.stringify({...fields,stage})+')');
+  assert.ok(selected.anchor&&!JSON.stringify(selected).includes('/read/'));
+  assert.equal(await page.getAttribute('body','data-opened'),null);
+  assert.deepEqual(await letter('open'),{code:'opened'});
+  assert.equal(await page.getAttribute('body','data-opened'),'123');
+  await read('mail',pair.replaceAll('122','123'));
+  assert.deepEqual(await letter('open'),{code:'changed'});
+  await read('mail',pair.replace('/v2/a/read/0/123','https://example.invalid/v2/read/0/123'));
+  assert.deepEqual(await letter('open'),{code:'changed'});
+  await page.setContent('<div>다른 목록</div><div class="mail_view_inner selected"><div class="mail_view_header"><h4 class="mail_title"><span class="text">메일 제목 신청 안내</span></h4></div>'+
+    '<div class="mail_view_body"><div class="mail_view_contents_inner">첫 문단<br>다음 줄 <b>강조</b><span style="display:none">숨김</span></div></div></div>');
+  await page.evaluate(()=>history.replaceState({},'','/v2/read/0/122'));
+  assert.equal(await letter('read'),null);
+  await page.evaluate(()=>history.replaceState({},'','/v2/read/0/123'));
+  assert.equal(await letter('read',{...selected,title:'바뀐 제목'}),null);
+  assert.deepEqual(await letter('read'),{code:'ok',body:'첫 문단\n다음 줄 강조'});
   const task='<b>할 일 쓰기</b><b>전체 할 일</b>';
   assert.equal((await read('calendar',task+'<p>등록된 할 일이 없습니다.</p>','tasks')).count,0);
   assert.equal(await read('calendar',task,'tasks'),null);
@@ -179,5 +198,5 @@ try{
   assert.equal((await act({...memoRequest,stage:'submit',draft:safe})).code,'sent');
   console.log('PASS NAVER month boundaries, week spans, memo heading, body, newlines and attachments');
   console.log('PASS NAVER control binding, stale and ambiguous targets, duplicate checks and protected content');
-  console.log('PASS four NAVER readers, login and origin guards, incomplete/empty lists, no message body or form data');
+  console.log('PASS four NAVER readers, login and origin guards, header-only polling, explicit body selection and message ID checks');
 } finally {await browser.close()}

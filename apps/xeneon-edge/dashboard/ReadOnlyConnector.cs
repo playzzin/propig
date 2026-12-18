@@ -51,7 +51,7 @@ internal static class ReadOnlyConnector
             var threadId=init.GetProperty("thread").GetProperty("id").GetString()??throw new InvalidDataException();
             async Task<JsonElement> Request(string tool,object arguments)
             {
-                if(tool is not ("google_calendar.search_events" or "gmail.get_profile" or "gmail.list_labels" or "gmail.search_emails"))
+                if(tool is not ("google_calendar.search_events" or "gmail.get_profile" or "gmail.list_labels" or "gmail.search_emails" or "gmail.read_email"))
                     throw new InvalidOperationException();
                 var reply=await Rpc("mcpServer/tool/call",new{threadId,server="codex_apps",tool,arguments});
                 if(reply.TryGetProperty("isError",out var failed)&&failed.ValueKind==JsonValueKind.True)

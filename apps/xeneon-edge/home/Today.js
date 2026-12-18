@@ -234,6 +234,7 @@ function mountPlanner(app, picture, condition) {
     feed=d;
     if(!panel.hidden && ['ready','partial','offline'].includes(d.state))closeNaver();
     if(d.state==='login'){
+      if(opened?.provider==='n')closeLetter();
       if(editor.dataset.naver)finishEdit();
       if(modal.dataset.naver){modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;}
     }
@@ -520,15 +521,85 @@ function mountPlanner(app, picture, condition) {
     typeInto(first);first.focus({preventScroll:true});first.setSelectionRange(first.value.length,first.value.length);
     paintIcons();
   }
-  function readNaver(key,item){
-    const message=[item.day&&textOf(dateOf(item.day)),item.time,item.detail].filter(Boolean).join(' · ');
-    dialog(key==='mail'?(item.detail||'네이버 메일'):'네이버 '+nLabels[key],
-      [key==='mail'?item.time:message,item.title].filter(Boolean).join('\n\n'),
-      [['닫기']]);
-    modal.dataset.naver='true';
+  const letter=$('letter'),pageText=$('letter-scroll');
+  let opened=null,letterTimer,size=4.2;
+  function measureLetter(){
+    if(!opened||disposed)return;
+    const max=pageText.scrollHeight-pageText.clientHeight;
+    $('letter-up').disabled=pageText.scrollTop<1;
+    $('letter-down').disabled=pageText.scrollTop>=max-1;
+    $('letter-progress').textContent=max>0?Math.round(100*pageText.scrollTop/max)+'%':'';
+    $('letter-smaller').disabled=size<=3.2;
+    $('letter-larger').disabled=size>=6.2;
+  }
+  pageText.onscroll=measureLetter;
+  for(const [id,direction] of [['up',-1],['down',1]]){
+    $('letter-'+id).onclick=()=>pageText.scrollBy({top:direction*pageText.clientHeight*.83,behavior:'smooth'});
+  }
+  for(const [id,step] of [['smaller',-.5],['larger',.5]]){
+    $('letter-'+id).onclick=()=>{
+      const pos=pageText.scrollTop/Math.max(1,pageText.scrollHeight-pageText.clientHeight);
+      size=Math.max(3.2,Math.min(6.2,size+step));
+      letter.style.setProperty('--letter-size',size+'vh');
+      pageText.scrollTop=pos*(pageText.scrollHeight-pageText.clientHeight);measureLetter();
+    };
+  }
+  function closeLetter(){
+    if(!opened)return;
+    opened=null;clearTimeout(letterTimer);
+    if(!disposed)notify('mail:cancel');
+    letter.hidden=true;
+    for(const id of ['source','sender','time','title','message','text'])$('letter-'+id).replaceChildren();
+    get('.hub-grid').inert=false;get('#home-footer').inert=false;
+  }
+  $('letter-back').onclick=closeLetter;
+  letter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeLetter();}};
+  function letterResult(d){
+    if(!opened||opened.request!==d.request||opened.provider!==d.provider||!opened.waiting)return;
+    clearTimeout(letterTimer);opened.waiting=false;
+    const ok=d.code==='ok'&&typeof d.body==='string'&&!!d.body.trim();
+    const reason={
+      changed:'메일 목록이 바뀌었어요. 목록에서 다시 선택하세요.',
+      empty:'표시할 텍스트가 없어요. 이미지나 첨부파일만 있는 메일일 수 있습니다.',
+      busy:'다른 항목을 동기화하고 있어요. 잠시 후 다시 시도하세요.',
+      account:'연결된 메일 계정을 확인하세요.'
+    };
+    $('letter-message').textContent=ok?'':reason[d.code]||'본문을 불러오지 못했어요. 잠시 후 다시 시도하세요.';
+    $('letter-retry').hidden=ok||['empty','changed','account'].includes(d.code);
+    // Untrusted message data never becomes a link, HTML or an executable action.
+    $('letter-text').textContent=ok?d.body:'';
+    measureLetter();
+  }
+  function requestLetter(){
+    if(!opened||opened.waiting)return;
+    const {id,provider}=opened;
+    const request=Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+    opened.request=request;opened.waiting=true;
+    $('letter-retry').hidden=true;
+    $('letter-message').textContent='본문을 불러오고 있어요…';
+    pageText.scrollTop=0;measureLetter();
+    if(!id){letterResult({request,provider,code:'changed'});return;}
+    letterTimer=setTimeout(()=>{
+      if(opened?.request!==request)return;
+      notify('mail:cancel');letterResult({request,provider,code:'timeout'});
+    },75000);
+    notify('mail:body:'+provider+':'+request+':'+id);
+  }
+  $('letter-retry').onclick=requestLetter;
+  function showLetter(provider,item){
+    if(opened||state.view!=='mail')return;
+    const google=provider==='g';
+    opened={provider,id:google?item.id:item.key};
+    const at=google&&item.sent?new Date(item.sent):null;
+    $('letter-source').replaceChildren(sourceBadge(google?'Google':'네이버'),google?'Gmail':'네이버 메일');
+    $('letter-title').textContent=(google?item.subject:item.title)||'(제목 없음)';
+    $('letter-sender').textContent=(google?item.sender:item.detail)||'보낸 사람 미표시';
+    $('letter-time').textContent=at?at.toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):item.time||'';
+    letter.hidden=false;get('.hub-grid').inert=true;get('#home-footer').inert=true;
+    $('letter-back').focus({preventScroll:true});requestLetter();
   }
   function naverRow(key,item){
-    const read=()=>key==='mail'?readNaver(key,item):nSend(key,'inspect',item);
+    const read=()=>key==='mail'?showLetter('n',item):nSend(key,'inspect',item);
     if(key==='mail'){
       const sender=make('b','',item.detail||'보낸 사람 미표시'),title=make('span','',item.title);
       title.dir=sender.dir='auto';sender.prepend(sourceBadge('네이버'));
@@ -640,7 +711,7 @@ function mountPlanner(app, picture, condition) {
         (feed.wanted!==state.month.slice(0,7)||!monthCard(state.month))&&
         (feed.wanted||state.month!==monthOf(today)))notify('naver:month:'+state.month.slice(0,7));
     if(isMail&&patch.view==='mail')notify('mail:show');
-    if(wasMail&&!isMail)notify('mail:hide');
+    if(wasMail&&!isMail){closeLetter();notify('mail:hide');}
     draw(true);
   }
   all('[data-open]').forEach(node=>{
@@ -761,7 +832,7 @@ function mountPlanner(app, picture, condition) {
     modal.hidden=false;modal.replaceChildren();
     modal.append(make('strong','',title),make('p','',detail));
     const row=make('div','edit-row');
-    const close=()=>{modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;delete modal.dataset.naver;};
+    const close=()=>{modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;};
     for(const [label,fn,style] of actions)row.append(btn(style||'',label,()=>{close();fn?.();},label));
     modal.append(row);
   }
@@ -1205,11 +1276,7 @@ function mountPlanner(app, picture, condition) {
       const title=make('span','',m.subject), sender=make('b','',m.sender);
       title.dir=sender.dir='auto';
       if(linkedNaver())sender.prepend(sourceBadge('Google'));
-      const detail=()=>{
-        const stamp=at?at.toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})+'\n\n':'';
-        dialog(m.sender,stamp+m.subject,[['닫기'],['Gmail에서 열기',()=>notify('mail:open:'+m.id),'primary']]);
-        modal.dataset.mail=m.id;
-      };
+      const detail=()=>showLetter('g',m);
       const row=btn('mail-row'+(m.unread?' unread':''),(m.unread?'안 읽음, ':'')+m.sender+', '+m.subject,detail,
         make('i','mark'),sender,make('time','',when),title);
       body.append(row);
@@ -1233,11 +1300,14 @@ function mountPlanner(app, picture, condition) {
   }
   function receive(d){
     if(disposed)return;
+    if(d.type==='letter'){
+      if(d.code==='park'){if(state.view==='mail')change({view:'calendar'});}
+      else letterResult(d);
+      return;
+    }
     if(d.type==='naver'){if(d.result)nResult(d.result);else if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
-    if(modal.dataset.mail&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===modal.dataset.mail)){
-      modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;
-    }
+    if(opened?.provider==='g'&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===opened.id))closeLetter();
     ingest();
     if(d.receipt&&d.receipt===pending?.id){
       clearTimeout(sendTimer);const done=pending.after;pending=null;
@@ -1268,5 +1338,5 @@ function mountPlanner(app, picture, condition) {
     }
   }
   ingest();draw();
-  return {receive,minute,dispose(){disposed=true;clearTimeout(sendTimer);clearTimeout(nTimer);finishEdit();}};
+  return {receive,minute,dispose(){disposed=true;closeLetter();clearTimeout(sendTimer);clearTimeout(nTimer);finishEdit();}};
 }

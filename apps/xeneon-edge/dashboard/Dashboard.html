@@ -114,7 +114,7 @@ function update(d){
  }
 }
 host.addEventListener('message',e=>{
- let d=e.data;if(d.type==='cy'){cyView?.receive(d);return}if(d.type==='album'){albumView?.receive(d);return}if(d.type==='brief'||d.type==='spectrum'||d.type==='naver'){homeView?.receive(d);return}if(d.type==='notice'){info(d.notice);return}if(d.type==='page'){show(d.page);confirmPage(d.id)}
+ let d=e.data;if(d.type==='cy'){cyView?.receive(d);return}if(d.type==='album'){albumView?.receive(d);return}if(d.type==='brief'||d.type==='spectrum'||d.type==='naver'||d.type==='letter'){homeView?.receive(d);return}if(d.type==='notice'){info(d.notice);return}if(d.type==='page'){show(d.page);confirmPage(d.id)}
  if(d.type==='icons'&&active===webAppsPage&&d.page===active)for(const i of d.list)update(i);
 });
 window.addEventListener('blur',releaseAll);

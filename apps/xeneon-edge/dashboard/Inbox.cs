@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Text.Json;
 
 namespace XeneonDashboard;
 
@@ -6,6 +6,8 @@ namespace XeneonDashboard;
 sealed partial class Briefing
 {
     internal Func<string,string,CancellationToken,Task<MailSnapshot>>? ReadMail {get;init;}
+    internal Func<string,string,string,CancellationToken,Task<string>>? ReadBody {get;init;}
+    CancellationTokenSource? letterRequest;
     MailSnapshot? inbox;
     CancellationTokenSource? mailRequest;
     DateTimeOffset nextMail,manualMail;
@@ -25,13 +27,18 @@ sealed partial class Briefing
     void PauseMail()
     {
         showMail=false;
+        letterRequest?.Cancel();
         mailRequest?.Cancel();
         if(mailRequest!=null)nextMail=default;
     }
     public void MailMessage(string message)
     {
         if(!enabled||disposed)return;
-        if(message=="mail:hide"){showMail=false;return;}
+        if(message is "mail:hide" or "mail:cancel"){
+            letterRequest?.Cancel();
+            if(message=="mail:hide")showMail=false;
+            return;
+        }
         if(message=="mail:show"){
             showMail=true;Publish();RefreshMail();return;
         }
@@ -41,11 +48,36 @@ sealed partial class Briefing
             else Feedback("잠시 후 다시 확인해 주세요.");
             return;
         }
-        if(message.StartsWith("mail:open:",StringComparison.Ordinal)&&message.Length<=42){
-            if(CurrentInbox?.Link(message[10..]) is not {} url){Feedback("받은 메일 목록을 다시 확인해 주세요.");return;}
-            try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
-            catch{Feedback("브라우저에서 Gmail을 열지 못했어요.");}
+        if(!message.StartsWith("mail:body:g:",StringComparison.Ordinal)||message.Length>100)return;
+        var parts=message.Split(':');
+        if(parts.Length!=5||parts[3].Length is <1 or >40||!parts[3].All(char.IsAsciiLetterOrDigit))return;
+        OpenLetter(parts[3],parts[4]);
+    }
+    async void OpenLetter(string request,string id)
+    {
+        letterRequest?.Cancel();
+        void Reply(string code,string? body=null){
+            if(!disposed&&enabled&&showMail)send(JsonSerializer.Serialize(new{type="letter",provider="g",request,code,body}));
         }
+        if(ReadBody==null||MailAccount is not {} account||CurrentInbox?.Contains(id)!=true){Reply("changed");return;}
+        using var pending=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        letterRequest=pending;
+        string code="unavailable";
+        string? text=null;
+        try{
+            text=await ReadBody(dir,account,id,pending.Token);
+            code=string.IsNullOrWhiteSpace(text)?"empty":"ok";
+        }catch(Exception ex){
+            code=ex switch{
+                MailReader.AccountMismatch or UnauthorizedAccessException=>"account",
+                InvalidDataException=>"changed",_=>"unavailable"
+            };
+        }finally{
+            if(letterRequest==pending)letterRequest=null;
+        }
+        if(pending.IsCancellationRequested||disposed||!enabled||!showMail)return;
+        if(account!=MailAccount||CurrentInbox?.Contains(id)!=true){Reply("changed");return;}
+        Reply(code,code=="ok"?text:null);
     }
 
     async void RefreshMail(bool manual=false)

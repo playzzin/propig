@@ -42,11 +42,19 @@ static class CloudTests
             return Task.FromResult(new MailSnapshot("person@example.test",42,
                 [new("1234abcd","Fixture","Test subject",null,true)],[],DateTimeOffset.Now));
         }
+        var letters=new List<JsonElement>();
+        var slow=new TaskCompletionSource<string>();
+        int opened=0;
+        Task<string> FakeBody(string folder,string account,string id,CancellationToken stop){
+            Expect(id=="1234abcd"&&account==GoogleTasksLogin.IdentityHash("person@example.test"),"open current mailbox item");
+            return ++opened==1?Task.FromResult("Private fixture"):slow.Task;
+        }
         using var home=new Briefing(root,json=>{
             var d=JsonSerializer.Deserialize<JsonElement>(json);
+            if(d.GetProperty("type").GetString()=="letter"){letters.Add(d);return;}
             if(d.GetProperty("type").GetString()!="brief")return;
             view=d;if(d.GetProperty("receipt").GetString() is string r)receipts[r]=d.GetProperty("refusal").GetString();
-        }){ReadMail=FakeMail};
+        }){ReadMail=FakeMail,ReadBody=FakeBody};
         async Task Until(Func<bool> done,string what,int seconds=12){
             var end=DateTime.UtcNow.AddSeconds(seconds);
             while(!done()){if(DateTime.UtcNow>end)throw new Exception("timeout: "+what);await Task.Delay(20);}
@@ -70,7 +78,18 @@ static class CloudTests
         Expect(Mail().GetProperty("count").GetInt32()==42&&Mail().GetProperty("recent").ValueKind==JsonValueKind.Null,"count only on home");
         home.MailMessage("mail:show");
         Expect(Mail().GetProperty("recent").GetArrayLength()==1&&!view.GetRawText().Contains("person@example.test"),"headers on request only");
+        home.MailMessage("mail:body:g:first:deadbeef");
+        Expect(opened==0&&letters.Single().GetProperty("code").GetString()=="changed","block missing header");
+        home.MailMessage("mail:body:g:second:1234abcd");
+        Expect(letters.Count==2&&letters[1].GetProperty("request").GetString()=="second"&&
+            letters[1].GetProperty("body").GetString()=="Private fixture","body delivered separately");
+        Expect(!view.GetRawText().Contains("Private fixture")&&!JsonSerializer.Serialize(home.Status).Contains("Private fixture"),"body stays out of snapshots");
+        home.MailMessage("mail:body:g:third:1234abcd");home.MailMessage("mail:cancel");
+        slow.SetResult("Too late");await Task.Yield();
+        Expect(letters.Count==2&&opened==2,"suppress cancelled reply");
         home.MailMessage("mail:hide");home.MailMessage("mail:refresh");
+        home.MailMessage("mail:body:g:hidden:1234abcd");
+        Expect(opened==2&&letters.Count==2,"hidden mailbox cannot open messages");
         Expect(mailReads==1&&!JsonSerializer.Serialize(home.Status).Contains("Test subject"),"no hidden refresh or mail on disk status");
         home.MailMessage("mail:show");home.MailMessage("mail:refresh");
         Expect(mailReads==2&&Mail().GetProperty("state").GetString()=="link"&&Mail().GetProperty("count").ValueKind==JsonValueKind.Null,"clear stale inbox on permission failure");

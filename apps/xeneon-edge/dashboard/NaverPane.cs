@@ -12,7 +12,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
     WebView2? view;
     string tab="", state="closed";
     Rectangle slot;
-    bool open, initialized, disposed;
+    bool open, initialized, disposed, inboxVisible;
     ulong navigation;
 
     public bool Open => open;
@@ -52,8 +52,23 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         post(new { type="naver", state, tab, back=initialized && view?.CoreWebView2?.CanGoBack==true });
     }
 
+    public void MailMessage(string message)
+    {
+        if(disposed)return;
+        if(message=="mail:show"){inboxVisible=true;return;}
+        if(message is "mail:cancel" or "mail:hide"){
+            if(message=="mail:hide")inboxVisible=false;
+            feed.CancelLetter();return;
+        }
+        if(open||!inboxVisible||message.Length>125||!message.StartsWith("mail:body:n:",StringComparison.Ordinal))return;
+        var parts=message.Split(':');
+        if(parts.Length==5&&parts[3].Length is >0 and <=40&&parts[3].All(char.IsAsciiLetterOrDigit)&&
+            parts[4].Length==64&&parts[4].All(char.IsAsciiHexDigit))feed.OpenLetter(parts[3],parts[4]);
+    }
+
     public void Close(bool notify=true)
     {
+        feed.CancelLetter();
         if(!open)return;
         open=false;
         if(view!=null)view.Visible=false;

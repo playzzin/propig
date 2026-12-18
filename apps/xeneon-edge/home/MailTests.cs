@@ -34,9 +34,40 @@ internal static class MailTests
         var data=await MailReader.Fetch(Fake,expected);
         check(data.count==31&&data.recent.Length==1&&data.unread.Single().id=="abcdef011","exact inbox count and older unread");
         check(data.recent[0].sender=="테스트"&&data.recent[0].subject=="한 줄 테스트"&&data.unread[0].subject=="(제목 없음)","clean mail headers");
-        check(data.Link("abcdef012")!.StartsWith("https://mail.google.com/mail/")&&data.Link("abcdef011")!.EndsWith("#all/abcdef011")&&
-            data.Link("javascript:broken")==null&&data.Link("abcdef099")==null,"only confirmed message IDs can open");
+        check(data.Contains("abcdef012")&&data.Contains("abcdef011")&&!data.Contains("javascript:broken")&&!data.Contains("abcdef099"),
+            "only confirmed message IDs can open");
         check(!JsonSerializer.Serialize(data).Contains("NEVER SHOW"),"discard snippets");
+        check(!calls.Contains("gmail.read_email"),"no body fetched during refresh");
+        var html=new{mime_type="text/html",body=new{content="<head><style>secret</style></head><div>첫 줄<br>둘 &amp; 셋</div><img src='https://invalid'><script>unsafe()</script>"}};
+        var plain=new{mime_type="text/plain",body=new{content="Original\r\ntext\u202e"}};
+        var payload=new{mime_type="multipart/mixed",parts=new object[]{
+            new{mime_type="multipart/alternative",parts=new object[]{html,plain}},
+            new{mime_type="application/pdf",body=new{content="not text"}},
+            new{mime_type="text/plain",filename="notes.txt",body=new{content="ignored"}},
+            new{mime_type="text/plain",headers=new[]{new{name="Content-Disposition",value="attachment"}},body=new{content="ignored"}}
+        }};
+        string responseId="abcdef011";string[] labels=["INBOX","UNREAD"];
+        Task<JsonElement> Letter(string tool,object args){
+            if(tool=="gmail.get_profile")return Fake(tool,args);
+            var request=JsonSerializer.SerializeToElement(args);
+            check(tool=="gmail.read_email"&&request.GetProperty("message_id").GetString()=="abcdef011"&&
+                request.GetProperty("format").GetString()=="full","request only selected message");
+            calls.Add(tool);
+            return Task.FromResult(JsonSerializer.SerializeToElement(new{id=responseId,label_ids=labels,payload}));
+        }
+        calls.Clear();
+        try{await MailReader.FetchBody(Letter,"wrong","abcdef011");throw new Exception("accepted wrong profile");}
+        catch(MailReader.AccountMismatch){check(calls.SequenceEqual(["gmail.get_profile"]),"account before body");}
+        check(await MailReader.FetchBody(Letter,expected,"abcdef011")=="Original\ntext","prefer plain body and exclude attachments");
+        check(MailReader.BodyText(JsonSerializer.SerializeToElement(new{mime_type="multipart/related",parts=new[]{html}}))=="첫 줄\n둘 & 셋","HTML to text without active elements");
+        check(MailReader.BodyText(JsonSerializer.SerializeToElement(new{mime_type="image/png",body=new{content="abc"}}))=="","no text");
+        async Task Reject(string id){
+            try{await MailReader.FetchBody(Letter,expected,id);throw new Exception("unexpected body");}
+            catch(InvalidDataException){check(true,"reject a changed or unlisted message");}
+        }
+        responseId="abcdef022";await Reject("abcdef011");
+        responseId="abcdef011";labels=["TRASH"];await Reject("abcdef011");
+        calls.Clear();await Reject("invalid:123");check(calls.Count==0,"no lookup for malformed ID");
         calls.Clear();count=0;
         data=await MailReader.Fetch(Fake,expected);
         check(data.count==0&&!data.unread.Any()&&calls.Count==3,"no extra search when inbox has no unread messages");
