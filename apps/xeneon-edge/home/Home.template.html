@@ -490,6 +490,7 @@ function mountBriefing(container){
  return {
   receive(d){
    if(d.type==='spectrum'){sound=d.levels;lastSound=performance.now();return}
+   if(d.type==='naver'){planner.receive(d);return}
 
    meteo=d.weather;particles=d.air;loadCalendar(d.calendar,d.todo,d.state);forecast();planner.receive(d);
   },

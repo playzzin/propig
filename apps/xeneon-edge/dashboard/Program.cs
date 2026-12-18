@@ -27,15 +27,6 @@ static class Program
     public const int PageCount=10;
     public const int ActivityPage=3;
     public const int ChatPage=6;
-    // Never accept a URL or shell arguments supplied by a WebView.
-    public static string? NaverShortcut(string message)=>message switch
-    {
-        "naver:calendar"=>"https://calendar.naver.com/main",
-        "naver:tasks"=>"https://calendar.naver.com/tasks.nhn",
-        "naver:memo"=>"https://memo.naver.com/",
-        "naver:mail"=>"https://mail.naver.com/",
-        _=>null
-    };
     public static int Knob(int page,string text)
     {
         if(text.Length==0||!char.IsDigit(text[^1]))return page;
@@ -72,6 +63,7 @@ sealed class DashboardWindow:Form
 {
     Rectangle area;
     Briefing? home;
+    NaverPane? naver;
     PhotoAlbum? photos;
     CyPanel? cy;
     DeckHub? hub;
@@ -165,7 +157,8 @@ sealed class DashboardWindow:Form
     void Go(int n,long stamp=0)
     {
         if(n<1||n>Program.PageCount||!ready)return;
-        if(page==n)return;
+        if(page==n){if(n==1)naver?.Close();return;}
+        naver?.Close(false);
         if(history.Count>=64)history.Dequeue();
         history.Enqueue(new(++changeId,page,n,stamp==0?"select":lastWay,stamp));
         page=n;shownPage=0;versions.Clear();live.Clear();
@@ -207,10 +200,10 @@ sealed class DashboardWindow:Form
         BackColor=Color.Black;
         Bounds=area;
         KeyPreview=true;
-        KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Escape)Close();};
+        KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Escape){if(naver?.Open==true)naver.Close();else Close();}};
         Controls.Add(web);
         Shown+=Open;
-        FormClosed+=(_,e)=>{ready=false;cy?.Dispose();photos?.Dispose();home?.Dispose();turns?.Dispose();sync.Stop();sync.Dispose();report.Stop();report.Dispose();Program.Report(new {status="closed",reason=e.CloseReason.ToString(),updated=DateTimeOffset.Now});};
+        FormClosed+=(_,e)=>{ready=false;naver?.Dispose();cy?.Dispose();photos?.Dispose();home?.Dispose();turns?.Dispose();sync.Stop();sync.Dispose();report.Stop();report.Dispose();Program.Report(new {status="closed",reason=e.CloseReason.ToString(),updated=DateTimeOffset.Now});};
         report.Tick+=(_,_)=>Report();
     }
     void Report()
@@ -221,7 +214,7 @@ sealed class DashboardWindow:Form
         bool railVisible=ready&&!parked&&!Disposing&&fullScreen&&WindowState==FormWindowState.Normal&&
             DisplayLayer.Check(Handle,area);
         Program.Report(new {status="running",monitor="XENEON EDGE",reconnects,page,b.X,b.Y,b.Width,b.Height,
-            fullScreen,railVisible,WindowState=WindowState.ToString(),live,
+            fullScreen,railVisible,WindowState=WindowState.ToString(),live,naver=naver?.Status,
             turnCount,lastWay,shownPage,history,chatPage=Program.ChatPage,pageCount=Program.PageCount,musicStatus,cy=page==8?cy?.Status:null,album=page==7?photos?.Status:null,briefing=page==1?home?.Status:null,decks=hub?.Summary(),updated=DateTimeOffset.Now});
     }
     readonly Action displayChanged;
@@ -233,6 +226,7 @@ sealed class DashboardWindow:Form
     {
         if(parked||IsDisposed||Disposing)return;
         parked=true;
+        naver?.Close();
         Hide();
         sync.Stop();
         if(page==1)home?.Activate(false);
@@ -297,6 +291,9 @@ sealed class DashboardWindow:Form
             core.NavigationStarting+=(_,e)=>{
                 if(ready||(!e.Uri.StartsWith("data:text/html",StringComparison.OrdinalIgnoreCase)&&e.Uri!="about:blank"))e.Cancel=true;
             };
+            naver=new NaverPane(this,data=>{
+                if(ready&&page==1&&!IsDisposed)core.PostWebMessageAsJson(JsonSerializer.Serialize(data));
+            });
             home=new Briefing(Program.DataFolder,json=>{
                 if(ready && page==1 && !IsDisposed)core.PostWebMessageAsJson(json);
             }){ReadMail=MailReader.Read};
@@ -317,13 +314,7 @@ sealed class DashboardWindow:Form
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
                 else if(page==1&&text=="home-layout-ok")home.LayoutReady=true;
-                else if(page==1&&shownPage==1&&!parked&&Program.NaverShortcut(text) is {} destination)
-                {
-                    try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(destination){UseShellExecute=true});}
-                    catch(System.ComponentModel.Win32Exception){
-                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="notice",notice="기본 브라우저에서 네이버를 열지 못했어요."}));
-                    }
-                }
+                else if(page==1&&shownPage==1&&!parked&&text.StartsWith("naver:",StringComparison.Ordinal))naver.Message(text);
                 else if(page==1&&shownPage==1&&!parked&&text.StartsWith("mail:"))home.MailMessage(text);
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);
                 else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")||text.StartsWith("gcal:")))home.DayMessage(text);

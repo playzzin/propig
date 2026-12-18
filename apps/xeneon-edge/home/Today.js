@@ -9,26 +9,53 @@ function mountPlanner(app, picture, condition) {
   let data={todo:{items:[],done:[]},board:{items:[],checks:[],snoozes:{}},state:'idle'};
   let loaded=false,checks=new Set(),appointments=[],calendar={},tasks=[],notes=[],habits=[],reported=false;
   const modal=$('dialog');
-  const naver=$('naver'), shortcuts=$('naver-menu');
-  naver.onclick=()=>{
-    const box=naver.getBoundingClientRect();
-    shortcuts.style.left=(box.left+box.width/2)+'px';
-    shortcuts.showModal();
+  const naver=$('naver'), panel=$('naver-menu'), surface=$('naver-content');
+  let service='calendar';
+  function markService(tab){
+    service=tab;
+    for(const link of all('[data-naver]'))link.setAttribute('aria-pressed',String(link.dataset.naver===tab));
+  }
+  function showNaver(tab){
+    panel.hidden=false;
     naver.setAttribute('aria-expanded','true');
-  };
-  shortcuts.onclose=()=>naver.setAttribute('aria-expanded','false');
-  shortcuts.onkeydown=e=>e.stopPropagation();
-  $('naver-close').onclick=()=>shortcuts.close();
-  shortcuts.onclick=e=>{
-    const link=e.target.closest('button[data-naver]');
-    if(link){
-      shortcuts.close();
-      notify('naver:'+link.dataset.naver);
-    }else if(e.target===shortcuts){
-      const r=shortcuts.getBoundingClientRect();
-      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shortcuts.close();
+    markService(tab);
+    naverStatus({state:'loading'});
+    // DOM coordinates may be scaled by the Windows display. Send physical edges.
+    const r=surface.getBoundingClientRect();
+    const x=v=>Math.round(v*2560/innerWidth), y=v=>Math.round(v*720/innerHeight);
+    notify(['naver',tab,x(r.left),y(r.top),x(r.right),y(r.bottom)].join(':'));
+  }
+  function closeNaver(){
+    if(panel.hidden)return;
+    panel.hidden=true;
+    naver.setAttribute('aria-expanded','false');
+    notify('naver:close');
+  }
+  function naverStatus(d){
+    if(panel.hidden)return;
+    if(d.state==='closed'){
+      panel.hidden=true;
+      naver.setAttribute('aria-expanded','false');
+      return;
     }
-  };
+    if(d.tab && d.tab!==service)markService(d.tab);
+    const labels={loading:'불러오는 중',login:'네이버 로그인',ready:'',offline:'연결 실패',blocked:'지원하지 않는 링크'};
+    $('naver-status').textContent=labels[d.state]||'';
+    $('naver-back').disabled=!d.back;
+    surface.textContent=d.state==='offline'?'네이버에 연결하지 못했어요. 위의 새로고침을 눌러 주세요.':
+      d.state==='loading'?'네이버를 불러오는 중입니다.':'';
+  }
+  naver.onclick=()=>panel.hidden?showNaver(service):closeNaver();
+  for(const link of all('[data-naver]'))link.onclick=()=>showNaver(link.dataset.naver);
+  $('naver-close').onclick=closeNaver;
+  $('naver-reload').onclick=()=>notify('naver:reload');
+  $('naver-back').onclick=()=>notify('naver:back');
+  app.addEventListener('click',e=>{
+    if(!panel.hidden&&!panel.contains(e.target)&&!naver.contains(e.target))closeNaver();
+  },true);
+  app.addEventListener('keydown',e=>{
+    if(!panel.hidden&&e.key==='Escape'){e.stopPropagation();closeNaver();}
+  });
   const week=['월','화','수','목','금','토','일'];
   const quiet='0000000';
   function make(tag,cls='',text){
@@ -737,6 +764,7 @@ function mountPlanner(app, picture, condition) {
   }
   function receive(d){
     if(disposed)return;
+    if(d.type==='naver'){naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
     if(modal.dataset.mail&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===modal.dataset.mail)){
       modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;
