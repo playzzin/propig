@@ -1,0 +1,44 @@
+// Local fixtures only. Never use a browser profile, actual mailbox or live network.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const { chromium }=createRequire(import.meta.url)('playwright-core');
+const reader=readFileSync(new URL('./NaverReader.js',import.meta.url),'utf8');
+const browser=await chromium.launch({executablePath:process.env.EDGE_TEST_CHROMIUM,headless:true});
+try{
+  const page=await browser.newPage({viewport:{width:1600,height:620},locale:'ko-KR',timezoneId:'Asia/Seoul'});
+  await page.clock.setFixedTime(new Date('2026-12-18T11:15:00+09:00'));
+  await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="ko"><body></body></html>'}));
+  async function read(host,html,key=host){
+    await page.goto('https://'+host+'.naver.com/');
+    await page.setContent('<!doctype html><html lang="ko"><body>'+html+'</body></html>');
+    return page.evaluate('('+reader+')('+JSON.stringify(key)+')');
+  }
+  const inbox='<div>메일 쓰기</div><ul><li><a>받은메일함</a><a class="count">1,031</a></li></ul>';
+  const row='<li class="mail_item unread"><span class="mail_sender"><button class="button_sender">도서관</button></span><a class="mail_title_link"><span class="text">신청 안내</span></a><time class="mail_date">10:03</time></li>';
+  const mail=inbox+'<ul class="mail_list">'+row+'<li class="mail_item" style="display:none"><a>hidden</a></li></ul>'+
+    '<input type="text" value="private"><div class="message_body">personal</div>';
+  assert.deepEqual(await read('mail',mail),{count:1031,items:[{title:'신청 안내',unread:true,detail:'도서관',time:'10:03'}],more:false});
+  assert.equal(await read('nid',mail,'mail'),null);
+  assert.equal(await read('mail',inbox),null);
+  assert.equal(await read('mail',mail,'memo'),null);
+  assert.equal((await read('mail',mail.replace('1,031',''))).count,null);
+  const task='<b>할 일 쓰기</b><b>전체 할 일</b>';
+  assert.equal((await read('calendar',task+'<p>등록된 할 일이 없습니다.</p>','tasks')).count,0);
+  assert.equal(await read('calendar',task,'tasks'),null);
+  const item='<input type="checkbox"><span class="task_title">예약 확인</span>';
+  const todo=await read('calendar',task+'<ul style="margin-left:320px"><li>'+item+'</li><li>'+item.replace('checkbox"','checkbox" checked')+'</li></ul>','tasks');
+  assert.deepEqual(todo.items.map(t=>t.title),['예약 확인']);
+  const notes=await read('memo','<button>메모 쓰기</button><ul><li class="memo_item" style="height:180px"><p class="memo_content">준비물 &lt;검토&gt;</p></li></ul>');
+  assert.deepEqual(notes.items.map(x=>x.title),['준비물 <검토>']);
+  let grid='<style>table{border-collapse:collapse;width:100%}td{height:70px;width:14.28%}</style>일정 쓰기 월간<table>';
+  for(let i=0;i<35;i++){
+    if(i%7===0)grid+='<tr>';
+    grid+='<td class="'+(i===19?'today':'')+'">'+(i===19?'<a class="schedule">11:30 회의</a>':i===21?'<a class="event">저녁 약속</a>':'')+'</td>';
+    if(i%7===6)grid+='</tr>';
+  }
+  const cal=await read('calendar',grid+'</table>');
+  assert.deepEqual(cal.items,[{day:'2026-12-18',title:'회의',time:'11:30'},{day:'2026-12-20',title:'저녁 약속',time:''}]);
+  assert.equal(await read('calendar',grid.replace('today','')+'</table>'),null);
+  console.log('PASS four NAVER readers, login and origin guards, incomplete/empty lists, no message body or form data');
+} finally {await browser.close()}

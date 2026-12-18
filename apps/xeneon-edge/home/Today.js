@@ -39,7 +39,7 @@ function mountPlanner(app, picture, condition) {
       return;
     }
     if(d.tab && d.tab!==service)markService(d.tab);
-    const labels={loading:'불러오는 중',login:'네이버 로그인',ready:'',offline:'연결 실패',blocked:'지원하지 않는 링크'};
+    const labels={loading:'불러오는 중',login:'‘로그인 상태 유지’를 체크하세요',ready:'',offline:'연결 실패',blocked:'지원하지 않는 링크'};
     $('naver-status').textContent=labels[d.state]||'';
     $('naver-back').disabled=!d.back;
     surface.textContent=d.state==='offline'?'네이버에 연결하지 못했어요. 위의 새로고침을 눌러 주세요.':
@@ -196,7 +196,110 @@ function mountPlanner(app, picture, condition) {
     if(first)rings.append(make('span','al-caption',(first.snoozed?'미룸 · ':'')+first.title));
     get('.hub-alarm').setAttribute('aria-label',hm(screenNow)+' '+rings.textContent+' 알람 보기');
   }
+  let feed=null;
+  const nLabels={calendar:'일정',tasks:'할 일',memo:'메모',mail:'메일'};
+  const shortcuts={events:'calendar',tasks:'tasks',notes:'memo',mail:'mail'};
+  const menu=get('.hub-menu'), nButtons=new Map();
+  function naverPreview(key,card){
+    if(!card)return ['–',feed.busy?'확인 중':'다시 확인'];
+    const first=card.items[0], more=card.more?'+':'';
+    if(key==='calendar'){
+      const rows=card.items.filter(i=>i.day===today);
+      const next=rows.find(i=>i.time>=hm(screenNow))||rows[0];
+      return [rows.length+'건',next?((next.time||'종일')+' '+next.title):'오늘 일정 없음'];
+    }
+    if(key==='mail')return [card.count==null?'메일':card.count.toLocaleString('ko-KR')+'통',first?.detail||first?.title||'받은 메일 없음'];
+    return [(card.count??card.items.length)+more+'개',first?.title||(key==='tasks'?'할 일 없음':'메모 없음')];
+  }
+  function updateNaverWidgets(){
+    const active=feed&&feed.state!=='login'&&(Object.keys(feed.cards).length||feed.state==='offline');
+    const prompt=feed?.state==='login'?'네이버 로그인':'네이버';
+    naver.querySelector('.naver-label').textContent=prompt;
+    menu.classList.toggle('with-naver',!!active);
+    for(const [kind,key] of Object.entries(shortcuts)){
+      let button=nButtons.get(key);
+      if(!active){button?.remove();nButtons.delete(key);continue;}
+      if(!button){
+        const mark=make('span','naver-mark','N');mark.setAttribute('aria-hidden','true');
+        button=btn('naver-widget','네이버 '+nLabels[key],()=>change({view:'naver',providerTab:key,onlyUnread:false}),
+          mark,make('b'),make('small'));
+        button.dataset.summary=key;
+        button.setAttribute('aria-controls','hub-info');
+        get('[data-open='+kind+']').after(button);
+        nButtons.set(key,button);
+      }
+      const [count,caption]=naverPreview(key,feed.cards[key]);
+      button.querySelector('b').textContent=count;
+      button.querySelector('small').textContent=caption;
+      button.setAttribute('aria-pressed',String(state.view==='naver'&&state.providerTab===key));
+      button.setAttribute('aria-label','네이버 '+nLabels[key]+(key==='mail'?' 안 읽음 ':' ')+count);
+    }
+  }
+  function naverFeed(d){
+    feed=d;
+    if(d.state==='login'){
+      if(modal.dataset.naver){modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;}
+      if(state.view==='naver')state.view='calendar';
+    }
+    updateNaverWidgets();
+    if(state.view==='naver'||state.view==='calendar'||state.view==='weekly'||state.view==='events')draw();
+    else dateStrip();
+  }
+  function naverDay(key){
+    return feed?.cards.calendar?.items.filter(i=>i.day===key)||[];
+  }
+  function readNaver(key,item){
+    const message=[item.day&&textOf(dateOf(item.day)),item.time,item.detail].filter(Boolean).join(' · ');
+    dialog(key==='mail'?(item.detail||'네이버 메일'):'네이버 '+nLabels[key],
+      [key==='mail'?item.time:message,item.title].filter(Boolean).join('\n\n'),
+      [['닫기'],['네이버 열기',()=>showNaver(key),'primary']]);
+    modal.dataset.naver='true';
+  }
+  function naverRow(key,item){
+    const read=()=>readNaver(key,item);
+    if(key==='mail'){
+      const sender=make('b','',item.detail||'보낸 사람 미표시'),title=make('span','',item.title);
+      title.dir=sender.dir='auto';
+      body.append(btn('mail-row'+(item.unread?' unread':''),sender.textContent+', '+item.title,read,
+        make('i','mark'),sender,make('time','',item.time||''),title));
+    }else{
+      const row=make('div','hub-line');
+      const link=btn('hub-read',item.title,read);
+      if(key==='calendar')link.append(make('time','',item.time||'종일'));
+      const label=make('span','',item.title);
+      const sub=key==='calendar'?(item.day===today?'오늘':textOf(dateOf(item.day))):item.detail;
+      if(sub)label.append(make('small','',sub));
+      link.append(label,icon('chevron-right'));row.append(link);body.append(row);
+    }
+  }
+  function naverList(){
+    const key=state.providerTab,card=feed?.cards[key];
+    heading.textContent='네이버 '+nLabels[key];
+    const refresh=btn('hub-arrow','네이버 요약 새로고침',()=>notify('naver:refresh'));
+    refresh.append($('naver-reload').querySelector('svg').cloneNode(true));
+    refresh.disabled=!!feed?.busy;
+    tools.append(refresh,btn('compact','네이버 '+nLabels[key]+' 원본 열기',()=>showNaver(key),'원본 열기'));
+    if(!card){empty(feed?.busy?'네이버를 확인하고 있어요.':'목록을 불러오지 못했어요.\n원본 열기에서 확인해 주세요.');return;}
+    const strip=make('div','naver-caption');
+    const stamp=feed.busy?'갱신 중':feed.updated?hm(new Date(feed.updated))+' 확인':'';
+    const desc=key==='mail'?(card.count==null?'받은 메일':'안 읽음 '+card.count.toLocaleString('ko-KR')+'통'):
+      key==='calendar'?'오늘부터 이번 달까지':key==='memo'?'최근 메모':'미완료 할 일';
+    strip.append(make('span','',desc+' · '+stamp));
+    if(key==='mail'){
+      const toggle=btn('','최근 목록에서 안 읽은 메일만 보기',()=>change({onlyUnread:!state.onlyUnread}),'안 읽음만');
+      toggle.setAttribute('aria-pressed',String(!!state.onlyUnread));strip.append(toggle);
+    }
+    body.append(strip);
+    const rows=card.items.filter(i=>key==='calendar'?i.day>=today:key!=='mail'||!state.onlyUnread||i.unread);
+    if(!rows.length){
+      empty(({tasks:'미완료 할 일이 없어요.',calendar:'이번 달 남은 일정이 없어요.',memo:'메모가 없어요.',
+        mail:state.onlyUnread?'최근 목록에 안 읽은 메일이 없어요.':'받은 메일이 없어요.'})[key]);
+      return;
+    }
+    for(const row of rows)naverRow(key,row);
+  }
   function updateCenter(){
+    updateNaverWidgets();
     showClock();
     const remaining=tasks.filter(t=>!t.done);
     const dayList=calendar[today]||[];
@@ -287,7 +390,7 @@ function mountPlanner(app, picture, condition) {
     get('#wk-today').hidden=state.day===today;
     weekOf(state.day).forEach((key,n)=>{
       const d=dateOf(key);
-      const count=calendar[key]?.length||0;
+      const count=(calendar[key]?.length||0)+naverDay(key).length;
       const cell=btn(count?'hub-booked':'',textOf(d)+' '+week[n]+'요일, 일정 '+count+'건',()=>chooseDate(key),make('small','',week[n]),make('b','',d.getDate()));
       cell.dataset.day=key;
       cell.setAttribute('aria-controls','hub-info');
@@ -306,7 +409,7 @@ function mountPlanner(app, picture, condition) {
       btn('','이번 주 일정',()=>chooseDate(today,'weekly'),'이번 주'),
       btn('hub-arrow','다음 주 일정',()=>moveWeek(1),icon('chevron-right')));
     days.forEach((key,n)=>{
-      const rows=calendar[key]||[];
+      const rows=[...(calendar[key]||[]),...naverDay(key).map(i=>({...i,time:i.time||'종일',title:'N · '+i.title}))];
       const entry=btn('wk-agenda',textOf(labels[n])+' '+week[n]+'요일, 일정 '+rows.length+'건',()=>chooseDate(key));
       entry.append(make('strong','',labels[n].getDate()+' '+week[n]));
       if(key===today)entry.setAttribute('aria-current','date');
@@ -333,12 +436,13 @@ function mountPlanner(app, picture, condition) {
     const offset=(first.getDay()+6)%7, size=Math.ceil((offset+new Date(year,month+1,0).getDate())/7)*7;
     for(let i=0;i<size;i++){
       const date=new Date(year,month,i-offset+1);
-      const key=keyOf(date), num=calendar[key]?.length||0;
+      const key=keyOf(date), extra=naverDay(key).length, num=(calendar[key]?.length||0)+extra;
       const day=btn('',textOf(date)+' '+weekdays[date.getDay()]+'요일, 일정 '+num+'건',()=>change({
         view:'events',day:key,month:keyOf(new Date(date.getFullYear(),date.getMonth(),1))
       }),String(date.getDate()));
       if(calendar[key]?.some(e=>e.holiday))day.classList.add('hub-holiday');
       if(num)day.classList.add('hub-booked');
+      if(extra)day.classList.add('naver-day');
       if(date.getMonth()!==month)day.classList.add('hub-other');
       day.setAttribute('aria-pressed',String(key===state.day));
       if(key===today)day.setAttribute('aria-current','date');
@@ -355,7 +459,7 @@ function mountPlanner(app, picture, condition) {
     modal.hidden=false;modal.replaceChildren();
     modal.append(make('strong','',title),make('p','',detail));
     const row=make('div','edit-row');
-    const close=()=>{modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;};
+    const close=()=>{modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;delete modal.dataset.naver;};
     for(const [label,fn,style] of actions)row.append(btn(style||'',label,()=>{close();fn?.();},label));
     modal.append(row);
   }
@@ -523,7 +627,8 @@ function mountPlanner(app, picture, condition) {
     }
     if(view==='tasks'&&rows.length)heading.append(make('small','',rows.filter(t=>t.done).length+'개 완료'));
     newButton(kind);
-    if(!rows.length){
+    if(kind==='event')for(const i of naverDay(state.day))naverRow('calendar',{...i,title:'N · '+i.title});
+    if(!rows.length&&body.childElementCount===0){
       empty(view==='events'?covered(state.day)?'이날은 일정이 없어요':'캘린더 조회 기간을 확인하세요':view==='tasks'?'오늘 할 일을 추가해 보세요':'메모를 남겨 보세요');
       return;
     }
@@ -759,12 +864,13 @@ function mountPlanner(app, picture, condition) {
     else if(state.view==='weather')forecast();
     else if(state.view==='habits')habitView();
     else if(state.view==='mail')mailList();
+    else if(state.view==='naver')naverList();
     else entries();
     paintIcons();body.scrollTop=pos;
   }
   function receive(d){
     if(disposed)return;
-    if(d.type==='naver'){naverStatus(d);return;}
+    if(d.type==='naver'){if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
     if(modal.dataset.mail&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===modal.dataset.mail)){
       modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;

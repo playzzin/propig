@@ -1,0 +1,113 @@
+// Executed only inside the isolated, read-only NAVER view. Use rendered lists,
+// never form values, sign-in pages, message bodies, cookies or private endpoints.
+function readNaver(tab) {
+  const expected={calendar:'calendar',tasks:'calendar',memo:'memo',mail:'mail'}[tab];
+  if(!expected || location.origin!=='https://'+expected+'.naver.com' || !document.body)return null;
+  const nodes=(root,selector)=>Array.from(root.querySelectorAll(selector));
+  const shown=n=>!!n && n.getClientRects().length>0 && getComputedStyle(n).visibility!=='hidden';
+  const clean=(s,max=200)=>(s||'').replace(/[\s\u200b]+/g,' ').trim().slice(0,max);
+  const text=n=>shown(n)?clean(n.innerText):'';
+  function first(root,selectors){
+    for(const s of selectors)for(const el of nodes(root,s))if(text(el))return text(el);
+    return '';
+  }
+  const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  const clock=s=>{
+    const m=s.match(/^(?:(오전|오후)\s*)?([01]?\d|2[0-3]):([0-5]\d)/);
+    if(!m)return '';
+    const hour=m[1]?Number(m[2])%12+(m[1]==='오후'?12:0):Number(m[2]);
+    return String(hour).padStart(2,'0')+':'+m[3];
+  };
+  const page=document.body.innerText;
+  function list(items,limit=16){
+    return {items:items.slice(0,limit),count:Math.min(items.length,limit),more:items.length>limit};
+  }
+  if(tab==='mail'){
+    if(!/받은\s*메일함/.test(page) || !/메일\s*쓰기/.test(page))return null;
+    const group=nodes(document,'a,button').find(n=>shown(n)&&/^받은\s*메일함(?:\s|$|\d)/.test(text(n)));
+    const folder=group?.closest('li')||group?.parentElement;
+    const label=text(folder);
+    const badge=first(folder||document.createElement('div'),['.count','.unread_count','.num','[class*="count"]']);
+    const value=(badge||label).match(/\d[\d,]*/);
+    const count=value?Number(value[0].replaceAll(',','')):group&&label.replace(/\s/g,'')==='받은메일함'?0:null;
+    let rows=nodes(document,'li.mail_item,.mail_list > li,.mail_list [role=listitem]').filter(shown);
+    if(!rows.length)rows=nodes(document,'li').filter(n=>shown(n)&&n.querySelector('input[type=checkbox]')&&n.querySelector('a')&&n.getBoundingClientRect().width>innerWidth/2);
+    const items=[];
+    for(const row of rows.slice(0,15)){
+      const title=first(row,['.mail_title_link .text','.mail_title_link','.mail_title .text','.subject a','a[href*="/read/"]','.mail_title','a']);
+      const sender=first(row,['.mail_sender .text','.button_sender','.mail_sender','.sender','.name','[class*="sender"]','button[title]']).replace(/^보낸\s*사람\s*/,'');
+      if(!title||!sender)continue;
+      const stamp=first(row,['.mail_date','.date','time','[class*="date"]']);
+      const unread=row.classList.contains('unread')||!!row.querySelector('.unread,.is_unread,[aria-label="읽음으로 표시"]')||
+        nodes(row,'button').some(b=>/읽음으로 (표시|변경)|안읽은 메일/.test(text(b))&&!/안\s*읽음으로/.test(text(b)));
+      items.push({title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread});
+    }
+    if(!items.length&&!/(받은\s*)?메일이 없(습니다|어요)|메일함이 비어/.test(page))return null;
+    return {items,count:count===0&&items.some(m=>m.unread)?null:count,more:false};
+  }
+  if(tab==='memo'){
+    if(!/메모\s*쓰기|새\s*메모/.test(page))return null;
+    const rows=nodes(document,'li').filter(n=>shown(n)&&n.getBoundingClientRect().height>65 && !n.querySelector('li') &&
+      (n.querySelector('input[type=checkbox],button')||/memo_item|memo_list_item/.test(n.className)));
+    const items=[];
+    for(const row of rows){
+      const title=first(row,['.memo_title','.memo_content','.memo_text','.memo_cont','.memo_preview','.memo_desc','.content','.text','p','pre'])||
+        row.innerText.split('\n').map(s=>clean(s)).find(s=>s&&!/^(중요|선택|삭제|메모 쓰기|메모 선택|더보기|수정|공유|고정)$/.test(s));
+      if(!title || /메모를 작성해|새 메모를|여기에 메모|메모를 입력/.test(title))continue;
+      const detail=first(row,['.memo_date','.date','time']);
+      items.push({title,detail:clean(detail,32)});
+    }
+    if(!items.length&&!/메모가 없(습니다|어요)|메모를 작성해 보세요/.test(page))return null;
+    return list(items);
+  }
+  if(tab==='tasks'){
+    if(!/할\s*일\s*(쓰기|추가)/.test(page) || !/전체\s*할\s*일/.test(page))return null;
+    const items=[],seen=new Set();
+    const boxes=nodes(document,'input[type=checkbox],[role=checkbox]').filter(n=>n.checked!==true&&n.getAttribute('aria-checked')!=='true');
+    for(const box of boxes){
+      const row=box.closest('li,tr,.task_item,.task,[class*="task_item"],[class*="todo_item"]');
+      if(!row||!shown(row)||seen.has(row)||row.getBoundingClientRect().left<innerWidth*.1)continue;
+      seen.add(row);
+      const title=first(row,['.task_title','.task_name','.task_txt','.todo_title','.subject','.tit','.title','.text','a[title]','label']);
+      if(!title||/완료.*포함|전체 선택|전체 할 일|환경설정|할 일 쓰기|완료된 할 일/.test(title))continue;
+      const detail=first(row,['.date','time','.due','.deadline','.task_date']);
+      items.push({title,detail:clean(detail,48)});
+    }
+    if(!items.length&&!/할\s*일이 없(습니다|어요)|할\s*일을 등록해/.test(page))return null;
+    return list(items);
+  }
+  if(tab!=='calendar'||!/일정\s*쓰기/.test(page)||!/월간/.test(page))return null;
+  const now=new Date();
+  const rows=nodes(document,'tr').filter(row=>shown(row)&&row.getBoundingClientRect().width>innerWidth*.55 &&
+    nodes(row,'td').length===7 && row.getBoundingClientRect().height>24);
+  const cells=rows.flatMap(row=>nodes(row,'td'));
+  const current=cells.findIndex(c=>c.matches('.today')||c.querySelector('.today,[aria-current=date]'));
+  if(current<0||cells.length<28)return null;
+  const boxes=cells.map(c=>c.getBoundingClientRect());
+  const today=boxes[current];
+  const items=[];
+  // Month view paints event links over the date grid. Match their position
+  // against actual cell rectangles, including the leading/trailing weekdays.
+  const candidates=nodes(document,'[class*="schedule"],[class*="event"],[class*="sch_"],[class*="plan_"],.holiday,a[title],a[role=button],.tit,.subject');
+  const used=new Set();
+  for(const el of candidates){
+    if(!shown(el)||el.matches('td,th,tr,table')||el.querySelector('table'))continue;
+    const r=el.getBoundingClientRect();
+    if(r.width<5||r.height>today.height*.85||r.height<7)continue;
+    const x=r.left+3,y=r.top+r.height/2;
+    const index=boxes.findIndex(b=>b.left<=x&&x<b.right&&b.top<=y&&y<b.bottom);
+    if(index<0)continue;
+    const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+index-current);
+    if(d.getMonth()!==now.getMonth())continue;
+    const raw=text(el);
+    const title=clean(raw.replace(/^(오전|오후)?\s*\d{1,2}:\d{2}\s*/,''));
+    if(!title || /^(?:음력\s*)?[\d.+/\- ]+일?$|^더보기$|^일정 쓰기$|^오늘$|^새 일정$/.test(title))continue;
+    const day=date(d),time=clock(raw);
+    const id=day+'|'+time+'|'+title;
+    if(used.has(id))continue;
+    used.add(id);
+    items.push({day,title,time});
+  }
+  items.sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time));
+  return list(items,80);
+}

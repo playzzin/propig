@@ -204,7 +204,10 @@ sealed class DashboardWindow:Form
         Controls.Add(web);
         Shown+=Open;
         FormClosed+=(_,e)=>{ready=false;naver?.Dispose();cy?.Dispose();photos?.Dispose();home?.Dispose();turns?.Dispose();sync.Stop();sync.Dispose();report.Stop();report.Dispose();Program.Report(new {status="closed",reason=e.CloseReason.ToString(),updated=DateTimeOffset.Now});};
-        report.Tick+=(_,_)=>Report();
+        report.Tick+=(_,_)=>{
+            if(ready && !parked && page==1 && shownPage==1 && Visible && !IsDisposed)naver?.Poll();
+            Report();
+        };
     }
     void Report()
     {
@@ -313,7 +316,7 @@ sealed class DashboardWindow:Form
                 else if(int.TryParse(text,out var n))Go(n);
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
-                else if(page==1&&text=="home-layout-ok")home.LayoutReady=true;
+                else if(page==1&&text=="home-layout-ok"){home.LayoutReady=true;naver.HomeReady();}
                 else if(page==1&&shownPage==1&&!parked&&text.StartsWith("naver:",StringComparison.Ordinal))naver.Message(text);
                 else if(page==1&&shownPage==1&&!parked&&text.StartsWith("mail:"))home.MailMessage(text);
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);

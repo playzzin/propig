@@ -8,6 +8,7 @@ namespace XeneonDashboard;
 // a service name, the slot on the home screen and a small set of UI states.
 sealed class NaverPane(Form owner, Action<object> post) : IDisposable
 {
+    readonly NaverFeed feed=new(owner,post);
     WebView2? view;
     string tab="", state="closed";
     Rectangle slot;
@@ -15,9 +16,11 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
     ulong navigation;
 
     public bool Open => open;
-    public object Status => new { visible=open && view?.Visible==true, state=open?state:"closed" };
+    public object Status => new { visible=open && view?.Visible==true, state=open?state:"closed", summary=feed.Status };
+    public void HomeReady()=>feed.HomeReady();
+    public void Poll(){if(!open)feed.Poll();}
 
-    static string? Service(string tab) => tab switch
+    internal static string? Service(string tab) => tab switch
     {
         "calendar"=>"https://calendar.naver.com/main",
         "tasks"=>"https://calendar.naver.com/tasks.nhn",
@@ -26,7 +29,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         _=>null
     };
 
-    static bool Allowed(string url) =>
+    internal static bool Allowed(string url) =>
         Uri.TryCreate(url,UriKind.Absolute,out var uri) && uri.Scheme==Uri.UriSchemeHttps &&
         uri.IsDefaultPort && uri.UserInfo.Length==0 &&
         uri.IdnHost is "calendar.naver.com" or "memo.naver.com" or "mail.naver.com" or "nid.naver.com";
@@ -54,6 +57,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         if(!open)return;
         open=false;
         if(view!=null)view.Visible=false;
+        if(state=="ready")feed.Refresh();
         if(notify)post(new {type="naver",state="closed"});
     }
 
@@ -61,6 +65,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
     {
         if(disposed || message.Length>80)return;
         if(message=="naver:close"){Close(false);return;}
+        if(message=="naver:refresh"){feed.Refresh();return;}
         try
         {
             if(message=="naver:back"){
@@ -76,7 +81,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
             var parts=message.Split(':');
             var area=Slot(parts);
             if(area.IsEmpty || !owner.ClientRectangle.Contains(area))return;
-            bool resume=!open && tab==parts[1] && state is "ready" or "login";
+            bool resume=!open && tab==parts[1] && (state=="ready"&&!feed.WaitingForLogin || state=="login"&&feed.WaitingForLogin);
             tab=parts[1];slot=area;open=true;
             if(view!=null)view.Bounds=slot;
             if(resume && initialized){Show();Report();}
@@ -131,7 +136,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         Report();
     }
 
-    void Configure(CoreWebView2 core)
+    internal static void Restrict(CoreWebView2 core)
     {
         var settings=core.Settings;
         settings.IsWebMessageEnabled=false;
@@ -146,6 +151,11 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         core.LaunchingExternalUriScheme+=(_,e)=>e.Cancel=true;
         core.DownloadStarting+=(_,e)=>e.Cancel=true;
         core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
+    }
+
+    void Configure(CoreWebView2 core)
+    {
+        Restrict(core);
         core.NewWindowRequested+=(_,e)=>{
             e.Handled=true;
             if(!open || disposed)return;
@@ -179,6 +189,8 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
                 view.Visible=false;
             }else{
                 state=new Uri(core.Source).IdnHost=="nid.naver.com"?"login":"ready";
+                if(state=="login")feed.SignedOut();
+                else if(feed.WaitingForLogin)feed.Refresh(afterLogin:true);
                 Show();
             }
             Report();
@@ -197,6 +209,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
     public void Dispose()
     {
         disposed=true;
+        feed.Dispose();
         open=false;
         view?.Dispose();
         view=null;
