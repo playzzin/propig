@@ -8,8 +8,8 @@ namespace ProPig.Habits;
 
 internal static class DuoCharacter
 {
-    // No delay on the original click. A drag or lost capture always cancels the hold.
-    internal static void Attach(Button button, Func<bool> ready, Action search, Action settings)
+    // A drag or lost capture cancels the hold. A popup-owning button handles its own double click on release.
+    internal static void Attach(Button button, Func<bool> ready, Action? search, Action settings)
     {
         var hold = new DispatcherTimer(DispatcherPriority.Input,button.Dispatcher) { Interval=TimeSpan.FromMilliseconds(600) };
         Point? origin = null;
@@ -26,7 +26,7 @@ internal static class DuoCharacter
         {
             Stop();
             if (!ready() || Keyboard.Modifiers != ModifierKeys.None) return;
-            if (e.ClickCount == 2)
+            if (search != null && e.ClickCount == 2)
             {
                 e.Handled=true;
                 button.Dispatcher.InvokeAsync(()=> { if (button.IsVisible && ready()) search(); },DispatcherPriority.Input);
