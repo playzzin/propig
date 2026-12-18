@@ -150,10 +150,18 @@ internal sealed class GeuttunShelfStore
             var imports = add ?? [];
             if (imports.Count > 0)
             {
+                // A restore reuses the ID that linked keys point to. Never overwrite another
+                // picture or remove it in the write-failure cleanup below.
+                if (imports.Select(i => i.Info.Id).Distinct().Count() != imports.Count ||
+                    imports.Any(i => prior.Pictures.Any(p => p.Id == i.Info.Id) || File.Exists(PicturePath(i.Info.Id))))
+                    throw new InvalidOperationException("같은 이미지 항목이 이미 있어요. 보관함을 다시 확인해 주세요.");
                 if (state.Pictures.Length + imports.Count > ShelfState.MaxPictures ||
                     state.Pictures.Sum(p => (long)p.Bytes) + imports.Sum(p => (long)p.Data.Length) > TotalBytes)
                     throw new InvalidOperationException("이미지는 최대 64장, 합계 256MB까지 보관할 수 있어요.");
-                state = state with { Pictures = [.. state.Pictures, .. imports.Select(p => p.Info)] };
+                var pictures = state.Pictures.ToList();
+                foreach (var item in imports)
+                    pictures.Insert(Math.Clamp(item.RestoreAt ?? pictures.Count, 0, pictures.Count), item.Info);
+                state = state with { Pictures = pictures.ToArray() };
             }
             if (ReferenceEquals(state, prior)) return state;
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state);

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -27,7 +28,7 @@ internal static class GeuttunShelfChecks
     }
 
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-    private static void Until(Func<bool> done, string reason)
+    private static void Until(Func<bool> done, string reason, int timeout = 7500)
     {
         var timer = Stopwatch.StartNew();
         do
@@ -35,7 +36,7 @@ internal static class GeuttunShelfChecks
             Pump();
             if (done()) return;
             Thread.Sleep(12);
-        } while (timer.ElapsedMilliseconds < 7500);
+        } while (timer.ElapsedMilliseconds < timeout);
         throw new TimeoutException(reason);
     }
 
@@ -124,6 +125,8 @@ internal static class GeuttunShelfChecks
         files.SetData(DataFormats.FileDrop, new[] { pathIn });
         var batch = GeuttunShelfImages.FromClipboard(files)();
         other.Update(add: batch);
+        try { other.Update(add: batch); throw new Exception("Duplicate picture overwrote another entry"); }
+        catch (InvalidOperationException) { }
         File.Delete(pathIn);
         Assert(other.ReadPicture(batch[0].Info).SequenceEqual(imported.Data), "Independent of source file");
         other.Update(s => s with { Pictures = [] });
@@ -165,6 +168,11 @@ internal static class GeuttunShelfChecks
         Panel Group(string name) => Find<Panel>(name);
         int Pictures() => Group("Gallery").Children.OfType<Border>().Count();
         Button Tool(string group, string name) => Buttons(Group(group)).First(b => AutomationProperties.GetName(b) == name);
+        Button Trash(string group, Guid id) => Buttons(Group(group)).Single(b =>
+            AutomationProperties.GetAutomationId(b) == "ShelfDelete" &&
+            (b.Tag is ShelfText text && text.Id == id || b.Tag is ShelfPicture p && p.Id == id));
+        ShelfState Snapshot() => new GeuttunShelfStore(store.FilePath).Update();
+        Button undo = Button("UndoDelete");
         string Message() => Find<TextBlock>("Status").Text;
         Capture(view, "keys");
         Press(Deck("ClipPage"));
@@ -194,6 +202,45 @@ internal static class GeuttunShelfChecks
         Press(Button("Confirm"));
         Until(() => Group("Pinned").Children.Count == 2, "Manual phrase");
         Capture(view, "clipboard");
+        var phrases = Snapshot().Texts;
+        var recent = phrases.First(t => !t.Pinned);
+        search.Text = recent.Text;
+        search.Focus();
+        GeuttunDeckInspectorChecks.SendKey(search, Key.Delete);
+        Assert(!undo.IsVisible && Snapshot().Texts.SequenceEqual(phrases), "Delete in search belongs to the text box");
+        search.Text = recent.Text;
+        Press(Trash("Recents", recent.Id));
+        Until(() => undo.IsVisible && Group("Recents").Children.Count == 0, "One click deletes just the matching result");
+        Assert(search.Text == recent.Text && !Button("Confirm").IsVisible && writes == 0 && sent == 0,
+            "Quick delete preserves search, does not copy and never pastes");
+        Press(undo);
+        Until(() => !undo.IsVisible && Group("Recents").Children.Count == 1, "Restore filtered result");
+        Assert(Snapshot().Texts.SequenceEqual(phrases), "Text undo preserves ID, timestamp, pin and order");
+        Press(Button("ClearSearch"));
+        var card = Buttons(Group("Pinned")).First(b => b.Tag is ShelfText && b.Content is StackPanel);
+        Assert(card.Focus() && GeuttunDeckInspectorChecks.SendKey(card, Key.Delete), "Delete is routed to the focused card");
+        Until(() => Group("Pinned").Children.Count == 1 && undo.IsVisible, "Delete skips the editor");
+        Capture(view, "text-delete");
+        Assert(undo.Focus() && GeuttunDeckInspectorChecks.SendKey(undo, Key.Z, ModifierKeys.Control), "Ctrl+Z restores shelf deletion");
+        Until(() => !undo.IsVisible && Group("Pinned").Children.Count == 2, "Pin restored");
+        Assert(Snapshot().Texts.SequenceEqual(phrases) && writes == 0 && sent == 0, "No paste while managing cards");
+        Press(Tool("Recents", "최근 기록 삭제"));
+        Until(() => Group("Recents").Children.Count == 3, "First trash action");
+        Press(Tool("Recents", "최근 기록 삭제"));
+        Until(() => Group("Recents").Children.Count == 2, "Consecutive trash action");
+        Press(undo);
+        Until(() => Group("Recents").Children.Count == 3 && undo.IsVisible, "Previous undo stays available");
+        Press(undo);
+        Until(() => Group("Recents").Children.Count == 4 && !undo.IsVisible, "Undo both deletes");
+        Assert(Snapshot().Texts.SequenceEqual(phrases), "Two rapid removals restore their original order");
+        Press(Button("ClearHistory"));
+        offer!("정리 도중 복사한 문구");
+        Until(() => Button("Pending").IsVisible, "New arrival does not move the dialog target");
+        Press(Button("Confirm"));
+        Until(() => undo.IsVisible && Group("Recents").Children.Count == 1, "Only originals removed");
+        Press(undo);
+        Until(() => !undo.IsVisible && Group("Recents").Children.Count == 5, "Bulk undo merges with fresh history");
+        Assert(Snapshot().Texts.First(t => !t.Pinned).Text == "정리 도중 복사한 문구", "Newer text stays first");
         Assert(view.TurnPageRemotely("next").StartsWith("!"), "Underlay cannot turn pages while using the shelf");
         Press(Button("Mode"));
         Until(() => Button("Mode").IsEnabled && new GeuttunShelfStore(store.FilePath).Update().CopyOnly, "Copy mode persisted");
@@ -251,6 +298,18 @@ internal static class GeuttunShelfChecks
         Pump();
         Assert(Button("Mode").IsVisible, "Mode accessible on compact display");
         Capture(view, "compact-images");
+        var imageState = Snapshot().Pictures;
+        var removedPicture = imageState[1];
+        var source = new GeuttunShelfStore(store.FilePath);
+        var content = source.ReadPicture(removedPicture);
+        Press(Trash("Gallery", removedPicture.Id));
+        Until(() => Pictures() == 3 && undo.IsVisible, "Trash on image removes that image only");
+        Assert(writes == 3 && sent == 1 && !Button("Confirm").IsVisible, "Trash never uses the picture");
+        Capture(view, "image-delete");
+        Press(undo);
+        Until(() => Pictures() == 4 && !undo.IsVisible, "Picture restored");
+        Assert(Snapshot().Pictures.SequenceEqual(imageState) && source.ReadPicture(removedPicture).SequenceEqual(content),
+            "Exact picture bytes, ID and order survive undo");
         Press(Button("ClipsTab"));
         Capture(view, "compact-clips");
         Press(Button("ClearHistory"));
@@ -366,10 +425,40 @@ internal static class GeuttunShelfChecks
             !json.Contains(privateText) && !json.Contains(Saved(2)!.Target) && !json.Contains(Saved(4)!.Target),
             "Export leaves source files alone and disconnects private shelf links");
         Press(Deck("ImagePage"));
+        var keyPicture = Guid.ParseExact(Saved(4)!.Target, "N");
+        Press(Trash("Gallery", keyPicture));
+        Assert(Button("Confirm").IsVisible && Find<TextBlock>("DialogDetail").Text.Contains("키 1개"), "Warn before removing a linked picture");
+        Capture(view, "linked-warning");
+        Press(Button("Cancel"));
+        Assert(Snapshot().Pictures.Any(p => p.Id == keyPicture), "Linked picture survives cancel");
+        var deckBytes = File.ReadAllBytes(store.FilePath);
+        Press(Trash("Gallery", keyPicture));
+        Press(Button("Confirm"));
+        Until(() => undo.IsVisible && Pictures() == 3, "Confirmed deletion removes the linked picture");
+        Assert(File.Exists(file) && deckBytes.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Original file and keys are unchanged");
+        Press(undo);
+        Until(() => Pictures() == 4, "Linked image undo");
+        Press(Button("Back"));
+        Press(Slot(4));
+        Until(() => writes == 6 && clip.GetDataPresent("PNG", false), "Restored picture resolves through the original key");
+        Press(Deck("ClipPage"));
+        Press(Trash("Pinned", Guid.ParseExact(Saved(2)!.Target, "N")));
+        Assert(Button("Confirm").IsVisible && Find<TextBlock>("DialogDetail").Text.Contains("키 1개"), "Warn before removing a linked phrase");
+        Press(Button("Cancel"));
+        var unlinked = Snapshot().Texts.First(t => t.Pinned && t.Text != privateText);
+        Press(Trash("Pinned", unlinked.Id));
+        Until(() => !Snapshot().Texts.Contains(unlinked) && undo.IsVisible, "Delete before expiry");
+        Until(() => !undo.IsVisible, "Undo expires after ten seconds without any further input", 12500);
+        Assert(GeuttunDeckInspectorChecks.SendKey(view, Key.Z, ModifierKeys.Control) && !Snapshot().Texts.Contains(unlinked) &&
+            File.ReadAllBytes(store.FilePath).SequenceEqual(deckBytes), "Expired undo cannot change the underlying deck");
+        Press(Button("ImagesTab"));
+        Console.WriteLine("PASS Direct image / phrase / recent deletion, search, keyboard, merged undo and linked-key protection.");
         Console.WriteLine("PASS Deck quick add, cancel, HTTPS, duplicate-safe launcher transfer and local phrase/image links.");
         active = false;
+        Press(Trash("Gallery", keyPicture));
+        Assert(!Button("Confirm").IsVisible && Snapshot().Pictures.Length == 4, "Stale account cannot delete");
         Press(Tool("Gallery", "복사만 하기"));
-        Assert(writes == 5, "Stale account blocked");
+        Assert(writes == 6, "Stale account blocked");
         window.Close();
         Pump();
         Assert(listeners == 0, "No leaked listener");

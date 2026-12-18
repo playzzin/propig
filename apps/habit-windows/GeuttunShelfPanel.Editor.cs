@@ -62,11 +62,7 @@ internal sealed partial class GeuttunShelfPanel
             var name = Editor.Text.Trim();
             _ = Change(s => s with { Pictures = s.Pictures.Select(p => p.Id == picture.Id ? p with { Name = name } : p).ToArray() },
                 "이름을 변경했어요.");
-        }, () => Ask("이미지를 보관함에서 지울까요?", "추가할 때 사용한 원본 파일은 그대로 둡니다.", "삭제", () =>
-        {
-            thumbnails.Remove(picture.Id);
-            _ = Change(s => s with { Pictures = s.Pictures.Where(p => p.Id != picture.Id).ToArray() }, "보관함에서 지웠어요.");
-        }), picture.Name, thumbnails.GetValueOrDefault(picture.Id));
+        }, () => RequestDelete(picture, fromEditor: true), picture.Name, thumbnails.GetValueOrDefault(picture.Id));
     }
 
     private void EditText(ShelfText? text, string? pasted = null)
@@ -91,8 +87,7 @@ internal sealed partial class GeuttunShelfPanel
                 var entry = new ShelfText(text?.Id ?? Guid.NewGuid(), content, DateTimeOffset.UtcNow, text?.Pinned ?? true);
                 Search.Clear();
                 _ = Save(entry);
-            }, text == null ? null : () => Ask("문구를 삭제할까요?", "이 PC의 보관함에서 선택한 문구만 지웁니다.", "삭제",
-                () => _ = Change(s => s with { Texts = s.Texts.Where(t => t.Id != text.Id).ToArray() }, "문구를 삭제했어요.")),
+            }, text == null ? null : () => RequestDelete(text, fromEditor: true),
             text?.Text ?? pasted ?? "", multiline: true);
 
         async Task Save(ShelfText entry)

@@ -22,7 +22,14 @@ internal sealed partial class GeuttunDeckView
                 () => IsLoaded && current(), ReturnToKeys, ShelfAccess ?? new ShelfClipboardAccess
                 {
                     Paste = valid => PasteShelfItem?.Invoke(valid) == true
-                });
+                })
+            {
+                LinkCount = id => state == null ? 0 : state.Pages
+                    .Concat(state.Profiles?.SelectMany(profile => profile.Pages ?? []) ?? [])
+                    .SelectMany(page => page.Keys.Values)
+                    .Count(key => key.Action == GeuttunDeckActions.Shelf &&
+                        Guid.TryParseExact(key.Target, "N", out var target) && target == id)
+            };
             panel.RecordingChanged += ShowRecording;
             ShelfHost.Content = panel;
         };

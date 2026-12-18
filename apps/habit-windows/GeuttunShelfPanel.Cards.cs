@@ -32,8 +32,8 @@ internal sealed partial class GeuttunShelfPanel
     private void SizeCards()
     {
         var width = Math.Max(1, Scroller.ViewportWidth - 5);
-        Gallery.ItemWidth = Math.Floor(width / Math.Clamp((int)(width / 165), 1, 8));
-        Pinned.ItemWidth = Math.Floor(width / Math.Clamp((int)(width / 285), 1, 4));
+        Gallery.ItemWidth = Math.Floor(width / Math.Clamp((int)(width / 177), 1, 8));
+        Pinned.ItemWidth = Math.Floor(width / Math.Clamp((int)(width / 315), 1, 4));
     }
 
     private void RefreshList()
@@ -98,7 +98,14 @@ internal sealed partial class GeuttunShelfPanel
             footer.Children.Add(Label(p.Name, 13));
             var card = new DockPanel();
             card.Children.Add(footer);
-            card.Children.Add(image);
+            var preview = new Grid();
+            preview.Children.Add(image);
+            var remove = DeleteButton(p);
+            remove.HorizontalAlignment = HorizontalAlignment.Right;
+            remove.VerticalAlignment = VerticalAlignment.Top;
+            remove.Margin = new(0, 4, 4, 0);
+            preview.Children.Add(remove);
+            card.Children.Add(preview);
             var tile = Frame(card, false);
             if (!SystemParameters.HighContrast)
                 tile.Background = new LinearGradientBrush(Color.FromArgb(55, 139, 111, 235), Color.FromArgb(26, 119, 147, 226), 78);
@@ -136,7 +143,7 @@ internal sealed partial class GeuttunShelfPanel
             catch (Exception error) when (Recoverable(error))
             {
                 button.Content = Label("이미지 확인 필요", 12);
-                button.ToolTip = "원본을 열 수 없어요. 더보기에서 삭제할 수 있어요.";
+                button.ToolTip = "원본을 열 수 없어요. 휴지통으로 보관함에서 지울 수 있어요.";
                 button.IsEnabled = false;
             }
         }
@@ -228,7 +235,31 @@ internal sealed partial class GeuttunShelfPanel
             if (text.Pinned) pin.SetResourceReference(ForegroundProperty, "HabitMint");
         }
         Tool("전체 보기 · 편집 · 삭제", "\uE712", () => Details(item));
+        if (item is ShelfText) tools.Children.Add(DeleteButton(item));
         parent.Children.Add(tools);
+    }
+
+    private Button DeleteButton(object item)
+    {
+        var label = item switch { ShelfPicture => "이미지 삭제", ShelfText { Pinned: true } => "고정 문구 삭제", _ => "최근 기록 삭제" };
+        var button = new Button
+        {
+            Tag = item, Width = 36, Height = 36, Padding = new(0),
+            Content = new TextBlock { Text = "\uE74D", FontSize = 16,
+                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets") },
+            ToolTip = label + " (Delete) · 보관함에서만 삭제"
+        };
+        if (item is ShelfText) button.Background = button.BorderBrush = Brushes.Transparent;
+        button.SetResourceReference(ForegroundProperty, "HabitMuted");
+        button.MouseEnter += (_, _) => button.SetResourceReference(ForegroundProperty, "GeuttunBrushStatusError");
+        button.MouseLeave += (_, _) => button.SetResourceReference(ForegroundProperty, "HabitMuted");
+        AutomationProperties.SetName(button, label);
+        AutomationProperties.SetAutomationId(button, "ShelfDelete");
+        AutomationProperties.SetAcceleratorKey(button, "Delete");
+        // After the first click the next row may already occupy this position.
+        button.PreviewMouseLeftButtonDown += (_, e) => { if (e.ClickCount > 1) e.Handled = true; };
+        button.Click += (_, _) => { if (button.IsVisible) RequestDelete(item); };
+        return button;
     }
 
     private Button CardButton(object item, string title, UIElement content)

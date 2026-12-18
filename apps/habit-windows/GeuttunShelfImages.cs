@@ -5,7 +5,7 @@ using System.Windows.Media.Imaging;
 
 namespace ProPig.Habits;
 
-internal sealed record ShelfImport(ShelfPicture Info, byte[] Data, BitmapSource Preview);
+internal sealed record ShelfImport(ShelfPicture Info, byte[] Data, BitmapSource Preview, int? RestoreAt = null);
 
 internal static class GeuttunShelfImages
 {

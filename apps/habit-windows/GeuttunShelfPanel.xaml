@@ -143,6 +143,11 @@
                 </Border>
             </Grid>
             <DockPanel Grid.Row="3" Margin="4,5,3,0" MinHeight="28">
+                <Button x:Name="UndoDelete" DockPanel.Dock="Right" Visibility="Collapsed"
+                        Content="되돌리기" AutomationProperties.Name="보관함 삭제 되돌리기"
+                        AutomationProperties.AcceleratorKey="Ctrl+Z" ToolTip="방금 삭제한 항목 되돌리기 (Ctrl+Z)"
+                        Padding="9,4" MinHeight="36" MinWidth="114" Margin="4,0,0,0"
+                        Foreground="{DynamicResource HabitMint}" BorderBrush="{DynamicResource HabitMint}"/>
                 <Button x:Name="Pending" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="{DynamicResource HabitMint}" Padding="9,3" MinHeight="28"/>
                 <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="40" Style="{StaticResource Subtle}"
                            AutomationProperties.LiveSetting="Polite" Margin="0,0,4,0"/>

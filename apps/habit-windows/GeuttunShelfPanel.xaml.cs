@@ -75,12 +75,9 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         };
         ClearSearch.Click += (_, _) => { Search.Clear(); Search.Focus(); };
         Record.Click += (_, _) => ToggleRecording();
-        ClearHistory.Click += (_, _) =>
-        {
-            var seen = state.Texts.Where(t => !t.Pinned).ToHashSet();
-            Ask("최근 기록을 모두 지울까요?", "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다.",
-                "지우기", () => _ = Change(s => s with { Texts = s.Texts.Where(t => !seen.Contains(t)).ToArray() }, "최근 기록을 지웠어요."));
-        };
+        ClearHistory.Click += (_, _) => AskClearHistory();
+        UndoDelete.Click += (_, _) => _ = RestoreDeleted();
+        undoTimer.Tick += (_, _) => RefreshUndo();
         Pending.Click += (_, _) => RefreshList();
         More.Click += (_, _) => { pageSize += 20; DrawTexts(); };
         Cancel.Click += (_, _) => CloseDialog();
@@ -176,7 +173,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
 
     // The dispatcher serializes state changes in arrival order. Image decoding never blocks incoming copies.
     private async Task Change(Func<ShelfState, ShelfState>? apply = null, string? message = null,
-        ShelfImport[]? imports = null, bool incoming = false)
+        ShelfImport[]? imports = null, bool incoming = false, Action? committed = null)
     {
         await updates.WaitAsync();
         try
@@ -186,6 +183,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             if (!Active) return;
             var changed = incoming && !state.Texts.SequenceEqual(result.Texts);
             state = result;
+            committed?.Invoke();
             if (copyOnly != result.CopyOnly) { copyOnly = result.CopyOnly; Fit(); }
             ready = true;
             storageError = null;
@@ -447,6 +445,12 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             return;
         }
         if (Search.IsKeyboardFocusWithin) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.Z)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) _ = RestoreDeleted();
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.V)
         {
             e.Handled = true;
@@ -473,7 +477,9 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         if (Keyboard.Modifiers == ModifierKeys.None && key is Key.Delete or Key.F2)
         {
             e.Handled = true;
-            if (!e.IsRepeat) Details(b.Tag);
+            if (e.IsRepeat) return;
+            if (key == Key.Delete) RequestDelete(b.Tag);
+            else Details(b.Tag);
         }
     }
 
@@ -484,6 +490,8 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         listener?.Dispose();
         listener = null;
         expiry.Stop();
+        undoTimer.Stop();
+        deletions.Clear();
         state = ShelfState.Empty;
         thumbnails.Clear();
     }
