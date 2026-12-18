@@ -57,7 +57,7 @@
           </button>
           <button type="button" data-open="mail">
             <span class="hub-square"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 7.8 5.4a2 2 0 0 0 2.4 0L21 7"/></svg></span>
-            <span class="hub-name">받은 메일<small></small></span>
+            <span class="hub-name">받은 메일<small role="status"></small></span>
             <b></b><i data-lucide="chevron-right" aria-hidden="true"></i>
           </button>
         </div>
@@ -73,7 +73,7 @@
             <button type="button" data-naver="calendar"><i data-lucide="calendar-days"></i>일정</button>
             <button type="button" data-naver="tasks"><i data-lucide="list-checks"></i>할 일</button>
             <button type="button" data-naver="memo"><i data-lucide="sticky-note"></i>메모</button>
-            <button type="button" data-naver="mail"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 7.8 5.4a2 2 0 0 0 2.4 0L21 7"/></svg>메일</button>
+            <button type="button" data-naver="mail"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 7.8 5.4a2 2 0 0 0 2.4 0L21 7"/></svg>메일 ↗</button>
             <span id="h-naver-status" role="status"></span>
             <button type="button" id="h-naver-back" aria-label="네이버 뒤로" disabled><i data-lucide="chevron-left"></i></button>
             <button type="button" id="h-naver-reload" aria-label="네이버 새로고침"><i data-draw="sync"></i></button>
@@ -108,51 +108,6 @@
     <div id="h-keypad" aria-label="터치 키보드"></div>
   </div>
 </div>
-<section id="h-letter" class="sheet" role="dialog" aria-modal="true" aria-label="메일 본문" hidden>
-  <div class="letter-bar">
-    <button id="h-letter-back" aria-label="메일 목록으로"><i data-lucide="chevron-left" aria-hidden="true"></i>목록으로</button>
-    <strong id="h-letter-source"></strong>
-    <span id="h-letter-sender" dir="auto"></span>
-    <time id="h-letter-time"></time>
-    <button id="h-letter-smaller" aria-label="본문 글자 작게">가 −</button>
-    <button id="h-letter-larger" aria-label="본문 글자 크게">가 ＋</button>
-  </div>
-  <div class="letter-content">
-    <article id="h-letter-scroll" tabindex="0" aria-label="메일 읽기">
-      <h2 id="h-letter-title" dir="auto"></h2>
-      <div id="h-letter-files" hidden></div>
-      <div id="h-letter-message" role="status"></div>
-      <button id="h-letter-retry" hidden>다시 불러오기</button>
-      <div id="h-letter-text" dir="auto"></div>
-    </article>
-    <div class="letter-steps">
-      <button id="h-letter-up" aria-label="본문 위로"><i data-lucide="chevron-left" aria-hidden="true"></i></button>
-      <small id="h-letter-progress"></small>
-      <button id="h-letter-down" aria-label="본문 아래로"><i data-lucide="chevron-right" aria-hidden="true"></i></button>
-    </div>
-  </div>
-  <div class="media-layout" id="h-media" hidden>
-    <div class="media-tools">
-      <button id="h-media-back"><i data-lucide="chevron-left" aria-hidden="true"></i>본문으로</button>
-      <strong id="h-media-name" dir="auto"></strong>
-      <div id="h-media-pages" hidden>
-        <button id="h-media-prev" aria-label="이전 페이지">이전</button>
-        <span id="h-media-count"></span>
-        <button id="h-media-next" aria-label="다음 페이지">다음</button>
-      </div>
-      <button id="h-media-less" aria-label="미리보기 축소">−</button>
-      <button id="h-media-fit" aria-label="화면에 맞춤">맞춤</button>
-      <button id="h-media-more" aria-label="미리보기 확대">＋</button>
-    </div>
-    <div id="h-media-list" aria-label="이 메일의 이미지와 첨부파일"></div>
-    <div class="media-canvas" id="h-media-scroll" tabindex="0">
-      <p id="h-media-status" role="status"></p>
-      <button id="h-media-again" hidden>다시 불러오기</button>
-      <div id="h-media-frame"></div>
-      <div id="h-media-text" dir="auto" hidden></div>
-    </div>
-  </div>
-</section>
 <div id="h-dialog" class="sheet" role="dialog" aria-modal="true" hidden></div>
    <div id="h-setup" hidden>
     <div class="h-head"><i data-draw="tasks"></i>Google 연결<button id="h-setup-close" class="h-end" aria-label="연결 안내 닫기"><i data-draw="x"></i></button></div>

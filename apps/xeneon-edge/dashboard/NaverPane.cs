@@ -12,7 +12,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
     WebView2? view;
     string tab="", state="closed";
     Rectangle slot;
-    bool open, initialized, disposed, inboxVisible;
+    bool open, initialized, disposed;
     ulong navigation;
 
     public bool Open => open;
@@ -36,7 +36,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
 
     static Rectangle Slot(string[] parts)
     {
-        if(parts.Length!=6 || parts[0]!="naver" || Service(parts[1])==null)return Rectangle.Empty;
+        if(parts.Length!=6 || parts[0]!="naver" || parts[1]=="mail" || Service(parts[1])==null)return Rectangle.Empty;
         Span<int> edges=stackalloc int[4];
         for(int i=0;i<4;i++)
             if(!int.TryParse(parts[i+2],NumberStyles.None,CultureInfo.InvariantCulture,out edges[i]))return Rectangle.Empty;
@@ -52,26 +52,8 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         post(new { type="naver", state, tab, back=initialized && view?.CoreWebView2?.CanGoBack==true });
     }
 
-    public void MailMessage(string message)
-    {
-        if(disposed)return;
-        if(message=="mail:show"){inboxVisible=true;return;}
-        if(message is "mail:cancel" or "mail:hide"){
-            if(message=="mail:hide"){inboxVisible=false;feed.ClearFiles();}
-            feed.CancelLetter();return;
-        }
-        if(open||!inboxVisible)return;
-        if(message=="mail:files"){feed.FindFiles();return;}
-        if(message=="mail:cancel-file"||message.StartsWith("mail:file:n:",StringComparison.Ordinal)){feed.Media(message);return;}
-        if(message.Length>125||!message.StartsWith("mail:body:n:",StringComparison.Ordinal))return;
-        var parts=message.Split(':');
-        if(parts.Length==5&&parts[3].Length is >0 and <=40&&parts[3].All(char.IsAsciiLetterOrDigit)&&
-            parts[4].Length==64&&parts[4].All(char.IsAsciiHexDigit))feed.OpenLetter(parts[3],parts[4]);
-    }
-
     public void Close(bool notify=true)
     {
-        feed.CancelLetter();
         if(!open)return;
         open=false;
         if(view!=null)view.Visible=false;
@@ -158,7 +140,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         Report();
     }
 
-    internal static void Restrict(CoreWebView2 core,Action<CoreWebView2DownloadStartingEventArgs>? selected=null)
+    internal static void Restrict(CoreWebView2 core)
     {
         var settings=core.Settings;
         settings.IsWebMessageEnabled=false;
@@ -171,7 +153,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         settings.IsStatusBarEnabled=false;
         settings.IsSwipeNavigationEnabled=false;
         core.LaunchingExternalUriScheme+=(_,e)=>e.Cancel=true;
-        core.DownloadStarting+=(_,e)=>{if(selected==null)e.Cancel=true;else selected(e);};
+        core.DownloadStarting+=(_,e)=>e.Cancel=true;
         core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
     }
 
@@ -185,18 +167,17 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
             else if(e.IsUserInitiated)Blocked();
         };
         core.NavigationStarting+=(_,e)=>{
-            if(!Allowed(e.Uri)){e.Cancel=true;Blocked();return;}
+            if(!Allowed(e.Uri)||new Uri(e.Uri).IdnHost=="mail.naver.com"){e.Cancel=true;Blocked();return;}
             navigation=e.NavigationId;
             state="loading";
             Report();
         };
         // Back and in-panel links may switch services without a toolbar tap.
-        // Only the four known tab names ever reach the local home component.
+        // Mail is only accessed by the background counter and the system browser.
         core.SourceChanged+=(_,_)=>{
             if(disposed || view?.CoreWebView2!=core || !Allowed(core.Source))return;
             var uri=new Uri(core.Source);
             tab=uri.IdnHost switch {
-                "mail.naver.com"=>"mail",
                 "memo.naver.com"=>"memo",
                 "calendar.naver.com" when uri.AbsolutePath.StartsWith("/tasks",StringComparison.OrdinalIgnoreCase)=>"tasks",
                 "calendar.naver.com" when uri.AbsolutePath=="/main"=>"calendar",

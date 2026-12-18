@@ -52,4 +52,4 @@ $packages = @"
 "@
 Invoke-Check 'app' 'net10.0-windows10.0.26100.0' $packages ($core + @('home/Reminders.cs', 'home/CloudTests.cs', 'dashboard/Briefing.cs',
     'dashboard/CloudSync.cs', 'dashboard/DailyList.cs', 'dashboard/CalendarReader.cs', 'dashboard/ReadOnlyConnector.cs',
-    'dashboard/MailReader.cs', 'dashboard/MailContent.cs', 'dashboard/MailMedia.cs', 'dashboard/Inbox.cs', 'home/MailTests.cs', 'dashboard/TaskLogin.cs', 'dashboard/Spectrum.cs'))
+    'dashboard/MailReader.cs', 'dashboard/Inbox.cs', 'home/MailTests.cs', 'dashboard/TaskLogin.cs', 'dashboard/Spectrum.cs'))

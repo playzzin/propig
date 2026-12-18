@@ -39,16 +39,17 @@
 #home .hub-menu [data-open="mail"][data-unread=true] b{color:var(--kind);font-variant-numeric:tabular-nums}
 #home .hub-info[data-view="mail"] #hub-tools button{font-size:.79em}
 #home .hub-info[data-view="mail"] #hub-tools .mail-refresh{width:9.3vh;padding:0}
-#home #hub-content .mail-row{display:grid;flex:none;grid-template-columns:.48em minmax(0,1fr) auto;grid-template-rows:1fr 1fr;align-items:center;gap:0 .44em;height:15.65vh;padding:.35em .32em .35em .1em;border-top:1px solid var(--line);border-radius:0;text-align:left}
-#home .mail-row .mark{grid-row:1/3;width:.34em;aspect-ratio:1;border-radius:50%}
-#home .mail-row.unread .mark{background:var(--kind)}
-#home .mail-row b,#home .mail-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#home .mail-row b{font-size:.9em;font-weight:550}
-#home .mail-row.unread b{font-weight:750}
-#home .mail-row time{font-size:.69em;color:var(--mut);font-variant-numeric:tabular-nums}
-#home .mail-row span{grid-column:2/-1;color:var(--mut);font-size:.79em}
-#home .mail-row.unread span{color:var(--ink)}
-#home #h-dialog[data-mail] strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#home [data-open="mail"][data-fresh=true] .hub-name small{color:var(--coral);font-weight:740}
+#home [data-open="mail"][data-fresh=true] .hub-square{background:var(--coral);color:#302133}
+#home .hub-info[data-view="mail"] #hub-content{gap:2.4vh;padding-block:1.25vh}
+#home #hub-content .mail-inbox{flex:1;display:grid;align-content:center;justify-content:stretch;grid-template-columns:auto minmax(0,1fr) auto;gap:.33em .64em;text-align:left;padding:0 .84em;border:1px solid var(--line);background:var(--deep);border-radius:2.7vh}
+#home #hub-content .mail-inbox:is(:active,:hover){background:var(--inset)}
+#home #hub-content .mail-inbox[data-fresh=true]{border-color:var(--coral)}
+#home .mail-inbox .source-chip{grid-row:1/3;font-size:1.2em}
+#home .mail-service{display:flex;align-items:center;gap:.52em;font-size:1.07em;font-weight:700}
+#home .mail-service em{font:650 .63em/1.45 "Malgun Gothic",sans-serif;color:#342234;background:var(--coral);border-radius:1em;padding:.1em .56em}
+#home .mail-inbox small{grid-column:2;font-size:.8em;color:var(--mut);font-variant-numeric:tabular-nums}
+#home .mail-open{grid-area:1/3/3/4;font-size:.83em;font-weight:650;white-space:nowrap;color:var(--blue)}
 #home .hub-menu button{display:grid;grid-template-columns:auto 1fr auto auto;gap:.56em;text-align:left;padding:.3em .58em;position:relative}
 #home .hub-menu button[aria-pressed="true"]{background:color-mix(in srgb,var(--kind) 12%,var(--sheet))}
 #home .hub-menu button[aria-pressed="true"] b,#home .hub-menu button[aria-pressed="true"]>svg{color:var(--kind)}

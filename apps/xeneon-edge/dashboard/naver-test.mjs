@@ -18,58 +18,24 @@ try{
   const row='<li class="mail_item unread"><span class="mail_sender"><button class="button_sender">도서관</button></span><a class="mail_title_link"><span class="text">신청 안내</span></a><time class="mail_date">10:03</time></li>';
   const mail=inbox+'<ul class="mail_list">'+row+'<li class="mail_item" style="display:none"><a>hidden</a></li></ul>'+
     '<input type="text" value="private"><div class="message_body">personal</div>';
-  assert.deepEqual(await read('mail',mail),{count:1031,items:[{title:'신청 안내',unread:true,detail:'도서관',time:'10:03'}],more:false});
+  assert.deepEqual(await read('mail',mail),{count:1031,items:[],markers:[],more:false});
   assert.equal(await read('nid',mail,'mail'),null);
   assert.equal(await read('mail',inbox),null);
   assert.equal(await read('mail',mail,'memo'),null);
   assert.equal((await read('mail',mail.replace('1,031',''))).count,null);
   const linked=id=>row.replace('class="mail_title_link"', 'class="mail_title_link" href="/v2/a/read/0/'+id+'" onclick="event.preventDefault();document.body.dataset.opened='+id+'"');
   const pair=inbox+'<ul class="mail_list">'+linked(122)+linked(123)+'</ul>';
-  const selected=(await read('mail',pair)).items[1];
-  const letter=(stage,fields=selected)=>page.evaluate('('+reader+')("mail",null,'+JSON.stringify({...fields,stage})+')');
-  assert.ok(selected.anchor&&!JSON.stringify(selected).includes('/read/'));
+  const summary=await read('mail',pair);
+  assert.deepEqual(summary.items,[]);
+  assert.equal(summary.markers.length,2);
+  assert.notEqual(summary.markers[0],summary.markers[1]);
+  assert.ok(!/도서관|신청 안내|personal|\/read\//.test(JSON.stringify(summary)));
   assert.equal(await page.getAttribute('body','data-opened'),null);
-  assert.deepEqual(await letter('open'),{code:'opened'});
-  assert.equal(await page.getAttribute('body','data-opened'),'123');
-  await read('mail',pair.replaceAll('122','123'));
-  assert.deepEqual(await letter('open'),{code:'changed'});
-  await read('mail',pair.replace('/v2/a/read/0/123','https://example.invalid/v2/read/0/123'));
-  assert.deepEqual(await letter('open'),{code:'changed'});
-  await page.setContent('<div>다른 목록</div><div class="mail_view_inner selected"><div class="mail_view_header"><h4 class="mail_title"><span class="text">메일 제목 신청 안내</span></h4></div>'+
-    '<div class="mail_view_body"><div class="mail_view_contents_inner">첫 문단<br>다음 줄 <b>강조</b><span style="display:none">숨김</span></div></div></div>');
-  await page.evaluate(()=>history.replaceState({},'','/v2/read/0/122'));
-  assert.equal(await letter('read'),null);
-  await page.evaluate(()=>history.replaceState({},'','/v2/read/0/123'));
-  assert.equal(await letter('read',{...selected,title:'바뀐 제목'}),null);
-  assert.deepEqual(await letter('read'),{code:'ok',body:'첫 문단\n다음 줄 강조'});
-  const filter='<a class="item svg_attachments selected">첨부파일이 있는 메일</a>';
-  const mailbox=(id,box)=>linked(id).replace('<span class="text">','<span class="mailbox_title">'+box+'</span><span class="text">');
-  await read('mail',inbox+filter+'<ul class="mail_list">'+mailbox(121,'보낸메일함')+mailbox(123,'받은메일함')+'</ul>');
-  const attached=await letter('filtered');
-  assert.equal(attached.items.length,1);
-  const target={...attached.items[0],filtered:true};
-  assert.deepEqual(await letter('open',target),{code:'opened'});
-  const pdf='https://download.mail.naver.com/sample';
-  const file='<div class="file_attachments"><li class="file_item"><a class="file_link" href="'+pdf+'"><strong class="file_title">문서</strong><span class="file_extension">.pdf</span></a></li></div>';
-  const message='<div class="mail_view_inner selected"><div class="mail_view_header"><h4 class="mail_title"><span class="text">메일 제목 신청 안내</span></h4></div>'+
-    '<div class="mail_view_body">'+file+'<div class="mail_view_contents_inner"><img width="1" data-src="https://example.invalid/pixel"><img data-src="https://example.invalid/photo.jpg">'+file+'</div></div></div>';
-  await page.setContent(message);
-  await page.evaluate(()=>history.replaceState({},'','/v2/read/-1/122'));
-  assert.equal(await letter('read',target),null);
-  await page.evaluate(()=>history.replaceState({},'','/v2/read/-1/123'));
-  const result=await letter('read',target);
-  assert.deepEqual(result.files,[{name:'문서.pdf',inline:false,url:pdf},{name:'본문 이미지 1',inline:true,url:'https://example.invalid/photo.jpg',places:[{at:0,order:0}]}]);
-  await page.setContent(message.replaceAll('download.mail.naver.com','bad.invalid'));
-  assert.equal((await letter('read',target)).files.length,1);
-  const mixedMail=message.replace(/<div class="mail_view_contents_inner">.*<\/div><\/div><\/div>$/,
-    '<div class="mail_view_contents_inner">첫째<img data-src="https://example.invalid/1">둘째<img data-src="https://example.invalid/2">셋째<img data-src="https://example.invalid/1">끝</div></div></div>');
-  await page.setContent(mixedMail);
-  const interleaved=await letter('read',target);
-  assert.equal(interleaved.body,'첫째둘째셋째끝');
-  assert.deepEqual(interleaved.files[1].places,[{at:2,order:0},{at:6,order:2}]);
-  assert.deepEqual(interleaved.files[2].places,[{at:4,order:1}]);
-  assert.equal(await page.locator('.mail_view_contents_inner').innerText(),'첫째둘째셋째끝');
-  console.log('PASS NAVER virtual folder -1, attachment guards and interleaved image positions');
+  assert.deepEqual(await read('mail',pair.replaceAll('신청 안내','변경')),summary);
+  const invalid=await read('mail',pair.replace('/v2/a/read/0/123','https://example.invalid/v2/read/0/123'));
+  assert.deepEqual(invalid.markers,[summary.markers[0]]);
+  assert.equal((await read('mail',pair.replaceAll('mail_item unread','mail_item'))).markers.length,0);
+  assert.equal((await read('mail',inbox.replace('1,031','')+'메일함이 비어 있습니다.')).count,0);
   const task='<b>할 일 쓰기</b><b>전체 할 일</b>';
   assert.equal((await read('calendar',task+'<p>등록된 할 일이 없습니다.</p>','tasks')).count,0);
   assert.equal(await read('calendar',task,'tasks'),null);
@@ -89,9 +55,9 @@ try{
   assert.equal(await read('calendar',grid.replace('today','')+'</table>'),null);
   const sidebar='<div class="smart_tab"><a>받은메일함</a></div><div class="mailbox_link">'+
     '<a class="mailbox_label svg_inbox">받은메일함</a><a class="unread_mail"><span class="count">257<br>안읽음</span></a></div>';
-  const marked=row.replace('mail_item unread','mail_item').replace('<button','<div class="toggle_read_wrap"><label aria-label="읽지 않은 메일"></label></div><button');
+  const marked=linked(122).replace('mail_item unread','mail_item').replace('<button','<div class="toggle_read_wrap"><label aria-label="읽지 않은 메일"></label></div><button');
   const checked=await read('mail','메일 쓰기'+sidebar+'<ul>'+marked+'</ul>');
-  assert.equal(checked.count,257);assert.equal(checked.items[0].unread,true);
+  assert.equal(checked.count,257);assert.deepEqual(checked.markers,[summary.markers[0]]);
   const capped=await read('mail','메일 쓰기'+sidebar.replace('257<br>안읽음','999<span class="plus">이상</span>')+'<ul>'+marked+'</ul>');
   assert.equal(capped.count,999);assert.equal(capped.more,true);assert.equal(checked.more,false);
   const paper='<li class="paper_item" style="height:200px"><button></button><strong class="paper_title">외출</strong><p class="paper_contents">우산</p></li>';
@@ -226,5 +192,5 @@ try{
   assert.equal((await act({...memoRequest,stage:'submit',draft:safe})).code,'sent');
   console.log('PASS NAVER month boundaries, week spans, memo heading, body, newlines and attachments');
   console.log('PASS NAVER control binding, stale and ambiguous targets, duplicate checks and protected content');
-  console.log('PASS four NAVER readers, login and origin guards, header-only polling, explicit body selection and message ID checks');
+  console.log('PASS four NAVER readers, login and origin guards, mail counts and opaque markers without opening messages');
 } finally {await browser.close()}

@@ -1,6 +1,6 @@
 // Executed only inside the isolated NAVER view. Use rendered lists,
-// never credentials, cookies or private endpoints. Only a tap requests a mail body.
-function readNaver(tab,bind,letter) {
+// never credentials, cookies or private endpoints.
+function readNaver(tab,bind) {
   const expected={calendar:'calendar',tasks:'calendar',memo:'memo',mail:'mail'}[tab];
   if(!expected || location.origin!=='https://'+expected+'.naver.com' || !document.body)return null;
   const nodes=(root,selector)=>Array.from(root.querySelectorAll(selector));
@@ -52,87 +52,6 @@ function readNaver(tab,bind,letter) {
     return {items:items.slice(0,limit),count:Math.min(items.length,limit),more:items.length>limit};
   }
   if(tab==='mail'){
-    // This runs only for an explicit tap. The normal poll returns headers only.
-    // Bind to the message in the rendered inbox, never a URL from the widget.
-    function identity(address){
-      try{
-        const url=new URL(address,location.href);
-        if(url.origin!==location.origin||url.username||url.password||url.search||url.hash)return '';
-        // The attachment filter links to the real inbox folder, then NAVER
-        // switches to the virtual folder -1. Always bind the exact message number.
-        const path=url.pathname.match(/^\/v2(?:\/[^/]+)?(\/read\/(?:-1|\d+)\/(\d+))\/?$/);
-        if(!path)return '';
-        return fingerprint(letter?.filtered||letter?.stage==='filtered'?'/read/-1/'+path[2]:path[1]);
-      }catch{return '';}
-    }
-    if(letter?.stage==='read'){
-      if(top!==self||!letter.anchor||identity(location.href)!==letter.anchor)return null;
-      const shownViews=nodes(document,'.mail_view_inner.selected').filter(shown);
-      if(shownViews.length!==1)return null;
-      const view=shownViews[0];
-      const heading=nodes(view,'.mail_view_header h4.mail_title .text').find(shown);
-      if(!heading)return null;
-      // The detail view includes an accessible "메일 제목" prefix.
-      const title=clean(heading.innerText,256).replace(/^메일\s*제목\s*/,'');
-      if(!title||clean(title)!==letter.title)return null;
-      const bodies=nodes(view,'.mail_view_body .mail_view_contents_inner').filter(shown);
-      if(bodies.length!==1)return null;
-      const files=[];
-      // Only NAVER's own attachment panel may provide a signed file URL.
-      for(const row of nodes(view,'.mail_view_body .file_attachments .file_item')){
-        if(row.closest('.mail_view_contents,.mail_view_contents_inner')||files.length>=35)continue;
-        const link=row.querySelector('a.button_svg_download[href],a.file_link[href]');
-        if(!link||link.protocol!=='https:'||link.hostname!=='download.mail.naver.com'||link.port||link.username||link.password)continue;
-        let name=clean(row.querySelector('.file_title')?.textContent,210)||'첨부 파일';
-        const ext=clean(row.querySelector('.file_extension')?.textContent,15);
-        if(/^\.[a-z0-9]+$/i.test(ext)&&!name.toLowerCase().endsWith(ext.toLowerCase()))name+=ext;
-        files.push({name,url:link.href,inline:false});
-      }
-      // Read the rendered text in one pass. Temporary text nodes preserve the
-      // positions of images through innerText's whitespace and table handling.
-      const token='X'+crypto.randomUUID().replaceAll('-','')+'X';
-      const markers=[],indexes=new Map();
-      let size=0,images=0,marked;
-      try{
-        for(const image of nodes(bodies[0],'img')){
-          if(markers.length>=160)break;
-          const style=getComputedStyle(image);
-          if(!shown(image)||style.opacity==='0'||['width','height'].some(k=>
-            /^[01](px)?$/i.test(image.getAttribute(k)||'')||/^[01]px$/.test(image.style[k])))continue;
-          const source=['data-src','data-original','data-original-src','data-image-src','src'].map(k=>image.getAttribute(k)).find(s=>/^(https?:|\/\/|data:image\/|\/[^/])/i.test(s||''));
-          if(!source)continue;
-          let url;try{url=new URL(source,location.href).href;}catch{continue;}
-          let index=indexes.get(url);
-          if(index===undefined){
-            if(images>=45||size+url.length>1400000)continue;
-            index=files.length;indexes.set(url,index);size+=url.length;
-            files.push({name:'본문 이미지 '+(++images),url,inline:true,places:[]});
-          }
-          const node=document.createTextNode(token+index+'X');
-          markers.push(node);image.before(node);
-        }
-        marked=bodies[0].innerText.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/g,'');
-      }finally{for(const node of markers)node.remove();}
-      let removed=0,order=0;
-      const plain=marked.replace(new RegExp(token+'(\\d+)X','g'),(marker,index,offset)=>{
-        files[+index].places.push({at:offset-removed,order:order++});removed+=marker.length;
-        return '';
-      });
-      const leading=plain.length-plain.trimStart().length,raw=plain.trim();
-      for(const file of files)for(const pos of file.places||[])pos.at=Math.max(0,Math.min(400000,raw.length,pos.at-leading));
-      if(!raw&&!files.length)return {code:'empty'};
-      return {code:'ok',body:raw.length>400000?raw.slice(0,400000)+'\n\n[긴 메일의 앞부분만 표시합니다.]':raw,...(files.length?{files}:{})};
-    }
-    const filtered=nodes(document,'a.item.svg_attachments.selected').some(shown);
-    if(letter?.stage==='filter'){
-      if(filtered)return true;
-      const links=nodes(document,'a.item.svg_attachments').filter(a=>shown(a)&&
-        [a.title,a.ariaLabel,a.innerText].some(s=>clean(s)==='첨부파일이 있는 메일'));
-      if(links.length!==1||top!==self)return false;
-      links[0].click();return true;
-    }
-    if(letter?.stage==='filtered'&&!filtered)return null;
-    const matches=[];
     if(!/받은\s*메일함/.test(page) || !/메일\s*쓰기/.test(page))return null;
     // The "받은메일함" tab above the messages has no badge. Its namesake
     // in the side rail owns the folder's unread count.
@@ -145,38 +64,24 @@ function readNaver(tab,bind,letter) {
     const count=value?Number(value[0].replaceAll(',','')):group&&label.replace(/\s/g,'')==='받은메일함'?0:null;
     let rows=nodes(document,'li.mail_item,.mail_list > li,.mail_list [role=listitem]').filter(shown);
     if(!rows.length)rows=nodes(document,'li').filter(n=>shown(n)&&n.querySelector('input[type=checkbox]')&&n.querySelector('a')&&n.getBoundingClientRect().width>innerWidth/2);
-    const items=[];
-    if(filtered&&!rows.some(n=>n.querySelector('.mailbox_title'))&&!/메일이 없(습니다|어요)/.test(page))return null;
-    for(const row of rows.slice(0,15)){
-      if(filtered&&!/받은\s*메일함/.test(row.querySelector('.mailbox_title')?.textContent||''))continue;
-      const title=first(row,['.mail_title_link .text','.mail_title_link','.mail_title .text','.subject a','a[href*="/read/"]','.mail_title','a']);
-      const sender=first(row,['.mail_sender .text','.button_sender','.mail_sender','.sender','.name','[class*="sender"]','button[title]']).replace(/^보낸\s*사람\s*/,'');
-      if(!title||!sender)continue;
-      const stamp=first(row,['.mail_date','.date','time','[class*="date"]']);
+    if(!rows.length&&!/(받은\s*)?메일이 없(습니다|어요)|메일함이 비어/.test(page))return null;
+    // Do not select a message or extract any sender, subject, body or attachment.
+    const markers=[];
+    let hasUnread=false;
+    for(const row of rows){
       const readLabel=row.querySelector('.toggle_read_wrap label')?.getAttribute('aria-label')||'';
       const unread=/안\s*읽은|읽지\s*않은/.test(readLabel)||row.classList.contains('unread')||!!row.querySelector('.unread,.is_unread,[aria-label="읽음으로 표시"]')||
         nodes(row,'button').some(b=>/읽음으로 (표시|변경)|안읽은 메일/.test(text(b))&&!/안\s*읽음으로/.test(text(b)));
-      const item={title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread};
-      const links=nodes(row,'a.mail_title_link').filter(shown);
-      if(links.length===1){
-        const anchor=identity(links[0].href);
-        if(anchor){
-          item.anchor=anchor;
-          if(letter?.stage==='open'&&letter.anchor===anchor&&letter.title===item.title&&letter.detail===item.detail)
-            matches.push(links[0]);
-        }
-      }
-      items.push(item);
+      if(!unread)continue;
+      hasUnread=true;
+      const link=row.querySelector('a.mail_title_link');
+      if(!link||link.origin!==location.origin)continue;
+      const id=link.pathname.match(/^\/v2(?:\/[^/]+)?\/read\/(?:-1|\d+)\/(\d+)\/?$/)?.[1];
+      if(id)markers.push(fingerprint(id));
+      if(markers.length===8)break;
     }
-    if(letter?.stage==='filtered')return {items,count:items.length,more:false};
-    if(!items.length&&!/(받은\s*)?메일이 없(습니다|어요)|메일함이 비어/.test(page))return null;
-    if(letter){
-      if(top!==self||letter.stage!=='open'||matches.length!==1)return {code:'changed'};
-      matches[0].click();return {code:'opened'};
-    }
-    // The inbox may display a capped value with a nested plus sign ("이상").
     const more=count!=null&&(/이상|\+/.test(badge||label)||!!folder?.querySelector('.count .plus'));
-    return {items,count:count===0&&items.some(m=>m.unread)?null:count,more};
+    return {items:[],count:count===0&&hasUnread?null:count,more,markers};
   }
   if(tab==='memo'){
     if(!/메모\s*쓰기|새\s*메모/.test(page))return null;

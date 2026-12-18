@@ -39,23 +39,14 @@ static class CloudTests
         Task<MailSnapshot> FakeMail(string folder,string account,CancellationToken stop){
             mailReads++;
             if(mailReads>1)throw new UnauthorizedAccessException();
-            return Task.FromResult(new MailSnapshot("person@example.test",42,
-                [new("1234abcd","Fixture","Test subject",null,true)],[],DateTimeOffset.Now));
+            return Task.FromResult(new MailSnapshot(account,42,["markerFixture"],DateTimeOffset.Now));
         }
-        var letters=new List<JsonElement>();
-        var slow=new TaskCompletionSource<MailContent>();
-        int opened=0;
-        Task<MailContent> FakeBody(string folder,string account,string id,CancellationToken stop){
-            Expect(id=="1234abcd"&&account==GoogleTasksLogin.IdentityHash("person@example.test"),"open current mailbox item");
-            return ++opened==1?Task.FromResult(new MailContent("Private fixture",[])):slow.Task;
-        }
+        var launched=new List<string>();
         using var home=new Briefing(root,json=>{
             var d=JsonSerializer.Deserialize<JsonElement>(json);
-            if(d.GetProperty("type").GetString()=="letter"){letters.Add(d);return;}
             if(d.GetProperty("type").GetString()!="brief")return;
             view=d;if(d.GetProperty("receipt").GetString() is string r)receipts[r]=d.GetProperty("refusal").GetString();
-        }){ReadMail=FakeMail,ReadBody=FakeBody,
-            ReadFiles=(_,_,_)=>Task.FromResult<MailHeader[]>([new("9876ffab","Test","Test file",null,false)])};
+        }){ReadMail=FakeMail,OpenMailbox=launched.Add};
         async Task Until(Func<bool> done,string what,int seconds=12){
             var end=DateTime.UtcNow.AddSeconds(seconds);
             while(!done()){if(DateTime.UtcNow>end)throw new Exception("timeout: "+what);await Task.Delay(20);}
@@ -75,29 +66,24 @@ static class CloudTests
         Expect(Todo().GetProperty("signed").GetBoolean()&&Todo().GetProperty("link").GetString()=="linked"&&cloud.Lists.Count==3,"signed in without a browser");
 
         JsonElement Mail()=>view.GetProperty("mail");
-        home.Activate(false);home.Activate(true);
-        Expect(Mail().GetProperty("count").GetInt32()==42&&Mail().GetProperty("recent").ValueKind==JsonValueKind.Null,"count only on home");
-        home.MailMessage("mail:show");
-        Expect(Mail().GetProperty("recent").GetArrayLength()==1&&!view.GetRawText().Contains("person@example.test"),"headers on request only");
-        Expect(Mail().GetProperty("files").ValueKind==JsonValueKind.Null,"no automatic attachment search");
-        home.MailMessage("mail:files");
-        Expect(Mail().GetProperty("files").GetArrayLength()==1&&Mail().GetProperty("recent").GetArrayLength()==1,"separate inbox and file results");
-        home.MailMessage("mail:body:g:first:deadbeef");
-        Expect(opened==0&&letters.Single().GetProperty("code").GetString()=="changed","block missing header");
-        home.MailMessage("mail:body:g:second:1234abcd");
-        Expect(letters.Count==2&&letters[1].GetProperty("request").GetString()=="second"&&
-            letters[1].GetProperty("body").GetString()=="Private fixture","body delivered separately");
-        Expect(!view.GetRawText().Contains("Private fixture")&&!JsonSerializer.Serialize(home.Status).Contains("Private fixture"),"body stays out of snapshots");
-        home.MailMessage("mail:body:g:third:1234abcd");home.MailMessage("mail:cancel");
-        slow.SetResult(new("Too late",[]));await Task.Yield();
-        Expect(letters.Count==2&&opened==2,"suppress cancelled reply");
-        home.MailMessage("mail:hide");home.MailMessage("mail:refresh");
-        home.MailMessage("mail:body:g:hidden:1234abcd");
-        Expect(opened==2&&letters.Count==2,"hidden mailbox cannot open messages");
-        Expect(mailReads==1&&!JsonSerializer.Serialize(home.Status).Contains("Test subject"),"no hidden refresh or mail on disk status");
-        home.MailMessage("mail:show");home.MailMessage("mail:refresh");
-        Expect(mailReads==2&&Mail().GetProperty("state").GetString()=="link"&&Mail().GetProperty("count").ValueKind==JsonValueKind.Null,"clear stale inbox on permission failure");
-        home.MailMessage("mail:hide");
+        home.Activate(false);
+        home.MailMessage("mail:web:n");home.MailMessage("mail:refresh");
+        home.Activate(true);
+        Expect(Mail().GetProperty("count").GetInt32()==42&&Mail().EnumerateObject().All(p=>
+            p.Name is "state" or "count" or "markers" or "updated"),"count and delivery markers only");
+        Expect(!view.GetRawText().Contains("person@example.test")&&!JsonSerializer.Serialize(home.Status).Contains("markerFixture"),
+            "no address on the widget or marker on disk");
+        foreach(var invalidMail in new[]{"mail:web:g:extra","mail:web:https://example.test","mail:body:n:old:key","mail:files"})
+            home.MailMessage(invalidMail);
+        Expect(launched.Count==0&&mailReads==1,"no automatic launch, hidden commands or arbitrary addresses");
+        home.MailMessage("mail:web:g");home.MailMessage("mail:web:n");
+        Expect(launched.SequenceEqual(new[]{"https://mail.google.com/mail/#inbox","https://mail.naver.com/"}),
+            "only the official webmail inboxes");
+        home.MailMessage("mail:refresh");
+        Expect(mailReads==2&&Mail().GetProperty("state").GetString()=="link"&&Mail().GetProperty("count").ValueKind==JsonValueKind.Null,
+            "clear stale inbox on permission failure");
+        home.MailMessage("mail:web:g");
+        Expect(launched.Count==3,"webmail remains available without a connector");
 
         var note=Plan(new{op="put",id="",item=new{kind="note",title="자동 전송"}});
         Expect(receipts[note]==null&&Todo().GetProperty("waiting").GetInt32()==1,"saved at once, then waiting");

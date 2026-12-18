@@ -158,7 +158,6 @@ sealed class DashboardWindow:Form
     {
         if(n<1||n>Program.PageCount||!ready)return;
         if(page==n){if(n==1&&naver?.Open==true)naver.Close();return;}
-        if(page==1)naver?.MailMessage("mail:hide");
         naver?.Close(false);
         if(history.Count>=64)history.Dequeue();
         history.Enqueue(new(++changeId,page,n,stamp==0?"select":lastWay,stamp));
@@ -230,10 +229,6 @@ sealed class DashboardWindow:Form
     {
         if(parked||IsDisposed||Disposing)return;
         parked=true;
-        if(ready&&page==1){
-            naver?.MailMessage("mail:hide");
-            web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="letter",code="park"}));
-        }
         naver?.Close();
         Hide();
         sync.Stop();
@@ -304,7 +299,7 @@ sealed class DashboardWindow:Form
             });
             home=new Briefing(Program.DataFolder,json=>{
                 if(ready && page==1 && !IsDisposed)core.PostWebMessageAsJson(json);
-            }){ReadMail=MailReader.Read,ReadBody=MailReader.ReadLetter,ReadFiles=MailReader.ReadFiles};
+            }){ReadMail=MailReader.Read};
             home.InitReminders(()=>!parked&&!IsDisposed&&Visible&&Bounds==area&&Screen.FromControl(this).Bounds==area?area:null);
             photos=new PhotoAlbum(Program.DataFolder,json=>{
                 if(ready&&page==7&&!IsDisposed)core.PostWebMessageAsJson(json);
@@ -323,10 +318,7 @@ sealed class DashboardWindow:Form
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
                 else if(page==1&&text=="home-layout-ok"){home.LayoutReady=true;naver.HomeReady();}
                 else if(page==1&&shownPage==1&&!parked&&text.StartsWith("naver:",StringComparison.Ordinal))naver.Message(text);
-                else if(page==1&&shownPage==1&&!parked&&text.StartsWith("mail:")){
-                    home.MailMessage(text);
-                    naver.MailMessage(text);
-                }
+                else if(page==1&&shownPage==1&&!parked&&text.StartsWith("mail:",StringComparison.Ordinal))home.MailMessage(text);
                 else if(page==1&&!parked&&text.StartsWith("plan:"))home.UpdatePlanner(text);
                 else if(page==1&&(text=="calendar-sync"||text.StartsWith("tasks:")||text.StartsWith("list:")||text.StartsWith("gcal:")))home.DayMessage(text);
                 else if(page==DeckHub.WebAppsPage && !parked && text.StartsWith("key:") && text.Length<36)

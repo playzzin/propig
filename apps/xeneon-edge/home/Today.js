@@ -1,3 +1,18 @@
+// A page switch remounts the planner. Keep only unread counts and short-lived
+// comparison markers here, so returning to page 1 never replays an alert.
+const mailAlerts={};
+function observeInbox(provider,snapshot){
+  if(!Number.isInteger(snapshot?.count))return;
+  const {count}=snapshot,markers=snapshot.markers||[],previous=mailAlerts[provider];
+  const newest=markers[0];
+  const arrived=previous&&count>0&&(count>previous.count||
+    (count===previous.count&&newest&&previous.markers.length&&!previous.markers.includes(newest)));
+  // The first successful poll is a baseline, even for a full inbox.
+  const fresh=!!(arrived||previous?.fresh&&count>0&&
+    (previous.newest&&markers.length?markers.includes(previous.newest):count>=previous.count));
+  mailAlerts[provider]={count,markers,fresh,newest:arrived?newest:previous?.newest};
+}
+
 // Mounted only on page 1. Data comes from the dashboard, never the preview.
 function mountPlanner(app, picture, condition) {
   const get=s=>app.querySelector(s);
@@ -16,6 +31,7 @@ function mountPlanner(app, picture, condition) {
     for(const link of all('[data-naver]'))link.setAttribute('aria-pressed',String(link.dataset.naver===tab));
   }
   function showNaver(tab){
+    if(tab==='mail'){openInbox('n');return;}
     panel.hidden=false;
     naver.setAttribute('aria-expanded','true');
     naver.querySelector('.naver-label').textContent='닫기';
@@ -95,7 +111,7 @@ function mountPlanner(app, picture, condition) {
   const monthOf=d=>d.slice(0,7)+'-01';
   const hm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
   today=keyOf(screenNow);
-  const state={view:'calendar',day:today,month:monthOf(today),mode:'hour',hour:0,period:'today',mailTab:'recent'};
+  const state={view:'calendar',day:today,month:monthOf(today),mode:'hour',hour:0,period:'today'};
   function paintIcons(){
     for(const el of all('[data-lucide]')){
       const svg=homeIcons[el.dataset.lucide];
@@ -204,18 +220,19 @@ function mountPlanner(app, picture, condition) {
     get('.hub-alarm').setAttribute('aria-label',hm(screenNow)+' '+rings.textContent+' 알람 보기');
   }
   let feed=null;
-  const nLabels={calendar:'일정',tasks:'할 일',memo:'메모',mail:'메일'};
+  const nLabels={calendar:'일정',tasks:'할 일',memo:'메모'};
   const shortcuts={events:'calendar',tasks:'tasks',notes:'memo',mail:'mail'};
   const menu=get('.hub-menu');
   function naverPreview(key,card){
     if(!card)return ['–',feed.busy?'확인 중':'다시 확인'];
-    const first=card.items[0], more=card.more?'+':'';
+    const more=card.more?'+':'';
+    if(key==='mail')return [card.count==null?'–':card.count.toLocaleString('ko-KR')+more+'통',''];
+    const first=card.items[0];
     if(key==='calendar'){
       const rows=card.items.filter(i=>includesDay(i,today));
       const next=rows.find(i=>i.time>=hm(screenNow))||rows[0];
       return [rows.length+'건',next?(naverTime(next,today)+' '+next.title):'오늘 일정 없음'];
     }
-    if(key==='mail')return [card.count==null?'메일':card.count.toLocaleString('ko-KR')+more+'통',first?.detail||first?.title||'받은 메일 없음'];
     return [(card.count??card.items.length)+more+'개',first?.title||(key==='tasks'?'할 일 없음':'메모 없음')];
   }
   const linkedNaver=()=>!!feed&&feed.state!=='login'&&(Object.keys(feed.cards).length>0||feed.state==='offline');
@@ -232,9 +249,10 @@ function mountPlanner(app, picture, condition) {
   }
   function naverFeed(d){
     feed=d;
+    if(d.state==='login')delete mailAlerts.n;
+    else if(!d.busy)observeInbox('n',d.cards.mail);
     if(!panel.hidden && ['ready','partial','offline'].includes(d.state))closeNaver();
     if(d.state==='login'){
-      if(opened?.provider==='n')closeLetter();
       if(editor.dataset.naver)finishEdit();
       if(modal.dataset.naver){modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;}
     }
@@ -521,298 +539,16 @@ function mountPlanner(app, picture, condition) {
     typeInto(first);first.focus({preventScroll:true});first.setSelectionRange(first.value.length,first.value.length);
     paintIcons();
   }
-  const letter=$('letter'),pageText=$('letter-scroll');
-  let opened=null,letterTimer,size=4.2;
-  const media=$('media'),fileList=$('media-list'),filePane=$('media-scroll'),filePills=$('letter-files');
-  let fileView=null,fileTimer;
-  const ticket=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
-  function clearFile(){
-    clearTimeout(fileTimer);
-    $('media-frame').replaceChildren();
-    $('media-text').replaceChildren();$('media-text').hidden=true;
-    $('media-pages').hidden=true;$('media-again').hidden=true;
-    $('media-status').textContent='';
-    filePane.scrollTop=filePane.scrollLeft=0;
-  }
-  function exitFile(){
-    if(!fileView)return;
-    if(!disposed)notify('mail:cancel-file');
-    fileView=null;clearFile();media.hidden=true;
-    $('media-name').replaceChildren();fileList.replaceChildren();
-    if(opened&&!disposed){pageText.scrollTop=opened.scroll||0;measureLetter();$('letter-back').focus({preventScroll:true});}
-  }
-  const invalidate=()=>{if(fileView&&opened)fileError('unavailable');};
-  function fileError(code){
-    if(!fileView)return;
-    clearTimeout(fileTimer);fileView.token=null;
-    const reason={
-      unsupported:'이 형식은 미리보기를 지원하지 않아요.',
-      large:'미리보기 용량을 초과했어요. 파일은 20MB까지 열 수 있습니다.'
-    };
-    $('media-status').textContent=reason[code]||'미리보기를 불러오지 못했어요.\n보호된 문서이거나 이미지 주소가 만료됐을 수 있습니다.';
-    $('media-again').hidden=!!reason[code];
-  }
-  function zoomFile(value){
-    if(!fileView)return;
-    const frame=$('media-frame').firstElementChild;
-    const factor=fileView.zoom=Math.max(.5,Math.min(5,value));
-    $('media-less').disabled=factor<=.5;$('media-more').disabled=factor>=5;
-    if(frame&&frame.naturalWidth){
-      const fit=Math.min(filePane.clientWidth/frame.naturalWidth,filePane.clientHeight/frame.naturalHeight);
-      const readable=Math.min(filePane.clientWidth*.91,Math.max(frame.naturalWidth,frame.naturalWidth*fit));
-      const width=value===0?frame.naturalWidth*fit:readable*factor;
-      frame.style.width=Math.floor(width)+'px';
-      fileView.zoom=width/readable;
-    }
-    $('media-text').style.fontSize=(4.1*(value===0?1:factor))+'vh';
-  }
-  function displayFile(d){
-    if(!fileView||!fileView.token||d.preview!==fileView.token||d.request!==opened?.request||d.provider!==opened.provider)return;
-    clearTimeout(fileTimer);fileView.token=null;
-    if(d.code!=='preview'||!d.view){fileError(d.code);return;}
-    const {image,text,page,pages}=d.view;
-    if(page!==fileView.page||!Number.isInteger(pages)||pages<=page){fileError('unavailable');return;}
-    $('media-status').textContent='';
-    if(typeof image==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(image)){
-      const img=make('img');img.id='h-media-image';img.alt=opened.files[fileView.index].name;img.draggable=false;
-      img.onload=()=>{if(img.isConnected&&fileView)zoomFile(fileView.zoom);};
-      img.onerror=()=>{if(img.isConnected)invalidate();};
-      $('media-frame').replaceChildren(img);img.src=image;
-    }else if(typeof text==='string'&&text.trim()){
-      $('media-text').textContent=text;$('media-text').hidden=false;zoomFile(fileView.zoom);
-    }else{fileError('unsupported');return;}
-    $('media-pages').hidden=pages<=1;
-    $('media-prev').disabled=page<=0;$('media-next').disabled=page+1>=pages;
-    $('media-count').textContent=(page+1)+' / '+pages;
-  }
-  function openFile(index,page=0){
-    const file=opened?.files?.[index];
-    if(!file)return;
-    if(!fileView)opened.scroll=pageText.scrollTop;
-    const previous=fileView;
-    const token=ticket();
-    fileView={index,page,token,zoom:previous?.index===index?previous.zoom:1};
-    clearFile();media.hidden=false;
-    $('media-name').textContent=file.name;
-    if(!previous){
-      fileList.replaceChildren();
-      for(const group of [false,true]){
-        const items=opened.files.map((entry,i)=>({entry,i})).filter(({entry})=>!!entry.inline===group);
-        if(!items.length)continue;
-        fileList.append(make('small','',(group?'본문 이미지':'첨부파일')+'  '+items.length));
-        for(const {entry,i} of items){
-          const label=make('span','',entry.name);label.dir='auto';
-          const badge=entry.kind==='pdf'?'PDF':entry.kind==='image'?'IMG':entry.kind==='text'?'문서':'파일';
-          const button=btn('',entry.name,()=>openFile(i),make('b','',badge),label);
-          button.dataset.file=i;fileList.append(button);
-        }
-      }
-    }
-    for(const el of fileList.querySelectorAll('[data-file]')){
-      const selected=+el.dataset.file===index;el.setAttribute('aria-pressed',String(selected));
-      if(selected)el.scrollIntoView({block:'nearest'});
-    }
-    $('media-back').focus({preventScroll:true});
-    if(!file.supported){notify('mail:cancel-file');fileError('unsupported');return;}
-    const picture=opened.pictures?.get(index);
-    if(picture?.source){showCached(index,picture.source);return;}
-    if(picture&&picture.source===undefined){
-      fileView.pendingPicture=index;
-      $('media-status').textContent='본문 이미지를 불러오고 있어요…';return;
-    }
-    $('media-status').textContent=file.external?'외부 이미지를 불러오고 있어요…':'미리보기를 불러오고 있어요…';
-    fileTimer=setTimeout(()=>{
-      if(fileView?.token===token){notify('mail:cancel-file');fileError('unavailable');}
-    },85000);
-    notify(['mail','file',opened.provider,opened.request,token,index,page].join(':'));
-  }
-  $('media-back').onclick=exitFile;
-  $('media-less').onclick=()=>zoomFile(fileView.zoom-.25);
-  $('media-more').onclick=()=>zoomFile(fileView.zoom+.25);
-  $('media-fit').onclick=()=>{zoomFile(0);filePane.scrollTop=filePane.scrollLeft=0;};
-  $('media-prev').onclick=()=>openFile(fileView.index,fileView.page-1);
-  $('media-next').onclick=()=>openFile(fileView.index,fileView.page+1);
-  $('media-again').onclick=()=>openFile(fileView.index,fileView.page);
-  // Only the host resolves image locations. Insert placeholders in document order
-  // before any requests so slow images cannot reorder the rest of the letter.
-  function composeLetter(text,files){
-    const out=$('letter-text'),places=[];
-    out.replaceChildren();filePills.replaceChildren();
-    opened.pictures=new Map();opened.queue=[];opened.inFlight=new Map();
-    const count=files.filter(f=>!f.inline).length;
-    filePills.hidden=count===0;
-    if(count){
-      const first=files.findIndex(f=>!f.inline);
-      const name=(count>1?'첨부 '+count+'개':'첨부')+'  ·  '+files[first].name;
-      filePills.append(btn('','첨부파일 보기',()=>openFile(first),make('span','',name)));
-    }
-    files.forEach((file,index)=>{
-      if(!file.inline||file.kind!=='image'||!file.supported)return;
-      const points=file.places?.length?file.places:[{at:text.length,order:index}];
-      for(const {at,order} of points){
-        if(Number.isInteger(at)&&at>=0&&at<=text.length)places.push({at,order,index});
-      }
-    });
-    let offset=0;
-    for(const {at,index} of places.sort((a,b)=>a.at-b.at||a.order-b.order)){
-      if(at>offset)out.append(document.createTextNode(text.slice(offset,at)));
-      offset=at;
-      if(!opened.pictures.has(index)){
-        opened.pictures.set(index,{boxes:[],index});
-        opened.queue.push(index);
-      }
-      const box=make('span','letter-picture loading','이미지 불러오는 중…');
-      opened.pictures.get(index).boxes.push(box);out.append(box);
-    }
-    if(offset<text.length)out.append(document.createTextNode(text.slice(offset)));
-    loadPictures();
-  }
-  function loadPictures(){
-    while(opened?.queue?.length&&opened.inFlight.size<3){
-      const index=opened.queue.shift(),token=ticket(),picture=opened.pictures.get(index);
-      for(const box of picture.boxes){
-        box.className='letter-picture loading';box.textContent='이미지 불러오는 중…';
-      }
-      opened.inFlight.set(token,picture);
-      picture.timer=setTimeout(()=>{
-        if(opened?.inFlight?.get(token)===picture)inlinePhoto({provider:opened.provider,request:opened.request,preview:token});
-      },82000);
-      notify(['mail','file',opened.provider,opened.request,token,index,'inline'].join(':'));
-    }
-  }
-  function failedPicture(picture){
-    picture.source=null;
-    for(const box of picture.boxes){
-      box.className='letter-picture failed';
-      box.replaceChildren(btn('','이미지 다시 불러오기',()=>{
-        if(opened?.pictures?.get(picture.index)!==picture||picture.retrying)return;
-        picture.retrying=true;opened.queue.unshift(picture.index);loadPictures();
-      },'이미지를 불러오지 못했어요 · 다시 시도'));
-    }
-    measureLetter();
-  }
-  function inlinePhoto(d){
-    if(!opened||opened.request!==d.request||opened.provider!==d.provider)return false;
-    const picture=opened.inFlight?.get(d.preview);
-    if(!picture)return false;
-    opened.inFlight.delete(d.preview);clearTimeout(picture.timer);picture.retrying=false;
-    const {index}=picture,source=d.view?.image;
-    if(d.code==='preview'&&typeof source==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(source)){
-      picture.source=source;
-      for(const box of picture.boxes){
-        const img=make('img');
-        img.draggable=false;img.alt=opened.files[index].name;img.tabIndex=0;
-        img.setAttribute('role','button');img.setAttribute('aria-label',img.alt+' 확대');
-        img.onclick=()=>openFile(index);
-        img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openFile(index);}};
-        img.onload=()=>{if(img.isConnected)measureLetter();};
-        img.onerror=()=>{if(img.isConnected)failedPicture(picture);};
-        box.className='letter-picture';box.replaceChildren(img);img.src=source;
-      }
-    }else failedPicture(picture);
-    if(fileView?.pendingPicture===index)showCached(index,picture.source);
-    loadPictures();measureLetter();return true;
-  }
-  function showCached(index,image){
-    if(!fileView||fileView.index!==index)return;
-    delete fileView.pendingPicture;
-    displayFile({provider:opened.provider,request:opened.request,preview:fileView.token,
-      code:image?'preview':'unavailable',view:{page:0,pages:1,image}});
-  }
-  function measureLetter(){
-    if(!opened||disposed)return;
-    const max=pageText.scrollHeight-pageText.clientHeight;
-    $('letter-up').disabled=pageText.scrollTop<1;
-    $('letter-down').disabled=pageText.scrollTop>=max-1;
-    $('letter-progress').textContent=max>0?Math.round(100*pageText.scrollTop/max)+'%':'';
-    $('letter-smaller').disabled=size<=3.2;
-    $('letter-larger').disabled=size>=6.2;
-  }
-  pageText.onscroll=measureLetter;
-  for(const [id,direction] of [['up',-1],['down',1]]){
-    $('letter-'+id).onclick=()=>pageText.scrollBy({top:direction*pageText.clientHeight*.83,behavior:'smooth'});
-  }
-  for(const [id,step] of [['smaller',-.5],['larger',.5]]){
-    $('letter-'+id).onclick=()=>{
-      const pos=pageText.scrollTop/Math.max(1,pageText.scrollHeight-pageText.clientHeight);
-      size=Math.max(3.2,Math.min(6.2,size+step));
-      letter.style.setProperty('--letter-size',size+'vh');
-      pageText.scrollTop=pos*(pageText.scrollHeight-pageText.clientHeight);measureLetter();
-    };
-  }
-  function closeLetter(){
-    if(!opened)return;
-    for(const picture of opened.inFlight?.values()||[])clearTimeout(picture.timer);
-    opened=null;exitFile();clearTimeout(letterTimer);filePills.replaceChildren();filePills.hidden=true;
-    if(!disposed)notify('mail:cancel');
-    letter.hidden=true;
-    for(const id of ['source','sender','time','title','message','text'])$('letter-'+id).replaceChildren();
-    get('.hub-grid').inert=false;get('#home-footer').inert=false;
-  }
-  $('letter-back').onclick=closeLetter;
-  letter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(fileView)exitFile();else closeLetter();}};
-  function letterResult(d){
-    if(!opened||opened.request!==d.request||opened.provider!==d.provider||!opened.waiting)return;
-    clearTimeout(letterTimer);opened.waiting=false;
-    opened.files=d.code==='ok'&&Array.isArray(d.files)?d.files:[];
-    const ok=d.code==='ok'&&typeof d.body==='string'&&(!!d.body.trim()||opened.files.length>0);
-    const reason={
-      changed:'메일 목록이 바뀌었어요. 목록에서 다시 선택하세요.',
-      empty:'표시할 본문이나 파일이 없어요.',
-      busy:'다른 항목을 동기화하고 있어요. 잠시 후 다시 시도하세요.',
-      account:'연결된 메일 계정을 확인하세요.'
-    };
-    $('letter-message').textContent=ok?'':reason[d.code]||'본문을 불러오지 못했어요. 잠시 후 다시 시도하세요.';
-    $('letter-retry').hidden=ok||['empty','changed','account'].includes(d.code);
-    // Untrusted message data never becomes a link, HTML or an executable action.
-    composeLetter(ok?d.body:'',opened.files);
-    measureLetter();
-  }
-  function requestLetter(){
-    if(!opened||opened.waiting)return;
-    const {id,provider}=opened;
-    const request=ticket();
-    opened.request=request;opened.waiting=true;
-    $('letter-retry').hidden=true;
-    $('letter-message').textContent='본문을 불러오고 있어요…';
-    pageText.scrollTop=0;measureLetter();
-    if(!id){letterResult({request,provider,code:'changed'});return;}
-    letterTimer=setTimeout(()=>{
-      if(opened?.request!==request)return;
-      notify('mail:cancel');letterResult({request,provider,code:'timeout'});
-    },75000);
-    notify('mail:body:'+provider+':'+request+':'+id);
-  }
-  $('letter-retry').onclick=requestLetter;
-  function showLetter(provider,item){
-    if(opened||state.view!=='mail')return;
-    const google=provider==='g';
-    opened={provider,id:google?item.id:item.key};
-    const at=google&&item.sent?new Date(item.sent):null;
-    $('letter-source').replaceChildren(sourceBadge(google?'Google':'네이버'),google?'Gmail':'네이버 메일');
-    $('letter-title').textContent=(google?item.subject:item.title)||'(제목 없음)';
-    $('letter-sender').textContent=(google?item.sender:item.detail)||'보낸 사람 미표시';
-    $('letter-time').textContent=at?at.toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):item.time||'';
-    letter.hidden=false;get('.hub-grid').inert=true;get('#home-footer').inert=true;
-    $('letter-back').focus({preventScroll:true});requestLetter();
-  }
   function naverRow(key,item){
-    const read=()=>key==='mail'?showLetter('n',item):nSend(key,'inspect',item);
-    if(key==='mail'){
-      const sender=make('b','',item.detail||'보낸 사람 미표시'),title=make('span','',item.title);
-      title.dir=sender.dir='auto';sender.prepend(sourceBadge('네이버'));
-      body.append(btn('mail-row'+(item.unread?' unread':''),sender.textContent+', '+item.title,read,
-        make('i','mark'),sender,make('time','',item.time||''),title));
-    }else{
-      const row=make('div','hub-line');
-      const link=btn('hub-read',item.title,read);
-      link.append(sourceBadge('네이버'));
-      if(key==='calendar')link.append(make('time','',naverTime(item,state.view==='agenda'?item.day:state.day)));
-      const label=make('span','',item.title);
-      const sub=key==='calendar'?naverDates(item):item.detail;
-      label.append(make('small','',sub?'네이버 · '+sub:'네이버'));
-      link.append(label,icon('pencil'));row.append(link);body.append(row);
-    }
+    const read=()=>nSend(key,'inspect',item);
+    const row=make('div','hub-line');
+    const link=btn('hub-read',item.title,read);
+    link.append(sourceBadge('네이버'));
+    if(key==='calendar')link.append(make('time','',naverTime(item,state.view==='agenda'?item.day:state.day)));
+    const label=make('span','',item.title);
+    const sub=key==='calendar'?naverDates(item):item.detail;
+    label.append(make('small','',sub?'네이버 · '+sub:'네이버'));
+    link.append(label,icon('pencil'));row.append(link);body.append(row);
   }
   function monthAgenda(){
     const card=monthCard(state.month);
@@ -862,10 +598,13 @@ function mountPlanner(app, picture, condition) {
     const due=habits.filter(a=>planned(a,today)),n=due.filter(a=>marked(a,today)).length;
     const mail=data.mail;
     const badge=Number.isInteger(mail?.count)?mail.count.toLocaleString('ko-KR')+'통':'–';
-    const stamp=mail?.updated?hm(new Date(mail.updated)):'';
-    const caption=mail?.state==='loading'?'Gmail 확인 중':stamp?'안 읽음 · '+stamp+' 확인':
-      mail?.state==='offline'?'다시 확인':mail?.state==='account'?'계정 확인':mail?.state==='setup'||mail?.state==='link'?'연결 확인':'Gmail 확인 중';
-    get('[data-open=mail]').dataset.unread=String(mail?.count>0);
+    const tile=get('[data-open=mail]');
+    const googleNew=mailAlerts.g?.fresh&&mail?.count>0,naverNew=mailAlerts.n?.fresh&&feed?.cards.mail?.count>0;
+    const caption=googleNew&&naverNew?'두 곳에 새 메일':googleNew?'Gmail 새 메일':naverNew?'네이버 새 메일':
+      Number.isInteger(mail?.count)||Number.isInteger(feed?.cards.mail?.count)?'안 읽은 메일':
+      mail?.state==='loading'||feed?.busy?'확인 중':'연결 확인';
+    tile.dataset.unread=String(mail?.count>0||feed?.cards.mail?.count>0);
+    tile.dataset.fresh=String(!!(googleNew||naverNew));
     const rows={
       mail:[caption,badge],
       tasks:[remaining[0]?.title||(tasks.length?'모두 완료':'할 일 추가'),tasks.length-remaining.length+' / '+tasks.length],
@@ -898,19 +637,11 @@ function mountPlanner(app, picture, condition) {
     }
   }
   function change(patch){
-    const wasMail=state.view==='mail',previousMonth=state.month;
+    const previousMonth=state.month;
     Object.assign(state,patch);
-    const isMail=state.view==='mail';
-    if(wasMail!==isMail){
-      if(!isMail&&data.mail)data.mail={...data.mail,recent:null,unread:null};
-      state.mailTab='recent';
-    }
     if(feed?.cards.calendar&&(previousMonth!==state.month||patch.view==='agenda')&&
         (feed.wanted!==state.month.slice(0,7)||!monthCard(state.month))&&
         (feed.wanted||state.month!==monthOf(today)))notify('naver:month:'+state.month.slice(0,7));
-    if(isMail&&patch.view==='mail')notify('mail:show');
-    if(isMail&&patch.mailTab==='files')notify('mail:files');
-    if(wasMail&&!isMail){closeLetter();notify('mail:hide');}
     draw(true);
   }
   all('[data-open]').forEach(node=>{
@@ -1428,67 +1159,37 @@ function mountPlanner(app, picture, condition) {
     $('issue').textContent='{{city}} · '+(current?(age(c.time)>45?'이전 ':'')+c.time.slice(11,16)+' 기준':'갱신 대기');
     get('.hub-forecast').setAttribute('aria-label','날씨 예보 '+get('.hub-forecast').innerText);
   }
-  function mailList(){
-    const mail=data.mail;
-    const filtered=state.mailTab==='files';
-    switches('mailTab',[['recent','최근'],['unread','안 읽음'],['files','첨부']]);
+  function openInbox(provider){
+    notify('mail:web:'+provider);
+    if(mailAlerts[provider])mailAlerts[provider].fresh=false;
+    draw();
+  }
+  function mailSummary(){
+    const mail=data.mail,card=feed?.cards.mail;
     const refresh=btn('mail-refresh','메일 새로고침',()=>{
-      if(filtered){notify('mail:files');return;}
       if(linkedNaver()&&!feed.busy)notify('naver:refresh');
       notify('mail:refresh');
     });
     refresh.innerHTML='<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10A8.2 8.2 0 0 0 5 7L3 10M3 4v6h6M4 14a8.2 8.2 0 0 0 15 3l2-3m0 6v-6h-6"/></svg>';
-    refresh.disabled=mail?.state==='loading'||mail?.state==='setup';
+    refresh.disabled=mail?.state==='loading'&&(!linkedNaver()||feed.busy);
     tools.append(refresh);
-    const issue={
-      offline:'Gmail을 불러오지 못했어요.\n잠시 후 새로고침을 눌러 주세요.',
-      link:'Codex의 Gmail 연결을 확인해 주세요.',
-      setup:'아래 Google 연결에서 일정 계정을 연결해 주세요.',
-      account:'Gmail과 일정의 Google 계정이 달라요.\nCodex의 Gmail 연결을 확인해 주세요.'
-    }[mail?.state];
-    const card=feed?.cards.mail,rows=mail?.[state.mailTab];
-    const nRows=filtered?(feed?.files||[]):card?.items.filter(i=>state.mailTab!=='unread'||i.unread)||[];
-    if(filtered){
-      const waiting=[];
-      if(!rows&&!issue)waiting.push(mail?.fileError?'Gmail 조회 실패':'Gmail 확인 중');
-      if(card&&!feed?.files)waiting.push(feed?.fileError?'네이버 조회 실패':'네이버 확인 중');
-      if(waiting.length)body.append(make('small','source-notice',waiting.join('  ·  ')));
-      if(!nRows.length&&!rows?.length&&waiting.length)return;
-    }
-    if(issue||(!rows&&!filtered)){
-      if(!nRows.length){empty(issue||'Gmail을 확인하고 있어요.');return;}
-      body.append(make('small','source-notice',issue||'Gmail을 확인하고 있어요.'));
-    }
-    if(sourceNotice('mail',card)&&!rows?.length)return;
-    if(!rows?.length&&!nRows.length){
-      empty(filtered?'첨부파일이 있는 받은 메일이 없어요.':state.mailTab==='unread'?'목록에 안 읽은 메일이 없어요.':'받은 메일이 없어요.');return;
-    }
-    // NAVER's list uses a clock for today and short dates for older mail.
-    // Missing dates stay in provider order below the dated messages.
-    const mailTime=i=>{
-      const s=i.time?.trim()||'';
-      const at=s.match(/^(?:(오전|오후)\s*)?(\d{1,2}):(\d{2})/);
-      if(at)return +new Date(today+'T'+pad(at[1]?+at[2]%12+(at[1]==='오후'?12:0):+at[2])+':'+at[3]+':00');
-      if(s.startsWith('어제'))return +new Date(shift(today,-1)+'T00:00:00');
-      const d=s.match(/^(?:(\d{2}|\d{4})[.\/-])?(\d{1,2})[.\/-](\d{1,2})/);
-      if(!d)return 0;
-      let year=d[1]?+d[1]+(d[1].length===2?2000:0):screenNow.getFullYear();
-      if(!d[1]&&new Date(year,+d[2]-1,+d[3])>screenNow)year--;
-      return +new Date(year,+d[2]-1,+d[3]);
-    };
-    const inbox=[...(rows||[]).map(m=>({m,stamp:Date.parse(m.sent)||0})),...nRows.map(n=>({n,stamp:mailTime(n)}))];
-    for(const {m,n} of inbox.sort((a,b)=>b.stamp-a.stamp)){
-      if(n){naverRow('mail',n);continue;}
-      const at=m.sent?new Date(m.sent):null;
-      const when=!at?'':keyOf(at)===today?hm(at):keyOf(at)===shift(today,-1)?'어제':textOf(at);
-      const title=make('span','',m.subject), sender=make('b','',m.sender);
-      title.dir=sender.dir='auto';
-      if(linkedNaver())sender.prepend(sourceBadge('Google'));
-      const detail=()=>showLetter('g',m);
-      const row=btn('mail-row'+(m.unread?' unread':''),(m.unread?'안 읽음, ':'')+m.sender+', '+m.subject,detail,
-        make('i','mark'),sender,make('time','',when),title);
+    const googleState={setup:'Google 연결 확인',link:'Gmail 연결 확인',account:'Google 계정 확인',
+      offline:'확인 실패',loading:'확인 중',waiting:'확인 중'};
+    const naverState=feed?.state==='login'?'네이버 로그인 필요':!feed||feed.busy?'확인 중':'확인 실패';
+    function inbox(key,name,source,box,issue,updated){
+      const fresh=mailAlerts[key]?.fresh&&box?.count>0;
+      const label=make('span','mail-service',name);
+      if(fresh)label.append(make('em','','새 메일'));
+      const amount=Number.isInteger(box?.count)?'안 읽음 '+box.count.toLocaleString('ko-KR')+(box.more?'+':'')+'통':issue;
+      const detail=make('small','',amount);
+      if(updated&&Number.isInteger(box?.count))detail.append(' · '+hm(new Date(updated))+' 확인');
+      const action=make('span','mail-open','웹에서 열기 ↗');
+      const row=btn('mail-inbox',name+' 웹에서 열기',()=>openInbox(key),sourceBadge(source),label,detail,action);
+      row.dataset.fresh=String(!!fresh);
       body.append(row);
     }
+    inbox('g','Gmail','Google',mail,googleState[mail?.state]||'확인 중',mail?.updated);
+    inbox('n','네이버 메일','네이버',card,naverState,feed?.updated);
   }
   function draw(reset=false){
     const pos=reset?0:body.scrollTop;
@@ -1501,22 +1202,17 @@ function mountPlanner(app, picture, condition) {
     else if(state.view==='weekly')drawWeek();
     else if(state.view==='weather')forecast();
     else if(state.view==='habits')habitView();
-    else if(state.view==='mail')mailList();
+    else if(state.view==='mail')mailSummary();
     else if(state.view==='agenda')monthAgenda();
     else entries();
     paintIcons();body.scrollTop=pos;
   }
   function receive(d){
     if(disposed)return;
-    if(d.type==='letter'){
-      if(d.code==='park'){if(state.view==='mail')change({view:'calendar'});}
-      else if(d.preview){if(!inlinePhoto(d))displayFile(d);}
-      else letterResult(d);
-      return;
-    }
     if(d.type==='naver'){if(d.result)nResult(d.result);else if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
-    if(opened?.provider==='g'&&![...(d.mail?.recent||[]),...(d.mail?.unread||[]),...(d.mail?.files||[])].some(m=>m.id===opened.id))closeLetter();
+    if(['account','link','setup'].includes(d.mail?.state))delete mailAlerts.g;
+    else if(d.mail?.state==='ready')observeInbox('g',d.mail);
     ingest();
     if(d.receipt&&d.receipt===pending?.id){
       clearTimeout(sendTimer);const done=pending.after;pending=null;
@@ -1547,5 +1243,5 @@ function mountPlanner(app, picture, condition) {
     }
   }
   ingest();draw();
-  return {receive,minute,dispose(){disposed=true;closeLetter();clearTimeout(sendTimer);clearTimeout(nTimer);finishEdit();}};
+  return {receive,minute,dispose(){disposed=true;clearTimeout(sendTimer);clearTimeout(nTimer);finishEdit();}};
 }

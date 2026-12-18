@@ -8,11 +8,11 @@ namespace XeneonDashboard;
 // No access to credentials, WebView messages, private APIs or disk copy of the feed.
 sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
 {
-    internal sealed record Item(string title,string? detail=null,string? day=null,string? time=null,bool unread=false,string? anchor=null,string? endDay=null,bool before=false,bool after=false)
+    internal sealed record Item(string title,string? detail=null,string? day=null,string? time=null,string? anchor=null,string? endDay=null,bool before=false,bool after=false)
     {
         public string key=>Digest(new {title,day,endDay,time,anchor});
     }
-    internal sealed record Card(int? count,Item[] items,bool more=false,DateTimeOffset? checkedAt=null,string? month=null);
+    internal sealed record Card(int? count,Item[] items,bool more=false,DateTimeOffset? checkedAt=null,string? month=null,string[]? markers=null);
     static readonly string[] Tabs=["mail","calendar","tasks","memo"];
     static readonly Lazy<string> Reader=new(()=>{
         using var stream=typeof(NaverFeed).Assembly.GetManifestResourceStream("XeneonDashboard.NaverReader.js")!;
@@ -42,12 +42,12 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
 
     void Publish()
     {
-        if(!disposed)post(new {type="naver",feed=new {state,updated,cards,busy,selected,wanted,files=withFiles?.items,fileError}});
+        if(!disposed)post(new {type="naver",feed=new {state,updated,cards,busy,selected,wanted}});
     }
 
     public void SignedOut()
     {
-        generation++;CancelLetter();ClearFiles();
+        generation++;
         ticket=null;selected=null;wanted=queued=null;
         state="login";
         updated=null;
@@ -230,6 +230,8 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
             try{
                 var card=JsonSerializer.Deserialize<Card>(raw);
                 if(tab=="calendar"&&card?.month!=month)continue;
+                if(tab=="mail"&&(card?.items is not {Length:0}||card.markers is not {Length:<=8}||
+                    card.markers.Any(m=>m is not {Length:>0 and <=17})))return null;
                 if(card?.items is {Length:<=80} && card.count is not <0 &&
                     card.items.All(t=>t?.title is {Length:>0 and <=240} && t.detail?.Length is not >160 &&
                         t.day?.Length is not >10 && t.endDay?.Length is not >10 && t.time?.Length is not >20 && t.anchor?.Length is not >160))return card;
@@ -239,94 +241,10 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
         return null;
     }
 
-    int letterVersion;
-    sealed record LetterResult(string code,string? body=null,LetterFile[]? files=null);
-    public void CancelLetter(){letterVersion++;media.Close();}
-    public async void OpenLetter(string request,string key)
-    {
-        media.Close();
-        int version=++letterVersion,current=generation;
-        bool Live()=>!disposed&&owner.Visible&&current==generation&&version==letterVersion;
-        void Reply(string code,string? body=null,LetterFile[]? files=null){
-            if(Live())post(new {type="letter",provider="n",request,code,body,
-                files=code=="ok"?media.Open(request,Describe(files)):null});
-        }
-        cards.TryGetValue("mail",out var card);
-        bool filtered=card?.items.Any(i=>i.key==key)!=true;
-        if(filtered)card=withFiles;
-        if(card==null||card.items.Count(i=>i.key==key)!=1){
-            Reply("changed");return;
-        }
-        var original=card.items.First(i=>i.key==key);
-        if(original.anchor==null){Reply("unavailable");return;}
-        for(int i=0;busy&&i<200&&Live();i++)await Task.Delay(100);
-        if(!Live())return;
-        if(busy){Reply("busy");return;}
-        busy=true;Publish();
-        bool opened=false;
-        try{
-            var core=await FreshReader();
-            if(!Live())return;
-            // The isolated reader is destroyed on exit. Block remote message
-            // resources and keep the official inbox application functional.
-            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
-            core.WebResourceRequested+=(_,e)=>{
-                if(!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out var url)||url.Scheme!="https"||
-                    !(url.IdnHost=="mail.naver.com"||url.IdnHost.EndsWith(".pstatic.net",StringComparison.Ordinal)||
-                      url.IdnHost.EndsWith(".naver.com",StringComparison.Ordinal))||
-                    e.ResourceContext is CoreWebView2WebResourceContext.Image or CoreWebView2WebResourceContext.Media)
-                    e.Response=core.Environment.CreateWebResourceResponse(null,403,"Blocked","");
-            };
-            var fresh=await Read(core,"mail",current);
-            if(!Live())return;
-            if(IsLogin(core.Source)){SignedOut();return;}
-            if(fresh==null){Reply("unavailable");return;}
-            Retain("mail",fresh);
-            if(filtered){
-                fresh=await AttachmentList(core,Live);
-                if(!Live())return;
-                if(fresh==null){Reply("unavailable");return;}
-                withFiles=fresh;
-            }
-            var rows=fresh.items.Where(i=>i.anchor==original.anchor&&i.title==original.title&&i.detail==original.detail).ToArray();
-            if(rows.Length!=1){Reply("changed");return;}
-            async Task<LetterResult?> StepAsync(string stage){
-                if(!Live()||!NaverPane.Allowed(core.Source)||new Uri(core.Source).IdnHost!="mail.naver.com")return null;
-                var args=JsonSerializer.Serialize(new {stage,filtered,original.anchor,original.title,original.detail});
-                var raw=await core.ExecuteScriptAsync("("+Reader.Value+")('mail',null,"+args+")").WaitAsync(TimeSpan.FromSeconds(5));
-                if(!Live()||raw=="null"||raw.Length>4600000)return null;
-                return JsonSerializer.Deserialize<LetterResult>(raw);
-            }
-            if((await StepAsync("open"))?.code!="opened"){Reply("changed");return;}
-            opened=true;
-            bool empty=false;
-            for(int i=0;i<32&&Live();i++){
-                await Task.Delay(i==0?480:260);
-                if(!Live())return;
-                if(IsLogin(core.Source)){SignedOut();return;}
-                var result=await StepAsync("read");
-                if(result is {code:"ok",body.Length:<401000}&&(result.body.Length>0||result.files?.Length>0)){
-                    Reply("ok",result.body,result.files);return;
-                }
-                empty=result?.code=="empty";
-            }
-            Reply(empty?"empty":"unavailable");
-        }catch(Exception){Reply("unavailable");}
-        finally{
-            if(!disposed){
-                reader?.Dispose();reader=null;busy=false;
-                // The official inbox may mark a selected message as read.
-                if(opened&&original.unread&&generation==current)due=default;
-                Publish();
-                if(state=="waiting")Poll();else DrainMonth();
-            }
-        }
-    }
-
     public void Dispose()
     {
         disposed=true;
-        generation++;CancelLetter();ClearFiles();
+        generation++;
         cards.Clear();selected=null;ticket=null;
         reader?.Dispose();reader=null;
     }
