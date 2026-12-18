@@ -66,6 +66,9 @@ internal static partial class WidgetSessionChecks
         Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Browsing profiles never rewrites the only profile.");
         Console.WriteLine("PASS One profile leaves the header to categories and keeps add and restore in quick settings.");
         var settings = await Settings();
+        foreach (string id in new[] { "DeckScreens", "DeckOpenLauncher", "DeckProfiles", "DeckAllSettings" })
+            Check(Id(settings, id) is { IsVisible: true, ActualHeight: >= 40 }, "Reachable quick setting " + id);
+        GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)settings, "deck-quick-settings.png");
         Press(Id(settings, "DeckStyle-classic"));
         await Idle();
         Check(Grid.GetRow((Grid)deck.FindName("XlPager")) == 1, "Classic navigation stays available.");

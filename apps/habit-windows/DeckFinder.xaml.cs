@@ -10,11 +10,31 @@ namespace ProPig.Habits;
 
 internal sealed partial class DeckMatch
 {
+    internal (Guid Id, bool Image)? ShelfEntry { get; init; }
+    internal bool RepairRequested { get; set; }
+
+    internal static List<DeckMatch> PrivateEntries(ShelfState snapshot)
+    {
+        var entries = new List<DeckMatch>();
+        void Add(Guid id, bool image, string text, bool favorite, string? category)
+        {
+            var type = image ? "이미지" : "고정 문구";
+            var title = text.Length > 80 ? text[..80] + "…" : text;
+            entries.Add(new() { ShelfEntry = (id, image), PageId = "", PageName = type, Favorite = favorite,
+                Title = title.ReplaceLineEndings(" ").Trim(), Detail = $"내 보관함  ·  {type}" + (category == null ? "" : $"  ·  #{category}"),
+                SearchText = type + " " + text + " #" + category });
+        }
+        foreach (var p in snapshot.Pictures) Add(p.Id, true, p.Name, p.Favorite, p.Category);
+        foreach (var t in snapshot.Texts.Where(t => t.Pinned)) Add(t.Id, false, t.Text, true, t.Category);
+        return entries;
+    }
+
     // Realize only the icons visible in the results. No app launch, file lookup or web request.
     public FrameworkElement Icon
     {
         get
         {
+            if (ShelfEntry is { } entry) return GeuttunDeckEditor.Glyph(entry.Image ? "\uEB9F" : "\uE718", 17);
             if (Key == null) return GeuttunDeckEditor.Glyph("\uE8A9", 16);
             if (Key.Image is { Length: > 0 } data && GeuttunDeckArtwork.Preview(data) is { } image)
                 return new Image { Source = image, Stretch = Stretch.Uniform, Width = 32, Height = 32 };
@@ -37,6 +57,7 @@ internal sealed partial class DeckFinder : UserControl
     private Button filter;
     private bool composing;
     private DeckMatch? pressed;
+    private List<DeckMatch>? privateEntries;
 
     internal DeckFinder(List<DeckMatch> index, string profile, Action<DeckMatch?, bool> accept,
         QuickLauncherStore owner, Func<bool> current, bool launcher = false)
@@ -58,6 +79,31 @@ internal sealed partial class DeckFinder : UserControl
         foreach (var group in index.Where(r => r.ProgramId != null).GroupBy(r => r.ProgramId).Where(g => g.Count() > 1))
             foreach (var row in group) row.Duplicate = true;
         var initial=index.ToList();
+        IncludeShelf.Click += async (_, _) =>
+        {
+            if (!current() || !IncludeShelf.IsEnabled) return;
+            IncludeShelf.IsEnabled = false;
+            try
+            {
+                if (privateEntries != null) privateEntries = null;
+                else
+                {
+                    var entries = await Task.Run(() => DeckMatch.PrivateEntries(
+                        new GeuttunShelfStore(owner.LinkedDeck.FilePath).ReadForSearch()));
+                    if (!current() || stop.IsCancellationRequested) return;
+                    privateEntries = entries;
+                }
+                IncludeShelf.Content = privateEntries != null ? "✓ 보관함" : "＋ 보관함";
+                IncludeShelf.ToolTip = privateEntries != null ? "검색에서 내 보관함 숨기기" : "이미지와 고정 문구도 검색하기";
+                AutomationProperties.SetItemStatus(IncludeShelf, privateEntries != null ? "포함" : "제외");
+                filter = Everything;
+                Refresh();
+                Query.Focus();
+            }
+            catch (Exception error) when (GeuttunShelfPanel.Recoverable(error))
+            { Context.Text = "보관함을 열 수 없어요."; }
+            finally { IncludeShelf.IsEnabled = true; }
+        };
         bool expanded=false;
         Scope.Click+=async (_,_) =>
         {
@@ -87,7 +133,7 @@ internal sealed partial class DeckFinder : UserControl
         };
         filter = Everything;
         Loaded += LoadIndicators;
-        Unloaded += (_, _) => stop.Cancel();
+        Unloaded += (_, _) => { stop.Cancel(); privateEntries = null; Results.ItemsSource = null; };
         foreach (var choice in new[] { Everything, PageFilter, Favorites, Review })
             choice.Click += (_, _) => { filter = choice; Refresh(); Query.Focus(); };
         Dismiss.Click += (_, _) => accept(null, false);
@@ -115,7 +161,7 @@ internal sealed partial class DeckFinder : UserControl
             Submit(false);
         }), handledEventsToo: true);
         Locate.Click += (_, _) => Submit(false);
-        Change.Click += (_, _) => Submit(true);
+        Change.Click += (_, _) => Submit(true, repair: true);
         PreviewKeyDown += Navigate;
         Loaded += (_, _) => Dispatcher.InvokeAsync(() =>
         {
@@ -188,8 +234,9 @@ internal sealed partial class DeckFinder : UserControl
             else choice.ClearValue(BackgroundProperty);
             AutomationProperties.SetItemStatus(choice, choice == filter ? "선택됨" : "");
         }
-        var rows = DeckMatch.Filter(index.Where(row => filter == Everything ||
-            (filter == PageFilter ? row.Key == null : filter == Favorites ? row.Favorite : row.NeedsReview)), Query.Text).ToList();
+        var source = privateEntries == null ? index : index.Concat(privateEntries);
+        var rows = DeckMatch.Filter(source.Where(row => filter == Everything ||
+            (filter == PageFilter ? row.Key == null && row.ShelfEntry == null : filter == Favorites ? row.Favorite : row.NeedsReview)), Query.Text).ToList();
         Count.Text = $"{rows.Count}개";
         Results.Height = Math.Clamp(rows.Count, 2, 6) * 48 + 6;
         Results.ItemsSource = rows;
@@ -204,16 +251,21 @@ internal sealed partial class DeckFinder : UserControl
     {
         var match = Results.SelectedItem as DeckMatch;
         Change.Visibility = match?.CanEdit == true ? Visibility.Visible : Visibility.Collapsed;
+        Change.Content = match?.Missing == true ? "다시 연결" : "편집  F2";
+        Change.ToolTip = match?.Missing == true ? "새 경로 선택 · 현재 이름과 등록한 그림 유지" : "선택 항목 편집";
         Locate.IsEnabled = match != null;
         Locate.ToolTip=match?.CanEdit==true ? "Enter · 위치 보기    Ctrl+Enter · 선택 항목 실행" : null;
         Context.ToolTip=match?.Accessible;
-        Locate.Content = match?.Hidden == true ? "배열 보기  ↵" : match?.Key == null ? "페이지 이동  ↵" : "위치 보기  ↵";
+        Locate.Content = match?.ShelfEntry != null ? "보관함에서 보기  ↵" :
+            match?.Hidden == true ? "배열 보기  ↵" : match?.Key == null ? "페이지 이동  ↵" : "위치 보기  ↵";
         if (match != null) Results.ScrollIntoView(match);
     }
 
-    private void Submit(bool edit)
+    private void Submit(bool edit, bool repair = false)
     {
-        if (Results.SelectedItem is DeckMatch match && (!edit || match.CanEdit)) accept(match, edit);
+        if (Results.SelectedItem is not DeckMatch match || edit && !match.CanEdit) return;
+        match.RepairRequested = repair && match.Missing;
+        accept(match, edit);
     }
 
     private void Navigate(object sender, KeyEventArgs e)

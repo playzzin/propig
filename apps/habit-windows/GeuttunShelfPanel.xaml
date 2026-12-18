@@ -65,19 +65,25 @@
             </Grid.RowDefinitions>
             <DockPanel LastChildFill="False" Margin="2,0,2,10">
                 <Button x:Name="Back" Content="‹  키 페이지" ToolTip="사용하던 키 페이지로 돌아가기 (Esc)" Margin="0,0,10,0"/>
-                <Button x:Name="ImagesTab" AutomationProperties.Name="이미지 보관함" Margin="0,0,4,0">
+                <Button x:Name="ImagesTab" AutomationProperties.Name="이미지 보관함" Margin="0,0,4,0"
+                        ToolTip="이미지 빠른 호출 (Ctrl+Alt+Shift+I)" AutomationProperties.AcceleratorKey="Ctrl+Alt+Shift+I">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M1,2 H16 V15 H1 Z M1,12 L6,7 L10,11 L13,8 L16,11 M12,5 A1,1 0 1 0 12.1,5" Stroke="{DynamicResource HabitText}" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                        <TextBlock Margin="6,0,0,0" Text="이미지"/>
+                        <TextBlock x:Name="ImageTabLabel" Margin="6,0,0,0" Text="이미지"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ClipsTab" AutomationProperties.Name="클립보드 기록">
+                <Button x:Name="ClipsTab" AutomationProperties.Name="클립보드 기록"
+                        ToolTip="클립보드 빠른 호출 (Ctrl+Alt+Shift+V)" AutomationProperties.AcceleratorKey="Ctrl+Alt+Shift+V">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M4,3 H1 V16 H14 V3 H11 M4,1 H11 V5 H4 Z M4,9 H11 M4,12 H9" Stroke="{DynamicResource HabitText}" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                        <TextBlock Margin="6,0,0,0" Text="클립보드"/>
+                        <TextBlock x:Name="ClipTabLabel" Margin="6,0,0,0" Text="클립보드"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="SelectCards" DockPanel.Dock="Right" Margin="5,0,0,0" MinWidth="52" Content="선택"
+                        ToolTip="여러 항목 선택 · Ctrl+클릭, Shift+클릭 또는 Ctrl+A"/>
                 <Button DockPanel.Dock="Right" x:Name="Mode" ToolTip="항목을 눌렀을 때 복사만 하거나 이전 앱에 붙여넣도록 전환합니다."/>
+                <TextBlock x:Name="PickTarget" DockPanel.Dock="Right" Visibility="Collapsed" FontWeight="SemiBold"
+                           Foreground="{DynamicResource HabitMint}" VerticalAlignment="Center" Margin="5,0"/>
             </DockPanel>
             <Grid Grid.Row="1" Margin="2,0,2,7">
                 <DockPanel x:Name="PhotoTools">
@@ -85,12 +91,22 @@
                         <Button x:Name="ImportClipboard" Content="붙여넣어 저장" ToolTip="복사한 이미지 저장 (Ctrl+V)" Margin="3,0,6,0"/>
                         <Button x:Name="ImportFile" Style="{StaticResource Emphasis}" Content="＋ 파일 추가" ToolTip="PNG, JPG, BMP 파일 여러 장 선택"/>
                     </StackPanel>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="GalleryTitle" FontSize="19" FontWeight="Bold" Text="자주 쓰는 이미지" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel x:Name="GalleryHeading" VerticalAlignment="Center" Margin="0,0,12,0" DockPanel.Dock="Left">
+                        <TextBlock x:Name="GalleryTitle" FontSize="17" FontWeight="Bold" Text="자주 쓰는 이미지" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="ImageCount" Style="{StaticResource Subtle}"/>
                     </StackPanel>
+                    <Grid Margin="0,0,4,0">
+                        <TextBox x:Name="ImageSearch" Padding="10,4,32,4" VerticalContentAlignment="Center" MaxLength="160"
+                                 AutomationProperties.Name="이미지 이름 또는 분류 검색" MinHeight="36"/>
+                        <TextBlock x:Name="ImageHint" Margin="11,0,4,0" Text="이미지 · #분류" IsHitTestVisible="False"
+                                   Foreground="{DynamicResource HabitMuted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <Button x:Name="ClearImageSearch" Content="×" Visibility="Collapsed" HorizontalAlignment="Right" MinWidth="28"
+                                AutomationProperties.Name="이미지 검색어 지우기" Background="Transparent" BorderBrush="Transparent" Padding="5,0"/>
+                    </Grid>
                 </DockPanel>
                 <DockPanel x:Name="TextTools" Visibility="Collapsed">
+                    <Button x:Name="Exclusions" DockPanel.Dock="Right" Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                            ToolTip="클립보드 기록에서 앱 제외" AutomationProperties.Name="기록 제외 앱 설정" Margin="4,0,0,0" Padding="7,4" MinWidth="33"/>
                     <Button x:Name="Record" DockPanel.Dock="Right" Margin="6,0,0,0" MinWidth="86"/>
                     <Button x:Name="NewPhrase" Content="＋ 문구" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="자주 쓰는 문구를 직접 입력하거나 붙여넣어 고정"/>
                     <Grid>
@@ -105,20 +121,25 @@
                                 Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" AutomationProperties.Name="검색어 지우기"/>
                     </Grid>
                 </DockPanel>
+                <DockPanel x:Name="SelectionActions" Visibility="Collapsed" LastChildFill="True">
+                    <Button x:Name="RemoveSelected" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Margin="4,0,0,0"
+                            Foreground="{DynamicResource GeuttunBrushStatusError}" Content="삭제" ToolTip="선택한 항목 삭제 (Delete)"/>
+                    <Button x:Name="StarSelected" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Margin="4,0,0,0" Content="★ 즐겨찾기"/>
+                    <Button x:Name="ChooseAll" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Content="전체 선택" ToolTip="현재 목록 전체 선택 (Ctrl+A)"/>
+                    <TextBlock x:Name="SelectionCount" Style="{StaticResource Section}" Margin="3,0,3,0"
+                               Foreground="{DynamicResource HabitMint}" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
             </Grid>
             <Grid Grid.Row="2" x:Name="Viewport">
                 <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
                               PanningMode="VerticalOnly" Focusable="False">
                     <StackPanel Margin="0,1,3,4">
-                        <Border x:Name="Privacy" Background="{DynamicResource DeckLauncherSlot}" CornerRadius="11" Padding="13,11" Margin="2,3,2,9">
-                            <StackPanel>
-                                <TextBlock Text="복사 기록이 꺼져 있어요" Style="{StaticResource Section}" Margin="0,0,0,4"/>
-                                <TextBlock Style="{StaticResource Subtle}" Text="기록을 켜면 그뚠뎃을 사용하는 동안 새로 복사한 글을 이 PC에 암호화해 보관합니다. 최근 100개를 30일간 보관하고, 고정한 문구는 지울 때까지 남아요. 민감한 글을 복사하기 전에는 기록을 잠시 꺼 주세요."/>
-                            </StackPanel>
+                        <Border x:Name="Privacy" Background="{DynamicResource DeckLauncherSlot}" CornerRadius="9" Padding="10,7" Margin="2,2,2,6">
+                            <TextBlock Style="{StaticResource Subtle}" Text="복사 기록 꺼짐  ·  직접 저장한 문구는 계속 쓸 수 있어요."/>
                         </Border>
                         <StackPanel x:Name="PinnedGroup">
                             <TextBlock x:Name="PinTitle" Style="{StaticResource Section}" Margin="4,3,0,6"/>
-                            <WrapPanel x:Name="Pinned" AutomationProperties.Name="고정 문구" Margin="0,0,0,9"/>
+                            <WrapPanel x:Name="Pinned" AutomationProperties.Name="즐겨찾기 문구" Margin="0,0,0,9"/>
                         </StackPanel>
                         <DockPanel x:Name="RecentsHead" MinHeight="37" Margin="4,0,2,5" LastChildFill="False">
                             <TextBlock x:Name="RecentTitle" Style="{StaticResource Section}"/>
@@ -141,6 +162,14 @@
                 </Border>
             </Grid>
             <DockPanel Grid.Row="3" Margin="4,5,3,0" MinHeight="28">
+                <Button x:Name="UndoArrange" DockPanel.Dock="Right" Visibility="Collapsed" MinHeight="36"
+                        AutomationProperties.Name="정렬 또는 즐겨찾기 되돌리기" AutomationProperties.AcceleratorKey="Ctrl+Z"
+                        Foreground="{DynamicResource HabitMint}" BorderBrush="{DynamicResource HabitMint}" Margin="4,0,0,0" Padding="8,4"/>
+                <Button x:Name="UndoDelete" DockPanel.Dock="Right" Visibility="Collapsed"
+                        Content="되돌리기" AutomationProperties.Name="보관함 삭제 되돌리기"
+                        AutomationProperties.AcceleratorKey="Ctrl+Z" ToolTip="방금 삭제한 항목 되돌리기 (Ctrl+Z)"
+                        Padding="9,4" MinHeight="36" MinWidth="114" Margin="4,0,0,0"
+                        Foreground="{DynamicResource HabitMint}" BorderBrush="{DynamicResource HabitMint}"/>
                 <Button x:Name="Pending" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="{DynamicResource HabitMint}" Padding="9,3" MinHeight="28"/>
                 <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="40" Style="{StaticResource Subtle}"
                            AutomationProperties.LiveSetting="Polite" Margin="0,0,4,0"/>
@@ -155,6 +184,11 @@
                         <TextBlock x:Name="DialogDetail" Style="{StaticResource Subtle}" Margin="0,6,0,10"/>
                         <Image x:Name="Preview" MaxHeight="210" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,9"/>
                         <TextBox x:Name="Editor" TextWrapping="Wrap" MinHeight="38" MaxHeight="180" VerticalScrollBarVisibility="Auto" Padding="8,6"/>
+                        <DockPanel x:Name="CategoryRow" Margin="0,8,0,0" Visibility="Collapsed">
+                            <TextBlock Text="# 분류" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource HabitMuted}"/>
+                            <TextBox x:Name="Category" MaxLength="32" MinHeight="36" Padding="8,5" AutomationProperties.Name="분류 이름 (선택)"
+                                     ToolTip="같은 분류를 붙이면 #업무처럼 검색할 수 있어요. 붙여넣을 내용에는 포함하지 않습니다."/>
+                        </DockPanel>
                         <TextBlock x:Name="DialogError" TextWrapping="Wrap" FontSize="12" Margin="0,5,0,0" AutomationProperties.LiveSetting="Polite"/>
                         <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,0">
                             <Button x:Name="DialogDelete" Content="삭제" Margin="3" Padding="13,6"/>

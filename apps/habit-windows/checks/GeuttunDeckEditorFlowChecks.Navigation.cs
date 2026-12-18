@@ -79,6 +79,8 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(store.ActiveProfile(store.Read()) == work &&
                 AutomationProperties.GetItemStatus(Profile(work)) == "선택됨", "A profile button switches and marks the selection.");
             Press(Profile(first)); Pump();
+            Check(!monitorChips.IsVisible, "A collapsed picker keeps monitor choices off the resting surface.");
+            Press((Button)view.FindName("ScreenToggle")); Pump();
             CheckDisplayButtons(compact: false);
             var monitor = Screen(2);
             Visible(monitor);

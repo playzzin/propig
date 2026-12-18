@@ -18,6 +18,7 @@ internal sealed class GeuttunShelfClipboard : IDisposable
     private uint pending;
     private int attempts;
     private bool stopped;
+    internal Func<string?> ExcludedApps { get; set; } = () => null;
 
     internal GeuttunShelfClipboard(Window owner, Func<bool> enabled, Action<string> accept)
     {
@@ -61,7 +62,7 @@ internal sealed class GeuttunShelfClipboard : IDisposable
         string? value = null;
         try
         {
-            if (pending != GetClipboardSequenceNumber() || Excluded()) return;
+            if (pending != GetClipboardSequenceNumber() || Excluded() || ExcludedSource(ExcludedApps())) return;
             var handle = GetClipboardData(UnicodeText);
             if (handle == 0) return;
             int chars = (int)Math.Min((ulong)GlobalSize(handle) / 2, ShelfState.MaxChars + 1UL);
@@ -79,6 +80,28 @@ internal sealed class GeuttunShelfClipboard : IDisposable
         finally { CloseClipboard(); }
         if (!stopped && enabled() && ShelfState.ValidText(value)) accept(value!);
     }
+
+    internal static string[] AppNames(string? names) => (names ?? "")
+        .Split([',',';','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(n => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n)
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private static bool ExcludedSource(string? names)
+    {
+        if (string.IsNullOrWhiteSpace(names)) return false;
+        // If Windows can't tell us who owns the clipboard, fail closed before reading its text.
+        if (GetWindowThreadProcessId(GetClipboardOwner(), out var id) == 0 || id == 0) return true;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)id);
+            return AppNames(names).Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return true; }
+    }
+
+    [DllImport("user32.dll")] private static extern nint GetClipboardOwner();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
 
     // Do not deserialize private formats. Honour the Windows exclusion markers even for mixed content.
     private static bool Excluded()

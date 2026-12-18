@@ -22,7 +22,8 @@ internal sealed partial class DeckMatch
         "현재 배열 밖" or "동작 미설정" or "경로 확인" or "중복" or null => Notice,
         _ => "동작 확인"
     };
-    public string Location => Slot is int slot ? $"{slot + 1:00}" : "페이지";
+    public string Location => ShelfEntry is { } item ? item.Image ? "이미지" : "문구" :
+        Slot is int slot ? $"{slot + 1:00}" : "페이지";
     public string Accessible => $"{Title} · {Detail}" + (Slot is int ? $" · {Location}번 키" : "") +
         (Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "") + (Destination.Length>0?" · "+Destination:"");
 

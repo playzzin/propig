@@ -30,6 +30,7 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
     {
         if (GeuttunDeckHotkey.Named(value) is not { } key || GeuttunDeckHotkey.IsBlocked(key.Key, key.With) ||
             key.NeedsConfirmation) return "Windows에서 사용할 수 없는 조합입니다.";
+        if (key.IsShelfShortcut) return "그뚠뎃 보관함 호출과 겹치는 조합입니다.";
         if (key.With is GeuttunDeckHotkey.Modifiers.None or GeuttunDeckHotkey.Modifiers.Shift &&
             key.Key is not (>= 0x70 and <= 0x87)) return "일반 입력을 보호하려면 Ctrl 또는 Alt를 함께 누르세요.";
         return null;

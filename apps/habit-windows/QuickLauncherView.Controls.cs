@@ -452,32 +452,70 @@ internal sealed partial class QuickLauncherView
         if (busy || !Valid(at)) return;
         var target = state!.Groups.FirstOrDefault(g => g.Id == groupId);
         BeginForm(target == null ? (emptySlot is {} slot ? $"{slot+1}번 칸에 바로가기 추가" : "새 바로가기") : $"‘{target.Name}’에 추가", groupId);
-        form.Children.Add(Label("주소 또는 경로", 11, "HabitMuted"));
+        var sources = new UniformGrid { Columns = 2, Margin = new(-3,1,-3,6) };
+        form.Children.Add(sources);
+        var heading = Label("웹 주소 또는 경로", 12, "HabitMuted");
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        form.Children.Add(heading);
         var field = Field("파일 경로 또는 웹 주소", multiline: true);
         field.ToolTip = "웹 주소나 이 PC의 파일·폴더 경로를 한 줄에 하나씩 입력하세요.";
-        var sources = FormActions();
-        if (groupId==null) AddTo(sources,Command("현재 작업 환경 저장","QuickLauncherWorkspaceHere",
-            "현재 작업 환경 저장",()=>_ = SaveWorkspace(at,null,emptySlot)));
-        sources.HorizontalAlignment = HorizontalAlignment.Left;
-        AddTo(sources, Command("파일 선택", "QuickLauncherFiles", "파일 선택", () => Pick(at, groupId, false, field)));
-        AddTo(sources, Command("폴더 선택", "QuickLauncherFolder", "폴더 선택", () => Pick(at, groupId, true, field)));
-        if (emptySlot is {} destination)
+        void Source(string label, string id, string glyph, string help, Action choose)
         {
-            var paste = Command("붙여넣기", "QuickLauncherPasteHere", $"{destination+1}번 칸에 버튼·파일·링크 붙여넣기", () =>
+            var b = Command(label, id, help, () =>
             {
-                if (form.IsAncestorOf(field)) Paste(at, null, destination, slotOnly: true);
+                if (!busy && Valid(at) && form.IsAncestorOf(field)) choose();
             });
-            AddTo(sources, paste);
+            sources.Children.Add(GeuttunQuickAdd.Tile(b, label, glyph, dock: compact));
         }
-        form.Children.Add(Label("이름 (선택)", 11, "HabitMuted"));
+        Source("앱 · 파일", "QuickLauncherFiles", "\uE71D", "프로그램이나 파일 선택", () => Pick(at, groupId, false, field));
+        bool webInput = false;
+        Source("웹사이트", "QuickLauncherWeb", "\uE774", "웹 주소 입력", () =>
+        {
+            webInput = true;
+            heading.Text = GeuttunQuickAdd.AddressHint(field.Text);
+            field.Focus();
+            field.SelectAll();
+        });
+        field.TextChanged += (_, _) =>
+        {
+            var value = field.Text.Trim();
+            if (!value.Contains('\n') && (webInput ||
+                GeuttunDeckDropTargets.Web(GeuttunQuickAdd.WebAddress(value)) != null))
+                heading.Text = GeuttunQuickAdd.AddressHint(value);
+            else heading.Text = "웹 주소 또는 경로";
+        };
+        Source("폴더", "QuickLauncherFolder", "\uE8B7", "폴더 선택", () => Pick(at, groupId, true, field));
+        var nameLabel = Label("이름  ·  비워 두면 자동으로 지정", 12, "HabitMuted");
+        nameLabel.Margin = new(0,7,0,0);
+        form.Children.Add(nameLabel);
         var title = Field("이름을 비워 두면 자동으로 정합니다.");
+        title.MaxHeight = title.MinHeight = 40;
+        Source("붙여넣기", "QuickLauncherPasteHere", "\uE77F", "복사한 버튼·파일·링크 붙여넣기", () =>
+        {
+            if (emptySlot is {} destination && field.Text.Length == 0 && title.Text.Length == 0)
+                Paste(at, null, destination, slotOnly: true);
+            else { field.Focus(); field.Paste(); }
+        });
         Identify(title, "QuickLauncherOptionalName", "바로가기 이름 (선택)");
         title.ToolTip = groupId == null ? "비워 두면 파일 이름 또는 웹 주소에서 가져옵니다." : "한 항목을 추가할 때 이름을 정할 수 있습니다.";
         var actions = FormActions();
+        AddCancel(actions).MinWidth = 70;
+        var save = Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true);
+        save.MinWidth = 92;
+        save.MinHeight = 42;
+        AddTo(actions, save);
         if (groupId == null)
-            AddTo(actions, Command("빈 그룹", "QuickLauncherNewGroup", "이름을 정해 빈 실행 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
-        AddCancel(actions);
-        AddTo(actions, Command("추가", "QuickLauncherSubmit", "입력한 항목 등록 (Ctrl+Enter)", Submit, true));
+        {
+            var more = new UniformGrid { Columns = 2, Margin = new(-2,6,-2,0) };
+            form.Children.Add(more);
+            more.Children.Add(Command("빈 그룹 만들기", "QuickLauncherNewGroup", "빈 실행 그룹 만들기", () => ShowGroupName(at, null, emptySlot)));
+            more.Children.Add(Command("작업 환경 저장", "QuickLauncherWorkspaceHere", "열려 있는 창과 위치를 그룹으로 저장", () => _ = SaveWorkspace(at,null,emptySlot)));
+            foreach (Button option in more.Children)
+            {
+                option.Margin = new(2);
+                option.MinHeight = 40;
+            }
+        }
         void Submit()
         {
             if (busy || !Valid(at) || !form.IsAncestorOf(field)) return;
@@ -486,17 +524,27 @@ internal sealed partial class QuickLauncherView
             { Say("이름은 1~48자로 입력해 주세요.", true); title.Focus(); return; }
             try
             {
-                var entries = GeuttunDeckDropData.Capture(new DataObject(DataFormats.UnicodeText, field.Text));
+                var value = field.Text.Trim();
+                if (!value.Contains('\n') && !value.Contains('\r') &&
+                    GeuttunDeckDropTargets.Web(GeuttunQuickAdd.WebAddress(value)) is { } website)
+                    value = website.AbsoluteUri;
+                var entries = GeuttunDeckDropData.Capture(new DataObject(DataFormats.UnicodeText, value));
                 if (groupId != null && entries.Length > 1 && name.Length > 0)
                 { Say("그룹에 여러 항목을 추가할 때는 개별 이름을 비워 주세요.", true); return; }
                 _ = Register(at, groupId, entries, chosenName: name.Length == 0 ? null : name, emptySlot: emptySlot);
             }
             catch (Exception error) when (Expected(error)) { Report(at, error); }
         }
-        title.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Submit(); } };
+        title.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; if (!e.IsRepeat) Submit(); } };
         field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
+            if (webInput && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Enter && !field.Text.Contains('\n'))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) Submit();
+                return;
+            }
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
             if ((e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key) == Key.V &&
                 emptySlot is { } slot && field.Text.Length == 0 && title.Text.Length == 0)
@@ -506,7 +554,7 @@ internal sealed partial class QuickLauncherView
             }
             if (e.Key != Key.Enter) return;
             e.Handled = true;
-            Submit();
+            if (!e.IsRepeat) Submit();
         };
     }
 

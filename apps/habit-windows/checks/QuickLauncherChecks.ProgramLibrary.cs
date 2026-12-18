@@ -91,9 +91,9 @@ internal static partial class QuickLauncherChecks
             a.Activate(); Pump();
             Check(Slot(4).Focus(), "Focus the vacant deck slot.");
             Click(Slot(4)); Pump();
-            Check(Keyboard.FocusedElement is TextBox vacancySearch &&
-                GeuttunDeckInspectorChecks.SendKey(vacancySearch, Key.V, ModifierKeys.Control),
-                "Clicking a vacant key then pressing Ctrl+V accepts a launcher button in the blank search field.");
+            Check(deck.QuickAdd?.IsOpen == true && Keyboard.FocusedElement is Button vacancyAction &&
+                deck.QuickAdd.Child.IsKeyboardFocusWithin && GeuttunDeckInspectorChecks.SendKey(vacancyAction, Key.V, ModifierKeys.Control),
+                "Clicking a vacant key then pressing Ctrl+V accepts a launcher button in quick add.");
             Until(() => KeyAt(4)?.Target == FirstUrl);
             Check(KeyAt(4)?.Image == picture, "The same artwork returns from the launcher.");
             CheckLegacy();
@@ -125,9 +125,28 @@ internal static partial class QuickLauncherChecks
             var results = (ListBox)finder.FindName("Results");
             var input = (TextBox)finder.FindName("Query");
             var saved = File.ReadAllBytes(launcher.FilePath);
+            var privateStore = new GeuttunShelfStore(launcher.LinkedDeck.FilePath);
+            var pinned = new ShelfText(Guid.NewGuid(), "작업을 시작할게요.", DateTimeOffset.UtcNow, true, "인사");
+            var recent = new ShelfText(Guid.NewGuid(), "보관함 검색에 없는 문구", DateTimeOffset.UtcNow);
+            privateStore.Update(s => s with { Texts = [pinned, recent] });
+            var includeShelf = (Button)finder.FindName("IncludeShelf");
+            Check(!results.Items.OfType<DeckMatch>().Any(m => m.ShelfEntry.HasValue), "Search opens without private contents");
+            Click(includeShelf);
+            Until(() => results.Items.OfType<DeckMatch>().Any(m => m.ShelfEntry.HasValue));
+            input.Text = "#인사"; Pump();
+            Check(results.Items.Count == 1 && results.Items.OfType<DeckMatch>().Single().ShelfEntry?.Id == pinned.Id &&
+                !((Button)finder.FindName("Change")).IsVisible, "Search reveals only the pinned phrase and cannot run it");
+            GeuttunDeckEditorFlowChecks.Capture(finder, "launcher-shelf-search.png");
+            input.Text = recent.Text; Pump();
+            Check(results.Items.Count == 0, "Recent clipboard text is never indexed");
+            input.Clear();
+            Click(includeShelf);
+            Check(!results.Items.OfType<DeckMatch>().Any(m => m.ShelfEntry.HasValue), "Remove all private hits on toggle");
             Click((Button)finder.FindName("Review"));
             Until(() => results.Items.OfType<DeckMatch>().Count(m => m.Missing) == 1);
             Check(results.Items.OfType<DeckMatch>().Count(m => m.Duplicate) == 2, "Duplicates include group members.");
+            results.SelectedItem = results.Items.OfType<DeckMatch>().Single(m => m.Missing);
+            Check((string)((Button)finder.FindName("Change")).Content == "다시 연결", "Missing item presents the repair command");
             GeuttunDeckEditorFlowChecks.Capture(finder, "launcher-program-review.png");
             input.Text = "ㅈㄹㅂㄱ #3"; Pump();
             Check(results.Items.Count == 1 && GeuttunDeckInspectorChecks.SendKey(input, Key.D, ModifierKeys.Control),

@@ -256,7 +256,16 @@ internal sealed partial class GeuttunDeckView
                 }
                 catch (Exception error) when (RegistrationError(error)) { e.Effects = DragDropEffects.None; }
             }
-            else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
+            else
+            {
+                // Capture strings before OLE Drop returns. One photo on a vacant key may also be saved for reuse.
+                try
+                {
+                    if (!OfferDroppedPicture(slot, e.Data))
+                        _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration);
+                }
+                catch (Exception error) when (RegistrationError(error)) { e.Effects = DragDropEffects.None; }
+            }
         };
     }
 

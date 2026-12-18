@@ -43,7 +43,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => ShelfOpen || FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => QuickAdd?.IsOpen == true || ShelfOpen || FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -288,8 +288,13 @@ internal sealed partial class GeuttunDeckView
         {
             var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
             var observation = new GeuttunDeckStore.LaunchObservation();
-            var pending = store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step,
-                observation: observation);
+            // Only a direct deck press can use the private shelf, never a sequence or remote command.
+            var pending = step == null && action == GeuttunDeckActions.Shelf
+                ? ShelfHost.Content is GeuttunShelfPanel panel
+                    ? panel.UseKey(key.Target, store.WatchSourceKey(press.Profile, press.Page, press.Slot, key, SameView))
+                    : Task.FromResult("! 보관함이 준비되지 않았어요.")
+                : store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step,
+                    observation: observation);
             // For synchronous actions an intermediate status cannot be painted,
             // but it forces layout twice and screen readers announce both states.
             if (!pending.IsCompleted && SameView())

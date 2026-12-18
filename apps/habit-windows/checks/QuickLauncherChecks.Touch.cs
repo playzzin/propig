@@ -166,6 +166,9 @@ internal static partial class QuickLauncherChecks
                         $"Settings header {id} must have a readable label and a full-width touch target, got {rect}.");
                     return header;
                 }
+                SwitchTab(sheet, "Connections");
+                area.ScrollToEnd();
+                Pump();
                 var dial = SectionHeader("QuickLauncherKnob");
                 var center = dial.TransformToAncestor(sheet).Transform(new Point(dial.ActualWidth / 2, dial.ActualHeight / 2));
                 Check(sheet.InputHitTest(center) is DependencyObject part && (part == dial || dial.IsAncestorOf(part)) &&

@@ -153,9 +153,15 @@ internal sealed partial class QuickLauncherView
         protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
         {
             base.OnIsPressedChanged(e);
-            if (pressFeedback && Content is FrameworkElement { IsHitTestVisible: false } art)
-                GeuttunDeckBrandFace.PressSurface(art, IsPressed);
+            PaintMotion();
         }
+        private void PaintMotion()
+        {
+            if (pressFeedback && Content is FrameworkElement { IsHitTestVisible: false } art)
+                GeuttunDeckBrandFace.PressSurface(art, IsPressed, IsMouseOver && Mouse.LeftButton == MouseButtonState.Released);
+        }
+        protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); PaintMotion(); }
+        protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); PaintMotion(); }
     }
 
     private static Button DockButton(string id, string name, double width, double height, bool pressFeedback = false)

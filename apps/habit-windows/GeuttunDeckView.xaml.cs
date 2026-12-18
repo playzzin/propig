@@ -76,6 +76,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         };
         Unloaded += (_, _) =>
         {
+            if (QuickAdd != null) QuickAdd.IsOpen = false;
             DetachHost();
             SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
             QuickLauncherStore.GroupsChanged -= LauncherGroupsChanged;
@@ -201,6 +202,7 @@ internal sealed partial class GeuttunDeckView : UserControl
                 ToggleKeySelection(slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);
             else if (PressSourceAt(slot) is { } press) ActivateTap(press);
+            else if (!editing && !Page.Keys.ContainsKey(slot)) ShowQuickAdd(slot);
             else EditSlot(slot, focusSearch: Page.Keys.GetValueOrDefault(slot) == null);
         };
         Action? cutFromMenu = null;
@@ -260,6 +262,23 @@ internal sealed partial class GeuttunDeckView : UserControl
                     else Say("! 배치가 바뀌었습니다. 이동할 키를 다시 선택해 주세요.", warning: true);
                 };
                 AddMenuItem(menu, "키 이동 준비 (Ctrl+X)", cutFromMenu, icon: "\uE8C6");
+            }
+            if (Page?.Keys.GetValueOrDefault(slot) is { } key && ProgramTransfer.CanBeButton(key))
+            {
+                var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
+                var send = AddMenuItem(menu, "그뚠런처에 추가", () => _ = SendToLauncher(ticket, key), icon: "\uE8FD");
+                AutomationProperties.SetAutomationId(send, "DeckAddToLauncher");
+                send.ToolTip = "런처에 독립된 사본을 만듭니다. 이 키는 그대로 유지합니다.";
+                var link = AddMenuItem(menu, "런처와 연결", () => _ = SendToLauncher(ticket, key, connect: true), icon: "\uE71B");
+                link.ToolTip = "같은 바로가기를 찾아 연결하거나 새로 추가합니다. 그림은 유지하고 실행할 항목은 런처에서 관리합니다.";
+                AutomationProperties.SetAutomationId(link, "DeckLinkToLauncher");
+            }
+            else if (Page?.Keys.GetValueOrDefault(slot) is { Action: GeuttunDeckActions.LauncherGroup } linked)
+            {
+                var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Edit);
+                var reveal = AddMenuItem(menu, "런처에서 보기", () => RevealLauncherButton(ticket, linked), icon: "\uE8A7");
+                reveal.ToolTip = "실행하지 않고 연결된 런처 버튼으로 이동합니다.";
+                AutomationProperties.SetAutomationId(reveal, "DeckShowLauncherLink");
             }
             AddRegistrationMenu(menu, slot);
             if (Page?.Keys.ContainsKey(slot) == true)

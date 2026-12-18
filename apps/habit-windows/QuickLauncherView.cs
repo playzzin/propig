@@ -326,7 +326,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
     }
 
     private async Task Register(At at, string? groupId, IReadOnlyList<GeuttunDeckDropData.Entry> entries, bool? insertAfter = null, string? chosenName = null, int? emptySlot = null, bool directSlot = false,
-        LauncherItem[]? copied = null)
+        LauncherItem[]? copied = null, Func<bool>? sourceCurrent = null)
     {
         if (busy || !Valid(at)) return;
         if (entries.Count == 0 || entries.Count > GeuttunDeckDropData.Limit)
@@ -340,7 +340,7 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
         {
             // Copy the OLE data on the UI thread before resolving the user's chosen paths.
             var items = await Task.Run(() => entries.Select(QuickLauncherStore.FromEntry).ToArray());
-            if (!Valid(at)) return;
+            if (!Valid(at) || sourceCurrent?.Invoke() == false) return;
             if (copied == null && WebLogos != null)
                 for (int i = 0; i < items.Length; i++)
                     if (items[i].Action == "web") items[i] = items[i] with { Icon = "globe" };

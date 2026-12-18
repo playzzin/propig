@@ -11,7 +11,7 @@ internal sealed partial class QuickLauncherView
 {
     private static readonly (string Id, string Label)[] Arrangements =
         [("vertical","세로형"), ("horizontal","가로형"), ("honeycomb","벌집형"), ("square","정사각형"), ("radial","원형")];
-    private enum LauncherTab { Buttons, Character, Profiles }
+    private enum LauncherTab { Buttons, Character, Connections, Profiles }
     private LauncherTab launcherTab;
     private bool showingConfiguration, creatingProfile, managingProfile, copyingProfile, linkingApps;
     private TextBox? profileDraftField;
@@ -78,7 +78,7 @@ internal sealed partial class QuickLauncherView
     {
         if (busy || dockFolded || Position() == null) return;
         if (KeepProfileDraft()) return;
-        launcherTab = tab;
+        launcherTab = showDial ? LauncherTab.Connections : tab;
         showingKnob=showDial;
         creatingProfile=managingProfile=copyingProfile=linkingApps=false;
         DrawConfiguration("", null, showDial ? "QuickLauncherKnob" : null);
@@ -131,9 +131,10 @@ internal sealed partial class QuickLauncherView
         var selected = state.Profiles.FirstOrDefault(p => p.Id == profileAction);
         profileActionPending = creatingProfile || selected != null;
         DrawSettingsHeader(at, selected ?? active, Option);
-        var tabs = new UniformGrid { Columns = 3, Margin = new(-2, 0, -2, 1) };
+        var tabs = new UniformGrid { Columns = 4, Margin = new(-2, 0, -2, 1) };
         form.Children.Add(tabs);
-        var sections = new[] { (LauncherTab.Buttons, "버튼"), (LauncherTab.Character, "그뚠이"), (LauncherTab.Profiles, "프로필") };
+        var sections = new[] { (LauncherTab.Buttons, "버튼"), (LauncherTab.Character, "그뚠이"),
+            (LauncherTab.Connections, "연결"), (LauncherTab.Profiles, "프로필") };
         foreach (var (tab, label) in sections)
         {
             var key = "QuickLauncherTab-" + tab;
@@ -142,7 +143,8 @@ internal sealed partial class QuickLauncherView
             {
                 if (!on && profileDraftField == null) ShowLauncherConfiguration(tab);
             }, on);
-            button.MinHeight = 38;
+            button.MinHeight = 44;
+            button.Padding = new Thickness(2);
             button.IsEnabled = !creatingProfile && selected == null;
             if (on)
             {
@@ -277,6 +279,54 @@ internal sealed partial class QuickLauncherView
                     appearance.ReuseApps, on => appearance with { ReuseApps = on });
                 Hint("문서·폴더·웹과 실행 옵션이 있는 앱은 새로 열어요.");
 
+            }
+        }
+        else if (launcherTab == LauncherTab.Connections)
+        {
+            Heading("그뚠뎃과 함께 사용");
+            var routes = routing?.Profiles?.Where(p => p.LauncherProfileId == active.Id).Select(p => p.Name).ToArray() ?? [];
+            Hint(routes.Length > 0 ? "함께 바뀌는 프로필  ·  " + string.Join(", ", routes) :
+                "사용 중인 앱에 맞춰 그뚠뎃과 런처 프로필을 함께 바꿀 수 있어요.");
+            void Link(string title, string key, Action action)
+            {
+                var b = Option(title, key, title, action);
+                b.MinHeight = 44;
+                form.Children.Add(b);
+            }
+            if (PreviewExternal == null && LauncherWorkspaceSession.Host is { } host)
+            {
+                var shelves = new UniformGrid { Columns = 2, Margin = new(-3,2,-3,4) };
+                void OpenShelf(bool images)
+                {
+                    if (!host.WorkspaceReady(store)) return;
+                    ManagerWindow?.Close();
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (host.WorkspaceReady(store)) host.ToggleXLSummon(null, images);
+                    }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }
+                shelves.Children.Add(GeuttunQuickAdd.Tile(Option("이미지", "LauncherOpenPictures",
+                    "이미지 보관함 열기", () => OpenShelf(true)), "이미지", "\uEB9F", dock: true));
+                shelves.Children.Add(GeuttunQuickAdd.Tile(Option("클립보드", "LauncherOpenClips",
+                    "고정 문구와 복사 기록 열기", () => OpenShelf(false)), "클립보드", "\uE718", dock: true));
+                form.Children.Add(shelves);
+            }
+            Link("앱 자동 전환 설정", "QuickLauncherConnectApps", () =>
+            {
+                launcherTab = LauncherTab.Profiles;
+                linkingApps = true;
+                DrawConfiguration("", null, "QuickLauncherProfileLinks");
+            });
+            if (settingsHost != null)
+                Link("모니터 · 창 동작 설정", "QuickLauncherConnectWindow", () =>
+                {
+                    ManagerWindow?.Close();
+                    settingsHost?.Invoke();
+                });
+            Heading("하드웨어");
+            if (PreviewExternal != null) Hint("연습용에서는 전역 단축키가 꺼져 있어요.");
+            else
+            {
                 const string knobKey="QuickLauncherKnob";
                 string DialTitle() => "노브 단축키  " + (!appearance.KnobEnabled ? "꺼짐" : knob?.Error!=null ? "연결 확인" : "켜짐");
                 var dial=Section(DialTitle(),
