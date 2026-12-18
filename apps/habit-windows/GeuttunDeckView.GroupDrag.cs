@@ -17,6 +17,7 @@ internal sealed partial class GeuttunDeckView
     {
         internal string? Group { get; set; }
         internal DragTarget? Drop { get; set; }
+        internal (string Page, int Slot, bool Copy)? PageDrop { get; set; }
     }
 
     private sealed record KeyHover(string Page, int Slot, GeuttunDeckKey Target, long Started, CancellationTokenSource Cancel);
@@ -44,13 +45,16 @@ internal sealed partial class GeuttunDeckView
                     toLauncher.Complete(ProgramTransfer.AsButton(key));
                 return;
             }
-            if (session.Drop is { } drop && effect == (drop.Copy ? DragDropEffects.Copy : DragDropEffects.Move))
+            if (session.PageDrop is { } cross && effect == (cross.Copy ? DragDropEffects.Copy : DragDropEffects.Move))
+                _ = Dispatcher.InvokeAsync(() => ApplyPageDrop(session, cross), DispatcherPriority.Background);
+            else if (session.Drop is { } drop && effect == (drop.Copy ? DragDropEffects.Copy : DragDropEffects.Move))
                 _ = Dispatcher.InvokeAsync(() => ApplyKeyDrop(session, drop), DispatcherPriority.Background);
         }
         catch (Exception error) when (RegistrationError(error)) { RefreshAfterConflict(error); }
         finally
         {
             dragging = null;
+            EndPagePreview();
             RefreshDragSource();
             CancelKeyHover();
             ClearDropHint();
@@ -72,13 +76,19 @@ internal sealed partial class GeuttunDeckView
 
     private bool CanDropKey(IDataObject data, int slot)
     {
-        if (InWidgetSettings || IsBackSlot(slot) || state == null || Page == null || dragging is not { } session ||
+        if (IsBackSlot(slot) || !CurrentDrag(data) || dragging is not { } session || Page == null) return false;
+        return Page.Id == session.Origin.PageId && slot != session.Origin.Slot ||
+            Page.Id == session.Group && session.Origin.Key.Action != "group";
+    }
+
+    private bool CurrentDrag(IDataObject data)
+    {
+        if (InWidgetSettings || state == null || Page == null || dragging is not { } session || session.PageDrop != null ||
             session.Editing != editing || !editing && revision != session.Revision || session.Drop != null ||
             !data.TryGetData<MemoryStream>(DragFormat, false, out var stream) || stream?.Length != 16 ||
             new Guid(stream.ToArray()) != session.Token ||
             !store.SourceKeyMatches(state, session.Origin.Profile, session.Origin.PageId, session.Origin.Slot, session.Origin.Key)) return false;
-        return Page.Id == session.Origin.PageId && slot != session.Origin.Slot ||
-            Page.Id == session.Group && session.Origin.Key.Action != "group";
+        return true;
     }
 
     private bool? InsertionEdge(Button button, int slot, DragEventArgs e)

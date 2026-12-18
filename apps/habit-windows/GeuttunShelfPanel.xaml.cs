@@ -433,7 +433,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
     }
 
     // Resolve the ID again on every tap. Neither the text nor a picture path is in the key.
-    internal async Task<string> UseKey(string target, Func<bool> currentKey)
+    internal async Task<string> UseKey(string target, Func<bool> currentKey, bool copyOnly = false)
     {
         if (!Guid.TryParseExact(target, "N", out var id) || !Active || open || copying ||
             Environment.TickCount64 - lastClick < 250) return "! 잠시 후 다시 눌러 주세요.";
@@ -449,7 +449,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             var item = (object?)latest.Pictures.FirstOrDefault(p => p.Id == id)
                 ?? latest.Texts.FirstOrDefault(t => t.Id == id && t.Pinned);
             return item == null ? "! 보관함 항목이 없어요. 고정 상태를 확인하거나 키를 다시 연결하세요."
-                : await SendItem(item, latest.CopyOnly, before, Valid);
+                : await SendItem(item, copyOnly || latest.CopyOnly, before, Valid);
         }
         catch (Exception error) when (Recoverable(error)) { return "! " + Warning(error); }
         finally { copying = writing = false; }

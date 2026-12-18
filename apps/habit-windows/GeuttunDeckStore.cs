@@ -15,6 +15,12 @@ internal sealed record GeuttunDeckKey(string Title, string Action, string Target
     [JsonConstructor]
     private GeuttunDeckKey() : this(null!, null!, null!, null!, null!) { }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ButtonLocked { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeckLook? Look { get; init; }
+
     [JsonIgnore]
     public string? Image
     {
@@ -176,7 +182,9 @@ internal sealed partial class GeuttunDeckStore
                 // including keys in pasted groups, must pass the same bounded checks as registration.
                 var prior = PageKeys(LayoutPages(state)).Select(key => key.StoredImage)
                     .OfType<GeuttunDeckStoredArtwork>().ToHashSet<GeuttunDeckStoredArtwork>(ReferenceEqualityComparer.Instance);
+                var locked = LockedButtons(state);
                 change!(state);
+                CheckLockedButtons(locked,state);
                 if (!replayingHistory)
                 {
                     HashSet<GeuttunDeckStoredArtwork>? byValue = null;

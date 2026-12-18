@@ -30,6 +30,7 @@ internal sealed partial class QuickLauncherView
         }
 
         Row(1).Children.Add(option("상태 표시 · 자동 표정", "LauncherIndicators","앱 상태와 그뚠이 반응 설정", ShowActivitySettings,false));
+        Row(1).Children.Add(option("개인정보 보호", "LauncherPrivacy","이 앱의 창을 모두 가립니다. Ctrl+Alt+Shift+P", DuoPrivacy.Current.Hide,false));
         heading("테마");
         var themes = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Themes)

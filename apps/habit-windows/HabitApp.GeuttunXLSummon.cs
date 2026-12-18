@@ -31,7 +31,25 @@ internal sealed partial class HabitApp
     }
 
     private void StartXLSummonHotkey() => xlSummonHotkey ??= new GeuttunXLSummonHotkey(ToggleXLSummon,
-        images => ToggleXLSummon(null, images));
+        images => ToggleXLSummon(null, images), SummonSearch);
+
+    private void SummonSearch()
+    {
+        if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
+        if (xlSummon == null) ToggleXLSummon();
+        if (WidgetWindow(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL)) is not ProPigWindow window ||
+            OwnsModalInput(window) || DeckView(window) is not { IsEditing:false, ShelfBusy:false } deck) return;
+        var visit = xlSummon;
+        RevealStartWindow(window);
+        window.Dispatcher.InvokeAsync(() =>
+        {
+            if (!window.IsVisible || visit != xlSummon || OwnsModalInput(window)) return;
+            deck.QuickSearch(() =>
+            {
+                if (visit != null && visit == xlSummon && !deck.ShelfBusy) EndXLSummon(restore:true);
+            });
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
 
     internal string XLSummonDescription => xlSummonHotkey?.Describe() ?? $"{GeuttunXLSummonHotkey.Shortcut} · 커서 옆에 그뚠뎃 부르기";
 

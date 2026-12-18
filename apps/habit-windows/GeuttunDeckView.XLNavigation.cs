@@ -371,6 +371,7 @@ internal sealed partial class GeuttunDeckView
             var chip = Chip(caption, $"{caption} 페이지{(selected ? " · 선택됨" : "")}", $"GeuttunXLPage-{page.Id}", selected,
                 () => { if (Page?.Id != page.Id) SelectPageFromView(page.Id); }, Math.Clamp(room / count - 3, 1, 155));
             if (SingleRow && room / count < 61) chip.Padding = new Thickness(2,3,2,3);
+            EnablePageDrop(chip, page);
             PageChips.Children.Add(chip);
             if (selected && chipHadFocus) chip.Focus();
         }

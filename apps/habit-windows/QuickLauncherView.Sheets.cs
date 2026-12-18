@@ -321,6 +321,11 @@ internal sealed partial class QuickLauncherView
         }
         else info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
+        var lockToggle=Command(group.ButtonLocked ? "버튼 잠금 해제" : "버튼 잠금", "LauncherButtonLock",
+            "이동·삭제·덮어쓰기 방지", () => { if (groups.IsAncestorOf(card)) ToggleGroupLock(at,group); });
+        lockToggle.MinHeight=38;
+        lockToggle.Margin=new(0,0,0,6);
+        list.Children.Add(lockToggle);
         var links = new Grid { Margin = new(-2, 0, -2, 7) };
         list.Children.Add(links);
         void Link(string title, string id, string hint, Action click, bool narrow = false)

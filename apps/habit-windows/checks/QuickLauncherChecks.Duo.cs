@@ -16,6 +16,7 @@ internal static partial class QuickLauncherChecks
         var art = GeuttunDeckArtwork.Import(stream);
         var a = new GeuttunDeckKey("자료", "web", FirstUrl, "#245544", "globe", art);
         var b = a with { Title = "업무", Target = SecondUrl };
+        CheckDeckActions(root, a, b);
         DeckMatch Match(string page, string profile) => new()
         {
             PageId = page, PageName = page, ProfileId = profile, Title = a.Title,
@@ -115,6 +116,145 @@ internal static partial class QuickLauncherChecks
             CheckDuoShortcuts(root,host,a);
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckDeckActions(string root,GeuttunDeckKey a,GeuttunDeckKey b)
+    {
+        var deck = new GeuttunDeckStore(root,"actions-local",GeuttunDeckKind.XL);
+        var next = deck.AddPage("정리").ActivePageId;
+        deck.SetKey(next,3,b);
+        var from = deck.AddPage("보관").ActivePageId;
+        var state = deck.SetKey(from,0,a);
+        var owner = deck.ActiveProfile(state);
+        var launcher = deck.LinkedLauncher;
+        var matches = DeckMatch.Index(state,_=>false,new Dictionary<string,LauncherGroupChoice>(),true,true);
+        ProgramLibrary.Classify(matches);
+        DuoUseHistory.Mark(launcher.FilePath,a);
+        DuoUseHistory.Mark(launcher.FilePath,a);
+        DuoUseHistory.Mark(launcher.FilePath,b);
+        Check(DuoUseHistory.List(launcher.FilePath,matches,true).First().Key==a &&
+            DuoUseHistory.List(launcher.FilePath,matches,false).First().Key==b &&
+            DuoUseHistory.List("different",matches,false).Length==0,"Recent and frequent are independent per account.");
+        DuoUseHistory.Clear(launcher.FilePath);
+        Check(DuoUseHistory.List(launcher.FilePath,matches,false).Length==0,"History can be forgotten.");
+        var pinned = a with {ButtonLocked=true};
+        deck.SetKey(from,0,pinned,a);
+        Reject(()=>deck.SetKey(from,0,null));
+        Reject(()=>deck.SetKey(from,0,b));
+        Reject(()=>deck.PlaceKeyInVacancy(owner,from,0,pinned,next,1,switchPage:true));
+        Check(deck.Read().ActivePageId==from && deck.Read().Pages.Single(p=>p.Id==from).Keys[0]==pinned,"Locked move is atomic.");
+        deck.SetKey(from,0,a,pinned);
+        Reject(()=>deck.PlaceKeyInVacancy(owner,from,0,a,next,3,switchPage:true));
+        state=deck.PlaceKeyInVacancy(owner,from,0,a,next,1,switchPage:true);
+        Check(state.ActivePageId==next && !state.Pages.Single(p=>p.Id==from).Keys.ContainsKey(0) &&
+            state.Pages.Single(p=>p.Id==next).Keys[1]==a,"Move across pages chooses the requested vacancy without replacing its neighbour.");
+        state=deck.ApplyHistory(false,state)!.Value.State;
+        Check(state.ActivePageId==from && state.Pages.Single(p=>p.Id==from).Keys[0]==a,"Undo restores the source page.");
+        state=deck.PlaceKeyInVacancy(owner,from,0,a,next,2,copy:true,switchPage:true);
+        Check(state.Pages.Single(p=>p.Id==from).Keys[0]==a,"Page Ctrl-drag keeps the original.");
+        var look=new DeckLook(2,3,1,14);
+        state=deck.ApplySlotChanges(owner,next,[new(2,a,a with {Look=look}),new(3,b,b with {Look=look})]);
+        var keys=deck.Read().Pages.Single(p=>p.Id==next).Keys;
+        Check(keys[2]==(a with {Look=look}) && keys[3]==(b with {Look=look}),"Batch styling preserves both original images and actions.");
+        keys=deck.ApplyHistory(false,state)!.Value.State.Pages.Single(p=>p.Id==next).Keys;
+        Check(keys[2]==a && keys[3]==b,"One undo restores all styles.");
+        var run=launcher.AddAt(0,0,"자료",[new("웹","web",FirstUrl)]);
+        var id=run.Groups[0].Id;
+        run=launcher.LockButton(run.Revision,id,true);
+        Reject(()=>launcher.EditItem(run.Revision,id,0,new("바꾸기","web",SecondUrl)));
+        Check(launcher.Read().Groups[0].Items[0].Target==FirstUrl,"Launcher guard protects both linked and direct edits.");
+        launcher.LockButton(run.Revision,id,false);
+        Check(!launcher.Read().Groups[0].ButtonLocked,"Launcher guard can be released.");
+        Dictionary<string,bool> active=new() {["one"]=false,["two"]=true};
+        Check(LauncherActivity.Resolve("one",false,active,"one")==LauncherSignal.Foreground &&
+            LauncherActivity.Resolve("two",false,active,"one")==LauncherSignal.Minimized &&
+            LauncherActivity.Resolve("closed",false,active)==LauncherSignal.Normal &&
+            LauncherActivity.Resolve("missing",true,active)==LauncherSignal.Disconnected,"Running, minimized, missing and idle are distinct.");
+        var host=LauncherTools.Dialog("가림 검사",360,240);
+        host.Content=new TextBox {Text="보존 대상"};
+        try
+        {
+            host.Show();
+            Pump();
+            DuoPrivacy.Current.Hide();
+            Pump();
+            Check(host.Template.FindName("PrivacyShade",host) is Border { IsVisible:true } && !((TextBox)host.Content).IsVisible,
+                "Privacy covers a live editor.");
+            DuoPrivacy.Reveal.Execute(null);
+            Pump();
+            Check(host.Content is TextBox { IsVisible:true,Text:"보존 대상" },"Revealing preserves an open draft.");
+        }
+        finally { DuoPrivacy.Reveal.Execute(null); host.Close(); }
+        CheckDeckGestures(deck,a,from,next);
+        Console.WriteLine("PASS Session ranking, deck & launcher locks, cross-page drop, batch styles, window signals and privacy");
+    }
+
+    private static void CheckDeckGestures(GeuttunDeckStore store,GeuttunDeckKey key,string target,string origin)
+    {
+        int launches=0;
+        var deck=new GeuttunDeckView(store,()=>true,_=>launches++,new GeuttunDeckLauncher(start:_=>launches++),()=>null,_=>{});
+        var window=new Window { Content=deck,Width=1170,Height=600,ShowInTaskbar=false };
+        try
+        {
+            window.Show();
+            window.Activate();
+            Pump();
+            var owner=store.LinkedLauncher.FilePath;
+            DuoUseHistory.Mark(owner,key);
+            deck.QuickSearch();
+            var popup=(Popup)deck.FindName("FinderPopup");
+            Until(()=>popup.Child is DeckFinder {IsLoaded:true});
+            var finder=(DeckFinder)popup.Child;
+            Until(()=>((Button)finder.FindName("Scope")).IsEnabled);
+            Click((Button)finder.FindName("Recent"));
+            Pump();
+            var list=(ListBox)finder.FindName("Results");
+            Check(list.Items.Count==1 && ((DeckMatch)list.Items[0]).Key?.Target==key.Target,"Recent results have one row per target.");
+            GeuttunDeckEditorFlowChecks.Capture(finder,"actions-search.png");
+            Click((Button)finder.FindName("ClearRecent"));
+            Click((Button)finder.FindName("Dismiss"));
+            Pump();
+            var grid=(UniformGrid)deck.FindName("Keys");
+            var menu=((Button)grid.Children[2]).ContextMenu!;
+            menu.PlacementTarget=(Button)grid.Children[2];
+            menu.IsOpen=true;
+            Pump();
+            var style=menu.Items.OfType<MenuItem>().Single(i=>AutomationProperties.GetAutomationId(i)=="DeckStyle");
+            menu.IsOpen=false;
+            DuoModal(()=>{style.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,style));return true;},dialog=>
+            {
+                GeuttunDeckEditorFlowChecks.Capture(dialog,"actions-style.png");
+                Click(Find<Button>(dialog,"DeckStyleApply"));
+            });
+            Pump();
+            var styled=store.Read().Pages.Single(p=>p.Id==origin).Keys[2];
+            Check(styled.Look!=null && key.Image==styled.Image,"Right-click style preserves the character.");
+            var body=(Grid)deck.FindName("DeckBody");
+            var chip=Find<Button>(deck,"GeuttunXLPage-"+target);
+            Check(chip.IsVisible,"Target tab is visible.");
+            deck.DragKey(2,data=>
+            {
+                Check(Drag(chip,data,DragDrop.DragOverEvent,DragDropEffects.Move)==DragDropEffects.Move,"Tab accepts the internal drag.");
+                Until(()=>body.Children.Count>1);
+                Check(store.Read().ActivePageId==origin,"Hover alone never persists a page change.");
+                return DragDropEffects.None;
+            });
+            Check(body.Children.Count==1 && store.Read().ActivePageId==origin,"Canceled drag clears the preview.");
+            deck.DragKey(2,data=>
+            {
+                Drag(chip,data,DragDrop.DragOverEvent,DragDropEffects.Move);
+                Until(()=>body.Children.Count>1);
+                window.UpdateLayout();
+                GeuttunDeckEditorFlowChecks.Capture(deck,"actions-page.png");
+                var cells=(UniformGrid)body.Children[1];
+                Check(Drag(cells.Children[0],data,DragDrop.DropEvent,DragDropEffects.Move)==DragDropEffects.None,"Occupied cell refuses the drop.");
+                return Drag(cells.Children[1],data,DragDrop.DropEvent,DragDropEffects.Move);
+            });
+            Until(()=>store.Read().ActivePageId==target);
+            Check(store.Read().Pages.Single(p=>p.Id==target).Keys[1]==styled && launches==0,"Page drag is a single safe move with no launch.");
+            Console.WriteLine("PASS Quick search, right-click styling and WPF page tab drag cancel / exact destination");
+        }
+        finally { window.Close(); }
     }
 
     private static void CheckDuoShortcuts(string root, Window host, GeuttunDeckKey key)

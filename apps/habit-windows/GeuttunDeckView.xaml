@@ -214,7 +214,7 @@
                     </Button>
                 </StackPanel>
                 <Button x:Name="FindKey" Style="{DynamicResource XlNavigation}" MinHeight="30" MinWidth="31"
-                        Margin="3,0,0,0" Padding="7,2" ToolTip="키·페이지 찾기 및 연결 점검 (Ctrl+K)"
+                        Margin="3,0,0,0" Padding="7,2" ToolTip="키·페이지 찾기 및 연결 점검 (Ctrl+K)&#10;빠른 실행 · 보관함 복사 (Ctrl+Alt+Shift+K)"
                         AutomationProperties.Name="키·페이지 찾기" AutomationProperties.AcceleratorKey="Ctrl+K">
                     <StackPanel Orientation="Horizontal">
                         <Path Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.6"

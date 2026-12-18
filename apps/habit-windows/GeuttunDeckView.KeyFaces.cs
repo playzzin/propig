@@ -71,7 +71,8 @@ internal sealed partial class GeuttunDeckView
         // running animation, a live reading, an editor overlay or an error badge.
         if (button.StillPicture is not { } image || previous is not { Key: { Image: not null } old } before ||
             updated is not { Editing: false, Classic: false, Key: { Image: { } data } key } after ||
-            before != (after with { Key = old }) || old.Action != key.Action || GeuttunDeckLiveFace.Supports(key) ||
+            before != (after with { Key = old }) || old.Action != key.Action || old.Look != key.Look ||
+            old.ButtonLocked != key.ButtonLocked || GeuttunDeckLiveFace.Supports(key) ||
             key.KeyWarning() != null || GeuttunDeckArtwork.LoadKeyImage(data) is not { Animation: null } picture)
             return false;
         // Some domain labels explicitly suppress wrapping. Recreate if either

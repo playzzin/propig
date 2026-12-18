@@ -549,6 +549,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type local:ProPigWindow}">
+                    <Grid>
                     <Border x:Name="Frame" BorderBrush="{DynamicResource GeuttunBrushChromeFrameBorder}" BorderThickness="1" Padding="{TemplateBinding Padding}"
                             Background="{TemplateBinding Background}" CornerRadius="10">
                         <DockPanel>
@@ -655,7 +656,20 @@
                             </Grid>
                         </DockPanel>
                     </Border>
+                    <Border x:Name="PrivacyShade" Visibility="Collapsed" Background="{DynamicResource GeuttunBrushSurfaceSunken}"
+                            BorderBrush="{DynamicResource GeuttunBrushChromeFrameBorder}" BorderThickness="1" CornerRadius="9"
+                            AutomationProperties.Name="개인정보 보호 중">
+                        <Button Content="가림 해제" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Command="{x:Static local:DuoPrivacy.Reveal}" Style="{DynamicResource HabitButton}"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True" AutomationProperties.AutomationId="DeckPrivacyOff"
+                                ToolTip="이 앱의 모든 창을 다시 표시합니다."/>
+                    </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Active, Source={x:Static local:DuoPrivacy.Current}}" Value="True">
+                            <Setter TargetName="Frame" Property="Visibility" Value="Hidden"/>
+                            <Setter TargetName="PrivacyShade" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
                         <Trigger Property="IsWidgetIdle" Value="True">
                             <Setter TargetName="WidgetActionButton" Property="Opacity" Value="0" />
                             <Setter TargetName="MinimizeButton" Property="Opacity" Value="0" />

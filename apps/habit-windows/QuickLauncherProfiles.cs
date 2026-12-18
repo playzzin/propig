@@ -115,7 +115,9 @@ internal sealed partial class QuickLauncherStore
             var before = Active(data);
             var priorCount = before.Groups.Sum(g=>g.Items.Count);
             var layout = (before.Id, before.Layout, before.ButtonCount);
+            var protectedGroups = LockedButtons(data);
             if (!(changed = edit!(data))) return;
+            CheckLockedButtons(protectedGroups,data);
             if (data.Revision == long.MaxValue) throw new InvalidDataException("빠른 실행의 저장 버전을 갱신할 수 없습니다.");
             data.Version = 2;
             data.Revision++;

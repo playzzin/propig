@@ -31,6 +31,7 @@ internal sealed record LauncherItem(string Title, string Action, string Target)
 }
 internal sealed record LauncherGroup(string Id, string Name, List<LauncherItem> Items)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ButtonLocked { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Slot { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LauncherWorkspace? Workspace { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }

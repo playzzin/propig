@@ -131,6 +131,10 @@ internal sealed partial class ProPigWindow
                 Section("연결");
                 ActionChip("DeckScreens", "실행 모니터", () => deck.ShowScreens(true));
                 ActionChip("DeckOpenLauncher", "그뚠런처 열기", deck.OpenLinkedLauncher);
+                ActionChip("DeckSmartSearch", "빠른 실행", () => deck.QuickSearch());
+                ActionChip("DeckWindowTools", "실행 상태 · 창", deck.WindowOptions);
+                ActionChip("DeckWorkspaces", "작업 환경", () => deck.PickWorkspace());
+                ActionChip("DeckPrivacy", "개인정보 보호", DuoPrivacy.Current.Hide);
                 Section("관리");
                 ActionChip("DeckProfiles", "프로필 · 백업", () => deck.ShowProfileMenu(face));
                 ActionChip("DeckAllSettings", "전체 설정", () => WidgetSettingsCommand.Execute(WidgetSettingsTab.Display, this));

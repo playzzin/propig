@@ -31,6 +31,7 @@ internal sealed partial class GeuttunDeckStore
     // exact read only for this tap's feedback, never across taps or across a write.
     internal sealed class LaunchObservation
     {
+        internal bool Reuse;
         internal (WindowsLaunchTarget.FileIdentity Identity, GeuttunDeckState State)? Verified;
     }
 
@@ -142,7 +143,7 @@ internal sealed partial class GeuttunDeckStore
                 case GeuttunDeckActions.Media when ControlMedia != null:
                     return ControlMedia(key.Target, Current);
                 case "app" or "web" or "folder" or "file" or "reveal":
-                    if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current);
+                    if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current, observation?.Reuse == true);
                     if (key.Action is "file" or "reveal") return "! 파일 키는 열린 그뚠뎃 창에서 실행해 주세요.";
                     var note = GeuttunDeckTargets.Launch(key.Action, key.Target, Current);
                     return (note == "Windows에 요청했습니다." ? "✓ " : "! ") + note;

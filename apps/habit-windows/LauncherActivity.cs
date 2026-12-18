@@ -12,23 +12,29 @@ namespace ProPig.Habits;
 internal sealed partial class LauncherPreferences
 {
     public bool Indicators { get; set; }
+    public bool DeckAssist { get; set; } = true;
     public bool AutoPose { get; set; }
 }
 
 internal partial class WindowsLaunchMonitor
 {
     // Indicator probes do not read captions, documents, URLs, UIA or process arguments.
-    internal static Dictionary<string,bool> OpenApplications(HashSet<string> targets)
+    internal static Dictionary<string,bool> OpenApplications(HashSet<string> targets, Action<string>? onActive = null)
     {
         var minimized=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
         if(targets.Count==0) return minimized;
         var images=new Dictionary<uint,string?>();
+        var foreground=GetForegroundWindow();
         EnumWindows((h,_)=>
         {
             GetWindowThreadProcessId(h,out var pid);
             if(!QuickVisible(h,pid,true)) return true;
             if(!images.TryGetValue(pid,out var image)) images[pid]=image=ReadProcess(pid)?.Image;
-            if(image!=null && targets.Contains(image)) minimized[image]=IsIconic(h) && minimized.GetValueOrDefault(image,true);
+            if(image!=null && targets.Contains(image))
+            {
+                minimized[image]=IsIconic(h) && minimized.GetValueOrDefault(image,true);
+                if (h==foreground) onActive?.Invoke(image);
+            }
             return true;
         },0);
         return minimized;
@@ -48,13 +54,14 @@ internal sealed class LauncherLoad
     }
 }
 
-internal enum LauncherSignal { Normal, Running, Minimized, Busy, Done, Attention, Disconnected, Unknown, Rest, High, Review }
+internal enum LauncherSignal { Normal, Running, Minimized, Busy, Done, Attention, Disconnected, Unknown, Rest, High, Review, Foreground }
 
 internal static class LauncherActivity
 {
     internal static (string Mark,string Name,string Pose) Describe(LauncherSignal value) => value switch
     {
         LauncherSignal.Running=>("●","실행 중","geuttun-basic"),
+        LauncherSignal.Foreground=>("●","현재 사용 중","geuttun-basic"),
         LauncherSignal.Minimized=>("━","최소화","geuttun-rest"),
         LauncherSignal.Busy=>("…","작업 중","geuttun-think"),
         LauncherSignal.Done=>("✓","완료","geuttun-cheer"),
@@ -67,16 +74,20 @@ internal static class LauncherActivity
         _=>("","기본","geuttun-basic")
     };
 
-    private sealed record Target(string Path,string? File,string? Group,bool Missing,Action<LauncherSignal> Draw,bool Face);
+    private sealed record Target(string Path,string? File,string? Group,bool Missing,Action<LauncherSignal> Draw,bool Face,bool Deck=false);
+    private static string? foreground;
+    private static bool Indicators(Target t) => t.Deck ? Prefs[t.Path].DeckAssist : Prefs[t.Path].Indicators;
+    internal static bool Assisted(QuickLauncherStore store) =>
+        Prefs.TryGetValue(store.FilePath,out var flags) ? flags.DeckAssist : LauncherPreferences.For(store).DeckAssist;
     private static readonly Dictionary<FrameworkElement,Target> Visible=new();
     // Keep only the two flags a visible badge needs. Drafts and command history stay out of this cache.
-    private static readonly Dictionary<string,(bool Indicators,bool AutoPose)> Prefs=new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string,(bool Indicators,bool AutoPose,bool DeckAssist)> Prefs=new(StringComparer.OrdinalIgnoreCase);
     internal static int TrackedCount=>Visible.Count;
     internal static int CachedProfiles=>Prefs.Count;
-    private static (bool Indicators,bool AutoPose) ReadFlags(QuickLauncherStore store)
+    private static (bool Indicators,bool AutoPose,bool DeckAssist) ReadFlags(QuickLauncherStore store)
     {
         var settings=LauncherPreferences.For(store);
-        return (settings.Indicators,settings.AutoPose);
+        return (settings.Indicators,settings.AutoPose,settings.DeckAssist);
     }
     private static readonly Dictionary<string,(LauncherSignal State,long Until,string? Group,Action? Open)> Notices=new();
     private static Dictionary<string,bool> apps=new(StringComparer.OrdinalIgnoreCase);
@@ -112,7 +123,7 @@ internal static class LauncherActivity
     }
     private static void Sync(Target? added=null,bool removing=false)
     {
-        bool needed=Visible.Values.Any(t=>Prefs.TryGetValue(t.Path,out var p) && (t.Face?p.AutoPose:p.Indicators));
+        bool needed=Visible.Values.Any(t=>Prefs.TryGetValue(t.Path,out var p) && (t.Face?p.AutoPose:Indicators(t) && (!t.Deck || t.File!=null)));
         if (!needed || suspended)
         {
             if(timer==null && (added!=null || removing)) { added?.Draw(LauncherSignal.Normal); return; }
@@ -141,7 +152,7 @@ internal static class LauncherActivity
         Paint();
         if(lastRead!=0 && Environment.TickCount64-lastRead<12000) return;
         lastRead=Environment.TickCount64;
-        var keys=Visible.Values.Where(t=>t.File!=null && Prefs[t.Path].Indicators)
+        var keys=Visible.Values.Where(t=>t.File!=null && Indicators(t))
             .Select(t=>t.File!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool needsLoad=Visible.Values.Any(t=>t.Face && Prefs[t.Path].AutoPose);
         void SampleLoad()
@@ -162,13 +173,14 @@ internal static class LauncherActivity
         {
             var result=await Task.Run(()=>
             {
-                var windows=WindowsLaunchMonitor.OpenApplications(keys);
+                string? active=null;
+                var windows=WindowsLaunchMonitor.OpenApplications(keys, path=>active=path);
                 var gone=keys.Where(path=>path.Length>3 && path[1]==':' &&
                     new DriveInfo(path[..3]).DriveType==DriveType.Fixed && !File.Exists(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                return (windows,gone);
+                return (windows,gone,active);
             });
             if(sender!=timer || suspended) return;
-            apps=result.windows;missing=result.gone;
+            apps=result.windows;missing=result.gone;foreground=result.active;
             SampleLoad();
             Paint();
         }
@@ -178,10 +190,11 @@ internal static class LauncherActivity
         }
         finally { working=false; }
     }
-    internal static LauncherSignal Resolve(string? path,bool disconnected,Dictionary<string,bool> active) =>
+    internal static LauncherSignal Resolve(string? path,bool disconnected,Dictionary<string,bool> active,string? front=null) =>
         disconnected ? LauncherSignal.Disconnected :
-        path!=null && active.TryGetValue(path,out var mini) ? mini?LauncherSignal.Minimized:LauncherSignal.Running :
-        LauncherSignal.Unknown;
+        path!=null && active.TryGetValue(path,out var mini) ? mini?LauncherSignal.Minimized:
+            string.Equals(path,front,StringComparison.OrdinalIgnoreCase)?LauncherSignal.Foreground:LauncherSignal.Running :
+        path==null ? LauncherSignal.Unknown : LauncherSignal.Normal;
 
     private static void Paint(Target? added=null)
     {
@@ -191,11 +204,12 @@ internal static class LauncherActivity
         {
             var p=Prefs[t.Path];
             var signal=LauncherSignal.Normal;
-            if(!suspended && (t.Face?p.AutoPose:p.Indicators))
+            if(!suspended && (t.Face?p.AutoPose:Indicators(t)))
             {
                 if (Notices.TryGetValue(t.Path,out var n) && (t.Face || n.Group!=null && n.Group==t.Group)) signal=n.State;
                 else if(t.Face) signal=high?LauncherSignal.High : SystemIdle()?LauncherSignal.Rest:LauncherSignal.Normal;
-                else signal=Resolve(t.File,t.Missing || t.File!=null && missing.Contains(t.File),apps);
+                else if (t.File!=null || t.Missing)
+                    signal=Resolve(t.File,t.Missing || t.File!=null && missing.Contains(t.File),apps,foreground);
             }
             t.Draw(signal);
         }
@@ -241,7 +255,7 @@ internal static class LauncherActivity
     }
     internal static void Face(FrameworkElement view,QuickLauncherStore store,Action<LauncherSignal> draw) =>
         Track(view,store,new(store.FilePath,null,null,false,draw,true));
-    internal static void Badge(Grid grid,FrameworkElement button,QuickLauncherStore store,string? path,string? group,bool disconnected=false,bool above=false)
+    internal static void Badge(Grid grid,FrameworkElement button,QuickLauncherStore store,string? path,string? group,bool disconnected=false,bool above=false,bool deck=false)
     {
         if(path!=null && !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) path=null;
         var glyph=new TextBlock { FontSize=10,FontWeight=FontWeights.Bold,Foreground=Brushes.White,
@@ -257,7 +271,11 @@ internal static class LauncherActivity
             before=state;
             var (icon,label,_)=Describe(state);
             glyph.Text=icon;
-            mark.Background=state is LauncherSignal.Attention or LauncherSignal.Disconnected ? Brushes.Firebrick:Brushes.DarkSlateGray;
+            mark.Background=state switch
+            {
+                LauncherSignal.Running=>Brushes.SeaGreen, LauncherSignal.Foreground=>Brushes.RoyalBlue,
+                LauncherSignal.Disconnected=>Brushes.DarkOrange, LauncherSignal.Attention=>Brushes.Firebrick, _=>Brushes.DarkSlateGray
+            };
             if(state==LauncherSignal.Normal) grid.Children.Remove(mark);
             else if(mark.Parent==null) { mark.Visibility=Visibility.Visible;grid.Children.Add(mark); }
             AutomationProperties.SetName(mark,label);
@@ -270,6 +288,6 @@ internal static class LauncherActivity
                 if (tip != null) tip.Content = applied;
                 else button.ToolTip = applied;
             }
-        },false));
+        },false,deck));
     }
 }

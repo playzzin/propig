@@ -246,6 +246,31 @@ internal sealed partial class GeuttunDeckView : UserControl
             var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot), icon: "\uE70F");
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
+            if (Page is { IsGroup:false } currentPage && !currentPage.IsReserved(slot) && !currentPage.Keys.ContainsKey(slot))
+            {
+                var workspace = AddMenuItem(menu,"작업 환경 연결…",() =>
+                {
+                    if (menuRevision==revision) PickWorkspace(slot);
+                },icon:"\uE7F4");
+                AutomationProperties.SetAutomationId(workspace,"DeckWorkspaceLink");
+            }
+            if (Page?.Keys.GetValueOrDefault(slot) is { } protectedKey)
+            {
+                var toggle=AddMenuItem(menu,protectedKey.ButtonLocked ? "버튼 잠금 해제" : "버튼 잠금",
+                    () => { if (menuRevision==revision) ToggleKeyLock(slot,protectedKey); }, icon:protectedKey.ButtonLocked ? "\uE785" : "\uE72E");
+                AutomationProperties.SetAutomationId(toggle,"DeckButtonLock");
+                toggle.ToolTip="실행은 유지하고 이동·삭제·덮어쓰기를 막습니다.";
+                if (protectedKey.ButtonLocked)
+                {
+                    editItem.IsEnabled=false;
+                    AddMenuItem(menu,"복사",() => CopyBinding(slot),icon:"\uE8C8");
+                    return;
+                }
+                bool batch = editing && selectedSlots.Contains(slot) && HasMultiSelection;
+                var style = AddMenuItem(menu, batch ? "선택한 키 꾸미기…" : "버튼 꾸미기…",
+                    () => { if (menuRevision == revision) StyleButtons(slot, batch); }, icon: "\uE790");
+                AutomationProperties.SetAutomationId(style, "DeckStyle");
+            }
             if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup, icon: "\uE8B7");
             if (editing && selectedSlots.Contains(slot) && HasMultiSelection)
             {
@@ -625,6 +650,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             var name = SlotName(i) + (back ? " · " + BackCaption : reserved ? " · 이전 버전 키 보관 중" :
                 key == null ? EmptyCaption(i) : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
+            if (key?.ButtonLocked == true) name += " · 잠김";
             if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);
             var gestures = "";
