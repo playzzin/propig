@@ -31,6 +31,9 @@
 #home [data-view=naver]{--kind:#89f6be}
 #home .naver-caption{display:flex;justify-content:space-between;align-items:center;min-height:8.4vh;font-size:.75em;flex:none;color:var(--mut)}
 #home .naver-caption button{min-height:7.8vh;padding:0 .7em;background:var(--inset);color:var(--ink)}
+#home .naver-caption:has(input){position:sticky;top:0;z-index:1;background:#102840;border-radius:1.8vh;padding:.7vh;gap:1vh}
+#home .naver-caption input{font:inherit;color:var(--ink);background:#1c4258;border:1px solid #74f3b471;border-radius:1.4vh;color-scheme:dark;height:8vh;padding-inline:1.8vh;min-width:0}
+#home .naver-caption input::-webkit-calendar-picker-indicator{padding:1vh}
 #home .naver-caption button[aria-pressed=true]{background:var(--mint);color:#102743}
 #home .hub-month .naver-day:before{content:"";width:1vh;height:1vh;background:#63ffac;border-radius:50%;position:absolute;top:12%;right:15%}
 #home .wk-sky{min-height:9vh}
@@ -123,6 +126,12 @@
 #home #h-edit[data-naver] input:disabled{opacity:.45}
 #home #h-edit[data-naver] input::-webkit-calendar-picker-indicator{padding:1.5vh}
 #home #h-edit[data-naver] .n-date button{min-width:23vh}
+#home #h-edit[data-naver=calendar] .n-date{align-items:flex-end}
+#home #h-edit[data-naver=calendar] .n-date label{display:flex;flex-direction:column;gap:1vh;flex:1;min-width:0;color:var(--mut);font-size:3.1vh}
+#home #h-edit[data-naver=calendar] .n-date input{width:100%}
+#home #h-edit[data-naver=calendar] .n-date button{min-width:17vh;height:10vh}
+#home #h-edit[data-naver=memo] .n-heading{flex:none;min-height:12vh;font-size:4.4vh;font-weight:700;padding-inline:3vh}
+#home #h-edit[data-naver] :is(input,#h-text):focus{outline:2px solid var(--mint)}
 #home #h-edit[data-naver] .n-time input{font-size:3.25vh}
 #home #h-edit[data-naver] #h-text{min-height:14vh}
 #home #h-edit[inert] :is(.edit-body,button){opacity:.55}

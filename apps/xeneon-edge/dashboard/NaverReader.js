@@ -23,12 +23,25 @@ function readNaver(tab,bind) {
       for(const c of raw){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0);}
       item.anchor=(a>>>0).toString(16)+'-'+(b>>>0).toString(16);
     }
+    // NAVER splits a long event into separate bars at each week boundary.
+    // Keep a single handle and retain the whole visible interval.
+    if(tab==='calendar'&&item.anchor){
+      const existing=items.find(i=>i.anchor===item.anchor&&i.title===item.title&&
+        Date.parse(item.day)-Date.parse(i.endDay||i.day)===86400000);
+      if(existing){
+        if(item.day<existing.day)existing.day=item.day;
+        if((item.endDay||item.day)>(existing.endDay||existing.day))existing.endDay=item.endDay||item.day;
+        existing.before=existing.before||item.before;
+        existing.after=item.after;
+        return;
+      }
+    }
     items.push(item);
     bind?.(item,el);
   }
   const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const clock=s=>{
-    const m=s.match(/^(?:(오전|오후)\s*)?([01]?\d|2[0-3]):([0-5]\d)/);
+    const m=s.replace(/^[\s[(]+/,'').match(/^(?:(오전|오후)\s*)?([01]?\d|2[0-3]):([0-5]\d)/);
     if(!m)return '';
     const hour=m[1]?Number(m[2])%12+(m[1]==='오후'?12:0):Number(m[2]);
     return String(hour).padStart(2,'0')+':'+m[3];
@@ -74,7 +87,7 @@ function readNaver(tab,bind) {
     for(const row of rows){
       const heading=first(row,['.paper_title']);
       const body=first(row,['.paper_contents']);
-      const summary=clean(heading&&body&&!body.startsWith(heading)?heading+' · '+body:body||heading);
+      const summary=clean(heading&&body&&body!==heading?heading+' · '+body:body||heading);
       const title=summary||first(row,['.memo_title','.memo_content','.memo_text','.memo_cont','.memo_preview','.memo_desc','.content','.text','p','pre'])||
         row.innerText.split('\n').map(s=>clean(s)).find(s=>s&&!/^(중요|선택|삭제|메모 쓰기|메모 선택|더보기|수정|공유|고정)$/.test(s));
       if(!title || /메모를 작성해|새 메모를|여기에 메모|메모를 입력/.test(title))continue;
@@ -118,10 +131,20 @@ function readNaver(tab,bind) {
   const cells=month?nodes(month,'table.grid td._month_cell').filter(shown):
     nodes(document,'tr').filter(row=>shown(row)&&row.getBoundingClientRect().width>innerWidth*.55 &&
       nodes(row,'td').length===7 && row.getBoundingClientRect().height>24).flatMap(row=>nodes(row,'td'));
+  if(cells.length<28||cells.length%7)return null;
+  const heading=first(document,['.date_view .date']).match(/^(\d{4})[.년\s]+(\d{1,2})/);
+  const firstDay=heading?new Date(+heading[1],+heading[2]-1,1):new Date(now.getFullYear(),now.getMonth(),1);
+  const headers=month?nodes(month,'table.schedule_list tr.date td').filter(shown):[];
   const current=cells.findIndex(c=>c.matches('.today,.today_area')||c.querySelector('.today,[aria-current=date]'));
-  if(current<0||cells.length<28)return null;
+  let offset=current-now.getDate()+1;
+  if(heading){
+    if(headers.length!==cells.length)return null;
+    offset=headers.findIndex(n=>!n.matches('.disable')&&Number(first(n,['strong._move_day_view','strong']))===1);
+    if(offset<0||offset>=7)return null;
+  }else if(current<0)return null;
+  const firstDate=date(firstDay),lastDate=date(new Date(firstDay.getFullYear(),firstDay.getMonth()+1,0));
   const boxes=cells.map(c=>c.getBoundingClientRect());
-  const today=boxes[current];
+  const today=boxes[0];
   const items=[];
   // Month view paints event links over the date grid. Match their position
   // against actual cell rectangles, including the leading/trailing weekdays.
@@ -137,17 +160,25 @@ function readNaver(tab,bind) {
     const x=r.left+3,y=r.top+r.height/2;
     const index=boxes.findIndex(b=>b.left<=x&&x<b.right&&b.top<=y&&y<b.bottom);
     if(index<0)continue;
-    const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+index-current);
-    if(d.getMonth()!==now.getMonth())continue;
+    const span=Math.max(1,Math.min(7,el.closest('td')?.colSpan||1));
+    const at=delta=>date(new Date(firstDay.getFullYear(),firstDay.getMonth(),1+index-offset+delta));
+    const from=at(0),to=at(span-1);
+    if(to<firstDate||from>lastDate)continue;
     const raw=text(el);
     const title=first(el,['.info a'])||clean(raw.replace(/^(오전|오후)?\s*\d{1,2}:\d{2}\s*/,''));
     if(!title || /^(?:음력\s*)?[\d.+/\- ]+일?$|^더보기$|^일정 쓰기$|^오늘$|^새 일정$/.test(title))continue;
-    const day=date(d),time=clock(raw);
+    const day=from<firstDate?firstDate:from,time=clock(first(el,['.info .time'])||raw);
     const id=day+'|'+time+'|'+title;
     if(used.has(id)&&!el.matches('div._schedule'))continue;
     used.add(id);
-    entry(items,{day,title,time},el);
+    const item={day,title,time};
+    if(span>1||el.querySelector('.more_left,.more_right')){
+      item.endDay=to>lastDate?lastDate:to;
+      item.before=from<firstDate||day===firstDate&&!!el.querySelector('.more_left');
+      item.after=to>lastDate||item.endDay===lastDate&&!!el.querySelector('.more_right');
+    }
+    entry(items,item,el);
   }
   items.sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time));
-  return list(items,80);
+  return {...list(items,80),month:firstDate.slice(0,7)};
 }

@@ -64,6 +64,26 @@ try{
   const writer=readFileSync(new URL('./NaverWriter.js',import.meta.url),'utf8');
   const act=async payload=>page.evaluate('('+writer+')('+JSON.stringify(payload)+',('+reader+'))');
   const schedule='<div class="_schedule schedule" key="private/key"><div class="info"><span class="time">오후 2:30 </span><a title="외출">외출</a></div></div>';
+  // A January month starting on Friday. The same ID appears on both sides
+  // of the first week boundary and the start of the event is in December.
+  let week=0;
+  const jan='<div class="date_view"><span class="date">2027.01</span></div>'+calendar
+    .replace(/<tr class="entry">.*?<\/tr>/,'')
+    .replace('<td class="holiday">25 휴일</td>'.repeat(7),
+      '<td class="holiday">25 휴일</td>'.repeat(5)+'<td><strong class="_move_day_view">1</strong></td><td>2</td>')
+    .replace(/<\/tr><\/table><\/div>/g,()=>{const n=week++;
+      const bar=n<2?'<tr class="entry">'+(n===0?'<td></td>'.repeat(4):'')+
+        '<td colspan="3">'+schedule.replace('오후 2:30 ','[오후 2:30] ')+'</td>'+(n===1?'<td></td>'.repeat(4):'')+'</tr>':'';
+      return '</tr>'+bar+'</table></div>';
+    });
+  const span=await read('calendar',jan);
+  assert.equal(span.month,'2027-01');
+  assert.equal(span.items.length,1);
+  assert.equal(span.items[0].day,'2027-01-01');
+  assert.equal(span.items[0].endDay,'2027-01-05');
+  assert.equal(span.items[0].time,'14:30');
+  assert.ok(span.items[0].before);
+  assert.equal(await read('calendar',jan.replace('_move_day_view">1','_move_day_view">2')),null);
   const painted=calendar.replace('<a class="schedule">오후 2:30 외출</a>',schedule);
   const slot=(await read('calendar',painted)).items;
   assert.equal(slot.length,1);
@@ -92,12 +112,28 @@ try{
   await read('calendar',edit,'tasks');
   assert.equal((await act({...open,stage:'submit',op:'remove'})).code,'changed');
   assert.equal(await page.locator('body').getAttribute('data-deleted'),null);
-  const memoEdit='<div class="memo_detail_area"><h2 class="edit_title" contenteditable="true">기존</h2><div class="workseditor-content" contenteditable="true"><strong>서식 보존</strong></div></div>';
+  const memoRequest={tab:'memo',op:'edit',stage:'fill'};
+  const memoEdit='<div class="memo_detail_area"><h2 class="edit_title" contenteditable="true">기존</h2>'+
+    '<div class="workseditor-content" contenteditable="true"><strong>서식 보존</strong></div><button class="btn_save">저장</button></div>';
   await read('memo',memoEdit);
   const inspect=await act({tab:'memo',op:'inspect',stage:'inspect',old:{title:'기존 · 서식 보존'}});
-  assert.equal(inspect.draft.titleOnly,true);
-  assert.equal((await act({tab:'memo',op:'edit',stage:'fill',draft:{text:'덮어쓰기',titleOnly:false}})).code,'unsupported');
+  assert.deepEqual(inspect.draft,{heading:'기존',text:'서식 보존'});
+  assert.equal((await act({...memoRequest,draft:{heading:'다른 제목',text:'서식 보존'}})).code,'filled');
   assert.equal(await page.locator('strong').innerText(),'서식 보존');
+  assert.equal(await page.locator('h2').innerText(),'다른 제목');
+  const note={heading:'새 제목',text:'고친 본문\n둘째 줄'};
+  assert.equal((await act({...memoRequest,draft:note})).code,'filled');
+  assert.equal((await act({...memoRequest,stage:'submit',draft:note})).code,'sent');
+  const embedded='<div contenteditable="false" class="memo_og_tag">미리보기</div><div>내용</div>';
+  await read('memo',memoEdit.replace('<strong>서식 보존</strong>',embedded));
+  const linkedNote=await act({tab:'memo',op:'inspect',stage:'inspect',old:{title:'기존'}});
+  assert.equal(linkedNote.draft.text,'⟦첨부 1⟧\n내용');
+  assert.equal((await act({...memoRequest,draft:note})).code,'unsupported');
+  const safe={heading:'공책',text:'⟦첨부 1⟧\n바뀐 설명'};
+  assert.equal((await act({...memoRequest,draft:safe})).code,'filled');
+  assert.equal(await page.locator('.memo_og_tag').innerText(),'미리보기');
+  assert.equal((await act({...memoRequest,stage:'submit',draft:safe})).code,'sent');
+  console.log('PASS NAVER month boundaries, week spans, memo heading, body, newlines and attachments');
   console.log('PASS NAVER control binding, stale and ambiguous targets, duplicate checks and protected content');
   console.log('PASS four NAVER readers, login and origin guards, incomplete/empty lists, no message body or form data');
 } finally {await browser.close()}

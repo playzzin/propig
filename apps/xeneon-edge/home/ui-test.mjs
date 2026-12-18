@@ -193,10 +193,20 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
       await shot('naver-editor');
     }
     if(key==='tasks')await byName('마감일','#h-options');
+    if(key==='memo'){
+      await tap('.n-heading');
+      for(const letter of 'ㅈㅔㅁㅗㄱ')await byName(letter,'#h-keypad');
+      assert.equal(await page.inputValue('.n-heading'),'제목');
+      await tap('#h-text');await byName('줄바꿈','#h-keypad');
+      assert.ok((await page.inputValue('#h-text')).includes('\n'));
+      await page.fill('#h-text','동기화 확인');
+      await shot('naver-memo-editor');
+    }
     await tap('#h-save');const create=await navCommand('add');
     assert.equal(create.tab,key);assert.equal(create.draft.text,'동기화 확인');
     if(key!=='memo')assert.equal(create.draft.day,today);
-    if(key==='calendar')assert.equal(create.draft.until,'11:10');
+    if(key==='calendar'){assert.equal(create.draft.until,'11:10');assert.equal(create.draft.endDay,today);}
+    if(key==='memo')assert.equal(create.draft.heading,'제목');
     await count('#h-edit[inert]',1);
     await navReceipt(create);await count('#h-edit[hidden]',1);
     const target=navFeed.cards[key].items[0];
@@ -204,12 +214,19 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
       await byName(target.title,'#hub-content');const loading=await navCommand('inspect');
       assert.equal(loading.key,target.key);
       const draft={text:target.title,day:target.day,time:target.time,until:key==='calendar'?'16:30':null};
+      if(key==='memo')draft.heading='기존 제목';
       await navReceipt(loading,'draft',{token:'checked',draft});
       assert.equal(await page.inputValue('#h-text'),target.title);
     };
-    await inspect();await page.fill('#h-text','바뀐 내용');await tap('#h-save');
+    await inspect();
+    if(key==='memo'){
+      assert.equal(await page.inputValue('.n-heading'),'기존 제목');
+      await page.fill('.n-heading','새 제목');
+    }
+    await page.fill('#h-text','바뀐 내용');await tap('#h-save');
     const edit=await navCommand('edit');assert.equal(edit.key,target.key);assert.equal(edit.token,'checked');
     if(key==='memo'){
+      assert.deepEqual(edit.draft,{heading:'새 제목',text:'바뀐 내용'});
       await navReceipt(edit,'changed');await byName('확인','#h-dialog');
       assert.equal(await page.inputValue('#h-text'),'바뀐 내용');await tap('#h-cancel');
     }else await navReceipt(edit);
@@ -220,6 +237,53 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     assert.equal(remove.key,target.key);assert.equal(remove.draft,undefined);
     await navReceipt(remove);await count('#h-edit[hidden]',1);
   }
+  await tap('[data-summary=calendar]');
+  await byName('네이버 다음 달','#hub-content');
+  assert.equal(await lastMessage(),'naver:month:2027-01');
+  const january={...navFeed,wanted:'2027-01',selected:{month:'2027-01',count:2,items:[
+    {title:'새해 여행',day:'2027-01-01',endDay:'2027-01-05',before:true,time:'',key:'travel'},
+    {title:'전시 준비',day:'2027-01-28',endDay:'2027-01-31',after:true,time:'14:30',key:'show'}
+  ]}};
+  await send({type:'naver',feed:january});
+  assert.equal(await label('[data-summary=calendar] b'),'1건');
+  assert.match(await label('#hub-content'),/이전 달부터/);
+  assert.match(await label('#hub-content'),/다음 달까지/);
+  await shot('naver-month');
+  await byName('새해 여행','#hub-content');
+  const source=await navCommand('inspect');
+  await navReceipt(source,'draft',{token:'cross',draft:{
+    text:'새해 여행',day:'2026-12-31',endDay:'2027-01-05',time:'16:20',until:'10:30',allDay:false
+  }});
+  const startDay='[aria-label="네이버 일정 시작일"]',endDay='[aria-label="네이버 일정 종료일"]';
+  assert.equal(await page.inputValue(startDay),'2026-12-31');
+  assert.equal(await page.inputValue(endDay),'2027-01-05');
+  await page.fill(startDay,'2027-02-26');
+  await page.fill(endDay,'2027-03-03');
+  await shot('naver-period');
+  await tap('#h-save');
+  const period=await navCommand('edit');
+  assert.deepEqual(period.draft,{text:'새해 여행',day:'2027-02-26',endDay:'2027-03-03',time:'16:20',until:'10:30',allDay:false});
+  await navReceipt(period);
+  assert.equal(await page.inputValue('.naver-caption input'),'2027-02');
+  await byName('네이버 이전 달','#hub-content');
+  await send({type:'naver',feed:january});
+  await byName('네이버 일정 추가','#hub-tools');
+  assert.equal(await page.inputValue(startDay),'2027-01-01');
+  await page.fill('#h-text','종일 여행');
+  await byName('종일','#h-options');
+  await page.fill(endDay,'2026-12-30');
+  await tap('#h-save');await count('#h-edit:not([hidden]):not([inert])',1);
+  await page.fill(endDay,'2027-02-02');
+  await tap('#h-save');
+  const whole=await navCommand('add');
+  assert.deepEqual(whole.draft,{text:'종일 여행',day:'2027-01-01',endDay:'2027-02-02',allDay:true});
+  await navReceipt(whole);
+  await tap('[data-open=calendar]');
+  await count('.hub-month .naver-day[data-date^="2027-01"]',9);
+  await tap('[data-date="2027-01-03"]');assert.match(await label('#hub-content'),/새해 여행/);
+  await tap('[data-summary=calendar]');await byName('네이버 이번 달','#hub-content');
+  assert.equal(await lastMessage(),'naver:month:2026-12');
+  await send({type:'naver',feed:navFeed});
   await tap('[data-summary=mail]');await count('#hub-tools .hub-new',0);
   console.log('PASS NAVER widget create, inspect, edit, conflict, confirmed delete, read-only mail');
   await send({type:'naver',feed:{state:'login',cards:{}}});

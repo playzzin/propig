@@ -7,7 +7,7 @@ namespace XeneonDashboard;
 
 sealed partial class NaverFeed
 {
-    sealed record Draft(string text,string? day=null,string? time=null,string? until=null,bool allDay=false,bool titleOnly=false);
+    sealed record Draft(string text,string? day=null,string? time=null,string? until=null,bool allDay=false,string? endDay=null,string? heading=null);
     sealed record Request(string request,string tab,string op,string? key=null,string? token=null,Draft? draft=null);
     sealed record Step(string code,Draft? draft=null,string? revision=null,int index=-1);
     sealed record Ticket(string tab,string key,string token,Step snapshot);
@@ -22,17 +22,21 @@ sealed partial class NaverFeed
 
     static bool ValidDraft(string tab,Draft? d)
     {
-        if(d==null || string.IsNullOrWhiteSpace(d.text) || d.text.Contains('\0') || d.text.Length>(tab=="memo"&&!d.titleOnly?4000:200))return false;
-        if((tab!="memo"||d.titleOnly) && d.text.IndexOfAny(['\n','\r','\t'])>=0)return false;
-        if(tab=="memo")return d.day==null && d.time==null && d.until==null && !d.allDay;
-        if(d.titleOnly)return false;
+        if(d?.text==null||d.text.Contains('\0'))return false;
+        if(tab=="memo"){
+            return d.day==null&&d.endDay==null&&d.time==null&&d.until==null&&!d.allDay&&
+                d.heading is {Length:<=100}&&d.heading.IndexOfAny(['\0','\n','\r','\t'])<0&&d.text.Length<=4000&&
+                (!string.IsNullOrWhiteSpace(d.text)||!string.IsNullOrWhiteSpace(d.heading));
+        }
+        if(string.IsNullOrWhiteSpace(d.text)||d.text.Length>200||d.text.IndexOfAny(['\n','\r','\t'])>=0||d.heading!=null)return false;
+        if(tab=="tasks"&&d.endDay!=null)return false;
         if(tab=="tasks"&&d.day==null)return d.time==null && d.until==null && !d.allDay;
         if(!DateOnly.TryParseExact(d.day,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))return false;
         if(tab=="tasks")return d.time==null && d.until==null && !d.allDay;
-        if(date.Year!=DateTime.Today.Year || date.Month!=DateTime.Today.Month)return false;
+        if(!DateOnly.TryParseExact(d.endDay,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var last)||last<date)return false;
         if(d.allDay)return d.time==null && d.until==null;
         return TimeOnly.TryParseExact(d.time,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out var start)
-            && TimeOnly.TryParseExact(d.until,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out var end) && start<end;
+            && TimeOnly.TryParseExact(d.until,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out var end) && (date<last||start<end);
     }
 
     public async void Change(string json)
@@ -47,11 +51,14 @@ sealed partial class NaverFeed
         }
         if(r.tab is not ("memo" or "calendar" or "tasks")||r.op is not ("inspect" or "add" or "edit" or "remove")
             ||(r.op is "add" or "edit") && !ValidDraft(r.tab,r.draft)
-            ||r.op=="add" && (r.key!=null||r.draft!.titleOnly)
-            ||r.op=="remove" && r.draft!=null){Reply("invalid");return;}
+            ||r.op=="add" && r.key!=null
+            ||(r.op is "remove" or "inspect") && r.draft!=null){Reply("invalid");return;}
         if(disposed||!owner.Visible||busy){Reply("busy");return;}
         if(!cards.TryGetValue(r.tab,out var card)){Reply(WaitingForLogin?"login":"refresh");return;}
+        if(r.tab=="calendar"&&r.key!=null&&selected?.items.Any(i=>i.key==r.key)==true)card=selected;
         var old=r.op=="add"?null:card.items.FirstOrDefault(i=>i.key==r.key);
+        string? from=r.tab=="calendar"?(old?.day??r.draft?.day)?[..7]:null;
+        string? to=r.tab=="calendar"?r.draft?.day?[..7]??from:null;
         if(r.op!="add" && (old==null||card.items.Count(i=>i.key==r.key)!=1)){Reply("changed");return;}
         var previous=ticket;
         if((r.op is "edit" or "remove") && (previous==null||previous.key!=r.key||previous.tab!=r.tab||previous.token!=r.token)){
@@ -66,15 +73,23 @@ sealed partial class NaverFeed
         Ticket? prepared=null;
         CoreWebView2? core=null;
         try{
-            core=await EnsureReader();
+            core=await FreshReader();
             if(!Alive())return;
-            reader!.SendToBack();
-            reader.Visible=true;
-            var fresh=await Read(core,r.tab,current);
+            if(from!=to&&to!=null){
+                var destination=await Read(core,"calendar",current,to);
+                if(!Alive())return;
+                if(IsLogin(core.Source)){SignedOut();answer="login";return;}
+                if(destination==null)return;
+                if(destination.items.Any(i=>i.title==r.draft!.text&&i.day==r.draft.day&&
+                    (i.time??"")== (r.draft.time??"")&&(old?.anchor==null||old.anchor!=i.anchor))){answer="duplicate";return;}
+                core=await FreshReader();
+                if(!Alive())return;
+            }
+            var fresh=await Read(core,r.tab,current,from);
             if(!Alive())return;
             if(IsLogin(core.Source)){SignedOut();answer="login";return;}
             if(fresh==null)return;
-            cards[r.tab]=fresh with {checkedAt=DateTimeOffset.Now};
+            Retain(r.tab,fresh);
             if(old!=null&&fresh.items.Count(i=>i.key==old.key)!=1){answer="changed";return;}
             // Credentials and arbitrary URLs are never part of an edit command.
             var host=new Uri(NaverPane.Service(r.tab)!).IdnHost;
@@ -101,10 +116,13 @@ sealed partial class NaverFeed
                 prepared=ticket=new Ticket(r.tab,old!.key,Guid.NewGuid().ToString("N"),inspect);
                 answer="draft";return;
             }
-            if(old!=null && (inspect!=previous!.snapshot||r.op=="edit"&&inspect.draft.titleOnly!=r.draft!.titleOnly)){
+            if(old!=null && inspect!=previous!.snapshot){
                 answer="changed";return;
             }
             if(!Alive())return;
+            if(r.op=="edit"&&r.draft==inspect.draft){
+                ticket=null;answer="ok";return;
+            }
             if(r.op!="remove"){
                 if(r.tab=="memo"){
                     var focus=await Run("focus");
@@ -147,11 +165,14 @@ sealed partial class NaverFeed
             answer="uncertain";
             for(int i=0;i<2 && Alive();i++){
                 await Task.Delay(i==0?900:1600);
-                var after=await Read(core,r.tab,current);
+                if(!Alive())return;
+                core=await FreshReader();
+                if(!Alive())return;
+                var after=await Read(core,r.tab,current,to);
                 if(!Alive())return;
                 if(IsLogin(core.Source)){SignedOut();answer="login";return;}
                 if(after==null)continue;
-                cards[r.tab]=after with {checkedAt=DateTimeOffset.Now};
+                Retain(r.tab,after);
                 var verify=await Run("verify");
                 if(verify.code!="verified")continue;
                 if(r.op=="remove"){answer="ok";return;}
@@ -166,13 +187,22 @@ sealed partial class NaverFeed
         catch(Exception){answer=attempted?"uncertain":"unavailable";}
         finally{
             if(!disposed){
-                if(reader!=null)reader.Visible=false;
+                reader?.Dispose();reader=null;
                 busy=false;
                 if(attempted && answer!="ok" && Alive()){ticket=null;due=DateTimeOffset.Now.AddSeconds(12);}
+                if(answer=="ok"&&r.tab=="calendar"&&Alive()){
+                    wanted=to;
+                    if(to==ThisMonth)selected=null;
+                    // A change in an adjacent month can also affect today's count.
+                    static bool SpansTodayMonth(Draft? d)=>d?.day is {Length:10} start&&d.endDay is {Length:10} end
+                        &&string.CompareOrdinal(start[..7],ThisMonth)<=0&&string.CompareOrdinal(end[..7],ThisMonth)>=0;
+                    if(to!=ThisMonth&&(SpansTodayMonth(r.draft)||old!=null&&SpansTodayMonth(previous?.snapshot.draft)))due=default;
+                }
                 if(Alive()){
                     Publish();
                     Reply(answer,prepared);
                 }else{Publish();Reply("login");}
+                DrainMonth();
             }
         }
     }

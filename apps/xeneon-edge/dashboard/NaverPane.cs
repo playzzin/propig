@@ -69,6 +69,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         if(message.Length>80)return;
         if(message=="naver:close"){Close(false);return;}
         if(message=="naver:refresh"){feed.Refresh();return;}
+        if(!open&&message.StartsWith("naver:month:",StringComparison.Ordinal)){feed.Month(message[12..]);return;}
         try
         {
             if(message=="naver:back"){

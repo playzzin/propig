@@ -34,16 +34,15 @@ function naverAction(request,read){
     return String(m[1]?+m[2]%12+(m[1]==='오후'?12:0):+m[2]).padStart(2,'0')+':'+m[3];
   };
   const localTime=s=>(+s.slice(0,2)<12?'오전 ':'오후 ')+String(+s.slice(0,2)%12||12).padStart(2,'0')+s.slice(2);
-  const editText=(n,v)=>{
+  const editText=(n,v,selection)=>{
     if(!n?.isContentEditable)return false;
-    if(line(n.innerText)===v)return true;
     n.focus();
     if(!document.hasFocus()){n.dispatchEvent(new FocusEvent('focus'));n.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}
-    const range=document.createRange(),sel=getSelection();
-    range.selectNodeContents(n);
+    const range=selection||document.createRange(),sel=getSelection();
+    if(!selection)range.selectNodeContents(n);
     sel.removeAllRanges();sel.addRange(range);
     // Let the editor own its undo history and save events.
-    return document.execCommand('insertText',false,v);
+    return document.execCommand(v?'insertText':'delete',false,v);
   };
   const newItem=op==='add';
   const matches=(it)=>old && it.title===old.title&&(it.day||'')===(old.day||'')&&
@@ -54,7 +53,8 @@ function naverAction(request,read){
     if(!card)return wait;
     const found=rows.filter(r=>matches(r.it));
     const same=rows.filter(({it})=>draft&&(
-      tab==='memo'?(it.title===textOf(draft.text)||it.title.startsWith(textOf(draft.text)+' · ')):
+      tab==='memo'?((op==='edit'&&old?.anchor&&it.anchor===old.anchor)||
+        it.title===textOf(draft.heading||draft.text)||it.title.startsWith(textOf(draft.heading||draft.text)+' · ')):
       it.title===draft.text&&(tab!=='calendar'||(it.day===draft.day&&(it.time||'')===(draft.time||'')))));
     function textOf(s){return s.replace(/[\s\u200b]+/g,' ').trim().slice(0,200)}
     if(stage==='verify'){
@@ -101,7 +101,7 @@ function naverAction(request,read){
     }
     if(!box)return result('closed');
     if(tab==='memo'&&op!=='remove'){
-      const saved=all('li.paper_item').some(n=>[one('.paper_title',n),one('.paper_contents',n)].some(k=>text(k).startsWith(textOfInput(draft.text).slice(0,120))));
+      const saved=all('li.paper_item').some(n=>[one('.paper_title',n),one('.paper_contents',n)].some(k=>text(k).startsWith(textOfInput(draft.heading||draft.text).slice(0,120))));
       if(!saved)return wait;
       return click(one('.tool_bar button.btn_close',memo.closest('.memo_wrap')),'confirmed');
     }
@@ -128,10 +128,10 @@ function naverAction(request,read){
     const date=one('._date_time_area'), start=one('input._start_date',date), end=one('input._end_date',date);
     const times=all('input.selectbox-label',date), whole=one('._all_day_area input',date);
     if(!date||!start||!end||!whole)return blocked;
-    const get=()=>({text:cal.value.trim(),day:ymd(start),time:whole.checked?null:clock(times[0]),until:whole.checked?null:clock(times[1]),allDay:whole.checked});
+    const get=()=>({text:cal.value.trim(),day:ymd(start),endDay:ymd(end),time:whole.checked?null:clock(times[0]),until:whole.checked?null:clock(times[1]),allDay:whole.checked});
     if(stage==='inspect'){
       if(newItem&&cal.value.trim())return changed;
-      if(!newItem&&(ymd(start)!==ymd(end)||!old||old.title!==textOfInput(cal.value)||old.day!==ymd(start)))return blocked;
+      if(!newItem&&(!old||old.title!==textOfInput(cal.value)||old.day<ymd(start)||old.day>ymd(end)))return blocked;
       return inspect(get());
     }
     if(stage==='privacy'&&newItem){
@@ -144,18 +144,18 @@ function naverAction(request,read){
     if(stage==='fill'){
       if(!set(cal,draft.text))return blocked;
       if(whole.checked!==draft.allDay)whole.click();
-      const d=draft.day.replaceAll('-','.');
-      if(!set(start,d)||!set(end,d))return blocked;
+      const d=draft.day.replaceAll('-','.'), last=draft.endDay.replaceAll('-','.');
+      if(!set(start,d)||!set(end,last))return blocked;
       const t=all('input.selectbox-label',date);
       if(!draft.allDay&&(!set(t[0],localTime(draft.time))||!set(t[1],localTime(draft.until))))return blocked;
       return filled;
     }
     if(stage==='submit'){
-      if(op==='remove')return old&&textOfInput(cal.value)===old.title&&ymd(start)===old.day?
+      if(op==='remove')return old&&textOfInput(cal.value)===old.title&&ymd(start)<=old.day&&old.day<=ymd(end)?
         click(one('.schedule_header button._del_btn'),sent):changed;
       const cur=get();
       if(newItem&&(!one('input._public_private')?.checked||all('.article.alarm a.alarm_del').length))return blocked;
-      if(ymd(end)!==draft.day||Object.keys(cur).some(k=>cur[k]!==draft[k]))return blocked;
+      if(ymd(end)!==draft.endDay||Object.keys(cur).some(k=>cur[k]!==draft[k]))return blocked;
       return click(one('button._save_btn._save'),sent);
     }
   }else if(tab==='tasks'){
@@ -180,28 +180,57 @@ function naverAction(request,read){
   }else{
     const title=one('h2.edit_title',memo),body=one('.workseditor-content',memo);
     if(!title||!body)return wait;
-    const titleOnly=!!line(title.innerText)||!!body.querySelector('img,a,video,table,ul,ol,figure,strong,b,i,[contenteditable=false]');
-    const target=titleOnly?title:body;
-    const value=line(target.innerText);
+    const heading=line(title.innerText);
+    // Keep embeds, links and lists in their original editor. Each token maps
+    // to a real node. Select only intervening text, never the protected nodes.
+    const keep='a,img,video,audio,figure,table,ul,ol,iframe,.memo_og_tag,[contenteditable=false]';
+    const children=[...body.childNodes];
+    const blocks=children.filter(n=>n.nodeType===1&&(n.matches(keep)||n.querySelector(keep)));
+    const marker=i=>'⟦첨부 '+(i+1)+'⟧';
+    const section=i=>{
+      const r=document.createRange();
+      r.selectNodeContents(body);
+      if(i)r.setStartAfter(blocks[i-1]);
+      if(i<blocks.length)r.setEndBefore(blocks[i]);
+      return r;
+    };
+    const parts=Array.from({length:blocks.length+1},(_,i)=>{
+      if(!blocks.length)return line(body.innerText);
+      const box=document.createElement('div');
+      box.style.cssText='position:fixed;left:-200vw;white-space:pre-wrap';
+      box.append(section(i).cloneContents());
+      document.body.append(box);
+      try{return line(box.innerText);}finally{box.remove();}
+    });
+    const value=parts.flatMap((s,i)=>i?[marker(i-1),s]:[s]).filter(Boolean).join('\n');
+    const matchesPreview=!old||[title,body].some(n=>text(n)&&old.title.startsWith(text(n).slice(0,100)));
     if(stage==='inspect'){
-      if(newItem&&(value||line(body.innerText)))return changed;
-      if(!newItem&&!value&&!line(body.innerText))return wait;
-      if(old&&![title,body].some(n=>text(n)&&old.title.startsWith(text(n).slice(0,100))))return changed;
-      return inspect({text:value,titleOnly},line(body.innerText).slice(0,4000));
+      if(newItem&&(heading||value))return changed;
+      if(!newItem&&!heading&&!value)return wait;
+      if(!matchesPreview)return changed;
+      if(heading.length>100||value.length>4000)return blocked;
+      return inspect({heading,text:value},line(body.innerText).slice(0,4000));
     }
     if(stage==='focus'){
-      if(!!draft.titleOnly!==titleOnly||!target.isContentEditable)return blocked;
-      target.focus();
-      if(!document.hasFocus()){target.dispatchEvent(new FocusEvent('focus'));target.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}
+      if(!title.isContentEditable||!body.isContentEditable||!matchesPreview)return blocked;
+      body.focus();
+      if(!document.hasFocus()){body.dispatchEvent(new FocusEvent('focus'));body.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}
       return result('focused');
     }
     if(stage==='fill'){
-      if(!one('button.btn_save',memo)||!!draft.titleOnly!==titleOnly||!editText(target,draft.text))return blocked;
+      if(!one('button.btn_save',memo)||typeof draft.heading!=='string')return blocked;
+      const tokens=draft.text.match(/⟦첨부 \d+⟧/g)||[];
+      if(tokens.length!==blocks.length||tokens.some((token,i)=>token!==marker(i)))return blocked;
+      const edits=draft.text.split(/⟦첨부 \d+⟧/).map(line);
+      for(let i=parts.length-1;i>=0;i--){
+        if(parts[i]!==edits[i]&&!editText(body,edits[i],section(i)))return blocked;
+      }
+      if(heading!==draft.heading&&!editText(title,draft.heading))return blocked;
       return filled;
     }
     if(stage==='submit'){
-      if(op==='remove')return click(one('.btn_task.delete',memo),sent);
-      if(value!==draft.text)return blocked;
+      if(op==='remove')return matchesPreview?click(one('.btn_task.delete',memo),sent):changed;
+      if(heading!==draft.heading||value!==draft.text)return blocked;
       const button=one('button.btn_save',memo);
       if(!button||text(button)!=='저장')return blocked;
       return click(button,sent);
