@@ -11,8 +11,22 @@ namespace ProPig.Habits;
 internal sealed partial class ProPigWindow
 {
     internal bool HasLauncherDock { get; private set; }
+    internal bool ShowingLauncherRecovery { get; private set; }
+    private Size? launcherSavedFrame;
     private int launcherScale = 100;
-    private double launcherZoom = 1;
+    internal event EventHandler? LauncherZoomChanged;
+    private double launcherZoom
+    {
+        get;
+        set
+        {
+            if (Math.Abs(field - value) < 1e-7) return;
+            field = value;
+            // Two presets can be fitted to the same pixels on a short screen.
+            // The input surface still needs to follow the chosen zoom.
+            LauncherZoomChanged?.Invoke(this, EventArgs.Empty);
+        }
+    } = 1;
     private Size[] launcherKnownOpenSizes = [];
     private bool launcherStartedVertical;
     private Size launcherOpen = LauncherBaseSize(), launcherFold = QuickLauncherArrangement.Desired("vertical",4,QuickLauncherSkins.DefaultMascot,true);
@@ -29,6 +43,26 @@ internal sealed partial class ProPigWindow
     internal Size LauncherExpandedFor(Size work) => FitLauncherRectangle(Scaled(launcherOpen,launcherZoom),work);
     internal static double LauncherPresetScale(Size requested) => MatchLauncherSize(LauncherBaseSize(), requested) ?? 1;
     internal Size LauncherPreset(Size requested) => Scaled(launcherOpen, LauncherPresetScale(requested));
+    internal Size LauncherViewport => Scaled(MonitorWorkArea().Size, 1 / launcherZoom);
+    // Recover the wide preset even when Windows rounded its saved physical pixels.
+    internal const double LauncherTouchThreshold = 1.28;
+    internal bool LauncherTouchSize => launcherZoom >= LauncherTouchThreshold;
+    internal double? LauncherZoom => HasLauncherDock ? launcherZoom : null;
+
+    internal void ReportLauncherContent(bool recovery, Size open)
+    {
+        // A failed startup read had to use a placeholder layout. Only infer
+        // zoom from the saved rectangle once we know the actual profile.
+        if (!recovery && ShowingLauncherRecovery && launcherSavedFrame is { } saved &&
+            MatchLauncherSize(open, saved) is { } zoom)
+        {
+            launcherZoom = zoom;
+            if (open == launcherOpen) ApplyLauncherExtent();
+        }
+        if (!recovery) launcherSavedFrame = null;
+        ShowingLauncherRecovery = recovery;
+    }
+
     internal void SetLauncherExtent(Size open,Size folded)
     {
         if (!FiniteSize(open) || !FiniteSize(folded) || (open == launcherOpen && folded == launcherFold)) return;
@@ -50,13 +84,18 @@ internal sealed partial class ProPigWindow
 
     // Profiles did not have a separately saved window-zoom value in v1/v2. Only use an
     // identifiable expanded frame. A manager, folded handle or different layout may share its width.
-    internal void RestoreLauncherZoom(double? savedWidth, int savedScale, bool legacy = false, double? savedHeight = null, int previousGroups = 0)
+    internal void RestoreLauncherZoom(double? savedWidth, int savedScale, bool legacy = false, double? savedHeight = null,
+        int previousGroups = 0, LauncherSizing? sizing = null)
     {
         launcherScale = Math.Clamp(WidgetPresentation.ValidScale(savedScale), 50, 300);
         launcherZoom = launcherScale / 100d;
-        if (savedWidth is double w && savedHeight is double h && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
+        launcherSavedFrame = null;
+        if (sizing?.For(savedWidth, savedHeight) is double chosen)
+            launcherZoom = chosen;
+        else if (savedWidth is double w && savedHeight is double h && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
         {
             var saved = new Size(w, h);
+            launcherSavedFrame = saved;
             var candidates = launcherKnownOpenSizes.Prepend(launcherOpen);
             if (legacy && launcherStartedVertical)
             {
@@ -107,6 +146,15 @@ internal sealed partial class ProPigWindow
             .Concat(new[] { false, true }.Select(profile =>
                 QuickLauncherArrangement.PreviousToolbarSize(layout, buttonCount, mascot, profile)))
             .Where(size => size != launcherOpen).Concat(PreviousLauncherStripSizes(layout, buttonCount, mascot)).Distinct().ToArray();
+        if (QuickLauncherArrangement.IsStrip(layout))
+        {
+            var adapted = from count in Enumerable.Range(1, Math.Clamp(buttonCount, 1, 12))
+                          from profiles in new[] { true, false }
+                          from pages in new[] { true, false }
+                          from touch in new[] { false, true }
+                          select QuickLauncherArrangement.Desired(layout, count, mascot, false, profiles, pages, touch);
+            launcherKnownOpenSizes = launcherKnownOpenSizes.Concat(adapted).Distinct().ToArray();
+        }
         WindowChrome.SetWindowChrome(this, null);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -134,6 +182,7 @@ internal sealed partial class ProPigWindow
     }
     private void ApplyLauncherExtent()
     {
+        using var coordinates = HabitApp.UseMonitorDpi();
         var folded=IsWidgetCollapsed;
         var work=IsLoaded && WindowState==WindowState.Normal ? MonitorWorkArea() : Rect.Empty;
         var size=Scaled(folded ? launcherFold : launcherOpen,launcherZoom);

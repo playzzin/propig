@@ -36,6 +36,7 @@ internal sealed partial class QuickLauncherStore
         var active = state.Profiles.Single(p => p.Id == state.ActiveProfileId);
         var profile = new PortableProfile(ProfileFormat, state.Groups.Any(g=>g.Workspace!=null)?2:1, active.Name, state.Layout, state.ButtonCount,
             state.ProfileMascot ?? mascot, PortableGroups(state.Groups));
+        ValidatePortable(profile);
         string temp = Path.Combine(Path.GetDirectoryName(path)!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {

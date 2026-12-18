@@ -9,6 +9,8 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
     private WeakReference<ProPigWindow>? placed;
     private WorkspaceFrame? after;
     private bool temporary, applying;
+    internal bool WaitingForDisplay => temporary && !Released;
+    internal bool Released { get; private set; }
 
     internal static WorkspaceFrame? Capture(ProPigWindow window, Screen[] screens)
     {
@@ -23,11 +25,18 @@ internal sealed class WorkspaceDeckPlacement(WorkspaceFrame? before, bool wasFol
     }
 
     private bool SameWindow(ProPigWindow window) => placed != null && placed.TryGetTarget(out var target) && target == window;
-    internal bool Holds(ProPigWindow window) => (applying || temporary) && SameWindow(window);
+    internal bool Holds(ProPigWindow window) => (applying || WaitingForDisplay) && SameWindow(window);
+
+    // Only a completed user move/resize or a deliberate unfold takes over a
+    // temporary placement. DPI and system-generated layout events do not.
+    internal void UserTookOver(ProPigWindow window)
+    {
+        if (!applying && WaitingForDisplay && SameWindow(window)) Released = true;
+    }
 
     private bool Unchanged(ProPigWindow window, Screen[] screens)
     {
-        if (after == null || !SameWindow(window) || window.IsWidgetCollapsed != temporary) return false;
+        if (Released || after == null || !SameWindow(window) || window.IsWidgetCollapsed != temporary) return false;
         var current = window.IsDeckFullscreen ? window.WindowedDeckFrame :
             WindowsLaunchMonitor.Frame(new WindowInteropHelper(window).Handle, screens);
         if (current == null) return false;

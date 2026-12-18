@@ -7,6 +7,7 @@ namespace ProPig.Habits;
 internal sealed record LauncherProfile(string Id, string Name)
 {
     internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
+    internal string? Mascot { get; init; }
     internal int GroupCount { get; init; }
     internal IReadOnlyList<string> Apps { get; init; } = [];
 }
@@ -97,14 +98,18 @@ internal sealed partial class QuickLauncherStore
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
         string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
-        Action<ProfilesFile>? inspect = null)
+        Action<ProfilesFile>? inspect = null, EditProof? expected = null, Action? verifyDeck = null)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
         bool changed = false;
+        Action? protect = null;
+        WindowsLaunchTarget.FileIdentity? source = null;
         void Apply(ProfilesFile data)
         {
             if (revision != data.Revision) throw new InvalidOperationException(Stale);
+            if (expected != null && expected != Proof(data, source)) throw new HistoryConflict();
+            if (recording is { } request && ReferenceEquals(this, request.Owner)) request.Capture(data);
             int previous = data.Version;
             var before = Active(data);
             var layout = (before.Id, before.Layout, before.ButtonCount);
@@ -113,21 +118,27 @@ internal sealed partial class QuickLauncherStore
             data.Version = 2;
             data.Revision++;
             ValidateProfiles(data);
-            // A maximal normal collection still fits. Keep extension data from turning a valid save
-            // into a file that this reader would reject on its next launch.
-            if (HasExtensions(data) && JsonSerializer.SerializeToUtf8Bytes(data).Length > MaxFileBytes)
-                throw new InvalidDataException("빠른 실행 파일의 크기 제한을 넘었습니다.");
-            // The previous revision is still on disk, under the account file mutex.
-            snapshots.ProtectUpgrade(previous, data.Version);
             var after = Active(data);
-            if (!automatic) snapshots.BeforeWrite(whileEditing: true,
-                force: forceBackup || layout != (after.Id, after.Layout, after.ButtonCount));
+            bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount);
+            protect = () =>
+            {
+                verifyDeck?.Invoke();
+                snapshots.ProtectUpgrade(previous, data.Version, input => ReadBackupFile(input).Version);
+                if (!automatic) snapshots.BeforeWrite(whileEditing: true, force: forceBackup || layoutChanged);
+                verifyDeck?.Invoke();
+            };
         }
         try
         {
+            // A restored backup can have the same revision as the visible profile.
+            // Associate this result with the exact file that supplied its rows.
+            EditProof? written = null;
             var saved = file.ReadOrUpdate(() => new() { Version = 2, ActiveProfileId = DefaultProfileId,
                     Profiles = [NewProfile(DefaultProfileId, "기본")] },
-                edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed);
+                edit == null ? null : Apply, inspect: Prepare, shouldWrite: () => changed,
+                afterWrite: data => written = Proof(data, WindowsLaunchTarget.ReadFileIdentity(FilePath)),
+                observeSource: stream => source = WindowsLaunchTarget.ReadFileIdentity(stream.SafeFileHandle),
+                beforeReplace: () => protect?.Invoke());
             if (changed) GroupsChanged?.Invoke(FilePath);
             inspect?.Invoke(saved);
             if (collect != null)
@@ -139,21 +150,15 @@ internal sealed partial class QuickLauncherStore
             var active = readProfile == null ? Active(saved) : Profile(saved,readProfile);
             return new(saved.Version, saved.Revision, active.Groups)
             {
-                SourcePath = FilePath, ActiveProfileId = active.Id,
+                SourcePath = FilePath, SourceProof = written ?? Proof(saved, source), ActiveProfileId = active.Id,
                 Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)
-                    { Layout = p.Layout, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
+                    { Layout = p.Layout, Mascot = p.Mascot, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
                 AppSwitchPaused = saved.AppSwitchPaused, ManualProfileId = saved.ManualProfileId,
                 Layout = active.Layout, ButtonCount = active.ButtonCount, ProfileMascot = active.Mascot
             };
         }
         catch (JsonException e) { throw new InvalidDataException("빠른 실행 파일의 형식을 읽을 수 없습니다.", e); }
     }
-
-    // 12 × 24 × 8 bounded items (including the worst UTF-8 JSON escaping for a path and a
-    // label) occupy less than the file limit. Avoid a second serialization in normal edits.
-    private static bool HasExtensions(ProfilesFile data) => data.Extra is { Count: > 0 } || data.Profiles!.Any(p =>
-        p.Extra is { Count: > 0 } || p.Groups.Any(g => g.Workspace != null || g.Extra is { Count: > 0 } ||
-            g.Items.Any(i => i.DeckImage != null || i.Extra is { Count: > 0 })));
 
     private static string ProfileName(string value) => GeuttunDeckTargets.ValidLabel(value) ? value.Trim() :
         throw new ArgumentException($"프로필 이름은 1~{GeuttunDeckTargets.LabelLimit}자로 입력해 주세요.");
@@ -249,14 +254,31 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState SelectProfile(long revision, string id, bool automatic = false) => ProfilesAccess(revision, data =>
+    internal LauncherState SelectProfile(long revision, string id, bool automatic = false, EditProof? expected = null) =>
+        ProfilesAccess(revision, data =>
     {
         var p = Profile(data, id);
         if (data.ActiveProfileId == p.Id && (automatic || data.ManualProfileId == null)) return false;
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    }, automatic:automatic);
+    }, automatic:automatic, expected:expected);
+
+    // Never hold the deck and launcher mutexes together. Check links before
+    // entering the launcher transaction and check the deck stamp again at commit.
+    private Action ProtectDeckLinks(IReadOnlySet<string>? targets = null, string? removingProfile = null)
+    {
+        var stamp = WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath);
+        if (LinkedDeck.LauncherLinkNotice(targets, removingProfile: removingProfile) is { } notice)
+            throw new InvalidOperationException(notice);
+        return () => VerifyDeckStamp(stamp);
+    }
+
+    private void VerifyDeckStamp(WindowsLaunchTarget.FileIdentity? stamp)
+    {
+        if (stamp != WindowsLaunchTarget.ReadFileIdentity(LinkedDeck.FilePath))
+            throw new InvalidOperationException("그뚠뎃 연결이 바뀌었어요. 확인한 뒤 다시 시도해 주세요.");
+    }
 
     internal LauncherState RemoveProfile(long revision, string id) => ProfilesAccess(revision, data =>
     {
@@ -272,7 +294,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
-    }, forceBackup:true);
+    }, forceBackup: true, verifyDeck: ProtectDeckLinks(removingProfile: id));
 
     internal LauncherState SetProfileMascot(long revision, string mascot) => ProfilesAccess(revision, data =>
     {

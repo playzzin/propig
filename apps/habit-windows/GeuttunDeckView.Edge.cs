@@ -28,7 +28,7 @@ internal sealed partial class GeuttunDeckView
         if (compact && page != null)
         {
             var trailing = page.Keys.Keys.Where(i => i < buttons.Count).DefaultIfEmpty(-1).Max() + 1;
-            packedFree = trailing < buttons.Count && !IsBackSlot(trailing) ? trailing : FirstFreeSlot();
+            packedFree = trailing < buttons.Count && !IsBackSlot(trailing) && !page.IsReserved(trailing) ? trailing : FirstFreeSlot();
         }
         addSlot = !editing && !appearance.Classic && page is { Background: null }
             ? compact ? packedFree : FirstFreeSlot() : -1;
@@ -87,13 +87,5 @@ internal sealed partial class GeuttunDeckView
         host = null;
     }
 
-    internal void QuickEdit() => SetEditing(!editing);
-
-    internal void AddFromFlyout()
-    {
-        if (Page == null || !current() || InWidgetSettings) return;
-        var slot = packedFree >= 0 ? packedFree : FirstFreeSlot();
-        if (slot < 0) { Say("빈 키가 없어요. 페이지를 추가하거나 키를 비워 주세요.", warning: true); return; }
-        EditSlot(slot, focusSearch: true);
-    }
+    internal bool ProfileMenuVisible => ProfileMenu.IsVisible;
 }

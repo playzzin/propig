@@ -88,15 +88,30 @@ internal static partial class WidgetSessionChecks
         Check(GeuttunDeckInspectorChecks.SendKey(deck, Key.F11), "F11 opens the current deck.");
         await Idle();
         Check(window.IsDeckFullscreen, "Fullscreen remains available.");
+        Check(((Button)window.Template.FindName("WidgetActionButton",window)).IsVisible,
+            "The caption settings key stays visible in fullscreen.");
+        var menu = window.ContextMenu!;
+        menu.PlacementTarget = window;
+        menu.IsOpen = true;
+        await Idle();
+        var windowSize = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == "DeckWindowSize");
+        Check(!windowSize.IsEnabled && AutomationProperties.GetItemStatus(windowSize) == "전체 화면",
+            "The deck cannot resize from the settings menu while fullscreen.");
+        menu.IsOpen = false;
+        await Idle();
         escape(window);
         await Idle();
         Check(!window.IsDeckFullscreen && window.Title == original &&
             (window.WidgetBounds.TopLeft - visit.TopLeft).Length < 1.6 && shoppingBytes.SequenceEqual(File.ReadAllBytes(store.FilePath)),
             "Fullscreen escape restores the window without touching the deck.");
         var sheet = await Settings();
-        Press(Id(sheet, "DeckQuickAdd"));
+        Check(!Visuals<Button>(sheet).Any(b => AutomationProperties.GetAutomationId(b) is "DeckQuickAdd" or "DeckQuickEdit"
+            || AutomationProperties.GetAutomationId(b).StartsWith("XLCharacter-")),
+            "Quick settings do not repeat the editor or the pose picker.");
+        window.XlCharacterPicker!.IsOpen = false;
+        Press(Control("Edit"));
         await Idle();
-        Check(deck.IsEditing, "The character opens the editor.");
+        Check(deck.IsEditing, "The toolbar opens the editor.");
         Press(Control("WidgetMode"));
         await Idle();
         Press(Id(deck, "XLWidget-geuttun-xl"));

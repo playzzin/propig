@@ -7,6 +7,60 @@ namespace ProPig.Habits;
 
 internal sealed partial class QuickLauncherView
 {
+    // In a short dock sheet, only the list of choices should pan. Keep the
+    // selection and the next action available even at the very last slot.
+    private void LayoutPlacement(UIElement summary, UIElement actions, TextBlock? message = null)
+    {
+        if (compact && ManagerWindow != null && sheetHeader.Child is TextBlock title)
+        {
+            sheetHeader.Child = null;
+            title.MinHeight = 0;
+            var head = new StackPanel { Margin = new(11, 10, 11, 0) };
+            title.Margin = new(1, 1, 36, 9);
+            head.Children.Add(title);
+            head.Children.Add(summary);
+            var foot = new StackPanel { Margin = new(11, 0, 11, 9) };
+            if (message != null) foot.Children.Add(message);
+            foot.Children.Add(actions);
+            sheetHeader.Child = head;
+            placementActions.Content = foot;
+        }
+        else
+        {
+            form.Children.Insert(1, summary);
+            if (message != null) form.Children.Add(message);
+            form.Children.Add(actions);
+        }
+        LayoutSheet();
+        scroll.ScrollToHome();
+    }
+
+    private static UniformGrid PlacementGrid()
+    {
+        var grid = new UniformGrid { Columns = 6, Margin = new(-2, 6, -2, 1) };
+        grid.SizeChanged += (_, e) =>
+        {
+            // Reflow to complete rows of 24 without shrinking touch targets.
+            if (e.WidthChanged) grid.Columns = e.NewSize.Width switch
+            {
+                >= 300 => 6, >= 200 => 4, >= 150 => 3, >= 100 => 2, _ => 1
+            };
+        };
+        return grid;
+    }
+
+    private static UniformGrid PlacementTools(params Button[] buttons)
+    {
+        var row = new UniformGrid { Columns = buttons.Length, Margin = new(-2, 4, -2, 0) };
+        foreach (var button in buttons)
+        {
+            button.MinHeight = 45;
+            button.Margin = new(2);
+            row.Children.Add(button);
+        }
+        return row;
+    }
+
     private void ChooseDestination(At at, QuickLauncherStore.ButtonCopy copy, string profile, bool backToProfiles = false)
     {
         if (busy || !Valid(at)) return;
@@ -17,10 +71,14 @@ internal sealed partial class QuickLauncherView
         backToProfiles |= InProfiles;
         string verb = copy.Move ? "이동" : "복사";
         BeginForm($"버튼 {verb}", null);
+        if (showingButtonCopy && ReferenceEquals(clip?.Button, copy))
+        {
+            status.Visibility = Visibility.Collapsed;
+            showingButtonCopy = false;
+        }
         var name = Label($"‘{copy.Group.Name}’  ·  바로가기 {copy.Group.Items.Count}개", 12);
         name.Margin = new(1, 5, 1, 6);
         name.ToolTip = copy.Group.Name;
-        form.Children.Add(name);
         var chips = new WrapPanel();
         form.Children.Add(chips);
         bool Here() => !busy && Valid(at) && form.IsAncestorOf(chips);
@@ -32,6 +90,7 @@ internal sealed partial class QuickLauncherView
                 if (Here() && !selected) ChooseDestination(at, copy, p.Id, backToProfiles);
             });
             chip.Margin = new(1, 2, 3, 2);
+            chip.MinHeight = 45;
             chip.MaxWidth = 150;
             chip.Content = new TextBlock { Text = (selected ? "✓ " : "") + p.Name, TextTrimming = TextTrimming.CharacterEllipsis };
             if (selected)
@@ -43,10 +102,14 @@ internal sealed partial class QuickLauncherView
             chips.Children.Add(chip);
         }
         int free = QuickLauncherStore.MaxGroups - target.Groups.Count;
-        var heading = Label(free > 0 ? $"빈칸을 선택하세요  ·  {free}칸 가능" : "빈칸이 없어요. 다른 프로필을 선택하세요.", 11, "HabitMuted");
+        var heading = Label(free > 0 ? $"빈칸을 선택하세요  ·  {free}칸 가능" :
+            target.Profiles.Count > 1 ? "빈칸이 없어요. 다른 프로필을 선택하세요." :
+                "24칸을 모두 쓰고 있어요. 한 칸을 비워 주세요.", 12, "HabitMuted");
+        heading.TextWrapping = TextWrapping.Wrap;
+        heading.TextTrimming = TextTrimming.None;
         heading.Margin = new(1, 9, 1, 4);
         form.Children.Add(heading);
-        var slots = new UniformGrid { Columns = 6, Margin = new(-2, 0, -2, 4) };
+        var slots = PlacementGrid();
         form.Children.Add(slots);
         for (int i = 0; i < QuickLauncherStore.MaxGroups; i++)
         {
@@ -61,18 +124,17 @@ internal sealed partial class QuickLauncherView
             ToolTipService.SetShowOnDisabled(place, true);
             place.Margin = new(2);
             place.MinWidth = 0;
-            place.MinHeight = 32;
+            place.MinHeight = 45;
             place.Padding = new(1);
             slots.Children.Add(place);
         }
-        var actions = FormActions();
-        AddTo(actions, Command("취소", "QuickLauncherCancel", "배치 취소", () =>
+        var cancel = Command("취소", "QuickLauncherCancel", "배치 취소", () =>
         {
             if (!Here()) return;
             if (backToProfiles) ShowLauncherConfiguration(LauncherTab.Profiles);
             else CloseForm();
-        }));
-        LayoutSheet();
+        });
+        LayoutPlacement(name, PlacementTools(cancel));
     }
 
     private void PlaceButton(At at, QuickLauncherStore.ButtonCopy copy, string destination, int slot)

@@ -72,7 +72,7 @@ internal sealed partial class HabitApp
                     footer.Children.Add(Text("게스트 · 계정 위젯은 로그인 후 사용할 수 있습니다.", 12, Muted));
                 if ((PcWidgetWindows.SettingsEntry(pendingPanel ?? "") ?? WidgetEntry.ById(pendingPanel)) is { } requested)
                     footer.Children.Add(Text($"연결 후 열기 · {requested.Label}{(pendingPanel?.StartsWith("settings/") == true ? " 설정" : "")}", 12, Muted));
-                var login = Button(connection == AccountConnection.Failed ? "로그인 다시 시도" : "ProPig Google 로그인",
+                var login = Button(connection == AccountConnection.Failed ? "로그인 다시 시도" : "Google로 로그인",
                     ConnectAccount);
                 login.IsEnabled = !busy;
                 actions.Children.Add(login);

@@ -14,7 +14,7 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
     internal string Counts => $"페이지 {PageCount}개 · 키 {KeyCount}개";
 }
 
-internal sealed class GeuttunDeckSnapshots
+internal sealed partial class GeuttunDeckSnapshots
 {
     // Shared by XL and the launcher. Only timestamped JSON files count toward this
     // limit; the original .v<version>.bak saved on promotion is never rotated.
@@ -25,7 +25,7 @@ internal sealed class GeuttunDeckSnapshots
 
     private sealed class Session
     {
-        internal long? LastAttempt;
+        internal long? LastSuccess, LastFailure;
         internal bool WarningPending;
         internal bool WarningReported;
     }
@@ -50,7 +50,7 @@ internal sealed class GeuttunDeckSnapshots
         if (!Sessions.TryGetValue(Path.GetFullPath(deckFilePath), out var session)) return;
         lock (session)
         {
-            session.LastAttempt = null;
+            session.LastSuccess = session.LastFailure = null;
             session.WarningPending = session.WarningReported = false;
         }
     }
@@ -65,7 +65,7 @@ internal sealed class GeuttunDeckSnapshots
 
     // Called under the live file's mutex. Version copies are permanent, separate
     // from the rolling restore list. Never promote a file if its copy fails.
-    internal void ProtectUpgrade(int previous, int next)
+    internal void ProtectUpgrade(int previous, int next, Func<Stream, int> readValidatedVersion)
     {
         if (next <= previous || !File.Exists(filePath)) return;
         CheckDirectory();
@@ -78,10 +78,10 @@ internal sealed class GeuttunDeckSnapshots
             using var existing = File.OpenRead(copy);
             try
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(existing);
-                if (doc.RootElement.TryGetProperty("Version", out var value) && value.TryGetInt32(out var v) && v == previous) return;
+                // A version field alone does not make a usable recovery file.
+                if (readValidatedVersion(existing) == previous) return;
             }
-            catch (System.Text.Json.JsonException) { }
+            catch (Exception error) when (error is System.Text.Json.JsonException or InvalidDataException or ArgumentException) { }
             throw new IOException("이전 버전 백업을 확인할 수 없어 저장을 중단했습니다. 백업 폴더를 확인해 주세요.");
         }
         var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
@@ -104,9 +104,16 @@ internal sealed class GeuttunDeckSnapshots
         lock (session)
         {
             var now = clock.GetTimestamp();
-            if (!force && session.LastAttempt is { } previous &&
-                (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return;
-            session.LastAttempt = now;
+            bool written = false;
+            if (!force)
+            {
+                if (session.LastFailure is { } failed)
+                {
+                    if (clock.GetElapsedTime(failed, now) < TimeSpan.FromMinutes(1)) return;
+                }
+                else if (session.LastSuccess is { } previous &&
+                    (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return;
+            }
             try
             {
                 CheckDirectory();
@@ -127,6 +134,9 @@ internal sealed class GeuttunDeckSnapshots
                         writtenAt = existing[0].File.LastWriteTimeUtc.AddSeconds(2);
                     File.SetLastWriteTimeUtc(temporary, writtenAt);
                     File.Move(temporary, PathFor(stamp));
+                    written = true;
+                    session.LastSuccess = now;
+                    session.LastFailure = null;
                 }
                 finally { TryDelete(temporary); }
 
@@ -138,6 +148,7 @@ internal sealed class GeuttunDeckSnapshots
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or SecurityException)
             {
+                if (!written) session.LastFailure = now;
                 if (!session.WarningReported) session.WarningPending = true;
             }
         }

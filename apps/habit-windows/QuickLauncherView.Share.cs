@@ -126,12 +126,14 @@ internal sealed partial class QuickLauncherView
             const string message="새 공유 프로필을 추가했습니다.";
             ChangeConfiguration(at,()=>
             {
-                var added=store.ImportShare(at.Revision,data,targets,scan,settings.IsChecked==true,links.IsChecked==true);
+                var added=store.ImportShare(at.Revision,data,targets,scan,settings.IsChecked==true,links.IsChecked==true,at.SourceProof);
                 void RefreshBoth()
                 {
                     ReadDockAppearance();
                     LauncherWorkspaceSession.Host?.RefreshLinkedDeck();
                 }
+                ForgetEdits();
+                editTip = added.State.SourceProof;
                 lastEdit=new(added.State.Revision,()=>{ var old=added.Undo();RefreshBoth();return old; },message);
                 RefreshBoth();
                 return added.State;

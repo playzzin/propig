@@ -213,6 +213,15 @@ internal static class GeuttunDeckGroupChecks
             Check(At(0) is { Title: "내 묶음", Icon: "star" }, "멤버 추가 뒤에도 사용자가 고른 모양을 유지합니다.");
 
             Press(Slot(0));
+            var originalGroup = At(0);
+            var actions = Named<ComboBox>("키 동작");
+            actions.SelectedItem = actions.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "web"));
+            Pump();
+            Check(deck.FlushInspectorEdit() && At(0) == originalGroup && Group(store.Read()).Keys.Count == 5,
+                "주소를 작성하기 전에는 폴더와 자식 키를 그대로 보존합니다.");
+            Press(Slot(5));
+            Check(At(0) == originalGroup && Group(store.Read()).Keys.Count == 5, "작성 중인 링크를 떠나도 폴더와 하위 키는 남습니다.");
+            Press(Slot(0));
             Slot(0).Focus();
             ApplicationCommands.Copy.Execute(null, Slot(0));
             var paste = deck.RegisterFrom(6, () => clipboard);

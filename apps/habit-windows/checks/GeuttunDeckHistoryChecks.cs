@@ -23,6 +23,8 @@ internal static class GeuttunDeckHistoryChecks
             CheckRoundTrip(root.FullName);
             CheckProfileEdits(root.FullName);
             CheckExternalChange(root.FullName);
+            CheckStalePageDialog(root.FullName);
+            CheckRetiredBindings(root.FullName);
             CheckIsolation(root.FullName);
             CheckForgottenSessions(root.FullName);
             CheckExistingBackups(root.FullName);
@@ -35,6 +37,83 @@ internal static class GeuttunDeckHistoryChecks
         finally { root.Delete(recursive: true); }
         if (args[0] == "--xl-history") DesktopLayerChecks.RunOnFixtureDesktop("--xl-history-view-child");
         return true;
+    }
+
+    private static void CheckRetiredBindings(string root)
+    {
+        const string account = "preserve-gestures";
+        var old = Store(root, account);
+        var current = new GeuttunDeckStore(root, account, GeuttunDeckKind.XL);
+        var page = old.AddPage("기존 키").ActivePageId;
+        var first = Web("업무") with { Hold = new("widget", "clock") };
+        var second = Web("일정") with { Double = new("widget", "system") };
+        var hidden = Web("이전 위젯") with { Action = "widget", Target = "clock" };
+        old.SetKey(page, 2, first);
+        old.SetKey(page, 3, second);
+        old.SetKey(page, 4, hidden);
+        GeuttunDeckKey? Full(string id, int slot) => old.Read().Pages.Single(p => p.Id == id).Keys.GetValueOrDefault(slot);
+        var shown = current.Read();
+        var profile = current.ActiveProfile(shown);
+        var keys = shown.Pages.Single(p => p.Id == page).Keys;
+        Need(keys[2].Hold == null && keys[3].Double == null && !keys.ContainsKey(4), "Only installed gestures are visible.");
+        var visible = shown.Pages.Single(p => p.Id == page);
+        Need(visible.IsReserved(4) && !visible.IsReserved(5) &&
+            GeuttunDeckDropData.Plan([first, second], true, 2, 32, keys, visible.Unavailable)
+                .Select(entry => entry.Slot).SequenceEqual([5, 6]), "Batch drop skips protected older bindings.");
+        var unchanged = File.ReadAllBytes(old.FilePath);
+        try { current.SwapKeys(page, 2, 4); } catch (InvalidOperationException) { }
+        try { current.ApplySlotChanges(profile, page, [new(4, null, Web("금지"))]); } catch (InvalidOperationException) { }
+        SameFile(current, unchanged, "A hidden standalone binding is not a vacancy.");
+        var swapped = current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[3]), new(3, keys[3], keys[2])], restoring: true);
+        Need(Full(page, 2) == second && Full(page, 3) == first, "Swapping in edit mode moves both hidden gestures.");
+        current.ApplyHistory(false, swapped);
+        Need(Full(page, 2) == first && Full(page, 3) == second, "Undo moves both originals back.");
+        var restored = current.ApplyHistory(true)!.Value.State;
+        keys = restored.Pages.Single(p => p.Id == page).Keys;
+        var styled = current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[2] with { Icon = "star" }),
+            new(3, keys[3], keys[3] with { Color = "#24555B" })]);
+        var a = second with { Icon = "star" };
+        var b = first with { Color = "#24555B" };
+        Need(Full(page, 2) == a && Full(page, 3) == b && Full(page, 4) == hidden, "Batch styling keeps hidden actions.");
+        keys = styled.Pages.Single(p => p.Id == page).Keys;
+        var grouped = current.CreateGroup(profile, page, new Dictionary<int, GeuttunDeckKey?> { [2] = keys[2] });
+        var group = grouped.Pages.Single(p => p.Id == page).Keys[2];
+        var open = current.OpenGroup(profile, page, 2, group);
+        var target = open.Pages.Single(p => p.Id == group.Target).Keys[1];
+        var moved = current.MoveIntoGroup(profile, page, 3, keys[3], group.Target, 1, target);
+        Need(Full(page, 3) == a && Full(group.Target, 1) == b, "Folder entry swaps both gestures across dictionaries.");
+        current.ApplyHistory(false, moved);
+        Need(Full(page, 3) == b && Full(group.Target, 1) == a && Full(page, 4) == hidden,
+            "Folder undo restores both original bindings.");
+        Console.WriteLine("PASS retired key isolation, gesture preservation on batch style, swaps, folders, undo and redo.");
+    }
+
+    private static void CheckStalePageDialog(string root)
+    {
+        var first = Store(root, "page-dialog");
+        var second = Store(root, "page-dialog");
+        var visible = first.AddPage("회의 자료");
+        var ticket = first.BeginPageEdit(visible);
+        var page = visible.ActivePageId;
+        second.SetKey(page, 7, Web("다른 창의 편집"));
+        var before = File.ReadAllBytes(first.FilePath);
+        void Reject(Action action)
+        {
+            try { action(); throw new Exception("Stale dialog accepted."); }
+            catch (InvalidOperationException error) when (error.Message.Contains("최신 페이지")) { }
+            SameFile(first, before, "Stale page dialog keeps the newer file.");
+        }
+        Reject(() => first.RemovePage(page, ticket));
+        Reject(() => first.RenamePage(page, "이전 제목", ticket));
+        Reject(() => first.AddPage("오래된 창", ticket));
+        Reject(() => first.RemovePage(page, first.BeginPageEdit(visible)));
+        var fresh = first.BeginPageEdit(first.Read());
+        first.RemovePage(page, fresh);
+        Need(Directory.GetFiles(GeuttunDeckSnapshots.FolderFor(first.FilePath), "*.json")
+            .Any(file => File.ReadAllBytes(file).SequenceEqual(before)), "Immediate backup before page removal.");
+        Need(first.ApplyHistory(false)?.State.Pages.Single(p => p.Id == page).Keys[7].Title == "다른 창의 편집",
+            "Undo restores the current page, including the later edit.");
+        Console.WriteLine("PASS page dialog revision, stale visible layout, pre-delete backup and undo.");
     }
 
     private static void CheckProfileEdits(string root)
@@ -283,6 +362,17 @@ internal static class GeuttunDeckHistoryChecks
         try { blocked.SetKey(original.ActivePageId, 15, next.Pages.Single(p => p.Id == grid.ActivePageId).Keys[10]); }
         catch (IOException) { }
         SameFile(blocked, bytes, "A required version backup cannot silently fail.");
+        var damaged = Store(root, "damaged-version");
+        var versionOne = Seed(damaged);
+        var saved = File.ReadAllBytes(damaged.FilePath);
+        var permanent = Path.Combine(Directory.CreateDirectory(GeuttunDeckSnapshots.FolderFor(damaged.FilePath)).FullName,
+            $"xl.json.v{versionOne.Version}.bak");
+        var invalid = $"{{\"Version\":{versionOne.Version}}}";
+        File.WriteAllText(permanent, invalid);
+        try { damaged.SetKey(versionOne.ActivePageId, 15, next.Pages.Single(p => p.Id == grid.ActivePageId).Keys[10]); }
+        catch (IOException) { }
+        SameFile(damaged, saved, "A version number without intact pages is not a recovery copy.");
+        Need(File.ReadAllText(permanent) == invalid, "Preserve the original damaged copy for inspection.");
         Console.WriteLine("PASS XL previous reader compatibility, v8/v9 pre-write copies, repeat promotion and failure protection.");
     }
 
@@ -480,6 +570,16 @@ internal static class GeuttunDeckHistoryChecks
         store.SetKey("home", 10, Web("다시 저장 성공"));
         Need(store.Read().Pages[0].Keys[10].Title == "다시 저장 성공" && !store.TakeSnapshotWarning(),
             "Repeated backup failures do not repeat the session warning.");
+        var folder = GeuttunDeckSnapshots.FolderFor(store.FilePath);
+        File.Move(folder, folder + "-blocked");
+        clock.Advance(TimeSpan.FromSeconds(59));
+        store.SetKey("home", 10, Web("잠깐 대기"));
+        Need(!Directory.Exists(folder), "Do not retry IO on each keystroke during a failure.");
+        var original = File.ReadAllBytes(store.FilePath);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        store.SetKey("home", 10, Web("정상화"));
+        Need(File.ReadAllBytes(Directory.GetFiles(folder, "*.json").Single()).SequenceEqual(original),
+            "A transient failure must not prevent backups for an hour.");
         Console.WriteLine("PASS XL snapshot failures remain nonblocking and warn once per account per session.");
     }
 

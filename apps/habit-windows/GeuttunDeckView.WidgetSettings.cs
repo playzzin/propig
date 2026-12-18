@@ -199,6 +199,7 @@ internal sealed partial class GeuttunDeckView
         InspectorEmpty.Visibility = InspectorContent.Content == null ? Visibility.Visible : Visibility.Collapsed;
         InspectorEmpty.Text = "설정할 위젯을 선택하세요.";
         EmptyKeyActions.Visibility = Visibility.Collapsed;
+        InspectorTransfer.Visibility = Visibility.Collapsed;
         InspectorClear.Visibility = Visibility.Collapsed;
         SyncHistoryButtons();
         FitInspector();
