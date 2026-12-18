@@ -76,13 +76,28 @@
   <span class="sun" aria-label="일몰"><i data-draw="set"></i><span id="h-set">--:--</span></span>
   <span id="h-issue"></span>
   <span class="credit">Open-Meteo · CAMS</span>
-     <div id="h-syncbar">
+  <div id="h-syncbar">
+    <button type="button" id="h-naver" aria-haspopup="dialog" aria-controls="h-naver-menu" aria-expanded="false">
+      <span class="naver-mark" aria-hidden="true">N</span>네이버
+    </button>
     <div id="h-syncword"><span class="h-lamp"></span><span id="h-syncstamp">Google 캘린더</span></div>
     <button id="h-link" aria-label="Google 연결 설정">Google 연결</button>
     <button id="h-sync"><i data-draw="sync"></i><span id="h-sync-label">동기화</span></button>
-   </div>
-
+  </div>
 </div>
+<dialog id="h-naver-menu" aria-labelledby="h-naver-title">
+  <div class="naver-head">
+    <strong id="h-naver-title">네이버 바로가기</strong>
+    <button type="button" id="h-naver-close" aria-label="네이버 바로가기 닫기"><i data-lucide="x"></i></button>
+  </div>
+  <div class="naver-links">
+    <button type="button" data-naver="calendar"><i data-lucide="calendar-days"></i>일정</button>
+    <button type="button" data-naver="tasks"><i data-lucide="list-checks"></i>할 일</button>
+    <button type="button" data-naver="memo"><i data-lucide="sticky-note"></i>메모</button>
+    <button type="button" data-naver="mail"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 7.8 5.4a2 2 0 0 0 2.4 0L21 7"/></svg>메일</button>
+  </div>
+  <p>선택한 서비스가 기본 브라우저에서 열립니다.</p>
+</dialog>
 <div class="sheet" id="h-edit" hidden>
   <div class="edit-head"><strong id="h-caption"></strong><span id="h-origin"></span><button id="h-cancel">취소</button><button id="h-save">저장</button></div>
   <div class="edit-body">

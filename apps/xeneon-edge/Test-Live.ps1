@@ -28,6 +28,7 @@ function Get-EdgeSample {
     }
     Confirm-EdgeValue ($screen.status -eq 'running' -and $screen.monitor -eq 'XENEON EDGE' -and
         $screen.fullScreen -and $screen.Width -eq 2560 -and $screen.Height -eq 720) 'Display is not on the XENEON EDGE.'
+    Confirm-EdgeValue ($screen.railVisible -eq $true) 'The dashboard navigation rail is obscured or not ready.'
     Confirm-EdgeValue ($screen.pageCount -eq 10 -and $screen.page -in 1..10 -and
         $screen.page -eq $screen.shownPage) 'Page switch is incomplete.'
     Confirm-EdgeValue ($overlay.ready -and $overlay.host -and $overlay.monitor -and
@@ -72,6 +73,7 @@ if ($MusicCommit) {
 [PSCustomObject]@{
     Display = 'XENEON EDGE 2560x720'
     CurrentPage = $last.Screen.page
+    RailVisible = $last.Screen.railVisible
     Pages = $last.Screen.pageCount
     Decks = $last.Screen.decks.Count
     ChatVersion = $last.Overlay.version

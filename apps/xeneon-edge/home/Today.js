@@ -9,6 +9,26 @@ function mountPlanner(app, picture, condition) {
   let data={todo:{items:[],done:[]},board:{items:[],checks:[],snoozes:{}},state:'idle'};
   let loaded=false,checks=new Set(),appointments=[],calendar={},tasks=[],notes=[],habits=[],reported=false;
   const modal=$('dialog');
+  const naver=$('naver'), shortcuts=$('naver-menu');
+  naver.onclick=()=>{
+    const box=naver.getBoundingClientRect();
+    shortcuts.style.left=(box.left+box.width/2)+'px';
+    shortcuts.showModal();
+    naver.setAttribute('aria-expanded','true');
+  };
+  shortcuts.onclose=()=>naver.setAttribute('aria-expanded','false');
+  shortcuts.onkeydown=e=>e.stopPropagation();
+  $('naver-close').onclick=()=>shortcuts.close();
+  shortcuts.onclick=e=>{
+    const link=e.target.closest('button[data-naver]');
+    if(link){
+      shortcuts.close();
+      notify('naver:'+link.dataset.naver);
+    }else if(e.target===shortcuts){
+      const r=shortcuts.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shortcuts.close();
+    }
+  };
   const week=['월','화','수','목','금','토','일'];
   const quiet='0000000';
   function make(tag,cls='',text){

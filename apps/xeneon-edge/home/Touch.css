@@ -53,6 +53,20 @@
 #home #h-syncword{flex:0 1 auto;max-width:55vh;font-size:3.25vh}
 #home #h-syncbar button{height:9.2vh;min-width:22vh;padding:0 2vh;background:#06203ce0;border:1px solid #d1edff4d;border-radius:2.2vh;color:var(--ink);font-size:3.4vh}
 #home #h-syncbar #h-sync{color:var(--mint)}
+#home #h-syncbar #h-naver{gap:1.2vh;margin-right:1.8vh;font-weight:650;border-color:#64edab7a}
+#home .naver-mark{display:grid;place-items:center;width:4.5vh;height:4.5vh;border-radius:1.15vh;background:#03c75a;color:white;font:1000 3.3vh/1 "Arial Black","Segoe UI",sans-serif;letter-spacing:0;text-shadow:none}
+#home #h-naver-menu{position:fixed;inset:auto auto 14vh 50%;transform:translateX(-50%);margin:0;padding:2.5vh 3.5vh 3vh;width:91vh;border:1px solid #a2c3e96b;border-radius:4vh;background:linear-gradient(130deg,#102f4b,#101f37);box-shadow:0 2vh 9vh #00102699;color:var(--ink);font-size:4.6vh}
+#home #h-naver-menu::backdrop{background:#02132680}
+#home .naver-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:2vh}
+#home #h-naver-close{width:9vh;height:9vh;background:var(--inset);color:var(--mut)}
+#home .naver-links{display:grid;grid-template-columns:1fr 1fr;gap:2vh}
+#home .naver-links button{gap:2.5vh;height:15vh;background:var(--inset);font-weight:650;border:1px solid #c4e3ff26}
+#home .naver-links button:is(:hover,:active){background:#26526b}
+#home .naver-links svg{color:var(--blue)}
+#home [data-naver=tasks] svg{color:var(--mint)}
+#home [data-naver=memo] svg{color:var(--amber)}
+#home [data-naver=mail] svg{color:var(--coral)}
+#home #h-naver-menu p{margin:2.5vh 0 0;color:var(--mut);font-size:3.4vh;text-align:center}
 #home #h-setup{inset:4vh 48vh;border-radius:4vh;font-size:4vh;box-shadow:0 3vh 12vh #0007}
 #home .sheet{position:absolute;inset:2.7vh 4vh;display:flex;flex-direction:column;justify-content:center;gap:3vh;z-index:5;padding:4vh 6vh;border-radius:4vh;background:linear-gradient(130deg,#102b49,#101f37 80%);border:1px solid #aedbff5c;box-shadow:0 1vh 6vh #00112655}
 #home #h-dialog{inset:14vh 83vh;z-index:7;box-shadow:0 0 0 170vh #041022aa;text-align:center;gap:3vh;align-items:center}

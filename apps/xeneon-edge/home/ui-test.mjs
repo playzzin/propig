@@ -81,6 +81,24 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await count('#wk-days button',7);
   assert.deepEqual(await page.locator('#wk-days small').allTextContents(),[...'월화수목금토일']);
   assert.equal(await label('#hub-title'),'2026년 12월');
+  const shortcuts = '#h-naver-menu';
+  await count('#home-footer #h-naver',1);
+  await tap('#h-naver');
+  await count(shortcuts+'[open] [data-naver]',4);
+  await shot('naver');
+  assert(await page.evaluate(()=>[...document.querySelectorAll('#h-naver,[data-naver],#h-naver-close')].every(b=>
+    b.clientHeight>=56 && b.scrollWidth<=b.clientWidth+1 && b.querySelector('svg,.naver-mark'))));
+  await tap('#h-naver-close');
+  await count(shortcuts+'[open]',0);
+  await tap('#h-naver');await page.keyboard.press('Escape');await count(shortcuts+'[open]',0);
+  await tap('#h-naver');await page.touchscreen.tap(450,350);await count(shortcuts+'[open]',0);
+  assert.deepEqual(await page.evaluate(()=>sent.filter(s=>s.startsWith('naver:')||s==='close')),[]);
+  for(const [name,key] of [['일정','calendar'],['할 일','tasks'],['메모','memo'],['메일','mail']]){
+    await tap('#h-naver');await byName(name,shortcuts);await count(shortcuts+'[open]',0);
+    assert.equal(await page.evaluate(()=>sent.at(-1)),'naver:'+key);
+  }
+  assert.equal(await label('#hub-title'),'2026년 12월');
+  console.log('PASS Naver shortcuts, touch targets, dismiss and original calendar');
   assert.deepEqual(await page.locator('.wk-metrics b').allTextContents(),['20%','61%','보통47','좋음12']);
   const recent=[
     {id:'11223344',sender:'하늘 디자인',subject:'12월 시안 검토 요청',sent:time,unread:true},
@@ -183,7 +201,9 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   const oldWeather=structuredClone(brief);
   oldWeather.weather.hourly.time=hourly.time.slice(0,10);
   await send(oldWeather);await count('.hub-hour',1);
+  await tap('#h-naver');
   await send({type:'page',page:4,id:1});await count('#home',0);await send({type:'page',page:1,id:2});await send(brief);
+  await count(shortcuts+'[open]',0);
   await page.clock.setFixedTime(new Date('2026-12-15T00:00:00+09:00'));await page.waitForTimeout(1120);
   await count('#wk-days [data-day="2026-12-15"][aria-current=date]',1);
   await send({...brief,weather:null,air:null,calendar:null});
