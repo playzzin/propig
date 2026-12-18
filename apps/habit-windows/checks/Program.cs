@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (GeuttunShelfChecks.TryRun(args)) return;
 if (LauncherFeatureChecks.TryRun(args)) return;
 if (QuickLauncherChecks.TryRunStability(args)) return;
 if (QuickLauncherChecks.TryRun(args)) return;

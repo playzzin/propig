@@ -17,6 +17,7 @@ internal sealed partial class GeuttunDeckView
             return "";
         }
         if (!current() || state is not { } saved || Page is not { } page) return "";
+        if (ShelfOpen) return "! 보관함에서 키 페이지로 돌아간 뒤 다시 시도해 주세요.";
         if (editing || RegistrationInProgress || launching || editorDialogOpen)
         {
             const string busy = "! 키 편집이나 실행 중에는 외부 장치로 페이지를 바꾸지 않습니다.";

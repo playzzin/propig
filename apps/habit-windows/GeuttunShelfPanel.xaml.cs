@@ -1,0 +1,436 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace ProPig.Habits;
+
+internal sealed class ShelfClipboardAccess
+{
+    internal Func<IDataObject?> Read { get; init; } = Clipboard.GetDataObject;
+    internal Action<IDataObject> Write { get; init; } = data => Clipboard.SetDataObject(data, copy: true);
+    internal Func<Func<bool>, bool> Paste { get; init; } = _ => false;
+    internal Func<Window, Func<bool>, Action<string>, IDisposable> Listen { get; init; } =
+        (owner, valid, capture) => new GeuttunShelfClipboard(owner, valid, capture);
+}
+
+internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
+{
+    private readonly Window owner;
+    private readonly GeuttunShelfStore store;
+    private readonly Func<bool> current;
+    private readonly Action back;
+    private readonly ShelfClipboardAccess clipboard;
+    private readonly SemaphoreSlim updates = new(1, 1);
+    private readonly Dictionary<Guid, BitmapSource> thumbnails = [];
+    private readonly DispatcherTimer expiry = new() { Interval = TimeSpan.FromHours(1) };
+    private IDisposable? listener;
+    private ShelfState state = ShelfState.Empty;
+    private bool disposed, open, ready, changingRecord, copying, importing, copyOnly, paused;
+    private int revision, pending, pageSize = 20;
+    private long lastClick;
+    private string? storageError;
+    internal bool Images { get; private set; }
+    private bool Active => !disposed && current();
+    private bool Here => Active && open && IsVisible;
+    private bool Modal => Shade.Visibility == Visibility.Visible;
+    private bool Recording => listener != null && state.Record && !paused;
+    internal event Action<bool>? RecordingChanged;
+    private static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
+    internal GeuttunShelfPanel(Window owner, GeuttunShelfStore store, Func<bool> current, Action back, ShelfClipboardAccess access)
+    {
+        this.owner = owner;
+        this.store = store;
+        this.current = current;
+        this.back = back;
+        clipboard = access;
+        InitializeComponent();
+        owner.Deactivated += OwnerDeactivated;
+        Back.Click += (_, _) => back();
+        ImagesTab.Click += (_, _) => Open(true);
+        ClipsTab.Click += (_, _) => Open(false);
+        Mode.Click += async (_, _) =>
+        {
+            Mode.IsEnabled = false;
+            await Change(s => s with { CopyOnly = !s.CopyOnly });
+            Mode.IsEnabled = true;
+            Guide();
+        };
+        ImportClipboard.Click += (_, _) => PasteImage();
+        ImportFile.Click += (_, _) => ChooseFiles();
+        NewPhrase.Click += (_, _) => EditText(null);
+        Search.TextChanged += (_, _) =>
+        {
+            Placeholder.Visibility = Show(Search.Text.Length == 0);
+            ClearSearch.Visibility = Show(Search.Text.Length != 0);
+            if (!Images && open) RefreshList();
+        };
+        ClearSearch.Click += (_, _) => { Search.Clear(); Search.Focus(); };
+        Record.Click += (_, _) => ToggleRecording();
+        ClearHistory.Click += (_, _) =>
+        {
+            var seen = state.Texts.Where(t => !t.Pinned).ToHashSet();
+            Ask("최근 기록을 모두 지울까요?", "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다.",
+                "지우기", () => _ = Change(s => s with { Texts = s.Texts.Where(t => !seen.Contains(t)).ToArray() }, "최근 기록을 지웠어요."));
+        };
+        Pending.Click += (_, _) => RefreshList();
+        More.Click += (_, _) => { pageSize += 20; DrawTexts(); };
+        Cancel.Click += (_, _) => CloseDialog();
+        Confirm.Click += (_, _) => submit?.Invoke();
+        DialogDelete.Click += (_, _) => remove?.Invoke();
+        AllowDrop = true;
+        PreviewDragOver += HoverFiles;
+        PreviewDragLeave += (_, _) => DropHint.Visibility = Visibility.Collapsed;
+        PreviewDrop += DropFiles;
+        SizeChanged += (_, _) => Fit();
+        Scroller.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0) SizeCards(); };
+        expiry.Tick += (_, _) => { if (Active && state.Texts.Any(t => !t.Pinned)) _ = Change(); };
+        _ = Change();
+    }
+
+    // If focus went elsewhere during image decoding, a later activation must not inherit that click.
+    private void OwnerDeactivated(object? sender, EventArgs e)
+    {
+        if (copying && !writing) revision++;
+    }
+
+    private bool writing;
+
+    internal void Open(bool images)
+    {
+        if (!Active) return;
+        revision++;
+        open = true;
+        Images = images;
+        PhotoTools.Visibility = Gallery.Visibility = Show(images);
+        TextTools.Visibility = RecentsHead.Visibility = Recents.Visibility = Show(!images);
+        ImagesTab.SetResourceReference(BackgroundProperty, images ? "DeckLauncherSelected" : "DeckLauncherSlot");
+        ClipsTab.SetResourceReference(BackgroundProperty, !images ? "DeckLauncherSelected" : "DeckLauncherSlot");
+        ImagesTab.SetResourceReference(BorderBrushProperty, images ? "HabitMint" : "DeckLauncherEdge");
+        ClipsTab.SetResourceReference(BorderBrushProperty, !images ? "HabitMint" : "DeckLauncherEdge");
+        Fit();
+        RefreshList();
+        Guide();
+        (images ? ImagesTab : ClipsTab).Focus();
+        if (!ready || state.Texts.Any(t => !t.Pinned && t.At <= DateTimeOffset.UtcNow.AddDays(-ShelfState.LifetimeDays)))
+            _ = Change();
+    }
+
+    internal void Leave()
+    {
+        open = false;
+        revision++;
+        CloseDialog();
+        Search.Clear();
+        Recents.Children.Clear();
+        Pinned.Children.Clear();
+        Gallery.Children.Clear();
+        DropHint.Visibility = Visibility.Collapsed;
+        thumbnails.Clear();
+    }
+
+    private void Guide() => Say(storageError ?? (!ready ? "보관함을 여는 중이에요." : copyOnly
+        ? "항목을 누르면 복사해요. 원하는 곳에서 Ctrl+V를 누르세요."
+        : "한 번 누르면 이전 창에 붙여넣기  ·  복사 아이콘은 복사만  ·  Esc로 돌아가기"));
+
+    private void Say(string message)
+    {
+        Status.Text = message;
+        Status.ToolTip = message;
+    }
+
+    private static bool Recoverable(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException
+        or InvalidOperationException or NotSupportedException or ArgumentException or CryptographicException or JsonException
+        or ExternalException or FormatException or System.Security.SecurityException or OverflowException;
+
+    private static string Warning(Exception error) => error switch
+    {
+        InvalidOperationException e when e.Source == typeof(GeuttunShelfPanel).Assembly.GetName().Name => e.Message,
+        CryptographicException or JsonException => "보관함을 열지 못했어요. 기존 자료를 유지했습니다. Windows 계정을 확인해 주세요.",
+        ExternalException => "클립보드를 사용 중이에요. 잠시 후 다시 시도해 주세요.",
+        InvalidDataException or FormatException or NotSupportedException => "파일을 읽을 수 없어요. 원본이나 형식을 확인해 주세요.",
+        _ => "작업을 마치지 못했어요. 파일과 저장 공간을 확인하고 다시 시도해 주세요."
+    };
+
+    // The dispatcher serializes state changes in arrival order. Image decoding never blocks incoming copies.
+    private async Task Change(Func<ShelfState, ShelfState>? apply = null, string? message = null,
+        ShelfImport[]? imports = null, bool incoming = false)
+    {
+        await updates.WaitAsync();
+        try
+        {
+            if (!Active) return;
+            var result = await Task.Run(() => store.Update(apply, imports));
+            if (!Active) return;
+            var changed = incoming && !state.Texts.SequenceEqual(result.Texts);
+            state = result;
+            if (copyOnly != result.CopyOnly) { copyOnly = result.CopyOnly; Fit(); }
+            ready = true;
+            storageError = null;
+            if (imports != null && open && Images)
+                foreach (var item in imports) thumbnails[item.Info.Id] = item.Preview;
+            if (state.Texts.Length > 0) expiry.Start();
+            else expiry.Stop();
+            if ((!state.Record || paused) && listener != null)
+            {
+                listener.Dispose();
+                listener = null;
+            }
+            if (state.Record && listener == null && !paused)
+            {
+                listener = clipboard.Listen(owner, () => Active && Recording, Capture);
+            }
+            if (!open) return;
+            if (incoming)
+            {
+                if (Images || !changed) return;
+                if (Modal || Scroller.IsMouseOver || Scroller.VerticalOffset > 0 || Search.Text.Length > 0 ||
+                    Recents.IsKeyboardFocusWithin || Pinned.IsKeyboardFocusWithin)
+                {
+                    Pending.Content = $"↑  새 기록 {++pending}개 보기";
+                    Pending.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
+            Render();
+            if (message != null) Say(message);
+            else if (Status.Text == "보관함을 여는 중이에요.") Guide();
+        }
+        catch (Exception error) when (Recoverable(error))
+        {
+            storageError = Warning(error);
+            if (open && Active)
+            {
+                Render();
+                Say(paused && state.Record ? "지금은 기록을 멈췄지만 설정을 저장하지 못했어요. 다시 열기 전에 확인해 주세요." : storageError);
+            }
+        }
+        finally
+        {
+            updates.Release();
+            if (Active) RecordingChanged?.Invoke(Recording);
+        }
+    }
+
+    private void Capture(string text)
+    {
+        if (!Active || !Recording || !ShelfState.ValidText(text)) return;
+        var now = DateTimeOffset.UtcNow;
+        _ = Change(s => s.Capture(text, now), incoming: true);
+    }
+
+    private void ToggleRecording()
+    {
+        if (!ready) { _ = Change(); return; }
+        if (Recording) _ = SetRecording(false);
+        else Ask("새로 복사하는 글을 기록할까요?",
+            "지금부터 그뚠뎃을 열어 두면 다른 앱에서 복사한 글도 이 PC에 암호화해 저장합니다. 최대 100개 · 30일 보관, 고정 문구는 직접 삭제할 때까지 유지합니다. 비밀번호 등 민감한 내용도 포함될 수 있어요. 언제든 기록을 끌 수 있습니다.",
+            "동의하고 켜기", () => _ = SetRecording(true));
+    }
+
+    private async Task SetRecording(bool on)
+    {
+        if (changingRecord) return;
+        changingRecord = true;
+        paused = !on;
+        Record.IsEnabled = false;
+        if (!on) { listener?.Dispose(); listener = null; }
+        await Change(s => s with { Record = on }, on ? "지금부터 복사하는 글을 기록합니다." : "복사 기록을 껐어요.");
+        changingRecord = false;
+        Record.IsEnabled = true;
+    }
+
+    private void ChooseFiles()
+    {
+        if (!Here || importing || !ready || !Images) return;
+        var picker = new OpenFileDialog { Filter = GeuttunShelfImages.FileFilter, Multiselect = true, Title = "보관할 이미지 선택" };
+        try
+        {
+            if (picker.ShowDialog(owner) == true && Here)
+            {
+                var paths = picker.FileNames;
+                _ = Add(() => GeuttunShelfImages.FromFiles(paths));
+            }
+        }
+        catch (Exception error) when (Recoverable(error)) { Say(Warning(error)); }
+    }
+
+    private void PasteImage()
+    {
+        if (!Here || importing || !ready || !Images) return;
+        try { _ = Add(GeuttunShelfImages.FromClipboard(clipboard.Read())); }
+        catch (Exception error) when (Recoverable(error)) { Say(Warning(error)); }
+    }
+
+    private async Task Add(Func<ShelfImport[]> read)
+    {
+        if (!Here || importing || !ready || !Images || Modal) return;
+        importing = true;
+        ImportFile.IsEnabled = ImportClipboard.IsEnabled = false;
+        Say("원본 이미지를 확인하고 있어요.");
+        try
+        {
+            var images = await Task.Run(read);
+            if (!Active) return;
+            await Change(message: $"이미지 {images.Length}장을 이 PC에 저장했어요.", imports: images);
+            if (Here && Images)
+            {
+                Gallery.UpdateLayout();
+                Gallery.Children.OfType<Border>().LastOrDefault()?.BringIntoView();
+            }
+        }
+        catch (Exception error) when (Recoverable(error)) { if (Here) Say(Warning(error)); }
+        finally
+        {
+            importing = false;
+            ImportFile.IsEnabled = ImportClipboard.IsEnabled = true;
+        }
+    }
+
+    private bool CanDropFiles(DragEventArgs e) => Images && Here && !Modal && !importing && ready &&
+        e.AllowedEffects.HasFlag(DragDropEffects.Copy) && e.Data.GetDataPresent(DataFormats.FileDrop, false);
+
+    private void HoverFiles(object sender, DragEventArgs e)
+    {
+        if (!Images || Modal) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        try
+        {
+            var valid = CanDropFiles(e);
+            DropHint.Visibility = Show(valid);
+            if (valid) e.Effects = DragDropEffects.Copy;
+        }
+        catch (Exception error) when (Recoverable(error)) { DropHint.Visibility = Visibility.Collapsed; }
+    }
+
+    private void DropFiles(object sender, DragEventArgs e)
+    {
+        DropHint.Visibility = Visibility.Collapsed;
+        if (!Images || Modal) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        try
+        {
+            if (!CanDropFiles(e) || e.Data.GetData(DataFormats.FileDrop, false) is not string[] paths) return;
+            e.Effects = DragDropEffects.Copy;
+            _ = Add(() => GeuttunShelfImages.FromFiles(paths));
+        }
+        catch (Exception error) when (Recoverable(error)) { Say(Warning(error)); }
+    }
+
+    private async Task Use(object item, bool justCopy)
+    {
+        if (!Here || Modal || copying || Environment.TickCount64 - lastClick < 250) return;
+        int at = revision;
+        var before = GeuttunShelfClipboard.GetClipboardSequenceNumber();
+        bool Valid() => Here && !Modal && revision == at && (item is ShelfText t ? state.Texts.Any(x => x.Id == t.Id && x.Text == t.Text) :
+            item is ShelfPicture p && state.Pictures.Contains(p));
+        if (!Valid()) { Say("목록이 바뀌었어요. 다시 선택해 주세요."); RefreshList(); return; }
+        copying = true;
+        try
+        {
+            DataObject data;
+            if (item is ShelfPicture picture)
+            {
+                Say("원본을 불러오고 있어요.");
+                var prepared = await Task.Run(() => GeuttunShelfImages.ForPaste(store.ReadPicture(picture)));
+                data = GeuttunShelfImages.ClipboardImage(prepared.Bitmap, prepared.Png);
+            }
+            else
+            {
+                data = new DataObject();
+                data.SetText(((ShelfText)item).Text, TextDataFormat.UnicodeText);
+            }
+            if (!Valid()) return;
+            if (before != GeuttunShelfClipboard.GetClipboardSequenceNumber())
+            {
+                Say("다른 내용이 복사되어 중단했어요. 다시 선택해 주세요.");
+                return;
+            }
+            data.SetData(GeuttunShelfClipboard.OwnFormat, new MemoryStream([1]), autoConvert: false);
+            clipboard.Write(data);
+            lastClick = Environment.TickCount64;
+            var number = GeuttunShelfClipboard.GetClipboardSequenceNumber();
+            writing = true;
+            if (justCopy || copyOnly) Say("복사했어요. 원하는 곳에 Ctrl+V로 붙여넣으세요.");
+            else if (Valid() && clipboard.Paste(() => Valid() && number == GeuttunShelfClipboard.GetClipboardSequenceNumber()))
+                Say("이전 창에 붙여넣기를 요청했어요.");
+            else Say("복사했어요. 붙여넣을 창을 선택하고 Ctrl+V를 누르세요.");
+        }
+        catch (Exception error) when (Recoverable(error)) { if (Here) Say(Warning(error)); }
+        finally { copying = writing = false; }
+    }
+
+    internal void KeyInput(KeyEventArgs e)
+    {
+        if (!Here || e.Handled) return;
+        var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (key == Key.Escape)
+        {
+            e.Handled = true;
+            if (e.IsRepeat) return;
+            if (Modal) CloseDialog();
+            else if (!Images && Search.Text.Length != 0) Search.Clear();
+            else back();
+            return;
+        }
+        if (Modal) return;
+        if (key == Key.Enter && e.IsRepeat) { e.Handled = true; return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && !Images && key is Key.F or Key.K)
+        {
+            e.Handled = true;
+            Search.Focus();
+            Search.SelectAll();
+            return;
+        }
+        if (Search.IsKeyboardFocusWithin) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.V)
+        {
+            e.Handled = true;
+            if (e.IsRepeat) return;
+            if (Images) PasteImage();
+            else
+            {
+                try
+                {
+                    if (clipboard.Read()?.GetData(DataFormats.UnicodeText, false) is string value && ShelfState.ValidText(value))
+                        EditText(null, value);
+                    else Say("복사한 글이 없거나 16,384자를 넘었어요.");
+                }
+                catch (Exception error) when (Recoverable(error)) { Say(Warning(error)); }
+            }
+            return;
+        }
+        if (Keyboard.FocusedElement is not Button { Tag: ShelfPicture or ShelfText } b) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.C)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) _ = Use(b.Tag, true);
+        }
+        if (Keyboard.Modifiers == ModifierKeys.None && key is Key.Delete or Key.F2)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) Details(b.Tag);
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        owner.Deactivated -= OwnerDeactivated;
+        listener?.Dispose();
+        listener = null;
+        expiry.Stop();
+        state = ShelfState.Empty;
+        thumbnails.Clear();
+    }
+}
