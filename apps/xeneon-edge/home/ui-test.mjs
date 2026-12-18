@@ -185,18 +185,73 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await send({...selectedN,provider:'g',body:'다른 계정'});
   assert.equal(await label('#h-letter-text'),'');
   const nText='안녕하세요.\n이달의 추천 도서 목록입니다.\n<img onerror="alert()" src=x> https://example.invalid/';
-  await send({...selectedN,body:nText});
+  const files=[
+    {name:'이번 달 읽을 책.pdf',kind:'pdf',supported:true},
+    {name:'준비물.txt',kind:'text',supported:true},
+    {name:'본문 이미지 1',kind:'image',inline:true,external:true,supported:true},
+    {name:'미지원.exe',kind:'unsupported',supported:false}
+  ];
+  const canvas=await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=1480;c.height=960;
+    const ctx=c.getContext('2d');
+    ctx.fillStyle='#f9f6ee';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#195849';ctx.fillRect(0,0,25,960);
+    ctx.font='bold 36px sans-serif';ctx.fillText('책방 소식     /     12월',96,93);
+    ctx.fillStyle='#172d37';ctx.font='bold 78px sans-serif';ctx.fillText('이달의 추천 도서',96,230);
+    ctx.font='40px sans-serif';ctx.fillText('따뜻한 차와 함께 읽기 좋은 책 세 권을 소개합니다.',96,320);
+    for(let i=0;i<3;i++){
+      ctx.fillStyle=['#255d85','#287565','#ad472a'][i];ctx.fillRect(96+430*i,401,342,460);
+      ctx.fillStyle='#fff';ctx.font='bold 45px sans-serif';ctx.fillText(['눈 오는 마을','작은 숲','오후의 식탁'][i],139+430*i,515);
+    }
+    return c.toDataURL();
+  });
+  const preview=async(req,index,num=0)=>{
+    const params=(await lastMessage()).split(':');
+    assert.deepEqual(params.slice(0,4),['mail','file',req.provider,req.request]);
+    assert.deepEqual(params.slice(5),[String(index),String(num)]);
+    return {...req,preview:params[4],code:'preview',view:{image:canvas,page:num,pages:index===0?2:1}};
+  };
+  const haveFile=()=>page.waitForFunction(()=>document.querySelector('#h-media-image')?.naturalWidth>0);
+  await send({...selectedN,body:nText,files});
   assert.equal(await label('#h-letter-text'),nText);
   await count('#h-letter img,#h-letter a',0);
+  assert.ok((await lastMessage()).startsWith('mail:body:'));
+  await shot('mail-files');
+  await byName('첨부파일 보기');
+  const pdf=await preview(selectedN,0);await send(pdf);await haveFile();
+  assert.equal(await label('#h-media-count'),'1 / 2');
+  await shot('mail-pdf');
+  await tap('#h-media-next');await send(pdf);
+  await count('#h-media img',0);
+  await send(await preview(selectedN,0,1));await haveFile();
+  assert.equal(await label('#h-media-count'),'2 / 2');
+  await tap('#h-media-more');await tap('#h-media-fit');
+  assert.ok(await page.locator('#h-media-scroll').evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+  await tap('[data-file="1"]');
+  await send({...await preview(selectedN,1),view:{text:'한글 문서 <script>',page:0,pages:1}});
+  assert.equal(await label('#h-media-text'),'한글 문서 <script>');
+  await tap('[data-file="3"]');assert.match(await label('#h-media-status'),/지원하지/);
+  await tap('#h-media-back');
+  await byName('본문 이미지 보기');
+  const im=await preview(selectedN,2);await send(im);await haveFile();
+  await tap('#h-media-back');await count('#h-media img',0);await send(im);await count('#h-media img',0);
+  assert.equal(await label('#h-letter-text'),nText);
   await tap('#h-letter-back');
   assert.equal(await lastMessage(),'mail:cancel');
   await count('.mail-row',2);
   assert.equal(await page.locator('#h-letter-text').textContent(),'');
   assert.equal(await page.evaluate(()=>sent.filter(s=>s.startsWith('mail:open')).length),0);
   await tap('.mail-row:has([data-provider="네이버"])');
-  await send({...await bodyRequest('n','a'.repeat(64)),body:'개인 메일'});
+  const nInline=await bodyRequest('n','a'.repeat(64));
+  await send({...nInline,body:'',files:[{...files[2],external:false}]});
+  await send(await preview(nInline,0));
+  await page.waitForFunction(()=>document.querySelector('#h-letter-inline img')?.naturalWidth>0);
+  await shot('mail-inline');
+  assert.ok(await page.locator('#h-letter-scroll').evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth));
+  await tap('#h-letter-inline img');
+  await send(await preview(nInline,0));await haveFile();
   await send({type:'letter',code:'park'});
   await count('#h-letter[hidden]',1);assert.equal(await page.locator('#h-letter-text').textContent(),'');
+  await count('#h-letter img',0);
   await openJoint('mail');
   await byName('메일 새로고침','#hub-tools');assert.deepEqual(await page.evaluate(()=>sent.slice(-2)),['naver:refresh','mail:refresh']);
   await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{...feed.cards.mail,count:999,more:true}}}});
@@ -388,6 +443,24 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.equal(await label('.mail-row b'),'하늘 디자인');
   assert.equal(await label('.mail-row span'),'12월 시안 검토 요청');
   await shot('mail');
+  await byName('첨부','#hub-tools');assert.equal(await lastMessage(),'mail:files');
+  const sentFiles={...mail,files:[recent[0]]};
+  await send({...brief,mail:sentFiles});await count('.mail-row',1);
+  await tap('.mail-row');
+  const onlyImage=await bodyRequest('g','11223344');
+  await send({...onlyImage,body:'',files:[files[2]]});
+  await byName('본문 이미지 보기');
+  const gm=await preview(onlyImage,0);
+  await send({...gm,view:{image:'https://example.invalid/never',page:0,pages:1}});
+  await count('#h-media img',0);await count('#h-media-again[hidden]',1);
+  await tap('[data-file="0"]');await send({...await preview(onlyImage,0),code:'unavailable'});
+  await tap('#h-media-again');
+  await send(await preview(onlyImage,0));await haveFile();
+  await send({...brief,mail:{state:'account'}});
+  await count('#h-letter[hidden]',1);await count('#h-media img',0);
+  await send({...brief,mail});await byName('최근','#hub-tools');
+  await count('.mail-row',4);
+  console.log('PASS on-demand Gmail and NAVER media, paging, zoom, provider and stale-request guards');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.hub-menu button')].every(el=>
     el.clientHeight>=90&&el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1)));
   await byName('안 읽음','#hub-tools');await count('.mail-row',2);

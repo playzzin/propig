@@ -42,6 +42,26 @@ try{
   await page.evaluate(()=>history.replaceState({},'','/v2/read/0/123'));
   assert.equal(await letter('read',{...selected,title:'바뀐 제목'}),null);
   assert.deepEqual(await letter('read'),{code:'ok',body:'첫 문단\n다음 줄 강조'});
+  const filter='<a class="item svg_attachments selected">첨부파일이 있는 메일</a>';
+  const mailbox=(id,box)=>linked(id).replace('<span class="text">','<span class="mailbox_title">'+box+'</span><span class="text">');
+  await read('mail',inbox+filter+'<ul class="mail_list">'+mailbox(121,'보낸메일함')+mailbox(123,'받은메일함')+'</ul>');
+  const attached=await letter('filtered');
+  assert.equal(attached.items.length,1);
+  const target={...attached.items[0],filtered:true};
+  assert.deepEqual(await letter('open',target),{code:'opened'});
+  const pdf='https://download.mail.naver.com/sample';
+  const file='<div class="file_attachments"><li class="file_item"><a class="file_link" href="'+pdf+'"><strong class="file_title">문서</strong><span class="file_extension">.pdf</span></a></li></div>';
+  const message='<div class="mail_view_inner selected"><div class="mail_view_header"><h4 class="mail_title"><span class="text">메일 제목 신청 안내</span></h4></div>'+
+    '<div class="mail_view_body">'+file+'<div class="mail_view_contents_inner"><img width="1" data-src="https://example.invalid/pixel"><img data-src="https://example.invalid/photo.jpg">'+file+'</div></div></div>';
+  await page.setContent(message);
+  await page.evaluate(()=>history.replaceState({},'','/v2/read/-1/122'));
+  assert.equal(await letter('read',target),null);
+  await page.evaluate(()=>history.replaceState({},'','/v2/read/-1/123'));
+  const result=await letter('read',target);
+  assert.deepEqual(result.files,[{name:'문서.pdf',inline:false,url:pdf},{name:'본문 이미지 1',inline:true,url:'https://example.invalid/photo.jpg'}]);
+  await page.setContent(message.replaceAll('download.mail.naver.com','bad.invalid'));
+  assert.equal((await letter('read',target)).files.length,1);
+  console.log('PASS NAVER attachments, virtual folder -1, sender markup and image-only content');
   const task='<b>할 일 쓰기</b><b>전체 할 일</b>';
   assert.equal((await read('calendar',task+'<p>등록된 할 일이 없습니다.</p>','tasks')).count,0);
   assert.equal(await read('calendar',task,'tasks'),null);

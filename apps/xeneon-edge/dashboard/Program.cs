@@ -304,7 +304,7 @@ sealed class DashboardWindow:Form
             });
             home=new Briefing(Program.DataFolder,json=>{
                 if(ready && page==1 && !IsDisposed)core.PostWebMessageAsJson(json);
-            }){ReadMail=MailReader.Read,ReadBody=MailReader.ReadBody};
+            }){ReadMail=MailReader.Read,ReadBody=MailReader.ReadLetter,ReadFiles=MailReader.ReadFiles};
             home.InitReminders(()=>!parked&&!IsDisposed&&Visible&&Bounds==area&&Screen.FromControl(this).Bounds==area?area:null);
             photos=new PhotoAlbum(Program.DataFolder,json=>{
                 if(ready&&page==7&&!IsDisposed)core.PostWebMessageAsJson(json);

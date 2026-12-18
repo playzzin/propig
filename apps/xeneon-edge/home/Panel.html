@@ -120,14 +120,37 @@
   <div class="letter-content">
     <article id="h-letter-scroll" tabindex="0" aria-label="메일 읽기">
       <h2 id="h-letter-title" dir="auto"></h2>
+      <div id="h-letter-files" hidden></div>
       <div id="h-letter-message" role="status"></div>
       <button id="h-letter-retry" hidden>다시 불러오기</button>
       <div id="h-letter-text" dir="auto"></div>
+      <div id="h-letter-inline" hidden></div>
     </article>
     <div class="letter-steps">
       <button id="h-letter-up" aria-label="본문 위로"><i data-lucide="chevron-left" aria-hidden="true"></i></button>
       <small id="h-letter-progress"></small>
       <button id="h-letter-down" aria-label="본문 아래로"><i data-lucide="chevron-right" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="media-layout" id="h-media" hidden>
+    <div class="media-tools">
+      <button id="h-media-back"><i data-lucide="chevron-left" aria-hidden="true"></i>본문으로</button>
+      <strong id="h-media-name" dir="auto"></strong>
+      <div id="h-media-pages" hidden>
+        <button id="h-media-prev" aria-label="이전 페이지">이전</button>
+        <span id="h-media-count"></span>
+        <button id="h-media-next" aria-label="다음 페이지">다음</button>
+      </div>
+      <button id="h-media-less" aria-label="미리보기 축소">−</button>
+      <button id="h-media-fit" aria-label="화면에 맞춤">맞춤</button>
+      <button id="h-media-more" aria-label="미리보기 확대">＋</button>
+    </div>
+    <div id="h-media-list" aria-label="이 메일의 이미지와 첨부파일"></div>
+    <div class="media-canvas" id="h-media-scroll" tabindex="0">
+      <p id="h-media-status" role="status"></p>
+      <button id="h-media-again" hidden>다시 불러오기</button>
+      <div id="h-media-frame"></div>
+      <div id="h-media-text" dir="auto" hidden></div>
     </div>
   </div>
 </section>

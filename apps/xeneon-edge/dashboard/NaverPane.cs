@@ -57,10 +57,13 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         if(disposed)return;
         if(message=="mail:show"){inboxVisible=true;return;}
         if(message is "mail:cancel" or "mail:hide"){
-            if(message=="mail:hide")inboxVisible=false;
+            if(message=="mail:hide"){inboxVisible=false;feed.ClearFiles();}
             feed.CancelLetter();return;
         }
-        if(open||!inboxVisible||message.Length>125||!message.StartsWith("mail:body:n:",StringComparison.Ordinal))return;
+        if(open||!inboxVisible)return;
+        if(message=="mail:files"){feed.FindFiles();return;}
+        if(message=="mail:cancel-file"||message.StartsWith("mail:file:n:",StringComparison.Ordinal)){feed.Media(message);return;}
+        if(message.Length>125||!message.StartsWith("mail:body:n:",StringComparison.Ordinal))return;
         var parts=message.Split(':');
         if(parts.Length==5&&parts[3].Length is >0 and <=40&&parts[3].All(char.IsAsciiLetterOrDigit)&&
             parts[4].Length==64&&parts[4].All(char.IsAsciiHexDigit))feed.OpenLetter(parts[3],parts[4]);
@@ -155,7 +158,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         Report();
     }
 
-    internal static void Restrict(CoreWebView2 core)
+    internal static void Restrict(CoreWebView2 core,Action<CoreWebView2DownloadStartingEventArgs>? selected=null)
     {
         var settings=core.Settings;
         settings.IsWebMessageEnabled=false;
@@ -168,7 +171,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         settings.IsStatusBarEnabled=false;
         settings.IsSwipeNavigationEnabled=false;
         core.LaunchingExternalUriScheme+=(_,e)=>e.Cancel=true;
-        core.DownloadStarting+=(_,e)=>e.Cancel=true;
+        core.DownloadStarting+=(_,e)=>{if(selected==null)e.Cancel=true;else selected(e);};
         core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
     }
 

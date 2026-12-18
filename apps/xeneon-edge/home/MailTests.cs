@@ -68,6 +68,48 @@ internal static class MailTests
         responseId="abcdef022";await Reject("abcdef011");
         responseId="abcdef011";labels=["TRASH"];await Reject("abcdef011");
         calls.Clear();await Reject("invalid:123");check(calls.Count==0,"no lookup for malformed ID");
+        int loads=0;
+        var content=MailReader.Collect(JsonSerializer.SerializeToElement(new{mime_type="multipart/related",parts=new object[]{
+            new{mime_type="text/html",body=new{content="<img src='cid:logo'><img src='https://cdn.example.org/banner'><img width=1 src='https://cdn.example.org/pixel'><img src='file:///private'>"}},
+            new{mime_type="image/png",headers=new[]{new{name="Content-ID",value="<logo>"}},body=new{base64_url_content="YWJj"}},
+            new{mime_type="application/pdf",filename="첨부.pdf",body=new{attachment_id="private"}},
+            new{mime_type="application/octet-stream",filename="실행.exe",body=new{attachment_id="never"}}
+        }}),(route,kind,token)=>{loads++;return Task.FromResult<byte[]>([1]);});
+        check(content.Body==""&&content.Files.Length==4&&loads==0,"image-only mail, discard tracking pixel and file URLs, no eager downloads");
+        check(content.Files[0].Kind=="pdf"&&content.Files[1].Kind=="unsupported"&&content.Files[2].Inline&&
+              content.Files[3].Remote&&content.Files[3].Inline,"attachment and inline classification");
+        check(System.Text.Encoding.ASCII.GetString(await content.Files[2].Load!(default))=="abc","decode inline MIME image");
+        var media=new MailMedia();
+        var info=JsonSerializer.Serialize(media.Open("req",content.Files));
+        check(!info.Contains("private")&&!info.Contains("example.org")&&!info.Contains("YWJj"),"no signed URLs, IDs or bytes in metadata");
+        media.Handle("mail:file:g:wrong:id:0:0","g",_=>throw new Exception("stale file"));
+        media.Handle("mail:file:n:req:id:0:0","g",_=>throw new Exception("wrong account"));
+        media.Handle("mail:file:g:req:id:8:0","g",_=>throw new Exception("invalid slot"));
+        media.Close();media.Handle("mail:file:g:req:id:0:0","g",_=>throw new Exception("closed file"));
+        check(loads==0,"reject mismatched and closed file requests");
+        const string mime="Content-Type: multipart/mixed;\r\n boundary=\"box\"\r\n\r\n--box\r\nContent-Type: text/plain\r\n\r\nplain\r\n--box\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--box--\r\n";
+        check(MailReader.Extract(mime,[1],"application/pdf").AsSpan().SequenceEqual("%PDF-"u8),"decode selected MIME part");
+        try{MailReader.Extract(mime,[0],"application/pdf");throw new Exception("MIME mismatch");}
+        catch(InvalidDataException){check(true,"block mismatched attachment");}
+        check(MailMedia.Inline("http://example.invalid/","url")==null&&MailMedia.Inline("https://127.0.0.1/","url")==null&&
+            MailMedia.Inline("https://user@example.org/x","url")==null&&MailMedia.Inline("https://internal.local/path","url")==null,"reject local and credentialed URLs");
+        check(new[]{"127.0.0.1","10.1.2.3","172.16.1.1","192.168.1.1","169.254.169.254","::1"}.All(ip=>!MailMedia.Public(System.Net.IPAddress.Parse(ip))),"prevent local image fetches");
+        var note=await MailMedia.Render(new("표.csv",false,false,null),System.Text.Encoding.UTF8.GetBytes("가,나\n1,2"),0,default);
+        check(note.text=="가,나\n1,2"&&note.image==null,"text file preview");
+        using var doc=new MemoryStream();
+        using(var zip=new System.IO.Compression.ZipArchive(doc,System.IO.Compression.ZipArchiveMode.Create,true)){
+            using var writer=new StreamWriter(zip.CreateEntry("word/document.xml").Open());
+            writer.Write("<body><p><t>안녕하세요.</t></p></body>");
+        }
+        check(MailMedia.DocumentText(".docx",doc.ToArray())=="안녕하세요.","safe Office text preview");
+        var image=await MailMedia.Render(new("a.png",false,false,null),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="),0,default);
+        check(image.image?.StartsWith("data:image/png;base64,")==true&&image.pages==1,"decode and re-encode raster image");
+        var gate=new TaskCompletionSource<byte[]>();
+        bool sent=false;
+        media.Open("active",[new("안내.txt",false,false,_=>gate.Task)]);
+        media.Handle("mail:file:g:active:test:0:0","g",_=>sent=true);
+        media.Close();gate.SetResult([1,2,3]);await Task.Yield();
+        check(!sent,"cancel file when closing a letter");
         calls.Clear();count=0;
         data=await MailReader.Fetch(Fake,expected);
         check(data.count==0&&!data.unread.Any()&&calls.Count==3,"no extra search when inbox has no unread messages");

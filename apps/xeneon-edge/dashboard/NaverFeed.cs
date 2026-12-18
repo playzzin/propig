@@ -42,12 +42,12 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
 
     void Publish()
     {
-        if(!disposed)post(new {type="naver",feed=new {state,updated,cards,busy,selected,wanted}});
+        if(!disposed)post(new {type="naver",feed=new {state,updated,cards,busy,selected,wanted,files=withFiles?.items,fileError}});
     }
 
     public void SignedOut()
     {
-        generation++;
+        generation++;CancelLetter();ClearFiles();
         ticket=null;selected=null;wanted=queued=null;
         state="login";
         updated=null;
@@ -240,16 +240,21 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
     }
 
     int letterVersion;
-    sealed record LetterResult(string code,string? body=null);
-    public void CancelLetter()=>letterVersion++;
+    sealed record LetterResult(string code,string? body=null,LetterFile[]? files=null);
+    public void CancelLetter(){letterVersion++;media.Close();}
     public async void OpenLetter(string request,string key)
     {
+        media.Close();
         int version=++letterVersion,current=generation;
         bool Live()=>!disposed&&owner.Visible&&current==generation&&version==letterVersion;
-        void Reply(string code,string? body=null){
-            if(Live())post(new {type="letter",provider="n",request,code,body});
+        void Reply(string code,string? body=null,LetterFile[]? files=null){
+            if(Live())post(new {type="letter",provider="n",request,code,body,
+                files=code=="ok"?media.Open(request,Describe(files)):null});
         }
-        if(!cards.TryGetValue("mail",out var card)||card.items.Count(i=>i.key==key)!=1){
+        cards.TryGetValue("mail",out var card);
+        bool filtered=card?.items.Any(i=>i.key==key)!=true;
+        if(filtered)card=withFiles;
+        if(card==null||card.items.Count(i=>i.key==key)!=1){
             Reply("changed");return;
         }
         var original=card.items.First(i=>i.key==key);
@@ -277,13 +282,19 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
             if(IsLogin(core.Source)){SignedOut();return;}
             if(fresh==null){Reply("unavailable");return;}
             Retain("mail",fresh);
+            if(filtered){
+                fresh=await AttachmentList(core,Live);
+                if(!Live())return;
+                if(fresh==null){Reply("unavailable");return;}
+                withFiles=fresh;
+            }
             var rows=fresh.items.Where(i=>i.anchor==original.anchor&&i.title==original.title&&i.detail==original.detail).ToArray();
             if(rows.Length!=1){Reply("changed");return;}
             async Task<LetterResult?> StepAsync(string stage){
                 if(!Live()||!NaverPane.Allowed(core.Source)||new Uri(core.Source).IdnHost!="mail.naver.com")return null;
-                var args=JsonSerializer.Serialize(new {stage,original.anchor,original.title,original.detail});
+                var args=JsonSerializer.Serialize(new {stage,filtered,original.anchor,original.title,original.detail});
                 var raw=await core.ExecuteScriptAsync("("+Reader.Value+")('mail',null,"+args+")").WaitAsync(TimeSpan.FromSeconds(5));
-                if(!Live()||raw=="null"||raw.Length>2600000)return null;
+                if(!Live()||raw=="null"||raw.Length>4600000)return null;
                 return JsonSerializer.Deserialize<LetterResult>(raw);
             }
             if((await StepAsync("open"))?.code!="opened"){Reply("changed");return;}
@@ -294,8 +305,8 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
                 if(!Live())return;
                 if(IsLogin(core.Source)){SignedOut();return;}
                 var result=await StepAsync("read");
-                if(result is {code:"ok",body.Length:>0 and <401000}){
-                    Reply("ok",result.body);return;
+                if(result is {code:"ok",body.Length:<401000}&&(result.body.Length>0||result.files?.Length>0)){
+                    Reply("ok",result.body,result.files);return;
                 }
                 empty=result?.code=="empty";
             }
@@ -315,7 +326,7 @@ sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
     public void Dispose()
     {
         disposed=true;
-        generation++;
+        generation++;CancelLetter();ClearFiles();
         cards.Clear();selected=null;ticket=null;
         reader?.Dispose();reader=null;
     }

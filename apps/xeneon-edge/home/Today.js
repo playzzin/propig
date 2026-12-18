@@ -523,6 +523,144 @@ function mountPlanner(app, picture, condition) {
   }
   const letter=$('letter'),pageText=$('letter-scroll');
   let opened=null,letterTimer,size=4.2;
+  const media=$('media'),fileList=$('media-list'),filePane=$('media-scroll'),filePills=$('letter-files');
+  let fileView=null,fileTimer;
+  const ticket=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+  function clearFile(){
+    clearTimeout(fileTimer);
+    $('media-frame').replaceChildren();
+    $('media-text').replaceChildren();$('media-text').hidden=true;
+    $('media-pages').hidden=true;$('media-again').hidden=true;
+    $('media-status').textContent='';
+    filePane.scrollTop=filePane.scrollLeft=0;
+  }
+  function exitFile(){
+    if(!fileView)return;
+    if(!disposed)notify('mail:cancel-file');
+    fileView=null;clearFile();media.hidden=true;
+    $('media-name').replaceChildren();fileList.replaceChildren();
+    if(opened&&!disposed){pageText.scrollTop=opened.scroll||0;measureLetter();$('letter-back').focus({preventScroll:true});}
+  }
+  const invalidate=()=>{if(fileView&&opened)fileError('unavailable');};
+  function fileError(code){
+    if(!fileView)return;
+    clearTimeout(fileTimer);fileView.token=null;
+    const reason={
+      unsupported:'이 형식은 미리보기를 지원하지 않아요.',
+      large:'미리보기 용량을 초과했어요. 파일은 20MB까지 열 수 있습니다.'
+    };
+    $('media-status').textContent=reason[code]||'미리보기를 불러오지 못했어요.\n보호된 문서이거나 이미지 주소가 만료됐을 수 있습니다.';
+    $('media-again').hidden=!!reason[code];
+  }
+  function zoomFile(value){
+    if(!fileView)return;
+    const frame=$('media-frame').firstElementChild;
+    const factor=fileView.zoom=Math.max(.5,Math.min(5,value));
+    $('media-less').disabled=factor<=.5;$('media-more').disabled=factor>=5;
+    if(frame&&frame.naturalWidth){
+      const fit=Math.min(filePane.clientWidth/frame.naturalWidth,filePane.clientHeight/frame.naturalHeight);
+      const readable=Math.min(filePane.clientWidth*.91,Math.max(frame.naturalWidth,frame.naturalWidth*fit));
+      const width=value===0?frame.naturalWidth*fit:readable*factor;
+      frame.style.width=Math.floor(width)+'px';
+      fileView.zoom=width/readable;
+    }
+    $('media-text').style.fontSize=(4.1*(value===0?1:factor))+'vh';
+  }
+  function displayFile(d){
+    if(!fileView||!fileView.token||d.preview!==fileView.token||d.request!==opened?.request||d.provider!==opened.provider)return;
+    clearTimeout(fileTimer);fileView.token=null;
+    if(d.code!=='preview'||!d.view){fileError(d.code);return;}
+    const {image,text,page,pages}=d.view;
+    if(page!==fileView.page||!Number.isInteger(pages)||pages<=page){fileError('unavailable');return;}
+    $('media-status').textContent='';
+    if(typeof image==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(image)){
+      const img=make('img');img.id='h-media-image';img.alt=opened.files[fileView.index].name;img.draggable=false;
+      img.onload=()=>{if(img.isConnected&&fileView)zoomFile(fileView.zoom);};
+      img.onerror=()=>{if(img.isConnected)invalidate();};
+      $('media-frame').replaceChildren(img);img.src=image;
+    }else if(typeof text==='string'&&text.trim()){
+      $('media-text').textContent=text;$('media-text').hidden=false;zoomFile(fileView.zoom);
+    }else{fileError('unsupported');return;}
+    $('media-pages').hidden=pages<=1;
+    $('media-prev').disabled=page<=0;$('media-next').disabled=page+1>=pages;
+    $('media-count').textContent=(page+1)+' / '+pages;
+  }
+  function openFile(index,page=0){
+    const file=opened?.files?.[index];
+    if(!file)return;
+    if(!fileView)opened.scroll=pageText.scrollTop;
+    if(opened.inlineToken){opened.inlineToken=null;$('letter-inline').hidden=true;}
+    const previous=fileView;
+    const token=ticket();
+    fileView={index,page,token,zoom:previous?.index===index?previous.zoom:1};
+    clearFile();media.hidden=false;
+    $('media-name').textContent=file.name;
+    if(!previous){
+      fileList.replaceChildren();
+      for(const group of [false,true]){
+        const items=opened.files.map((entry,i)=>({entry,i})).filter(({entry})=>!!entry.inline===group);
+        if(!items.length)continue;
+        fileList.append(make('small','',(group?'본문 이미지':'첨부파일')+'  '+items.length));
+        for(const {entry,i} of items){
+          const label=make('span','',entry.name);label.dir='auto';
+          const badge=entry.kind==='pdf'?'PDF':entry.kind==='image'?'IMG':entry.kind==='text'?'문서':'파일';
+          const button=btn('',entry.name,()=>openFile(i),make('b','',badge),label);
+          button.dataset.file=i;fileList.append(button);
+        }
+      }
+    }
+    for(const el of fileList.querySelectorAll('[data-file]')){
+      const selected=+el.dataset.file===index;el.setAttribute('aria-pressed',String(selected));
+      if(selected)el.scrollIntoView({block:'nearest'});
+    }
+    $('media-back').focus({preventScroll:true});
+    if(!file.supported){notify('mail:cancel-file');fileError('unsupported');return;}
+    $('media-status').textContent=file.external?'외부 이미지를 불러오고 있어요…':'미리보기를 불러오고 있어요…';
+    fileTimer=setTimeout(()=>{
+      if(fileView?.token===token){notify('mail:cancel-file');fileError('unavailable');}
+    },85000);
+    notify(['mail','file',opened.provider,opened.request,token,index,page].join(':'));
+  }
+  $('media-back').onclick=exitFile;
+  $('media-less').onclick=()=>zoomFile(fileView.zoom-.25);
+  $('media-more').onclick=()=>zoomFile(fileView.zoom+.25);
+  $('media-fit').onclick=()=>{zoomFile(0);filePane.scrollTop=filePane.scrollLeft=0;};
+  $('media-prev').onclick=()=>openFile(fileView.index,fileView.page-1);
+  $('media-next').onclick=()=>openFile(fileView.index,fileView.page+1);
+  $('media-again').onclick=()=>openFile(fileView.index,fileView.page);
+  // Keep images embedded in image-only mail visible. External requests
+  // still require an explicit tap, even if the message has no text.
+  function inlinePhoto(d){
+    if(!opened||!opened.inlineToken||opened.inlineToken!==d.preview||
+       d.request!==opened.request||d.provider!==opened.provider)return false;
+    const box=$('letter-inline'),index=opened.inlineIndex;
+    opened.inlineToken=null;box.replaceChildren();box.hidden=true;
+    const source=d.view?.image;
+    if(d.code==='preview'&&typeof source==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(source)){
+      const img=make('img');
+      img.draggable=false;img.alt=opened.files[index].name;
+      img.onload=()=>{if(img.isConnected)measureLetter();};
+      img.onerror=()=>{if(img.isConnected){box.hidden=true;measureLetter();}};
+      img.onclick=()=>openFile(index);box.append(img);
+      box.hidden=false;img.src=source;
+    }
+    measureLetter();return true;
+  }
+  function showFiles(files){
+    filePills.replaceChildren();filePills.hidden=!files.length;
+    $('letter-inline').replaceChildren();$('letter-inline').hidden=true;
+    const count=files.filter(f=>!f.inline).length;
+    if(count){
+      const first=files.findIndex(f=>!f.inline);
+      const name=(count>1?'첨부 '+count+'개':'첨부')+'  ·  '+files[first].name;
+      filePills.append(btn('','첨부파일 보기',()=>openFile(first),make('span','',name)));
+    }
+    if(files.length>count){
+      const first=files.findIndex(f=>f.inline);
+      filePills.append(btn('','본문 이미지 보기',()=>openFile(first),'본문 이미지 '+(files.length-count)+'장 보기'));
+    }
+    if(files.some(f=>f.external))filePills.append(make('small','','외부 이미지를 열면 발신자가 열람 사실을 알 수 있어요.'));
+  }
   function measureLetter(){
     if(!opened||disposed)return;
     const max=pageText.scrollHeight-pageText.clientHeight;
@@ -546,21 +684,23 @@ function mountPlanner(app, picture, condition) {
   }
   function closeLetter(){
     if(!opened)return;
-    opened=null;clearTimeout(letterTimer);
+    opened=null;exitFile();clearTimeout(letterTimer);showFiles([]);
     if(!disposed)notify('mail:cancel');
     letter.hidden=true;
     for(const id of ['source','sender','time','title','message','text'])$('letter-'+id).replaceChildren();
     get('.hub-grid').inert=false;get('#home-footer').inert=false;
   }
   $('letter-back').onclick=closeLetter;
-  letter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeLetter();}};
+  letter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(fileView)exitFile();else closeLetter();}};
   function letterResult(d){
     if(!opened||opened.request!==d.request||opened.provider!==d.provider||!opened.waiting)return;
     clearTimeout(letterTimer);opened.waiting=false;
-    const ok=d.code==='ok'&&typeof d.body==='string'&&!!d.body.trim();
+    opened.files=d.code==='ok'&&Array.isArray(d.files)?d.files:[];
+    showFiles(opened.files);
+    const ok=d.code==='ok'&&typeof d.body==='string'&&(!!d.body.trim()||opened.files.length>0);
     const reason={
       changed:'메일 목록이 바뀌었어요. 목록에서 다시 선택하세요.',
-      empty:'표시할 텍스트가 없어요. 이미지나 첨부파일만 있는 메일일 수 있습니다.',
+      empty:'표시할 본문이나 파일이 없어요.',
       busy:'다른 항목을 동기화하고 있어요. 잠시 후 다시 시도하세요.',
       account:'연결된 메일 계정을 확인하세요.'
     };
@@ -568,12 +708,20 @@ function mountPlanner(app, picture, condition) {
     $('letter-retry').hidden=ok||['empty','changed','account'].includes(d.code);
     // Untrusted message data never becomes a link, HTML or an executable action.
     $('letter-text').textContent=ok?d.body:'';
+    if(ok&&!d.body.trim()){
+      const index=opened.files.findIndex(f=>f.inline&&!f.external&&f.kind==='image'&&f.supported);
+      if(index>=0){
+        opened.inlineIndex=index;opened.inlineToken=ticket();
+        $('letter-inline').hidden=false;$('letter-inline').textContent='본문 이미지를 불러오고 있어요…';
+        notify(['mail','file',opened.provider,opened.request,opened.inlineToken,index,0].join(':'));
+      }
+    }
     measureLetter();
   }
   function requestLetter(){
     if(!opened||opened.waiting)return;
     const {id,provider}=opened;
-    const request=Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+    const request=ticket();
     opened.request=request;opened.waiting=true;
     $('letter-retry').hidden=true;
     $('letter-message').textContent='본문을 불러오고 있어요…';
@@ -711,6 +859,7 @@ function mountPlanner(app, picture, condition) {
         (feed.wanted!==state.month.slice(0,7)||!monthCard(state.month))&&
         (feed.wanted||state.month!==monthOf(today)))notify('naver:month:'+state.month.slice(0,7));
     if(isMail&&patch.view==='mail')notify('mail:show');
+    if(isMail&&patch.mailTab==='files')notify('mail:files');
     if(wasMail&&!isMail){closeLetter();notify('mail:hide');}
     draw(true);
   }
@@ -1231,8 +1380,10 @@ function mountPlanner(app, picture, condition) {
   }
   function mailList(){
     const mail=data.mail;
-    switches('mailTab',[['recent','최근'],['unread','안 읽음']]);
+    const filtered=state.mailTab==='files';
+    switches('mailTab',[['recent','최근'],['unread','안 읽음'],['files','첨부']]);
     const refresh=btn('mail-refresh','메일 새로고침',()=>{
+      if(filtered){notify('mail:files');return;}
       if(linkedNaver()&&!feed.busy)notify('naver:refresh');
       notify('mail:refresh');
     });
@@ -1246,14 +1397,21 @@ function mountPlanner(app, picture, condition) {
       account:'Gmail과 일정의 Google 계정이 달라요.\nCodex의 Gmail 연결을 확인해 주세요.'
     }[mail?.state];
     const card=feed?.cards.mail,rows=mail?.[state.mailTab];
-    const nRows=card?.items.filter(i=>state.mailTab!=='unread'||i.unread)||[];
-    if(issue||!rows){
+    const nRows=filtered?(feed?.files||[]):card?.items.filter(i=>state.mailTab!=='unread'||i.unread)||[];
+    if(filtered){
+      const waiting=[];
+      if(!rows&&!issue)waiting.push(mail?.fileError?'Gmail 조회 실패':'Gmail 확인 중');
+      if(card&&!feed?.files)waiting.push(feed?.fileError?'네이버 조회 실패':'네이버 확인 중');
+      if(waiting.length)body.append(make('small','source-notice',waiting.join('  ·  ')));
+      if(!nRows.length&&!rows?.length&&waiting.length)return;
+    }
+    if(issue||(!rows&&!filtered)){
       if(!nRows.length){empty(issue||'Gmail을 확인하고 있어요.');return;}
       body.append(make('small','source-notice',issue||'Gmail을 확인하고 있어요.'));
     }
     if(sourceNotice('mail',card)&&!rows?.length)return;
     if(!rows?.length&&!nRows.length){
-      empty(state.mailTab==='unread'?'목록에 안 읽은 메일이 없어요.':'받은 메일이 없어요.');return;
+      empty(filtered?'첨부파일이 있는 받은 메일이 없어요.':state.mailTab==='unread'?'목록에 안 읽은 메일이 없어요.':'받은 메일이 없어요.');return;
     }
     // NAVER's list uses a clock for today and short dates for older mail.
     // Missing dates stay in provider order below the dated messages.
@@ -1302,12 +1460,13 @@ function mountPlanner(app, picture, condition) {
     if(disposed)return;
     if(d.type==='letter'){
       if(d.code==='park'){if(state.view==='mail')change({view:'calendar'});}
+      else if(d.preview){if(!inlinePhoto(d))displayFile(d);}
       else letterResult(d);
       return;
     }
     if(d.type==='naver'){if(d.result)nResult(d.result);else if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
-    if(opened?.provider==='g'&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===opened.id))closeLetter();
+    if(opened?.provider==='g'&&![...(d.mail?.recent||[]),...(d.mail?.unread||[]),...(d.mail?.files||[])].some(m=>m.id===opened.id))closeLetter();
     ingest();
     if(d.receipt&&d.receipt===pending?.id){
       clearTimeout(sendTimer);const done=pending.after;pending=null;

@@ -43,18 +43,19 @@ static class CloudTests
                 [new("1234abcd","Fixture","Test subject",null,true)],[],DateTimeOffset.Now));
         }
         var letters=new List<JsonElement>();
-        var slow=new TaskCompletionSource<string>();
+        var slow=new TaskCompletionSource<MailContent>();
         int opened=0;
-        Task<string> FakeBody(string folder,string account,string id,CancellationToken stop){
+        Task<MailContent> FakeBody(string folder,string account,string id,CancellationToken stop){
             Expect(id=="1234abcd"&&account==GoogleTasksLogin.IdentityHash("person@example.test"),"open current mailbox item");
-            return ++opened==1?Task.FromResult("Private fixture"):slow.Task;
+            return ++opened==1?Task.FromResult(new MailContent("Private fixture",[])):slow.Task;
         }
         using var home=new Briefing(root,json=>{
             var d=JsonSerializer.Deserialize<JsonElement>(json);
             if(d.GetProperty("type").GetString()=="letter"){letters.Add(d);return;}
             if(d.GetProperty("type").GetString()!="brief")return;
             view=d;if(d.GetProperty("receipt").GetString() is string r)receipts[r]=d.GetProperty("refusal").GetString();
-        }){ReadMail=FakeMail,ReadBody=FakeBody};
+        }){ReadMail=FakeMail,ReadBody=FakeBody,
+            ReadFiles=(_,_,_)=>Task.FromResult<MailHeader[]>([new("9876ffab","Test","Test file",null,false)])};
         async Task Until(Func<bool> done,string what,int seconds=12){
             var end=DateTime.UtcNow.AddSeconds(seconds);
             while(!done()){if(DateTime.UtcNow>end)throw new Exception("timeout: "+what);await Task.Delay(20);}
@@ -78,6 +79,9 @@ static class CloudTests
         Expect(Mail().GetProperty("count").GetInt32()==42&&Mail().GetProperty("recent").ValueKind==JsonValueKind.Null,"count only on home");
         home.MailMessage("mail:show");
         Expect(Mail().GetProperty("recent").GetArrayLength()==1&&!view.GetRawText().Contains("person@example.test"),"headers on request only");
+        Expect(Mail().GetProperty("files").ValueKind==JsonValueKind.Null,"no automatic attachment search");
+        home.MailMessage("mail:files");
+        Expect(Mail().GetProperty("files").GetArrayLength()==1&&Mail().GetProperty("recent").GetArrayLength()==1,"separate inbox and file results");
         home.MailMessage("mail:body:g:first:deadbeef");
         Expect(opened==0&&letters.Single().GetProperty("code").GetString()=="changed","block missing header");
         home.MailMessage("mail:body:g:second:1234abcd");
@@ -85,7 +89,7 @@ static class CloudTests
             letters[1].GetProperty("body").GetString()=="Private fixture","body delivered separately");
         Expect(!view.GetRawText().Contains("Private fixture")&&!JsonSerializer.Serialize(home.Status).Contains("Private fixture"),"body stays out of snapshots");
         home.MailMessage("mail:body:g:third:1234abcd");home.MailMessage("mail:cancel");
-        slow.SetResult("Too late");await Task.Yield();
+        slow.SetResult(new("Too late",[]));await Task.Yield();
         Expect(letters.Count==2&&opened==2,"suppress cancelled reply");
         home.MailMessage("mail:hide");home.MailMessage("mail:refresh");
         home.MailMessage("mail:body:g:hidden:1234abcd");

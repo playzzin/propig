@@ -6,7 +6,15 @@ namespace XeneonDashboard;
 sealed partial class Briefing
 {
     internal Func<string,string,CancellationToken,Task<MailSnapshot>>? ReadMail {get;init;}
-    internal Func<string,string,string,CancellationToken,Task<string>>? ReadBody {get;init;}
+    internal Func<string,string,string,CancellationToken,Task<MailContent>>? ReadBody {get;init;}
+    internal Func<string,string,CancellationToken,Task<MailHeader[]>>? ReadFiles {get;init;}
+    readonly MailMedia media=new();
+    MailHeader[]? fileHeaders;
+    string? fileAccount;
+    CancellationTokenSource? fileQuery;
+    bool fileError,filesWhenReady;
+    bool Listed(string id)=>CurrentInbox!=null&&(CurrentInbox.Contains(id)||
+        (fileAccount==MailAccount&&fileHeaders?.Any(m=>m.id==id)==true));
     CancellationTokenSource? letterRequest;
     MailSnapshot? inbox;
     CancellationTokenSource? mailRequest;
@@ -21,12 +29,13 @@ sealed partial class Briefing
         var snapshot=CurrentInbox;
         return new {
             state=MailState,count=snapshot?.count,updated=snapshot?.updated,
-            recent=showMail?snapshot?.recent:null,unread=showMail?snapshot?.unread:null
+            recent=showMail?snapshot?.recent:null,unread=showMail?snapshot?.unread:null,
+            files=showMail&&snapshot!=null&&fileAccount==MailAccount?fileHeaders:null,fileError
         };
     }
     void PauseMail()
     {
-        showMail=false;
+        showMail=false;filesWhenReady=false;media.Close();fileQuery?.Cancel();fileHeaders=null;
         letterRequest?.Cancel();
         mailRequest?.Cancel();
         if(mailRequest!=null)nextMail=default;
@@ -36,13 +45,19 @@ sealed partial class Briefing
         if(!enabled||disposed)return;
         if(message is "mail:hide" or "mail:cancel"){
             letterRequest?.Cancel();
-            if(message=="mail:hide")showMail=false;
+            media.Close();
+            if(message=="mail:hide"){showMail=false;filesWhenReady=false;fileQuery?.Cancel();fileHeaders=null;}
             return;
         }
         if(message=="mail:show"){
             showMail=true;Publish();RefreshMail();return;
         }
         if(!showMail)return;
+        if(message=="mail:files"){FindFiles();return;}
+        if(message=="mail:cancel-file"||message.StartsWith("mail:file:g:",StringComparison.Ordinal)){
+            if(CurrentInbox!=null)media.Handle(message,"g",data=>{if(enabled&&!disposed&&showMail&&CurrentInbox!=null)send(JsonSerializer.Serialize(data));});
+            return;
+        }
         if(message=="mail:refresh"){
             if(DateTimeOffset.UtcNow>=manualMail)RefreshMail(true);
             else Feedback("잠시 후 다시 확인해 주세요.");
@@ -53,20 +68,42 @@ sealed partial class Briefing
         if(parts.Length!=5||parts[3].Length is <1 or >40||!parts[3].All(char.IsAsciiLetterOrDigit))return;
         OpenLetter(parts[3],parts[4]);
     }
+    async void FindFiles(){
+        if(ReadFiles==null||fileQuery is {IsCancellationRequested:false})return;
+        if(CurrentInbox==null||MailAccount is not {} account){
+            filesWhenReady=true;
+            if(mailRequest==null)RefreshMail();
+            return;
+        }
+        filesWhenReady=false;
+        using var query=fileQuery=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        fileAccount=account;fileError=false;fileHeaders=null;Publish();
+        try{
+            var rows=await ReadFiles(dir,account,query.Token);
+            if(query==fileQuery&&!query.IsCancellationRequested&&MailAccount==account)fileHeaders=rows;
+        }catch{if(query==fileQuery)fileError=true;}
+        finally{
+            if(query==fileQuery){fileQuery=null;if(!disposed&&enabled&&showMail)Publish();}
+        }
+    }
     async void OpenLetter(string request,string id)
     {
         letterRequest?.Cancel();
-        void Reply(string code,string? body=null){
-            if(!disposed&&enabled&&showMail)send(JsonSerializer.Serialize(new{type="letter",provider="g",request,code,body}));
+        media.Close();
+        void Reply(string code,MailContent? content=null){
+            if(!disposed&&enabled&&showMail)send(JsonSerializer.Serialize(new{
+                type="letter",provider="g",request,code,body=content?.Body,
+                files=content==null?null:media.Open(request,content.Files)
+            }));
         }
-        if(ReadBody==null||MailAccount is not {} account||CurrentInbox?.Contains(id)!=true){Reply("changed");return;}
+        if(ReadBody==null||MailAccount is not {} account||!Listed(id)){Reply("changed");return;}
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         letterRequest=pending;
         string code="unavailable";
-        string? text=null;
+        MailContent? content=null;
         try{
-            text=await ReadBody(dir,account,id,pending.Token);
-            code=string.IsNullOrWhiteSpace(text)?"empty":"ok";
+            content=await ReadBody(dir,account,id,pending.Token);
+            code=string.IsNullOrWhiteSpace(content.Body)&&content.Files.Length==0?"empty":"ok";
         }catch(Exception ex){
             code=ex switch{
                 MailReader.AccountMismatch or UnauthorizedAccessException=>"account",
@@ -76,8 +113,8 @@ sealed partial class Briefing
             if(letterRequest==pending)letterRequest=null;
         }
         if(pending.IsCancellationRequested||disposed||!enabled||!showMail)return;
-        if(account!=MailAccount||CurrentInbox?.Contains(id)!=true){Reply("changed");return;}
-        Reply(code,code=="ok"?text:null);
+        if(account!=MailAccount||!Listed(id)){Reply("changed");return;}
+        Reply(code,code=="ok"?content:null);
     }
 
     async void RefreshMail(bool manual=false)
@@ -95,6 +132,7 @@ sealed partial class Briefing
             mailState="ready";
         }catch(Exception error){
             if(pending.IsCancellationRequested)return;
+            media.Close();fileHeaders=null;
             // Don't keep another account's headers visible after sign-out, revocation or a failed check.
             inbox=null;
             mailState=error switch {
@@ -110,7 +148,10 @@ sealed partial class Briefing
                 nextMail=DateTimeOffset.UtcNow.AddMinutes(inbox==null?1:5);
                 if(manual)manualMail=DateTimeOffset.UtcNow.AddSeconds(10);
             }
-            if(!disposed&&enabled)Publish();
+            if(!disposed&&enabled){
+                Publish();
+                if(filesWhenReady&&showMail&&CurrentInbox!=null)FindFiles();
+            }
         }
     }
 }

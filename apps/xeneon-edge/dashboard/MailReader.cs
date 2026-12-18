@@ -11,7 +11,7 @@ internal sealed record MailSnapshot(string address,int count,MailHeader[] recent
     internal bool Contains(string id)=>recent.Concat(unread).Any(row=>row.id==id);
 }
 
-internal static class MailReader
+internal static partial class MailReader
 {
     internal const int Limit=12;
     internal sealed class AccountMismatch : Exception {}
@@ -52,9 +52,6 @@ internal static class MailReader
         return rows.DistinctBy(x=>x.id).OrderByDescending(x=>x.sent).Take(Limit).ToArray();
     }
 
-    public static Task<string> ReadBody(string folder,string account,string id,CancellationToken stop) =>
-        ReadOnlyConnector.Run(folder,"mail",stop,(request,_)=>FetchBody(request,account,id));
-
     static async Task<string> CheckProfile(ReadOnlyConnector.RequestTool request,string account)
     {
         var profile=await request("gmail.get_profile",new{});
@@ -65,13 +62,20 @@ internal static class MailReader
     }
 
     internal static async Task<string> FetchBody(ReadOnlyConnector.RequestTool request,string account,string id)
+        =>BodyText(await Payload(request,account,id));
+
+    static async Task<JsonElement> Payload(ReadOnlyConnector.RequestTool request,string account,string id)
     {
         if(id.Length is <8 or >32||!id.All(char.IsAsciiHexDigit))throw new InvalidDataException();
         await CheckProfile(request,account);
         var response=await request("gmail.read_email",new{message_id=id,format="full"});
+        RequireMessage(response,id);
+        return response.GetProperty("payload");
+    }
+    static void RequireMessage(JsonElement response,string id)
+    {
         if(Text(response,"id")!=id||!response.TryGetProperty("label_ids",out var labels)||
            !labels.EnumerateArray().Any(l=>l.GetString()=="INBOX"))throw new InvalidDataException();
-        return BodyText(response.GetProperty("payload"));
     }
 
     // Never forward HTML, remote resources or MIME attachment bytes to the home screen.

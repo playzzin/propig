@@ -37,7 +37,7 @@ sealed partial class Briefing:IDisposable
         };
     }
     public object Status=>new{
-        homeVersion="1.8.0",mail=MailState,layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
+        homeVersion="1.9.0",mail=MailState,layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
         calendar=calendar.HasValue,lastSync=SyncStamp(),sync=SyncState,tasks=TaskState,lastTaskSync=todo.lastSync,analyser=bands.Available,frames=bands.Frames
     };
     static string? When(JsonElement? data){
@@ -103,7 +103,7 @@ sealed partial class Briefing:IDisposable
     }
     public void Dispose(){
         if(disposed)return;
-        disposed=true;enabled=false;StopReminders();StopCloud();stop.Cancel();
+        disposed=true;enabled=false;PauseMail();StopReminders();StopCloud();stop.Cancel();
         poll.Dispose();audio.Dispose();bands.Stop();stop.Dispose();
     }
 }
