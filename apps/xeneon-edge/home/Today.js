@@ -246,6 +246,7 @@ function mountPlanner(app, picture, condition) {
     feed=d;
     if(!panel.hidden && ['ready','partial','offline'].includes(d.state))closeNaver();
     if(d.state==='login'){
+      if(editor.dataset.naver)finishEdit();
       if(modal.dataset.naver){modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;}
       if(state.view==='naver')state.view='calendar';
     }
@@ -256,6 +257,125 @@ function mountPlanner(app, picture, condition) {
   function naverDay(key){
     return feed?.cards.calendar?.items.filter(i=>i.day===key)||[];
   }
+  let nRequest=null,nTimer=null;
+  function nLock(lock){
+    editor.inert=lock;
+    $('save').disabled=lock;
+    $('cancel').disabled=lock;
+  }
+  function nSend(tab,op,item,token,draft){
+    if(nRequest||feed?.busy){info('네이버를 확인하고 있어요. 잠시 후 다시 눌러 주세요.');return;}
+    if(item&&!item.key){info('목록을 새로고침한 뒤 다시 선택하세요.');return;}
+    const request=Date.now().toString(36)+Math.random().toString(36).slice(2,9);
+    nRequest={request,tab,op,item};
+    if(op==='inspect'){
+      dialog('네이버 '+nLabels[tab],'원본을 확인하고 있어요.',[['취소',()=>{nRequest=null;clearTimeout(nTimer);}]]);
+      modal.dataset.naver='true';
+    }else{
+      nLock(true);
+      $('origin').textContent=op==='remove'?'네이버에서 삭제 확인 중…':'네이버에 저장하고 확인 중…';
+    }
+    nTimer=setTimeout(()=>nResult({request,code:'uncertain'}),95000);
+    notify('naver:edit:'+JSON.stringify({request,op,tab,key:item?.key,token,draft}));
+  }
+  function nResult(res){
+    if(!nRequest||res.request!==nRequest.request)return;
+    const {tab,op,item}=nRequest;
+    nRequest=null;clearTimeout(nTimer);nLock(false);
+    if(op==='inspect'){
+      modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;
+      if(res.code==='draft'&&res.draft&&res.token){nEdit(tab,item,res.token,res.draft);return;}
+    }
+    if(res.code==='ok'){
+      finishEdit();change({view:'naver',providerTab:tab});
+      info(op==='remove'?'네이버에서 삭제됐어요.':'네이버에 저장됐어요.');return;
+    }
+    const messages={
+      changed:'다른 곳에서 변경되었거나 같은 항목이 여러 개예요. 새로고침 후 다시 선택하세요.',
+      duplicate:'같은 내용의 항목이 이미 있어요. 목록을 확인하세요.',
+      login:'네이버에 다시 로그인해 주세요.',busy:'동기화 중입니다. 잠시 후 다시 시도하세요.',
+      invalid:'내용과 날짜, 시작·종료 시각을 확인하세요.',
+      unsupported:'여기서 안전하게 편집할 수 없는 형식입니다. 네이버에서 확인하세요.',
+      unavailable:'네이버 원본을 확인할 수 없어요. 잠시 후 새로고침하세요.',
+      uncertain:'반영 여부를 확인하지 못했어요. 다시 저장하기 전에 새로고침하세요.'
+    };
+    if(op!=='inspect')$('origin').textContent='네이버 · 확인 필요';
+    dialog('네이버 '+nLabels[tab],messages[res.code]||'네이버 목록을 새로고침해 주세요.',[['확인']]);
+    modal.dataset.naver='true';
+  }
+  function nEdit(tab,item,token,source={}){
+    if(nRequest||feed?.busy||!editor.hidden)return;
+    const calendar=tab==='calendar',memo=tab==='memo';
+    editor.hidden=false;editor.dataset.naver=tab;
+    $('caption').textContent='네이버 '+nLabels[tab]+(item?' 수정':' 추가');
+    $('origin').textContent=source.titleOnly?'제목만 변경 · 본문과 첨부 유지':
+      calendar?(item?'이번 달 · 개인 일정':'이번 달 · 비공개 · 알림 없음'):'네이버에 저장';
+    input.maxLength=memo&&!source.titleOnly?4000:200;
+    input.placeholder=source.titleOnly?'메모 제목':nLabels[tab]+(memo?' 내용':' 제목');
+    input.value=source.text||'';
+    options.replaceChildren();
+    const fields=make('div','edit-row n-date');
+    const date=make('input');
+    date.type='date';date.setAttribute('aria-label',calendar?'네이버 일정 날짜':'네이버 할 일 마감일');
+    const flag=btn('','날짜 설정',()=>{toggle(!on);});
+    let on=false;
+    const times=make('div','edit-row n-time');
+    const toggle=selected=>{
+      on=selected;
+      flag.setAttribute('aria-pressed',String(on));
+      if(calendar)times.hidden=on;
+      else date.disabled=!on;
+    };
+    const timeInput=(label,value)=>{
+      const n=make('input');n.type='time';n.value=value;n.setAttribute('aria-label',label);
+      times.append(make('span','',label),n);return n;
+    };
+    let start,end;
+    if(!memo){
+      flag.textContent=calendar?'종일':'마감일';flag.setAttribute('aria-label',flag.textContent);
+      date.value=source.day||(calendar&&monthOf(state.day)===monthOf(today)?state.day:today);
+      if(calendar){
+        date.min=monthOf(today);date.max=keyOf(new Date(dateOf(today).getFullYear(),dateOf(today).getMonth()+1,0));
+        const hour=Math.min(22,screenNow.getHours()+1);
+        start=timeInput('시작',source.time||pad(hour)+':00');
+        end=timeInput('종료',source.until||pad(hour+1)+':00');
+      }
+      fields.append(date,flag);options.append(fields);
+      if(calendar)options.append(times);
+      toggle(calendar?!!source.allDay:!!source.day);
+    }
+    editor.querySelector('.danger')?.remove();
+    if(item){
+      const remove=()=>{if(!nRequest){
+        dialog('네이버에서도 삭제할까요?',source.text||item.title,[['취소'],['삭제',()=>nSend(tab,'remove',item,token),'danger']]);
+        modal.dataset.naver='true';
+      }};
+      $('cancel').before(btn('danger','네이버에서 삭제',remove,'삭제'));
+    }
+    function save(){
+      if(nRequest)return;
+      const text=(memo&&!source.titleOnly?input.value:input.value.replace(/[\r\n\t]+/g,' ')).trim();
+      if(!text){info('내용을 입력하세요.');return;}
+      const draft={text};
+      if(memo)draft.titleOnly=!!source.titleOnly;
+      if(calendar||(!memo&&on)){
+        if(!date.value||!date.validity.valid){info(calendar?'이번 달 날짜를 선택하세요.':'마감일을 선택하세요.');return;}
+        draft.day=date.value;
+      }
+      if(calendar){
+        draft.allDay=on;
+        if(!on){
+          if(!start.value||!end.value||end.value<=start.value){info('종료 시각은 시작 시각보다 늦어야 해요.');return;}
+          draft.time=start.value;draft.until=end.value;
+        }
+      }
+      nSend(tab,item?'edit':'add',item,token,draft);
+    }
+    $('save').onclick=save;$('cancel').onclick=finishEdit;
+    keyboard=window.edgeKeyboard($('keypad'),input,save,()=>{},'저장');
+    input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
+    paintIcons();
+  }
   function readNaver(key,item){
     const message=[item.day&&textOf(dateOf(item.day)),item.time,item.detail].filter(Boolean).join(' · ');
     dialog(key==='mail'?(item.detail||'네이버 메일'):'네이버 '+nLabels[key],
@@ -264,7 +384,7 @@ function mountPlanner(app, picture, condition) {
     modal.dataset.naver='true';
   }
   function naverRow(key,item){
-    const read=()=>readNaver(key,item);
+    const read=()=>key==='mail'?readNaver(key,item):nSend(key,'inspect',item);
     if(key==='mail'){
       const sender=make('b','',item.detail||'보낸 사람 미표시'),title=make('span','',item.title);
       title.dir=sender.dir='auto';
@@ -277,7 +397,7 @@ function mountPlanner(app, picture, condition) {
       const label=make('span','',item.title);
       const sub=key==='calendar'?(item.day===today?'오늘':textOf(dateOf(item.day))):item.detail;
       if(sub)label.append(make('small','',sub));
-      link.append(label,icon('chevron-right'));row.append(link);body.append(row);
+      link.append(label,icon('pencil'));row.append(link);body.append(row);
     }
   }
   function naverList(){
@@ -287,9 +407,14 @@ function mountPlanner(app, picture, condition) {
     refresh.append($('naver-reload').querySelector('svg').cloneNode(true));
     refresh.disabled=!!feed?.busy;
     tools.append(refresh);
+    if(card&&key!=='mail'){
+      const add=btn('hub-new','네이버 '+nLabels[key]+' 추가',()=>nEdit(key),icon('plus'),'추가');
+      add.disabled=!!feed.busy;tools.append(add);
+    }
     if(!card){empty(feed?.busy?'네이버를 확인하고 있어요.':'목록을 불러오지 못했어요.\n새로고침을 눌러 주세요.');return;}
     const strip=make('div','naver-caption');
-    const stamp=feed.busy?'갱신 중':feed.updated?hm(new Date(feed.updated))+' 확인':'';
+    const checked=card.checkedAt||feed.updated;
+    const stamp=feed.busy?'갱신 중':checked?hm(new Date(checked))+' 확인':'';
     const desc=key==='mail'?(card.count==null?'받은 메일':'안 읽음 '+card.count.toLocaleString('ko-KR')+'통'+(card.more?' 이상':'')):
       key==='calendar'?'오늘부터 이번 달까지':key==='memo'?'최근 메모':'미완료 할 일';
     strip.append(make('span','',desc+' · '+stamp));
@@ -479,6 +604,7 @@ function mountPlanner(app, picture, condition) {
     },'danger']]);
   }
   function finishEdit(){
+    delete editor.dataset.naver;
     keyboard?.destroy();keyboard=null;editor.hidden=true;input.value='';
     options.replaceChildren();$('keypad').replaceChildren();
   }
@@ -878,7 +1004,7 @@ function mountPlanner(app, picture, condition) {
   }
   function receive(d){
     if(disposed)return;
-    if(d.type==='naver'){if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
+    if(d.type==='naver'){if(d.result)nResult(d.result);else if(d.feed)naverFeed(d.feed);else naverStatus(d);return;}
     data=d;loaded=true;screenNow=new Date();
     if(modal.dataset.mail&&![...(d.mail?.recent||[]),...(d.mail?.unread||[])].some(m=>m.id===modal.dataset.mail)){
       modal.hidden=true;modal.replaceChildren();delete modal.dataset.mail;
@@ -913,5 +1039,5 @@ function mountPlanner(app, picture, condition) {
     }
   }
   ingest();draw();
-  return {receive,minute,dispose(){disposed=true;clearTimeout(sendTimer);finishEdit();}};
+  return {receive,minute,dispose(){disposed=true;clearTimeout(sendTimer);clearTimeout(nTimer);finishEdit();}};
 }

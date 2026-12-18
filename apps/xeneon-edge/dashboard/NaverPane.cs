@@ -62,7 +62,11 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
 
     public void Message(string message)
     {
-        if(disposed || message.Length>80)return;
+        if(disposed)return;
+        if(!open && message.StartsWith("naver:edit:",StringComparison.Ordinal) && message.Length<=36000){
+            feed.Change(message[11..]);return;
+        }
+        if(message.Length>80)return;
         if(message=="naver:close"){Close(false);return;}
         if(message=="naver:refresh"){feed.Refresh();return;}
         try

@@ -61,5 +61,43 @@ try{
   assert.deepEqual((await read('calendar',calendar)).items,[{day:'2026-12-18',time:'14:30',title:'외출'}]);
   assert.equal(await read('calendar',calendar.replaceAll('class="grid"','class="absent"')),null);
   assert.equal((await read('calendar',calendar.replace('오후 2:30 외출',''))).count,0);
+  const writer=readFileSync(new URL('./NaverWriter.js',import.meta.url),'utf8');
+  const act=async payload=>page.evaluate('('+writer+')('+JSON.stringify(payload)+',('+reader+'))');
+  const schedule='<div class="_schedule schedule" key="private/key"><div class="info"><span class="time">오후 2:30 </span><a title="외출">외출</a></div></div>';
+  const painted=calendar.replace('<a class="schedule">오후 2:30 외출</a>',schedule);
+  const slot=(await read('calendar',painted)).items;
+  assert.equal(slot.length,1);
+  assert.equal(slot[0].title,'외출');
+  assert.ok(slot[0].anchor&&!slot[0].anchor.includes('private'));
+  assert.equal((await read('calendar',painted.replace('_schedule schedule','_task schedule'))).items.length,0);
+  const list='<div class="todo_calendar"><div class="todo_list"><ul><li class="_task" data-id="task1"><a class="_detail btn_more">더보기</a><p class="inp_txt"><a class="_content">같은 이름</a></p></li></ul></div></div>';
+  const actual=await read('calendar',task+list,'tasks');
+  const open={tab:'tasks',stage:'open',op:'inspect',old:actual.items[0]};
+  assert.equal((await act(open)).code,'opened');
+  assert.equal((await act({...open,op:'add',draft:{text:'같은 이름'}})).code,'duplicate');
+  await read('calendar',task+list.replace('task1','task2'),'tasks');
+  assert.equal((await act(open)).code,'changed');
+  await read('calendar',task+list.replace('같은 이름','다른 기기에서 수정'),'tasks');
+  assert.equal((await act(open)).code,'changed');
+  assert.equal(await read('calendar',task+list+list,'tasks'),null);
+  await read('calendar',task+list.replace(/<li.*<\/li>/,row=>row+row),'tasks');
+  assert.equal((await act(open)).code,'changed');
+  await read('nid',task+list,'tasks');
+  assert.equal((await act(open)).code,'unsupported');
+  await read('mail',mail);
+  assert.equal((await act({...open,tab:'mail',op:'remove'})).code,'unsupported');
+  const edit='<div class="ly_todo_basic"><div class="_contentField"><input class="_content" value="기존"></div>'+
+    '<div class="_endDateField"><input type="checkbox" class="_check"><input class="_text"></div>'+
+    '<button class="_recurrence">반복</button><button class="_delete" onclick="document.body.dataset.deleted=1">삭제</button></div>';
+  await read('calendar',edit,'tasks');
+  assert.equal((await act({...open,stage:'submit',op:'remove'})).code,'changed');
+  assert.equal(await page.locator('body').getAttribute('data-deleted'),null);
+  const memoEdit='<div class="memo_detail_area"><h2 class="edit_title" contenteditable="true">기존</h2><div class="workseditor-content" contenteditable="true"><strong>서식 보존</strong></div></div>';
+  await read('memo',memoEdit);
+  const inspect=await act({tab:'memo',op:'inspect',stage:'inspect',old:{title:'기존 · 서식 보존'}});
+  assert.equal(inspect.draft.titleOnly,true);
+  assert.equal((await act({tab:'memo',op:'edit',stage:'fill',draft:{text:'덮어쓰기',titleOnly:false}})).code,'unsupported');
+  assert.equal(await page.locator('strong').innerText(),'서식 보존');
+  console.log('PASS NAVER control binding, stale and ambiguous targets, duplicate checks and protected content');
   console.log('PASS four NAVER readers, login and origin guards, incomplete/empty lists, no message body or form data');
 } finally {await browser.close()}

@@ -1,6 +1,6 @@
-// Executed only inside the isolated, read-only NAVER view. Use rendered lists,
+// Executed only inside the isolated NAVER view. Use rendered lists,
 // never form values, sign-in pages, message bodies, cookies or private endpoints.
-function readNaver(tab) {
+function readNaver(tab,bind) {
   const expected={calendar:'calendar',tasks:'calendar',memo:'memo',mail:'mail'}[tab];
   if(!expected || location.origin!=='https://'+expected+'.naver.com' || !document.body)return null;
   const nodes=(root,selector)=>Array.from(root.querySelectorAll(selector));
@@ -10,6 +10,21 @@ function readNaver(tab) {
   function first(root,selectors){
     for(const s of selectors)for(const el of nodes(root,s))if(text(el))return text(el);
     return '';
+  }
+  // The edit path can only select a unique row in the freshly rendered list.
+  // Never send DOM nodes to the home view.
+  function entry(items,item,el){
+    const anchor=el.getAttribute('data-id')||el.getAttribute('data-task-id')||el.getAttribute('data-schedule-id');
+    // Keep a short, stable row discriminator in memory. Calendar keys can
+    // include a private address and must not be forwarded to the home screen.
+    const raw=anchor||el.getAttribute('key')||el.getAttribute('taskid');
+    if(raw){
+      let a=2166136261,b=5381;
+      for(const c of raw){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0);}
+      item.anchor=(a>>>0).toString(16)+'-'+(b>>>0).toString(16);
+    }
+    items.push(item);
+    bind?.(item,el);
   }
   const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const clock=s=>{
@@ -64,7 +79,7 @@ function readNaver(tab) {
         row.innerText.split('\n').map(s=>clean(s)).find(s=>s&&!/^(중요|선택|삭제|메모 쓰기|메모 선택|더보기|수정|공유|고정)$/.test(s));
       if(!title || /메모를 작성해|새 메모를|여기에 메모|메모를 입력/.test(title))continue;
       const detail=first(row,['.memo_date','.date','time']);
-      items.push({title,detail:clean(detail,32)});
+      entry(items,{title,detail:clean(detail,32)},row);
     }
     if(!items.length&&!/메모가 없(습니다|어요)|메모를 작성해 보세요/.test(page))return null;
     return list(items);
@@ -72,7 +87,16 @@ function readNaver(tab) {
   if(tab==='tasks'){
     if(!/할\s*일\s*(쓰기|추가)/.test(page) || !/전체\s*할\s*일/.test(page))return null;
     const items=[],seen=new Set();
-    const taskList=nodes(document,'.todo_calendar .todo_list').find(shown);
+    const taskLists=nodes(document,'.todo_calendar .todo_list').filter(shown);
+    if(taskLists.length>1)return null;
+    const taskList=taskLists[0];
+    if(taskList)for(const row of nodes(taskList,'li._task')){
+      if(!shown(row)||row.matches('.complete,.completed,.done,.finish')||row.querySelector('._complete.on,._complete[aria-checked=true]'))continue;
+      const title=first(row,['p.inp_txt a._content']);
+      if(!title)continue;
+      seen.add(row);
+      entry(items,{title,detail:clean(first(row,['a._end_date']),48)},row);
+    }
     const boxes=nodes(taskList||document,'input[type=checkbox],[role=checkbox]').filter(n=>n.checked!==true&&n.getAttribute('aria-checked')!=='true');
     for(const box of boxes){
       const row=box.closest('li,tr,.task_item,.task,[class*="task_item"],[class*="todo_item"]');
@@ -81,7 +105,7 @@ function readNaver(tab) {
       const title=first(row,['.task_title','.task_name','.task_txt','.todo_title','.subject','.tit','.title','.text','a[title]','label']);
       if(!title||/완료.*포함|전체 선택|전체 할 일|환경설정|할 일 쓰기|완료된 할 일/.test(title))continue;
       const detail=first(row,['.date','time','.due','.deadline','.task_date']);
-      items.push({title,detail:clean(detail,48)});
+      entry(items,{title,detail:clean(detail,48)},row);
     }
     if(!items.length&&!/할\s*일이 없(습니다|어요)|할\s*일을 등록해/.test(taskList?text(taskList):page))return null;
     return list(items);
@@ -105,6 +129,8 @@ function readNaver(tab) {
   const used=new Set();
   for(const el of candidates){
     if(!shown(el)||el.matches('th,tr,table')||el.closest('tr.date,table.grid')||el.querySelector('table'))continue;
+    // NAVER paints dated tasks alongside events in the month grid.
+    if(el.closest('div._task')||el.closest('div._schedule')&&!el.matches('div._schedule'))continue;
     if(el.matches('td')&&el.querySelector('a,.tit,.subject,[class*="schedule"],[class*="event"]'))continue;
     const r=el.getBoundingClientRect();
     if(r.width<5||r.height>today.height*.85||r.height<7)continue;
@@ -114,13 +140,13 @@ function readNaver(tab) {
     const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+index-current);
     if(d.getMonth()!==now.getMonth())continue;
     const raw=text(el);
-    const title=clean(raw.replace(/^(오전|오후)?\s*\d{1,2}:\d{2}\s*/,''));
+    const title=first(el,['.info a'])||clean(raw.replace(/^(오전|오후)?\s*\d{1,2}:\d{2}\s*/,''));
     if(!title || /^(?:음력\s*)?[\d.+/\- ]+일?$|^더보기$|^일정 쓰기$|^오늘$|^새 일정$/.test(title))continue;
     const day=date(d),time=clock(raw);
     const id=day+'|'+time+'|'+title;
-    if(used.has(id))continue;
+    if(used.has(id)&&!el.matches('div._schedule'))continue;
     used.add(id);
-    items.push({day,title,time});
+    entry(items,{day,title,time},el);
   }
   items.sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time));
   return list(items,80);

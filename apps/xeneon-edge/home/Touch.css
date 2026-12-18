@@ -117,6 +117,15 @@
 #home .sheet .al-repeat button{font-size:3.6vh}
 #home .sheet .al-week button{padding:.3em;font-size:4vh}
 #home .sheet .edit-row{font-size:3.5vh;flex-wrap:wrap}
+#home #h-edit[data-naver] #h-origin{color:var(--mint)}
+#home #h-edit[data-naver] .n-date,#home #h-edit[data-naver] .n-time{flex-wrap:nowrap;gap:1.4vh}
+#home #h-edit[data-naver] input{color-scheme:dark;color:var(--ink);border:1px solid #a5d4f565;background:#112d4b;border-radius:1.6vh;font:inherit;min-height:10vh;min-width:0;padding:0 1.6vh;flex:1;user-select:text}
+#home #h-edit[data-naver] input:disabled{opacity:.45}
+#home #h-edit[data-naver] input::-webkit-calendar-picker-indicator{padding:1.5vh}
+#home #h-edit[data-naver] .n-date button{min-width:23vh}
+#home #h-edit[data-naver] .n-time input{font-size:3.25vh}
+#home #h-edit[data-naver] #h-text{min-height:14vh}
+#home #h-edit[inert] :is(.edit-body,button){opacity:.55}
 #home .edit-row select{height:10vh;background:#214566;color:var(--ink);font:inherit;border:1px solid var(--line);border-radius:1.5vh;padding-inline:2vh}
 #home .sheet .edit-row button{font-size:3.65vh}
 #home .sheet .msg{font-size:3.5vh;color:var(--mut)}

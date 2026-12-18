@@ -4,12 +4,15 @@ using System.Text.Json;
 
 namespace XeneonDashboard;
 
-// A read-only view shares NAVER's persistent profile, not the interactive page.
-// No browser credentials, WebView messages, private API or saved copy of the feed.
-sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
+// The service view shares NAVER's profile. Only explicit home commands may edit.
+// No access to credentials, WebView messages, private APIs or disk copy of the feed.
+sealed partial class NaverFeed(Form owner, Action<object> post) : IDisposable
 {
-    internal sealed record Item(string title,string? detail=null,string? day=null,string? time=null,bool unread=false);
-    internal sealed record Card(int? count,Item[] items,bool more=false);
+    internal sealed record Item(string title,string? detail=null,string? day=null,string? time=null,bool unread=false,string? anchor=null)
+    {
+        public string key=>Digest(new {title,day,time,anchor});
+    }
+    internal sealed record Card(int? count,Item[] items,bool more=false,DateTimeOffset? checkedAt=null);
     static readonly string[] Tabs=["mail","calendar","tasks","memo"];
     static readonly Lazy<string> Reader=new(()=>{
         using var stream=typeof(NaverFeed).Assembly.GetManifestResourceStream("XeneonDashboard.NaverReader.js")!;
@@ -40,6 +43,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
     public void SignedOut()
     {
         generation++;
+        ticket=null;
         state="login";
         updated=null;
         cards.Clear();
@@ -162,7 +166,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
                 var card=JsonSerializer.Deserialize<Card>(raw);
                 if(card?.items is {Length:<=80} && card.count is not <0 &&
                     card.items.All(t=>t?.title is {Length:>0 and <=240} && t.detail?.Length is not >160 &&
-                        t.day?.Length is not >10 && t.time?.Length is not >20))return card;
+                        t.day?.Length is not >10 && t.time?.Length is not >20 && t.anchor?.Length is not >160))return card;
             }catch(JsonException){}
             return null;
         }

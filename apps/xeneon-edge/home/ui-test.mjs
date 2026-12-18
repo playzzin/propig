@@ -172,7 +172,56 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await tap('[data-summary=tasks]');await tap('#h-naver');
   assert.equal(await lastMessage(),'naver:refresh');
   await count(panel+'[hidden]',1);
-  await count('#hub-tools button',1);
+  await count('#hub-tools button',2);
+  const navCommand=async op=>{
+    const sent=await lastMessage();assert.ok(sent.startsWith('naver:edit:'),sent.slice(0,16));
+    const req=JSON.parse(sent.slice(11));assert.equal(req.op,op);
+    return req;
+  };
+  const navReceipt=(req,code='ok',detail={})=>send({type:'naver',result:{request:req.request,code,...detail}});
+  const navFeed=structuredClone(feed);
+  for(const key of ['calendar','tasks','memo'])navFeed.cards[key].items.forEach((it,i)=>it.key=key+i);
+  await send({type:'naver',feed:navFeed});
+  for(const [key,name] of [['calendar','일정'],['tasks','할 일'],['memo','메모']]){
+    await tap('[data-summary='+key+']');
+    await byName('네이버 '+name+' 추가','#hub-tools');
+    await count('#h-edit[data-naver='+key+']:not([hidden])',1);
+    await page.fill('#h-text','동기화 확인');
+    if(key==='calendar'){
+      await page.fill('[aria-label="시작"]','10:20');
+      await page.fill('[aria-label="종료"]','11:10');
+      await shot('naver-editor');
+    }
+    if(key==='tasks')await byName('마감일','#h-options');
+    await tap('#h-save');const create=await navCommand('add');
+    assert.equal(create.tab,key);assert.equal(create.draft.text,'동기화 확인');
+    if(key!=='memo')assert.equal(create.draft.day,today);
+    if(key==='calendar')assert.equal(create.draft.until,'11:10');
+    await count('#h-edit[inert]',1);
+    await navReceipt(create);await count('#h-edit[hidden]',1);
+    const target=navFeed.cards[key].items[0];
+    const inspect=async()=>{
+      await byName(target.title,'#hub-content');const loading=await navCommand('inspect');
+      assert.equal(loading.key,target.key);
+      const draft={text:target.title,day:target.day,time:target.time,until:key==='calendar'?'16:30':null};
+      await navReceipt(loading,'draft',{token:'checked',draft});
+      assert.equal(await page.inputValue('#h-text'),target.title);
+    };
+    await inspect();await page.fill('#h-text','바뀐 내용');await tap('#h-save');
+    const edit=await navCommand('edit');assert.equal(edit.key,target.key);assert.equal(edit.token,'checked');
+    if(key==='memo'){
+      await navReceipt(edit,'changed');await byName('확인','#h-dialog');
+      assert.equal(await page.inputValue('#h-text'),'바뀐 내용');await tap('#h-cancel');
+    }else await navReceipt(edit);
+    await inspect();await byName('네이버에서 삭제','#h-edit');await byName('취소','#h-dialog');
+    await navCommand('inspect');
+    await byName('네이버에서 삭제','#h-edit');await byName('삭제','#h-dialog');
+    const remove=await navCommand('remove');assert.equal(remove.token,'checked');
+    assert.equal(remove.key,target.key);assert.equal(remove.draft,undefined);
+    await navReceipt(remove);await count('#h-edit[hidden]',1);
+  }
+  await tap('[data-summary=mail]');await count('#hub-tools .hub-new',0);
+  console.log('PASS NAVER widget create, inspect, edit, conflict, confirmed delete, read-only mail');
   await send({type:'naver',feed:{state:'login',cards:{}}});
   await count('.naver-widget',0);await count('.hub-month .naver-day',0);
   assert.equal(await page.locator('#home').innerText().then(t=>t.includes('선물 포장하기')),false);
