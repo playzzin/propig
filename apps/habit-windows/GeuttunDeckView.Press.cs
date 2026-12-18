@@ -33,7 +33,7 @@ internal sealed partial class GeuttunDeckView
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
 
-    private bool CanLaunchKey => XLVisible && current() && !editorDialogOpen && !RegistrationInProgress;
+    private bool CanLaunchKey => XLVisible && !ShelfOpen && current() && !editorDialogOpen && !RegistrationInProgress;
     private bool CanPressKeys => CanLaunchKey && !editing;
 
     private PressSource? PressSourceAt(int slot, bool trial = false) => (uint)slot < (uint)buttons.Count && CanLaunchKey && trial == editing &&

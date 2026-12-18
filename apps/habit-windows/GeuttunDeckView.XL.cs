@@ -42,7 +42,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => ShelfOpen || FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -146,7 +146,7 @@ internal sealed partial class GeuttunDeckView
 
     private void UpdateXLLiveActivity()
     {
-        var visible = XLVisible;
+        var visible = XLVisible && !ShelfOpen;
         if (!visible)
         {
             RefreshPressContext();

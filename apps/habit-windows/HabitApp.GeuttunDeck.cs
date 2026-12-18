@@ -31,6 +31,7 @@ internal sealed partial class HabitApp
             LiveData = DeckLiveData(directory, uid, current)
         };
         var view = deck = new GeuttunDeckView(store, current, Open);
+        view.PasteShelfItem = valid => shortcuts?.PastePrevious(valid) == true;
         view.SetWidgetSettingsSource(MakeXLWidgetSettings(owner, uid, current, () => view.ExecutionScreenId));
         view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
         view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };

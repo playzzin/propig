@@ -124,6 +124,7 @@
             </Setter.Value></Setter>
         </Style>
     </UserControl.Resources>
+    <Grid>
     <Grid Margin="8,3,8,6" x:Name="Layout">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
@@ -153,6 +154,25 @@
                         AutomationProperties.Name="그뚠뎃 프로필 관리" ToolTip="프로필 관리 · 앱 연결과 백업"/>
             </DockPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel x:Name="ShelfTabs" Orientation="Horizontal" Margin="2,0,3,0">
+                    <Button x:Name="ImagePage" AutomationProperties.Name="이미지 페이지" ToolTip="이미지 · 자주 쓰는 그림 보관함"
+                            Padding="6,3" MinHeight="30" Style="{DynamicResource XlNavigation}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Stroke="{DynamicResource HabitMint}" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                  VerticalAlignment="Center" Data="M1,2 H16 V15 H1 Z M1,12 L6,7 L10,11 L13,8 L16,11 M12,5 A1,1 0 1 0 12.1,5"/>
+                            <TextBlock x:Name="ImageLabel" Margin="5,0,0,0" Text="이미지" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ClipPage" AutomationProperties.Name="클립보드 페이지" ToolTip="클립보드 · 고정 문구와 최근에 복사한 글"
+                            Padding="6,3" MinHeight="30" Style="{DynamicResource XlNavigation}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Stroke="{DynamicResource HabitText}" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                  VerticalAlignment="Center" Data="M4,3 H1 V16 H14 V3 H11 M4,1 H11 V5 H4 Z M4,9 H11 M4,12 H9"/>
+                            <TextBlock x:Name="ClipLabel" Margin="5,0,0,0" Text="클립보드" FontWeight="SemiBold"/>
+                            <Ellipse x:Name="RecordDot" Width="6" Height="6" Margin="3,0,0,0" Fill="{DynamicResource HabitMint}" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
                 <Button x:Name="FindKey" Style="{DynamicResource XlNavigation}" MinHeight="30" MinWidth="31"
                         Margin="3,0,0,0" Padding="7,2" ToolTip="키·페이지 찾기 및 연결 점검 (Ctrl+K)"
                         AutomationProperties.Name="키·페이지 찾기" AutomationProperties.AcceleratorKey="Ctrl+K">
@@ -432,5 +452,8 @@
                        FontSize="12" Foreground="{DynamicResource HabitMuted}" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
         </StackPanel>
+    </Grid>
+        <ContentControl x:Name="ShelfHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                        Visibility="Collapsed" IsTabStop="False" Focusable="False"/>
     </Grid>
 </UserControl>

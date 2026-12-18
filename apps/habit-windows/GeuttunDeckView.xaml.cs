@@ -34,6 +34,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        ConfigureShelves();
         ConfigureOrganization();
         ConfigureFinder();
         ConfigureInspector();
@@ -88,7 +89,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         };
         base.PreviewKeyDown += (_, e) =>
         {
-            if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
+            if (e.Handled || ShelfOpen || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
             if (e.Key == Key.ImeProcessed) return;
             if (e.Key == Key.Escape)
             {
@@ -150,9 +151,11 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SetEditing(bool value)
     {
+        if (value && ShelfOpen) ReturnToKeys();
         if (!current() || editorDialogOpen || editing == value || !value && !FlushInspectorEdit()) return;
         var interrupted = CancelSequence();
         editing = value;
+        FitShelfTabs();
         pickingKeys = false;
         moving = null;
         if (value) ExpandForInspector();
