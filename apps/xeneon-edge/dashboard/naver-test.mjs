@@ -90,6 +90,50 @@ try{
   assert.equal(slot[0].title,'외출');
   assert.ok(slot[0].anchor&&!slot[0].anchor.includes('private'));
   assert.equal((await read('calendar',painted.replace('_schedule schedule','_task schedule'))).items.length,0);
+  const prompt=del=>'<div class="_schedule_entry_popup"><div class="'+(del?'_repeat_del':'_repeat')+'">'+
+    '<h1>반복 일정을 '+(del?'삭제':'수정')+'하시겠습니까?</h1><ul class="_repeat_option">'+
+    [['this','이 일정만'],['after','이 일정부터 이후 일정 모두'],['all','전체 반복일정']].map(([k,v])=>
+      '<li><input type="radio" name="choice" class="_'+k+'" value="'+k+'">'+v+' '+(del?'삭제':'수정')+'</li>').join('')+
+    '</ul></div><button class="_ok" onclick="document.body.dataset.chosen=document.querySelector(\'input:checked\').value">확인</button></div>';
+  const range={tab:'calendar',op:'inspect',old:{title:'여행',day:'2027-02-03'},stage:'inspect'};
+  await read('calendar',prompt(false));
+  assert.deepEqual(await act(range),{code:'choose',choices:['this','after','all']});
+  const chosen=()=>page.locator('body').getAttribute('data-chosen');
+  assert.equal(await chosen(),null);
+  assert.equal((await act({...range,scope:'unknown'})).code,'unsupported');
+  assert.equal((await act({...range,scope:'after'})).code,'wait');
+  assert.equal(await chosen(),'after');
+  const deletion={...range,stage:'deleteSeries',op:'remove',scope:'all'};
+  assert.equal((await act(deletion)).code,'unsupported');
+  await read('calendar',prompt(true).replace('전체 반복일정 삭제','다른 동작'));
+  assert.equal((await act(deletion)).code,'unsupported');assert.equal(await chosen(),null);
+  await read('calendar',prompt(true));
+  assert.equal((await act({...deletion,scope:null})).code,'unsupported');assert.equal(await chosen(),null);
+  assert.equal((await act(deletion)).code,'sent');assert.equal(await chosen(),'all');
+  const personal='<div class="_calendar_selectbox"><select><option value="c">개인</option></select></div>'+
+    '<ul><li class="_calendar _private" calendarid="c">개인</li></ul>'+
+    '<div class="_invitee_area"><div class="address_block _input_area"><input class="nodata"></div></div>'+
+    '<input class="_content_text" value="여행"><a class="_repeat_btn all_change">수정</a>';
+  const namedRule='<div class="_repeat_layer"><div class="_frequency_select"><select><option value="week">매주</option></select></div>'+
+    '<input class="_repeat_cycle_txt" value="2"><div class="_repeat_week">'+
+    ['sun','mon','tue','wed','thu','fri','sat'].map(d=>'<input type="checkbox" value="'+d+'" '+(d==='wed'?'checked':'')+'>').join('')+'</div>'+
+    '<input type="radio" class="_repeat_finish_date"><input type="radio" class="_repeat_finish_count" checked>'+
+    '<div class="_lunar_type"><select><option value="0">양력</option></select></div>'+
+    '<input class="_repeat_start_date" value="2027.02.03"><input class="_repeat_end_count" value="3">'+
+    '<div class="_repeat_gap"><select><option value="1">1일 뒤</option></select></div><input type="checkbox" class="_fulltime" checked>'+
+    '<button class="_cancel">취소</button><button class="_save">설정</button></div>';
+  await read('calendar',personal+namedRule);
+  const request={...range,scope:'all'};
+  const full=(await act(request)).draft;
+  assert.equal(full.endDay,'2027-02-04');
+  assert.deepEqual(full.repeat,{frequency:'week',interval:2,ordinal:false,weekdays:'3',count:3,through:null});
+  assert.equal((await act({...request,stage:'applyRule',draft:full})).code,'applied');
+  assert.equal((await act({...request,stage:'applyRule',draft:{...full,repeat:{...full.repeat,count:5}}})).code,'unsupported');
+  await read('calendar',personal+namedRule.replace('value="0">양력','value="1">음력'));
+  assert.equal((await act(request)).code,'unsupported');
+  await read('calendar',personal.replace('_private','_shared').replace('</ul>','<li class="_calendar _private" calendarid="other">개인</li></ul>')+namedRule);
+  assert.equal((await act(request)).code,'unsupported');
+  console.log('PASS NAVER recurrence readback, explicit scope, mismatched delete, lunar and shared guards');
   const list='<div class="todo_calendar"><div class="todo_list"><ul><li class="_task" data-id="task1"><a class="_detail btn_more">더보기</a><p class="inp_txt"><a class="_content">같은 이름</a></p></li></ul></div></div>';
   const actual=await read('calendar',task+list,'tasks');
   const open={tab:'tasks',stage:'open',op:'inspect',old:actual.items[0]};

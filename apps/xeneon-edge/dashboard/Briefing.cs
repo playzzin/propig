@@ -37,7 +37,7 @@ sealed partial class Briefing:IDisposable
         };
     }
     public object Status=>new{
-        homeVersion="1.6.0",mail=MailState,layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
+        homeVersion="1.7.0",mail=MailState,layoutReady=LayoutReady,plannerReady=!board.Blocked,forecast=When(weather),particles=When(air),
         calendar=calendar.HasValue,lastSync=SyncStamp(),sync=SyncState,tasks=TaskState,lastTaskSync=todo.lastSync,analyser=bands.Available,frames=bands.Frames
     };
     static string? When(JsonElement? data){

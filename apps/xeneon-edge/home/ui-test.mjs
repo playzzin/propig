@@ -145,34 +145,44 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await count(panel+'[hidden]',1);
   assert.equal(await lastMessage(),'naver:close');
   assert.equal(await label('.naver-label'),'네이버 동기화');
-  await count('.naver-widget',4);
+  await count('.source-counts',4);
+  await count('.hub-menu button',5);
   await count('.hub-month .naver-day',2);
-  assert.equal(await label('[data-summary=mail] b'),'84통');
-  assert.equal(await label('[data-open=mail] b'),'1,248통');
-  assert.equal(await label('[data-summary=calendar] b'),'1건');
+  assert.match(await label('[data-summary=mail]'),/84통/);
+  assert.match(await label('[data-open=mail] b'),/1,248통/);
+  assert.match(await label('[data-summary=calendar]'),/1건/);
   await shot('naver-home');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.hub-menu button')].every(el=>
     el.clientHeight>=90&&el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1)));
-  for(const key of ['calendar','tasks','memo','mail']){
-    await tap('[data-summary='+key+']');
-    assert.match(await label('#hub-title'),/네이버/);
-    assert((await label('#hub-content')).includes(feed.cards[key].items[0].title));
+  const navSlots={calendar:'events',tasks:'tasks',memo:'notes',mail:'mail'};
+  const openJoint=key=>tap('[data-open='+navSlots[key]+']');
+  const addNaver=async name=>{await byName(name+' 추가','#hub-tools');await byName('네이버','#h-dialog');};
+  for(const [key,primary] of Object.entries({calendar:'오전 회의',tasks:'주간 계획 정리',memo:'주말 산책 코스 찾아보기',mail:'합친 편지함'})){
+    await openJoint(key);
+    if(key==='mail'){
+      const msg={id:'66554433',sender:'모임',subject:primary,sent:today+'T09:47:00+09:00',unread:true};
+      await send({...brief,mail:{...summary,recent:[msg],unread:[msg]}});
+    }
+    const content=await label('#hub-content');
+    assert(content.includes(feed.cards[key].items[0].title)&&content.includes(primary),key);
+    assert(await page.locator('#hub-content .source-chip[data-provider="네이버"]').count()>0);
+    assert(await page.locator('#hub-content .source-chip:not([data-provider="네이버"])').count()>0);
+    if(key==='calendar')assert(content.indexOf('오전 회의')<content.indexOf('시장 장보기'));
+    await shot('combined-'+key);
   }
-  await shot('naver-inbox');
-  await count('#hub-content .mail-row',2);
-  await byName('최근 목록에서 안 읽은 메일만 보기','#hub-content');await count('.mail-row',1);
-  await tap('.mail-row');await count('#h-dialog button',1);await byName('닫기','#h-dialog');
+  await count('#hub-content .mail-row',3);
+  await byName('안 읽음','#hub-tools');await count('.mail-row',2);
+  await tap('.mail-row:has([data-provider="네이버"])');await count('#h-dialog button',1);await byName('닫기','#h-dialog');
   assert.equal(await page.evaluate(()=>sent.filter(s=>s.startsWith('mail:open')).length),0);
-  await byName('네이버 요약 새로고침','#hub-tools');assert.equal(await lastMessage(),'naver:refresh');
+  await byName('메일 새로고침','#hub-tools');assert.deepEqual(await page.evaluate(()=>sent.slice(-2)),['naver:refresh','mail:refresh']);
   await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{...feed.cards.mail,count:999,more:true}}}});
-  assert.equal(await label('[data-summary=mail] b'),'999+통');
-  assert.match(await label('.naver-caption'),/999통 이상/);
+  assert.match(await label('[data-summary=mail]'),/999\+통/);
   await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{count:null,items:[{title:'<img src=x>',detail:'무제',unread:true}]}}}});
-  await count('.mail-row img',0);assert.equal(await label('.mail-row span'),'<img src=x>');
-  await tap('[data-summary=tasks]');await tap('#h-naver');
+  await count('.mail-row img',0);assert.equal(await label('.mail-row:has([data-provider="네이버"]) span'),'<img src=x>');
+  await openJoint('tasks');await tap('#h-naver');
   assert.equal(await lastMessage(),'naver:refresh');
   await count(panel+'[hidden]',1);
-  await count('#hub-tools button',2);
+  await count('#hub-tools .hub-new',1);
   const navCommand=async op=>{
     const sent=await lastMessage();assert.ok(sent.startsWith('naver:edit:'),sent.slice(0,16));
     const req=JSON.parse(sent.slice(11));assert.equal(req.op,op);
@@ -181,10 +191,29 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   const navReceipt=(req,code='ok',detail={})=>send({type:'naver',result:{request:req.request,code,...detail}});
   const navFeed=structuredClone(feed);
   for(const key of ['calendar','tasks','memo'])navFeed.cards[key].items.forEach((it,i)=>it.key=key+i);
+  const paired=structuredClone(brief);
+  paired.todo.signed=true;
+  paired.todo.link='linked';
+  paired.mail=summary;
+  await send(paired);
+  const duplicate=structuredClone(navFeed);
+  duplicate.cards.tasks.items[0].title=paired.todo.items[0].title;
+  await send({type:'naver',feed:duplicate});await openJoint('tasks');
+  await count('#hub-content .hub-read[aria-label="주간 계획 정리"]',2);
+  await tap('#hub-content .hub-read:has([data-provider="네이버"])');
+  const bound=await navCommand('inspect');assert.equal(bound.key,'tasks0');
+  await navReceipt(bound,'draft',{token:'same-title',draft:{text:'주간 계획 정리'}});
+  await count('#h-edit[data-naver=tasks]:not([hidden])',1);await tap('#h-cancel');
+  await tap('#hub-content .hub-read:has([data-provider="Google"])');
+  await count('#h-edit:not([data-naver]):not([hidden])',1);await tap('#h-cancel');
+  await byName('할 일 추가','#hub-tools');await byName('Google','#h-dialog');
+  await count('#h-edit:not([data-naver]):not([hidden])',1);await tap('#h-cancel');
   await send({type:'naver',feed:navFeed});
+  await openJoint('calendar');await shot('combined-linked');
+  console.log('PASS shared lists with same-title Google and NAVER edits routed to their source');
   for(const [key,name] of [['calendar','일정'],['tasks','할 일'],['memo','메모']]){
-    await tap('[data-summary='+key+']');
-    await byName('네이버 '+name+' 추가','#hub-tools');
+    await openJoint(key);
+    await addNaver(name);
     await count('#h-edit[data-naver='+key+']:not([hidden])',1);
     await page.fill('#h-text','동기화 확인');
     if(key==='calendar'){
@@ -234,18 +263,51 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     await navCommand('inspect');
     await byName('네이버에서 삭제','#h-edit');await byName('삭제','#h-dialog');
     const remove=await navCommand('remove');assert.equal(remove.token,'checked');
-    assert.equal(remove.key,target.key);assert.equal(remove.draft,undefined);
+    assert.equal(remove.key,target.key);assert.equal(remove.draft,null);
     await navReceipt(remove);await count('#h-edit[hidden]',1);
   }
-  await tap('[data-summary=calendar]');
-  await byName('네이버 다음 달','#hub-content');
+  await openJoint('calendar');await addNaver('일정');
+  await page.fill('#h-text','화요일 · 목요일 회의');
+  await page.fill('[aria-label="네이버 일정 시작일"]','2026-12-15');
+  await byName('반복 설정','#h-options');
+  await byName('목','#h-dialog');await byName('횟수','#h-dialog');
+  await page.fill('[aria-label="반복 횟수"]','6');await shot('naver-repeat');
+  await byName('반복 적용','#h-dialog');await tap('#h-save');
+  const recurring=await navCommand('add');
+  assert.deepEqual(recurring.draft.repeat,{frequency:'week',interval:1,weekdays:'24',ordinal:false,count:6,through:null});
+  await navReceipt(recurring);
+  const openSeries=async(scope,label)=>{
+    await openJoint('calendar');
+    await byName('시장 장보기','#hub-content');
+    const first=await navCommand('inspect');
+    await navReceipt(first,'choose',{choices:['this','after','all']});
+    if(scope==='all')await shot('naver-scope');
+    await byName(label,'#h-dialog');const second=await navCommand('inspect');
+    assert.equal(second.scope,scope);
+    await navReceipt(second,'draft',{token:'bound',draft:{text:'시장 장보기',day:today,endDay:today,time:'14:30',until:'16:00',
+      repeat:scope==='this'?null:{frequency:'day',interval:1,weekdays:'',ordinal:false,through:null,count:3}}});
+  };
+  await openSeries('this','이 일정만');await count('#h-options .repeat-open',0);await tap('#h-cancel');
+  await openSeries('all','전체 반복 일정');
+  await byName('반복 설정','#h-options');await byName('매월','#h-dialog');await byName('날짜','#h-dialog');
+  await page.fill('[aria-label="반복 종료일"]','2027-05-12');await byName('반복 적용','#h-dialog');
+  await tap('#h-save');await byName('수정','#h-dialog');
+  const seriesEdit=await navCommand('edit');assert.equal(seriesEdit.scope,'all');
+  assert.equal(seriesEdit.draft.repeat.frequency,'month');assert.equal(seriesEdit.draft.repeat.through,'2027-05-12');
+  await navReceipt(seriesEdit);
+  await openSeries('after','이 일정부터 이후 모두');
+  await byName('네이버에서 삭제','#h-edit');assert.match(await label('#h-dialog'),/이후/);
+  await byName('삭제','#h-dialog');const sliced=await navCommand('remove');assert.equal(sliced.scope,'after');
+  await navReceipt(sliced);
+  await openJoint('calendar');await byName('월별 일정','#hub-tools');
+  await byName('다음 달','#hub-content');
   assert.equal(await lastMessage(),'naver:month:2027-01');
   const january={...navFeed,wanted:'2027-01',selected:{month:'2027-01',count:2,items:[
     {title:'새해 여행',day:'2027-01-01',endDay:'2027-01-05',before:true,time:'',key:'travel'},
     {title:'전시 준비',day:'2027-01-28',endDay:'2027-01-31',after:true,time:'14:30',key:'show'}
   ]}};
   await send({type:'naver',feed:january});
-  assert.equal(await label('[data-summary=calendar] b'),'1건');
+  assert.match(await label('[data-summary=calendar]'),/1건/);
   assert.match(await label('#hub-content'),/이전 달부터/);
   assert.match(await label('#hub-content'),/다음 달까지/);
   await shot('naver-month');
@@ -265,9 +327,9 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.deepEqual(period.draft,{text:'새해 여행',day:'2027-02-26',endDay:'2027-03-03',time:'16:20',until:'10:30',allDay:false});
   await navReceipt(period);
   assert.equal(await page.inputValue('.naver-caption input'),'2027-02');
-  await byName('네이버 이전 달','#hub-content');
+  await byName('이전 달','#hub-content');
   await send({type:'naver',feed:january});
-  await byName('네이버 일정 추가','#hub-tools');
+  await addNaver('일정');
   assert.equal(await page.inputValue(startDay),'2027-01-01');
   await page.fill('#h-text','종일 여행');
   await byName('종일','#h-options');
@@ -281,13 +343,14 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await tap('[data-open=calendar]');
   await count('.hub-month .naver-day[data-date^="2027-01"]',9);
   await tap('[data-date="2027-01-03"]');assert.match(await label('#hub-content'),/새해 여행/);
-  await tap('[data-summary=calendar]');await byName('네이버 이번 달','#hub-content');
+  await byName('월별 일정','#hub-tools');await byName('이번 달','#hub-content');
   assert.equal(await lastMessage(),'naver:month:2026-12');
   await send({type:'naver',feed:navFeed});
-  await tap('[data-summary=mail]');await count('#hub-tools .hub-new',0);
+  await openJoint('mail');await count('#hub-tools .hub-new',0);
   console.log('PASS NAVER widget create, inspect, edit, conflict, confirmed delete, read-only mail');
   await send({type:'naver',feed:{state:'login',cards:{}}});
-  await count('.naver-widget',0);await count('.hub-month .naver-day',0);
+  await send({...brief,mail:summary});
+  await count('.source-counts',0);await count('.hub-month .naver-day',0);
   assert.equal(await page.locator('#home').innerText().then(t=>t.includes('선물 포장하기')),false);
   assert.equal(await label('.naver-label'),'네이버 로그인');
   console.log('PASS NAVER widget data, calendar, separate counts, list-only mail, sign-out cleanup and safe text');
