@@ -4,8 +4,8 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace XeneonDashboard;
 
-// A separate WebView owns NAVER's session. The local dashboard only exchanges
-// a service name, the slot on the home screen and a small set of UI states.
+// The interactive surface is only needed for NAVER's sign-in. NaverFeed owns
+// the read-only service summaries and shares this profile.
 sealed class NaverPane(Form owner, Action<object> post) : IDisposable
 {
     readonly NaverFeed feed=new(owner,post);
@@ -57,7 +57,6 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
         if(!open)return;
         open=false;
         if(view!=null)view.Visible=false;
-        if(state=="ready")feed.Refresh();
         if(notify)post(new {type="naver",state="closed"});
     }
 
@@ -81,7 +80,7 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
             var parts=message.Split(':');
             var area=Slot(parts);
             if(area.IsEmpty || !owner.ClientRectangle.Contains(area))return;
-            bool resume=!open && tab==parts[1] && (state=="ready"&&!feed.WaitingForLogin || state=="login"&&feed.WaitingForLogin);
+            bool resume=!open && tab==parts[1] && state=="login" && feed.WaitingForLogin;
             tab=parts[1];slot=area;open=true;
             if(view!=null)view.Bounds=slot;
             if(resume && initialized){Show();Report();}
@@ -189,9 +188,13 @@ sealed class NaverPane(Form owner, Action<object> post) : IDisposable
                 view.Visible=false;
             }else{
                 state=new Uri(core.Source).IdnHost=="nid.naver.com"?"login":"ready";
-                if(state=="login")feed.SignedOut();
-                else if(feed.WaitingForLogin)feed.Refresh(afterLogin:true);
-                Show();
+                if(state=="login"){feed.SignedOut();Show();}
+                else{
+                    // A service can redirect to sign-in via client script. Keep
+                    // that page out of the foreground while the feed verifies it.
+                    view.Visible=false;
+                    if(feed.WaitingForLogin)feed.Refresh(afterLogin:true);
+                }
             }
             Report();
         };

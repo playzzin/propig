@@ -24,10 +24,13 @@ function readNaver(tab) {
   }
   if(tab==='mail'){
     if(!/받은\s*메일함/.test(page) || !/메일\s*쓰기/.test(page))return null;
-    const group=nodes(document,'a,button').find(n=>shown(n)&&/^받은\s*메일함(?:\s|$|\d)/.test(text(n)));
-    const folder=group?.closest('li')||group?.parentElement;
+    // The "받은메일함" tab above the messages has no badge. Its namesake
+    // in the side rail owns the folder's unread count.
+    const group=nodes(document,'.mailbox_link .mailbox_label.svg_inbox').find(shown)||
+      nodes(document,'a,button').find(n=>shown(n)&&!n.closest('.smart_tab')&&/^받은\s*메일함(?:\s|$|\d)/.test(text(n)));
+    const folder=group?.closest('.mailbox_link,li')||group?.parentElement;
     const label=text(folder);
-    const badge=first(folder||document.createElement('div'),['.count','.unread_count','.num','[class*="count"]']);
+    const badge=first(folder||document.createElement('div'),['.unread_mail .count','.count','.unread_count','.num','[class*="count"]']);
     const value=(badge||label).match(/\d[\d,]*/);
     const count=value?Number(value[0].replaceAll(',','')):group&&label.replace(/\s/g,'')==='받은메일함'?0:null;
     let rows=nodes(document,'li.mail_item,.mail_list > li,.mail_list [role=listitem]').filter(shown);
@@ -38,7 +41,8 @@ function readNaver(tab) {
       const sender=first(row,['.mail_sender .text','.button_sender','.mail_sender','.sender','.name','[class*="sender"]','button[title]']).replace(/^보낸\s*사람\s*/,'');
       if(!title||!sender)continue;
       const stamp=first(row,['.mail_date','.date','time','[class*="date"]']);
-      const unread=row.classList.contains('unread')||!!row.querySelector('.unread,.is_unread,[aria-label="읽음으로 표시"]')||
+      const readLabel=row.querySelector('.toggle_read_wrap label')?.getAttribute('aria-label')||'';
+      const unread=/안\s*읽은|읽지\s*않은/.test(readLabel)||row.classList.contains('unread')||!!row.querySelector('.unread,.is_unread,[aria-label="읽음으로 표시"]')||
         nodes(row,'button').some(b=>/읽음으로 (표시|변경)|안읽은 메일/.test(text(b))&&!/안\s*읽음으로/.test(text(b)));
       items.push({title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread});
     }
@@ -51,7 +55,10 @@ function readNaver(tab) {
       (n.querySelector('input[type=checkbox],button')||/memo_item|memo_list_item/.test(n.className)));
     const items=[];
     for(const row of rows){
-      const title=first(row,['.memo_title','.memo_content','.memo_text','.memo_cont','.memo_preview','.memo_desc','.content','.text','p','pre'])||
+      const heading=first(row,['.paper_title']);
+      const body=first(row,['.paper_contents']);
+      const summary=clean(heading&&body&&!body.startsWith(heading)?heading+' · '+body:body||heading);
+      const title=summary||first(row,['.memo_title','.memo_content','.memo_text','.memo_cont','.memo_preview','.memo_desc','.content','.text','p','pre'])||
         row.innerText.split('\n').map(s=>clean(s)).find(s=>s&&!/^(중요|선택|삭제|메모 쓰기|메모 선택|더보기|수정|공유|고정)$/.test(s));
       if(!title || /메모를 작성해|새 메모를|여기에 메모|메모를 입력/.test(title))continue;
       const detail=first(row,['.memo_date','.date','time']);
@@ -63,7 +70,8 @@ function readNaver(tab) {
   if(tab==='tasks'){
     if(!/할\s*일\s*(쓰기|추가)/.test(page) || !/전체\s*할\s*일/.test(page))return null;
     const items=[],seen=new Set();
-    const boxes=nodes(document,'input[type=checkbox],[role=checkbox]').filter(n=>n.checked!==true&&n.getAttribute('aria-checked')!=='true');
+    const taskList=nodes(document,'.todo_calendar .todo_list').find(shown);
+    const boxes=nodes(taskList||document,'input[type=checkbox],[role=checkbox]').filter(n=>n.checked!==true&&n.getAttribute('aria-checked')!=='true');
     for(const box of boxes){
       const row=box.closest('li,tr,.task_item,.task,[class*="task_item"],[class*="todo_item"]');
       if(!row||!shown(row)||seen.has(row)||row.getBoundingClientRect().left<innerWidth*.1)continue;
@@ -73,25 +81,29 @@ function readNaver(tab) {
       const detail=first(row,['.date','time','.due','.deadline','.task_date']);
       items.push({title,detail:clean(detail,48)});
     }
-    if(!items.length&&!/할\s*일이 없(습니다|어요)|할\s*일을 등록해/.test(page))return null;
+    if(!items.length&&!/할\s*일이 없(습니다|어요)|할\s*일을 등록해/.test(taskList?text(taskList):page))return null;
     return list(items);
   }
   if(tab!=='calendar'||!/일정\s*쓰기/.test(page)||!/월간/.test(page))return null;
   const now=new Date();
-  const rows=nodes(document,'tr').filter(row=>shown(row)&&row.getBoundingClientRect().width>innerWidth*.55 &&
-    nodes(row,'td').length===7 && row.getBoundingClientRect().height>24);
-  const cells=rows.flatMap(row=>nodes(row,'td'));
-  const current=cells.findIndex(c=>c.matches('.today')||c.querySelector('.today,[aria-current=date]'));
+  // The date headers and events are painted over a separate 7-column grid.
+  // Keep the mini calendar, the header rows and holiday labels out of the count.
+  const month=nodes(document,'.monthly_calendar .month_table').find(shown);
+  const cells=month?nodes(month,'table.grid td._month_cell').filter(shown):
+    nodes(document,'tr').filter(row=>shown(row)&&row.getBoundingClientRect().width>innerWidth*.55 &&
+      nodes(row,'td').length===7 && row.getBoundingClientRect().height>24).flatMap(row=>nodes(row,'td'));
+  const current=cells.findIndex(c=>c.matches('.today,.today_area')||c.querySelector('.today,[aria-current=date]'));
   if(current<0||cells.length<28)return null;
   const boxes=cells.map(c=>c.getBoundingClientRect());
   const today=boxes[current];
   const items=[];
   // Month view paints event links over the date grid. Match their position
   // against actual cell rectangles, including the leading/trailing weekdays.
-  const candidates=nodes(document,'[class*="schedule"],[class*="event"],[class*="sch_"],[class*="plan_"],.holiday,a[title],a[role=button],.tit,.subject');
+  const candidates=nodes(month||document,'[class*="schedule"],[class*="event"],[class*="sch_"],[class*="plan_"],a[title],a[role=button],.tit,.subject,.schedule_list tr:not(.date) td');
   const used=new Set();
   for(const el of candidates){
-    if(!shown(el)||el.matches('td,th,tr,table')||el.querySelector('table'))continue;
+    if(!shown(el)||el.matches('th,tr,table')||el.closest('tr.date,table.grid')||el.querySelector('table'))continue;
+    if(el.matches('td')&&el.querySelector('a,.tit,.subject,[class*="schedule"],[class*="event"]'))continue;
     const r=el.getBoundingClientRect();
     if(r.width<5||r.height>today.height*.85||r.height<7)continue;
     const x=r.left+3,y=r.top+r.height/2;

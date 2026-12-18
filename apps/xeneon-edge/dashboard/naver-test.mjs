@@ -40,5 +40,24 @@ try{
   const cal=await read('calendar',grid+'</table>');
   assert.deepEqual(cal.items,[{day:'2026-12-18',title:'회의',time:'11:30'},{day:'2026-12-20',title:'저녁 약속',time:''}]);
   assert.equal(await read('calendar',grid.replace('today','')+'</table>'),null);
+  const sidebar='<div class="smart_tab"><a>받은메일함</a></div><div class="mailbox_link">'+
+    '<a class="mailbox_label svg_inbox">받은메일함</a><a class="unread_mail"><span class="count">257<br>안읽음</span></a></div>';
+  const marked=row.replace('mail_item unread','mail_item').replace('<button','<div class="toggle_read_wrap"><label aria-label="읽지 않은 메일"></label></div><button');
+  const checked=await read('mail','메일 쓰기'+sidebar+'<ul>'+marked+'</ul>');
+  assert.equal(checked.count,257);assert.equal(checked.items[0].unread,true);
+  const paper='<li class="paper_item" style="height:200px"><button></button><strong class="paper_title">외출</strong><p class="paper_contents">우산</p></li>';
+  assert.equal((await read('memo','메모 쓰기<ul>'+paper+'</ul>')).items[0].title,'외출 · 우산');
+  const noTasks='<div class="todo_calendar"><div class="todo_list"><div class="no_list">할 일이 없습니다.</div></div></div>';
+  assert.equal((await read('calendar',task+noTasks,'tasks')).count,0);
+  const calendar='<style>table{width:100%;border-collapse:collapse}td{height:85px;width:14.28%}tr.date td{height:26px} .month_row{position:relative} .schedule_list{position:absolute;inset:0} .entry td{height:24px}</style>'+
+    '일정 쓰기 월간<div class="monthly_calendar"><div class="month_table">'+
+    Array.from({length:5},(_,w)=>'<div class="month_row"><table class="grid"><tr>'+
+      Array.from({length:7},(_,d)=>'<td class="_month_cell'+(w*7+d===19?' today_area':'')+'"></td>').join('')+
+      '</tr></table><table class="schedule_list"><tr class="date">'+'<td class="holiday">25 휴일</td>'.repeat(7)+'</tr>'+
+      (w===2?'<tr class="entry">'+'<td></td>'.repeat(5)+'<td><a class="schedule">오후 2:30 외출</a></td><td></td></tr>':'')+
+      '</table></div>').join('')+'</div></div>';
+  assert.deepEqual((await read('calendar',calendar)).items,[{day:'2026-12-18',time:'14:30',title:'외출'}]);
+  assert.equal(await read('calendar',calendar.replaceAll('class="grid"','class="absent"')),null);
+  assert.equal((await read('calendar',calendar.replace('오후 2:30 외출',''))).count,0);
   console.log('PASS four NAVER readers, login and origin guards, incomplete/empty lists, no message body or form data');
 } finally {await browser.close()}

@@ -18,6 +18,7 @@ function mountPlanner(app, picture, condition) {
   function showNaver(tab){
     panel.hidden=false;
     naver.setAttribute('aria-expanded','true');
+    naver.querySelector('.naver-label').textContent='닫기';
     markService(tab);
     naverStatus({state:'loading'});
     // DOM coordinates may be scaled by the Windows display. Send physical edges.
@@ -29,6 +30,7 @@ function mountPlanner(app, picture, condition) {
     if(panel.hidden)return;
     panel.hidden=true;
     naver.setAttribute('aria-expanded','false');
+    updateNaverWidgets();
     notify('naver:close');
   }
   function naverStatus(d){
@@ -36,6 +38,7 @@ function mountPlanner(app, picture, condition) {
     if(d.state==='closed'){
       panel.hidden=true;
       naver.setAttribute('aria-expanded','false');
+      updateNaverWidgets();
       return;
     }
     if(d.tab && d.tab!==service)markService(d.tab);
@@ -43,9 +46,13 @@ function mountPlanner(app, picture, condition) {
     $('naver-status').textContent=labels[d.state]||'';
     $('naver-back').disabled=!d.back;
     surface.textContent=d.state==='offline'?'네이버에 연결하지 못했어요. 위의 새로고침을 눌러 주세요.':
-      d.state==='loading'?'네이버를 불러오는 중입니다.':'';
+      d.state==='ready'?'위젯에 표시할 내용을 확인하고 있어요.':d.state==='loading'?'네이버를 불러오는 중입니다.':'';
   }
-  naver.onclick=()=>panel.hidden?showNaver(service):closeNaver();
+  naver.onclick=()=>{
+    if(!panel.hidden)closeNaver();
+    else if(feed?.state==='login')showNaver(service);
+    else if(!feed?.busy)notify('naver:refresh');
+  };
   for(const link of all('[data-naver]'))link.onclick=()=>showNaver(link.dataset.naver);
   $('naver-close').onclick=closeNaver;
   $('naver-reload').onclick=()=>notify('naver:reload');
@@ -213,7 +220,7 @@ function mountPlanner(app, picture, condition) {
   }
   function updateNaverWidgets(){
     const active=feed&&feed.state!=='login'&&(Object.keys(feed.cards).length||feed.state==='offline');
-    const prompt=feed?.state==='login'?'네이버 로그인':'네이버';
+    const prompt=!panel.hidden?'닫기':feed?.state==='login'?'네이버 로그인':feed?.busy?'확인 중':'네이버 동기화';
     naver.querySelector('.naver-label').textContent=prompt;
     menu.classList.toggle('with-naver',!!active);
     for(const [kind,key] of Object.entries(shortcuts)){
@@ -237,6 +244,7 @@ function mountPlanner(app, picture, condition) {
   }
   function naverFeed(d){
     feed=d;
+    if(!panel.hidden && ['ready','partial','offline'].includes(d.state))closeNaver();
     if(d.state==='login'){
       if(modal.dataset.naver){modal.hidden=true;modal.replaceChildren();delete modal.dataset.naver;}
       if(state.view==='naver')state.view='calendar';
@@ -252,7 +260,7 @@ function mountPlanner(app, picture, condition) {
     const message=[item.day&&textOf(dateOf(item.day)),item.time,item.detail].filter(Boolean).join(' · ');
     dialog(key==='mail'?(item.detail||'네이버 메일'):'네이버 '+nLabels[key],
       [key==='mail'?item.time:message,item.title].filter(Boolean).join('\n\n'),
-      [['닫기'],['네이버 열기',()=>showNaver(key),'primary']]);
+      [['닫기']]);
     modal.dataset.naver='true';
   }
   function naverRow(key,item){
@@ -278,8 +286,8 @@ function mountPlanner(app, picture, condition) {
     const refresh=btn('hub-arrow','네이버 요약 새로고침',()=>notify('naver:refresh'));
     refresh.append($('naver-reload').querySelector('svg').cloneNode(true));
     refresh.disabled=!!feed?.busy;
-    tools.append(refresh,btn('compact','네이버 '+nLabels[key]+' 원본 열기',()=>showNaver(key),'원본 열기'));
-    if(!card){empty(feed?.busy?'네이버를 확인하고 있어요.':'목록을 불러오지 못했어요.\n원본 열기에서 확인해 주세요.');return;}
+    tools.append(refresh);
+    if(!card){empty(feed?.busy?'네이버를 확인하고 있어요.':'목록을 불러오지 못했어요.\n새로고침을 눌러 주세요.');return;}
     const strip=make('div','naver-caption');
     const stamp=feed.busy?'갱신 중':feed.updated?hm(new Date(feed.updated))+' 확인':'';
     const desc=key==='mail'?(card.count==null?'받은 메일':'안 읽음 '+card.count.toLocaleString('ko-KR')+'통'):

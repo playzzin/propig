@@ -17,7 +17,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
         return sr.ReadToEnd();
     });
     WebView2? reader;
-    DateTimeOffset due, lastStart;
+    DateTimeOffset due;
     DateTimeOffset? updated;
     bool disposed, busy;
     int generation;
@@ -49,7 +49,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
 
     public void Refresh(bool afterLogin=false)
     {
-        if(disposed || (!afterLogin && (busy || DateTimeOffset.Now-lastStart<TimeSpan.FromSeconds(12))))return;
+        if(disposed || (!afterLogin && busy))return;
         if(afterLogin){generation++;state="waiting";}
         due=default;
         Poll();
@@ -60,8 +60,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
         if(disposed || busy || DateTimeOffset.Now<due || !owner.Visible)return;
         int current=generation;
         busy=true;
-        lastStart=DateTimeOffset.Now;
-        due=lastStart.AddMinutes(5);
+        due=DateTimeOffset.Now.AddMinutes(5);
         if(updated?.LocalDateTime.Date!=DateTime.Today){cards.Clear();updated=null;}
         state="loading";
         Publish();
@@ -69,6 +68,10 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
         try
         {
             var core=await EnsureReader();
+            // NAVER fills its calendar grid only in a rendering WebView. Keep the
+            // disabled child completely outside the clipped dashboard client area.
+            reader!.SendToBack();
+            reader.Visible=true;
             foreach(var tab in Tabs)
             {
                 if(disposed || current!=generation || !owner.Visible)return;
@@ -88,6 +91,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
         }
         finally
         {
+            if(!disposed && reader!=null)reader.Visible=false;
             busy=false;
             if(!disposed && current==generation)
             {
@@ -107,7 +111,7 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
         if(reader?.CoreWebView2 is {} core)return core;
         var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.DataFolder,"NaverWebViewData"));
         ObjectDisposedException.ThrowIf(disposed,this);
-        var pane=new WebView2{Visible=false,Bounds=new Rectangle(956,111,1576,506),AllowExternalDrop=false,TabStop=false};
+        var pane=new WebView2{Visible=false,Bounds=new Rectangle(-2200,-1500,2010,1290),Enabled=false,AllowExternalDrop=false,TabStop=false};
         reader=pane;
         owner.Controls.Add(pane);
         await pane.EnsureCoreWebView2Async(env);
@@ -144,9 +148,9 @@ sealed class NaverFeed(Form owner, Action<object> post) : IDisposable
             if(!disposed){core.NavigationStarting-=Started;core.NavigationCompleted-=Finished;}
         }
         // Login redirects can be client-side. Never run the reader on a login page.
-        for(int i=0;i<9;i++)
+        for(int i=0;i<16;i++)
         {
-            await Task.Delay(i==0?600:400);
+            await Task.Delay(i==0?850:450);
             if(disposed || current!=generation)return null;
             string source=core.Source;
             if(!NaverPane.Allowed(source) || new Uri(source).IdnHost!=origin)return null;

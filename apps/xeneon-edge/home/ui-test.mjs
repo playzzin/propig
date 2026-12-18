@@ -83,6 +83,7 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.equal(await label('#hub-title'),'2026년 12월');
   const panel = '#h-naver-menu';
   await count('#home-footer #h-naver',1);
+  await send({type:'naver',feed:{state:'login',cards:{}}});
   await tap('#h-naver');
   await count(panel+':not([hidden]) [data-naver]',4);
   await count('#h-naver[aria-expanded=true]',1);
@@ -138,7 +139,12 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     mail:{count:84,items:[{detail:'책방 소식',title:'이달의 추천 도서',time:'09:00',unread:true},
       {detail:'종로 문화원',title:'겨울 전시 일정',time:'어제'}]}
   }};
+  await tap('#h-naver');
+  await send({type:'naver',state:'login'});
   await send({type:'naver',feed});
+  await count(panel+'[hidden]',1);
+  assert.equal(await lastMessage(),'naver:close');
+  assert.equal(await label('.naver-label'),'네이버 동기화');
   await count('.naver-widget',4);
   await count('.hub-month .naver-day',2);
   assert.equal(await label('[data-summary=mail] b'),'84통');
@@ -155,14 +161,15 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await shot('naver-inbox');
   await count('#hub-content .mail-row',2);
   await byName('최근 목록에서 안 읽은 메일만 보기','#hub-content');await count('.mail-row',1);
-  await tap('.mail-row');await byName('닫기','#h-dialog');
+  await tap('.mail-row');await count('#h-dialog button',1);await byName('닫기','#h-dialog');
   assert.equal(await page.evaluate(()=>sent.filter(s=>s.startsWith('mail:open')).length),0);
   await byName('네이버 요약 새로고침','#hub-tools');assert.equal(await lastMessage(),'naver:refresh');
   await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{count:null,items:[{title:'<img src=x>',detail:'무제',unread:true}]}}}});
   await count('.mail-row img',0);assert.equal(await label('.mail-row span'),'<img src=x>');
-  await tap('[data-summary=tasks]');await byName('네이버 할 일 원본 열기','#hub-tools');
-  assert.equal(await lastMessage(),'naver:tasks:'+edges);
-  await tap('#h-naver-close');
+  await tap('[data-summary=tasks]');await tap('#h-naver');
+  assert.equal(await lastMessage(),'naver:refresh');
+  await count(panel+'[hidden]',1);
+  await count('#hub-tools button',1);
   await send({type:'naver',feed:{state:'login',cards:{}}});
   await count('.naver-widget',0);await count('.hub-month .naver-day',0);
   assert.equal(await page.locator('#home').innerText().then(t=>t.includes('선물 포장하기')),false);
