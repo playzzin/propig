@@ -101,6 +101,17 @@ internal static class GeuttunShelfChecks
         Assert(state.Texts.Length == 101 && state.Texts[0].Pinned && state.Texts[1].Text == "item-999", "100 recent, pinned, no duplicates");
         Assert(state.WithoutExpired(now.AddDays(31)).Texts.Single().Pinned, "Only pinned survives expiration");
         Assert(ReferenceEquals(state, state.Capture(new string('x', 16385), now)), "No partial text capture");
+        var picked = state.Texts[1];
+        var changed = state.Capture(picked.Text, now.AddSeconds(1));
+        try { changed.SetFavorites([picked], true, now); throw new Exception("Replaced text was selected"); }
+        catch (InvalidOperationException) { }
+        try { state.MoveCards([picked], state.Texts[0], false); throw new Exception("Moved recent across favorites"); }
+        catch (InvalidOperationException) { }
+        try { state.SetFavorites([state.Texts[0]], false, now); throw new Exception("Unpin evicted history"); }
+        catch (InvalidOperationException) { }
+        foreach (var shortcut in new[] { GeuttunXLSummonHotkey.ImagesShortcut, GeuttunXLSummonHotkey.ClipsShortcut })
+            Assert(GeuttunDeckHotkey.Named(shortcut)?.IsOwnShortcut == true && LauncherPreferences.Conflict(shortcut, null) != null,
+                "Deck keys and launcher search must not steal shelf shortcuts");
         var frozen = state;
         shelf.Update(_ => frozen);
         var other = new GeuttunShelfStore(GeuttunDeckStore.PathFor(root, "other-owner", GeuttunDeckKind.XL));
@@ -174,6 +185,51 @@ internal static class GeuttunShelfChecks
         ShelfState Snapshot() => new GeuttunShelfStore(store.FilePath).Update();
         Button undo = Button("UndoDelete");
         string Message() => Find<TextBlock>("Status").Text;
+        Button Face(string group, int n) => Buttons(Group(group)).Where(b => b.Content is StackPanel or Image).ElementAt(n);
+        void Drag(string group, int from, int to, bool cancel = false)
+        {
+            var scroller = Find<ScrollViewer>("Scroller");
+            scroller.ScrollToTop();
+            Pump();
+            view.UpdateLayout();
+            var source = Face(group, from);
+            Point Center(Button b) => b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), scroller);
+            var end = Center(Face(group, to));
+            shelf.StartSort(source, Center(source));
+            shelf.TrackSort(end);
+            Assert(source.Opacity < 1, $"Drag threshold {group} from {Center(source)} to {end}");
+            if (cancel) GeuttunDeckInspectorChecks.SendKey(source, Key.Escape);
+            shelf.FinishSort(end);
+            Pump();
+            Assert(!shelf.IsMouseCaptured && source.Opacity == 1, "Always release drag");
+            Until(() => !shelf.Busy, "Drag finished");
+        }
+        void Batch(string group, int first, int last, string shot)
+        {
+            var original = Snapshot();
+            bool images = group == "Gallery";
+            int used = writes;
+            Press(Button("SelectCards"));
+            Press(Face(group, first));
+            Press(Face(group, last));
+            Assert(Find<TextBlock>("SelectionCount").Text.StartsWith("2개"), "Two marked");
+            Capture(view, shot);
+            Press(Button("RemoveSelected"));
+            Press(Button("Cancel"));
+            Assert(Snapshot().Pictures.SequenceEqual(original.Pictures) && Snapshot().Texts.SequenceEqual(original.Texts),
+                "Cancel preserves all items");
+            Assert(Button("SelectCards").Focus() && GeuttunDeckInspectorChecks.SendKey(Button("SelectCards"), Key.Delete),
+                "Delete selected by keyboard");
+            Press(Button("Confirm"));
+            Until(() => !shelf.Busy && undo.IsVisible, "Removed selected records");
+            var result = Snapshot();
+            Assert(images ? result.Pictures.Length == original.Pictures.Length - 2 : result.Texts.Length == original.Texts.Length - 2,
+                "Only two removed");
+            Press(undo);
+            Until(() => !shelf.Busy && !undo.IsVisible, "One undo restores batch");
+            Assert(Snapshot().Pictures.SequenceEqual(original.Pictures) && Snapshot().Texts.SequenceEqual(original.Texts) && writes == used,
+                "Batch undo restores exact IDs, favorite flags and positions, without clipboard activity");
+        }
         Capture(view, "keys");
         Press(Deck("ClipPage"));
         Until(() => Button("NewPhrase").IsEnabled, "Shelf loaded");
@@ -188,7 +244,7 @@ internal static class GeuttunShelfChecks
         Until(() => Group("Recents").Children.Count == 4 || Button("Pending").IsVisible, "Captured");
         Until(() => new GeuttunShelfStore(store.FilePath).Update().Texts.Length == 4, "Queued writes");
         if (Button("Pending").IsVisible) Press(Button("Pending"));
-        Press(Tool("Recents", "문구 고정"));
+        Press(Tool("Recents", "즐겨찾기 추가"));
         Until(() => Group("Pinned").Children.Count == 1, "Pinned");
         var search = Find<TextBox>("Search");
         search.Text = "감사";
@@ -201,10 +257,40 @@ internal static class GeuttunShelfChecks
         Find<TextBox>("Editor").Text = "확인 후 연락드릴게요.";
         Press(Button("Confirm"));
         Until(() => Group("Pinned").Children.Count == 2, "Manual phrase");
+        var pinned = Snapshot().Texts[0];
+        Drag("Pinned", 0, 1, cancel: true);
+        Assert(Snapshot().Texts[0] == pinned, "Esc cancels sorting");
+        Drag("Pinned", 0, 1);
+        Assert(Snapshot().Texts[1] == pinned, "Reorder text favorites");
+        Drag("Recents", 1, 0);
+        Batch("Recents", 0, 2, "select-clips");
+        Press(Button("SelectCards"));
+        Assert(GeuttunDeckInspectorChecks.SendKey(Button("SelectCards"), Key.A, ModifierKeys.Control) &&
+            Find<TextBlock>("SelectionCount").Text.StartsWith("6개"), "Ctrl+A across groups");
+        Press(Button("ChooseAll"));
+        Assert(!Button("RemoveSelected").IsEnabled, "Deselect all");
+        Press(Face("Recents", 0));
+        Press(Face("Recents", 1));
+        Press(Button("StarSelected"));
+        Until(() => !shelf.Busy && Group("Pinned").Children.Count == 4, "Two recent favorites added");
+        Press(Button("SelectCards"));
+        Press(Face("Pinned", 2));
+        Press(Face("Pinned", 3));
+        Press(Button("StarSelected"));
+        Until(() => !shelf.Busy && Group("Pinned").Children.Count == 2, "Remove two favorites");
+        GeuttunDeckInspectorChecks.WithModifiers(ModifierKeys.Control, () => { Press(Face("Recents", 0)); return true; });
+        GeuttunDeckInspectorChecks.WithModifiers(ModifierKeys.Shift, () => { Press(Face("Recents", 2)); return true; });
+        Assert(Find<TextBlock>("SelectionCount").Text.StartsWith("3개"), "Ctrl-click and Shift range");
+        Assert(GeuttunDeckInspectorChecks.SendKey(Button("SelectCards"), Key.Escape) && !shelf.Busy, "Escape leaves selection");
+        Assert(writes == 0 && sent == 0, "Reordering never copies or pastes");
         Capture(view, "clipboard");
         var phrases = Snapshot().Texts;
         var recent = phrases.First(t => !t.Pinned);
         search.Text = recent.Text;
+        Press(Button("SelectCards"));
+        Press(Button("ChooseAll"));
+        Assert(Find<TextBlock>("SelectionCount").Text.StartsWith("1개"), "Select all affects only matches");
+        Press(Button("SelectCards"));
         search.Focus();
         GeuttunDeckInspectorChecks.SendKey(search, Key.Delete);
         Assert(!undo.IsVisible && Snapshot().Texts.SequenceEqual(phrases), "Delete in search belongs to the text box");
@@ -283,6 +369,25 @@ internal static class GeuttunShelfChecks
         Find<TextBox>("Editor").Text = "인사하는 그뚠이";
         Press(Button("Confirm"));
         Until(() => Buttons(Group("Gallery")).Any(b => b.Tag is ShelfPicture { Name: "인사하는 그뚠이" }), "Renamed");
+        var images = Snapshot().Pictures;
+        Drag("Gallery", 0, 2);
+        Assert(Snapshot().Pictures[2] == images[0], "Image order persisted");
+        Press(Button("SelectCards"));
+        Press(Face("Gallery", 0));
+        Press(Face("Gallery", 1));
+        Drag("Gallery", 0, 3);
+        Assert(Snapshot().Pictures.SequenceEqual(new[] { images[0], images[3], images[1], images[2] }),
+            "Drag moves selected block in original order");
+        Press(Button("SelectCards"));
+        Press(Face("Gallery", 1));
+        Press(Face("Gallery", 3));
+        Press(Button("StarSelected"));
+        Until(() => !shelf.Busy && Snapshot().Pictures.Take(2).All(p => p.Favorite), "Starred pictures at front");
+        Drag("Gallery", 0, 1);
+        Assert(Snapshot().Pictures[0].Id == images[2].Id, "Reorder image favorites");
+        Press(Tool("Gallery", "즐겨찾기 해제"));
+        Until(() => Snapshot().Pictures.Count(p => p.Favorite) == 1 && !shelf.Busy, "Unstar picture");
+        Assert(writes == 2 && sent == 1, "Image organize actions never use clipboard");
         Capture(view, "images");
         window.Width = 2560;
         window.Height = 720;
@@ -298,6 +403,7 @@ internal static class GeuttunShelfChecks
         Pump();
         Assert(Button("Mode").IsVisible, "Mode accessible on compact display");
         Capture(view, "compact-images");
+        Batch("Gallery", 0, 2, "select-images");
         var imageState = Snapshot().Pictures;
         var removedPicture = imageState[1];
         var source = new GeuttunShelfStore(store.FilePath);
@@ -312,6 +418,10 @@ internal static class GeuttunShelfChecks
             "Exact picture bytes, ID and order survive undo");
         Press(Button("ClipsTab"));
         Capture(view, "compact-clips");
+        Press(Button("SelectCards"));
+        Press(Face("Pinned", 0));
+        Capture(view, "compact-select-clips");
+        Press(Button("SelectCards"));
         Press(Button("ClearHistory"));
         Press(Button("Confirm"));
         Until(() => Group("Recents").Children.Count == 0, "Recent cleared");
@@ -426,6 +536,12 @@ internal static class GeuttunShelfChecks
             "Export leaves source files alone and disconnects private shelf links");
         Press(Deck("ImagePage"));
         var keyPicture = Guid.ParseExact(Saved(4)!.Target, "N");
+        Press(Button("SelectCards"));
+        Press(Buttons(Group("Gallery")).First(b => b.Tag is ShelfPicture p && p.Id == keyPicture && b.Content is Image));
+        Press(Button("RemoveSelected"));
+        Assert(Find<TextBlock>("DialogDetail").Text.Contains("연결된 키"), "Batch warns before removing linked keys");
+        Press(Button("Cancel"));
+        Press(Button("SelectCards"));
         Press(Trash("Gallery", keyPicture));
         Assert(Button("Confirm").IsVisible && Find<TextBlock>("DialogDetail").Text.Contains("키 1개"), "Warn before removing a linked picture");
         Capture(view, "linked-warning");

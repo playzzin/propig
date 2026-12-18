@@ -65,18 +65,22 @@
             </Grid.RowDefinitions>
             <DockPanel LastChildFill="False" Margin="2,0,2,10">
                 <Button x:Name="Back" Content="‹  키 페이지" ToolTip="사용하던 키 페이지로 돌아가기 (Esc)" Margin="0,0,10,0"/>
-                <Button x:Name="ImagesTab" AutomationProperties.Name="이미지 보관함" Margin="0,0,4,0">
+                <Button x:Name="ImagesTab" AutomationProperties.Name="이미지 보관함" Margin="0,0,4,0"
+                        ToolTip="이미지 빠른 호출 (Ctrl+Alt+Shift+I)" AutomationProperties.AcceleratorKey="Ctrl+Alt+Shift+I">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M1,2 H16 V15 H1 Z M1,12 L6,7 L10,11 L13,8 L16,11 M12,5 A1,1 0 1 0 12.1,5" Stroke="{DynamicResource HabitText}" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                        <TextBlock Margin="6,0,0,0" Text="이미지"/>
+                        <TextBlock x:Name="ImageTabLabel" Margin="6,0,0,0" Text="이미지"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ClipsTab" AutomationProperties.Name="클립보드 기록">
+                <Button x:Name="ClipsTab" AutomationProperties.Name="클립보드 기록"
+                        ToolTip="클립보드 빠른 호출 (Ctrl+Alt+Shift+V)" AutomationProperties.AcceleratorKey="Ctrl+Alt+Shift+V">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M4,3 H1 V16 H14 V3 H11 M4,1 H11 V5 H4 Z M4,9 H11 M4,12 H9" Stroke="{DynamicResource HabitText}" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                        <TextBlock Margin="6,0,0,0" Text="클립보드"/>
+                        <TextBlock x:Name="ClipTabLabel" Margin="6,0,0,0" Text="클립보드"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="SelectCards" DockPanel.Dock="Right" Margin="5,0,0,0" MinWidth="52" Content="선택"
+                        ToolTip="여러 항목 선택 · Ctrl+클릭, Shift+클릭 또는 Ctrl+A"/>
                 <Button DockPanel.Dock="Right" x:Name="Mode" ToolTip="항목을 눌렀을 때 복사만 하거나 이전 앱에 붙여넣도록 전환합니다."/>
                 <TextBlock x:Name="PickTarget" DockPanel.Dock="Right" Visibility="Collapsed" FontWeight="SemiBold"
                            Foreground="{DynamicResource HabitMint}" VerticalAlignment="Center" Margin="5,0"/>
@@ -107,6 +111,14 @@
                                 Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" AutomationProperties.Name="검색어 지우기"/>
                     </Grid>
                 </DockPanel>
+                <DockPanel x:Name="SelectionActions" Visibility="Collapsed" LastChildFill="True">
+                    <Button x:Name="RemoveSelected" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Margin="4,0,0,0"
+                            Foreground="{DynamicResource GeuttunBrushStatusError}" Content="삭제" ToolTip="선택한 항목 삭제 (Delete)"/>
+                    <Button x:Name="StarSelected" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Margin="4,0,0,0" Content="★ 즐겨찾기"/>
+                    <Button x:Name="ChooseAll" DockPanel.Dock="Right" Padding="8,5" MinHeight="38" Content="전체 선택" ToolTip="현재 목록 전체 선택 (Ctrl+A)"/>
+                    <TextBlock x:Name="SelectionCount" Style="{StaticResource Section}" Margin="3,0,3,0"
+                               Foreground="{DynamicResource HabitMint}" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
             </Grid>
             <Grid Grid.Row="2" x:Name="Viewport">
                 <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
@@ -120,7 +132,7 @@
                         </Border>
                         <StackPanel x:Name="PinnedGroup">
                             <TextBlock x:Name="PinTitle" Style="{StaticResource Section}" Margin="4,3,0,6"/>
-                            <WrapPanel x:Name="Pinned" AutomationProperties.Name="고정 문구" Margin="0,0,0,9"/>
+                            <WrapPanel x:Name="Pinned" AutomationProperties.Name="즐겨찾기 문구" Margin="0,0,0,9"/>
                         </StackPanel>
                         <DockPanel x:Name="RecentsHead" MinHeight="37" Margin="4,0,2,5" LastChildFill="False">
                             <TextBlock x:Name="RecentTitle" Style="{StaticResource Section}"/>

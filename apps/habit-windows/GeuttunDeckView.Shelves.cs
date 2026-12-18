@@ -6,6 +6,24 @@ namespace ProPig.Habits;
 internal sealed partial class GeuttunDeckView
 {
     private bool ShelfOpen => ShelfHost.Visibility == Visibility.Visible;
+    internal bool? VisibleShelf => ShelfOpen && ShelfHost.Content is GeuttunShelfPanel p ? p.Images : null;
+    internal bool ShelfBusy => ShelfOpen && ShelfHost.Content is GeuttunShelfPanel { Busy: true };
+    internal bool CanVisitShelf => !ShelfBusy && !editing && !launching && !RegistrationInProgress &&
+        !editorDialogOpen && !InWidgetSettings && (ShelfOpen || !IsXLDropDownOpen);
+    internal Action? DismissShelfVisit { get; set; }
+
+    internal void VisitShelf(bool? images)
+    {
+        if (VisibleShelf == images || !CanVisitShelf) return;
+        if (images is bool showImages) OpenShelf(showImages);
+        else ReturnToKeys();
+    }
+
+    private void LeaveShelf()
+    {
+        if (DismissShelfVisit is { } dismiss) dismiss();
+        else ReturnToKeys();
+    }
     internal Func<Func<bool>, bool>? PasteShelfItem { get; set; }
     internal ShelfClipboardAccess? ShelfAccess { get; init; }
 
@@ -19,7 +37,7 @@ internal sealed partial class GeuttunDeckView
             if (ShelfHost.Content != null || Window.GetWindow(this) is not { } window) return;
             FitShelfTabs();
             var panel = new GeuttunShelfPanel(window, new GeuttunShelfStore(store.FilePath),
-                () => IsLoaded && current(), ReturnToKeys, ShelfAccess ?? new ShelfClipboardAccess
+                () => IsLoaded && current(), LeaveShelf, ShelfAccess ?? new ShelfClipboardAccess
                 {
                     Paste = valid => PasteShelfItem?.Invoke(valid) == true
                 })
@@ -54,7 +72,9 @@ internal sealed partial class GeuttunDeckView
     private void ShowRecording(bool enabled)
     {
         RecordDot.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        ClipPage.ToolTip = enabled ? "클립보드 · 복사 기록 중 (열어서 끄기)" : "클립보드 · 고정 문구와 최근에 복사한 글";
+        ClipPage.ToolTip = (enabled ? "클립보드 · 복사 기록 중 (열어서 끄기)" : "클립보드 · 즐겨찾기와 최근 복사") +
+            "  ·  " + GeuttunXLSummonHotkey.ClipsShortcut;
+        ImagePage.ToolTip = "이미지 보관함  ·  " + GeuttunXLSummonHotkey.ImagesShortcut;
     }
 
     private void FitShelfTabs()

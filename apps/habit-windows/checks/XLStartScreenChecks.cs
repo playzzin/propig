@@ -246,6 +246,18 @@ internal static partial class WidgetSessionChecks
                 Check(ReferenceEquals(xl,XL()) && xl.IsVisible && !xl.Topmost && Near(Dips(xl),home),"Esc must return the XL to its saved placement.");
             }
             var middle = ((int)(work.Left + work.Width/2), (int)(work.Top + work.Height/2));
+            controller.ToggleXLSummon(middle, true);
+            Check(xl.CurrentDeck?.VisibleShelf == true && xl.Topmost, "Summon images directly.");
+            controller.ToggleXLSummon(middle, false);
+            Check(ReferenceEquals(xl,XL()) && xl.CurrentDeck?.VisibleShelf == false, "Switch to clipboard in the same visit.");
+            Escape(xl);
+            Check(xl.CurrentDeck?.VisibleShelf == null && !xl.Topmost && Near(Dips(xl),home) && Saved()==saved,
+                "Shelf summons restore the keys and never persist the pointer location.");
+            xl.CurrentDeck!.VisitShelf(false);
+            controller.ToggleXLSummon(middle, true);
+            Escape(xl);
+            Check(xl.CurrentDeck.VisibleShelf == false && Near(Dips(xl),home), "Return to the prior shelf after a visit.");
+            xl.CurrentDeck.VisitShelf(null);
             controller.ToggleWidgetVisibility();
             Check(!xl.IsVisible,"The group hide shortcut must hide the XL fixture.");
             controller.ToggleXLSummon(middle);
@@ -286,6 +298,10 @@ internal static partial class WidgetSessionChecks
             Check(XL()==null && !OpenFor(null),"Ending a visit to a closed XL must close it again without changing the saved list.");
             await Task.Delay(700);
             Check(Saved()==saved,"Opening and closing a summoned XL must preserve its saved placement.");
+            controller.ToggleXLSummon(middle, false);
+            await WaitFor(() => XL()?.CurrentDeck?.VisibleShelf == false, "Direct clipboard visit from a closed XL.");
+            Escape(XL()!);
+            Check(XL()==null && !OpenFor(null), "Clipboard summons must not reopen a previously closed deck on startup.");
 
             controller.ToggleXLSummon(middle);
             Check(XL() is {IsVisible:true} && !OpenFor(null),"A second visit to the closed XL must again be temporary.");

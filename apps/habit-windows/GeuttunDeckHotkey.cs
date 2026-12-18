@@ -50,7 +50,8 @@ internal sealed partial record GeuttunDeckHotkey(string Name, ushort Key, Geuttu
     internal const string OwnShortcutWarning = "그뚠 자신의 단축키예요. 누르면 그뚠뎃이 다시 반응해요.";
     internal const string BlockedShortcutWarning = "Windows가 막는 조합이라 실행되지 않아요.";
 
-    internal bool IsOwnShortcut => Name == GeuttunXLSummonHotkey.Shortcut ||
+    internal bool IsShelfShortcut => Name is GeuttunXLSummonHotkey.ImagesShortcut or GeuttunXLSummonHotkey.ClipsShortcut;
+    internal bool IsOwnShortcut => IsShelfShortcut || Name == GeuttunXLSummonHotkey.Shortcut ||
         Name == WidgetVisibilityHotkey.Shortcut || PcMiraBoxHotkey.UsesChord(Key, With);
 
     internal static string? MatchingKeys(IReadOnlyList<GeuttunDeckPage> pages, string currentPage, int currentSlot, string value)

@@ -2,11 +2,13 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
 internal sealed record ShelfText(Guid Id, string Text, DateTimeOffset At, bool Pinned = false);
-internal sealed record ShelfPicture(Guid Id, string Name, int Width, int Height, int Bytes);
+internal sealed record ShelfPicture(Guid Id, string Name, int Width, int Height, int Bytes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Favorite = false);
 internal sealed record ShelfState(bool Record, ShelfText[] Texts, ShelfPicture[] Pictures, bool CopyOnly = false)
 {
     internal static readonly ShelfState Empty = new(false, [], []);
@@ -32,12 +34,55 @@ internal sealed record ShelfState(bool Record, ShelfText[] Texts, ShelfPicture[]
     internal ShelfState TogglePin(Guid id, DateTimeOffset now)
     {
         var found = Texts.FirstOrDefault(t => t.Id == id) ?? throw new InvalidOperationException("이미 지워진 항목입니다.");
-        if (!found.Pinned && Texts.Count(t => t.Pinned) >= MaxPinned)
-            throw new InvalidOperationException($"고정 문구는 {MaxPinned}개까지 보관할 수 있어요.");
-        var rest = Texts.Where(t => t.Id != id);
-        var changed = found with { Pinned = !found.Pinned, At = now };
-        return this with { Texts = [.. rest.Where(t => t.Pinned), changed,
-            .. rest.Where(t => !t.Pinned).Take(changed.Pinned ? MaxRecent : MaxRecent - 1)] };
+        return SetFavorites([found], !found.Pinned, now);
+    }
+
+    internal static Guid IdOf(object item) => item is ShelfText t ? t.Id : ((ShelfPicture)item).Id;
+    internal static bool Starred(object item) => item is ShelfText t ? t.Pinned : ((ShelfPicture)item).Favorite;
+
+    // Use the exact version that was selected, including the capture time of a recent copy.
+    internal void RequireCurrent(IReadOnlyList<object> items)
+    {
+        if (items.Count == 0 || items.Any(item => item is ShelfText t ? !Texts.Contains(t) :
+                item is not ShelfPicture p || !Pictures.Contains(p)))
+            throw new InvalidOperationException("목록이 바뀌었어요. 항목을 다시 선택해 주세요.");
+    }
+
+    internal ShelfState SetFavorites(object[] items, bool favorite, DateTimeOffset now)
+    {
+        RequireCurrent(items);
+        var ids = items.Select(IdOf).ToHashSet();
+        if (items[0] is ShelfPicture)
+        {
+            var next = Pictures.Select(p => ids.Contains(p.Id) ? p with { Favorite = favorite } : p);
+            return this with { Pictures = next.OrderByDescending(p => p.Favorite).ToArray() };
+        }
+        var changed = Texts.Where(t => ids.Contains(t.Id) && t.Pinned != favorite)
+            .Select(t => t with { Pinned = favorite, At = now }).ToArray();
+        var rest = Texts.Where(t => !ids.Contains(t.Id) || t.Pinned == favorite);
+        var texts = rest.Where(t => t.Pinned).Concat(changed).Concat(rest.Where(t => !t.Pinned)).ToArray();
+        if (texts.Count(t => t.Pinned) > MaxPinned)
+            throw new InvalidOperationException($"즐겨찾기 문구는 {MaxPinned}개까지 보관할 수 있어요.");
+        if (texts.Count(t => !t.Pinned) > MaxRecent)
+            throw new InvalidOperationException("최근 기록이 가득 찼어요. 기록을 일부 지운 후 즐겨찾기를 해제하세요.");
+        return this with { Texts = texts };
+    }
+
+    internal ShelfState MoveCards(object[] items, object target, bool after)
+    {
+        RequireCurrent([.. items, target]);
+        if (items.Any(item => item.GetType() != target.GetType() || Starred(item) != Starred(target)))
+            throw new InvalidOperationException("같은 영역 안에서 옮겨 주세요. 별을 누르면 즐겨찾기를 바꿀 수 있어요.");
+        var ids = items.Select(IdOf).ToHashSet();
+        if (ids.Contains(IdOf(target))) return this;
+        T[] Move<T>(T[] sequence) where T : class
+        {
+            var list = sequence.Where(x => !ids.Contains(IdOf(x))).ToList();
+            int position = list.IndexOf((T)target) + (after ? 1 : 0);
+            list.InsertRange(position, sequence.Where(x => ids.Contains(IdOf(x))));
+            return list.ToArray();
+        }
+        return target is ShelfPicture ? this with { Pictures = Move(Pictures) } : this with { Texts = Move(Texts) };
     }
 
     internal static bool ValidText(string? value) =>
@@ -161,7 +206,7 @@ internal sealed class GeuttunShelfStore
                 var pictures = state.Pictures.ToList();
                 foreach (var item in imports)
                     pictures.Insert(Math.Clamp(item.RestoreAt ?? pictures.Count, 0, pictures.Count), item.Info);
-                state = state with { Pictures = pictures.ToArray() };
+                state = state with { Pictures = pictures.OrderByDescending(p => p.Favorite).ToArray() };
             }
             if (ReferenceEquals(state, prior)) return state;
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state);

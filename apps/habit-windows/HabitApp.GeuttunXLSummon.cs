@@ -26,9 +26,12 @@ internal sealed partial class HabitApp
         internal Rect Placed;
         internal string? Account;
         internal bool Moving, Ending, KeepPosition;
+        internal bool VisitingShelf;
+        internal bool? PreviousShelf;
     }
 
-    private void StartXLSummonHotkey() => xlSummonHotkey ??= new GeuttunXLSummonHotkey(ToggleXLSummon);
+    private void StartXLSummonHotkey() => xlSummonHotkey ??= new GeuttunXLSummonHotkey(ToggleXLSummon,
+        images => ToggleXLSummon(null, images));
 
     internal string XLSummonDescription => xlSummonHotkey?.Describe() ?? $"{GeuttunXLSummonHotkey.Shortcut} · 커서 옆에 그뚠뎃 부르기";
 
@@ -52,25 +55,35 @@ internal sealed partial class HabitApp
     internal void ToggleXLSummon() => ToggleXLSummon(null);
 
     // Checks pass a physical pointer position because only the input desktop owns the real cursor.
-    internal void ToggleXLSummon((int X, int Y)? pointer)
+    internal void ToggleXLSummon((int X, int Y)? pointer, bool? images = null)
     {
         if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
         {
-            if (OwnsModalInput(active.Window) || active.Deck is { IsEditing: true } or { IsSequenceRunning: true })
+            if (OwnsModalInput(active.Window) || active.Deck is { IsEditing: true } or { IsSequenceRunning: true } or { ShelfBusy: true } ||
+                images != null && active.Deck is { CanVisitShelf: false })
             {
                 RevealStartWindow(active.Window);
                 return;
             }
             var wasFront = active.Window.IsVisible && active.Window.IsActive;
+            if (images is bool other && (!active.VisitingShelf || active.Deck?.VisibleShelf != other))
+            {
+                RevealStartWindow(active.Window);
+                ShowSummonedShelf(active, other);
+                return;
+            }
             EndXLSummon(restore: true);
             if (wasFront) return;
         }
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-        if (WidgetWindow(entry) is ProPigWindow existing && (OwnsModalInput(existing) || DeckView(existing)?.IsEditing == true || existing.IsLayoutLocked))
+        if (WidgetWindow(entry) is ProPigWindow existing && (OwnsModalInput(existing) ||
+            DeckView(existing) is { IsEditing: true } or { ShelfBusy: true } || existing.IsLayoutLocked ||
+            images != null && DeckView(existing) is { CanVisitShelf: false }))
         {
             // Never move a window in key editing or with a locked position. Bring it forward instead.
             RevealStartWindow(existing);
+            if (images != null && existing.IsLayoutLocked && !OwnsModalInput(existing)) DeckView(existing)?.VisitShelf(images);
             return;
         }
         var window = WidgetWindow(entry) as ProPigWindow;
@@ -110,6 +123,26 @@ internal sealed partial class HabitApp
         window.Closed += SummonClosed;
         window.SizeMoveStarted += SummonSizeMoveStarted;
         RevealStartWindow(window);
+        if (images is bool page) ShowSummonedShelf(summon, page);
+    }
+
+    private void ShowSummonedShelf(XLSummon visit, bool images)
+    {
+        if (xlSummon != visit || visit.Ending || visit.Deck is not { CanVisitShelf: true } deck) return;
+        if (!visit.VisitingShelf) visit.PreviousShelf = deck.VisibleShelf;
+        visit.VisitingShelf = true;
+        deck.DismissShelfVisit = () =>
+        {
+            if (xlSummon == visit && !deck.ShelfBusy) EndXLSummon(restore: true);
+        };
+        deck.VisitShelf(images);
+        // A newly created window may not have received Loaded (and constructed its shelf) yet.
+        if (deck.VisibleShelf != images)
+            visit.Window.Dispatcher.BeginInvoke(() =>
+            {
+                if (xlSummon == visit && !visit.Ending && visit.VisitingShelf && deck.VisibleShelf == null)
+                    deck.VisitShelf(images);
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private static bool OwnsModalInput(ProPigWindow window) =>
@@ -200,7 +233,7 @@ internal sealed partial class HabitApp
         {
             // A sequence may activate another app. Keep the visit until its last step has finished.
             if (xlSummon != summon || summon.Ending || !sequenceFinished && window.IsActive ||
-                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } || OwnsModalInput(window)) return;
+                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } or { ShelfBusy: true } || OwnsModalInput(window)) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -208,7 +241,8 @@ internal sealed partial class HabitApp
     private void SummonKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || OwnsModalInput(window) ||
-            xlSummon?.Deck is { IsEditing: true } or { IsXLDropDownOpen: true }) return;
+            xlSummon?.Deck is { IsEditing: true } or { ShelfBusy: true } ||
+            xlSummon is { VisitingShelf: false, Deck.IsXLDropDownOpen: true }) return;
         e.Handled = true;
         EndXLSummon(restore: true);
     }
@@ -223,6 +257,7 @@ internal sealed partial class HabitApp
         if (summon.Deck is { } deck)
         {
             deck.SequenceFinished -= SummonSequenceFinished;
+            if (summon.VisitingShelf) deck.DismissShelfVisit = null;
         }
         summon.Window.Deactivated -= SummonDeactivated;
         summon.Window.KeyDown -= SummonKeyDown;
@@ -270,7 +305,7 @@ internal sealed partial class HabitApp
     private void RetireXLSummon()
     {
         if (xlSummon is not { Ending: false } summon) return;
-        if (summon.Deck?.IsEditing == true || OwnsModalInput(summon.Window)) SettleXLSummon(keepOpen: false);
+        if (summon.Deck is { IsEditing: true } or { ShelfBusy: true } || OwnsModalInput(summon.Window)) SettleXLSummon(keepOpen: false);
         else EndXLSummon(restore: true);
     }
 
@@ -306,6 +341,7 @@ internal sealed partial class HabitApp
                 return;
             }
             summon.Moving = true;
+            if (summon.VisitingShelf && summon.Account == firebase.Uid) summon.Deck?.VisitShelf(summon.PreviousShelf);
             if (summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
             if (summon.WasCollapsed)
             {
