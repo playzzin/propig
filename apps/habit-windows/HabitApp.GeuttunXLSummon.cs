@@ -26,7 +26,7 @@ internal sealed partial class HabitApp
         internal Rect Placed;
         internal string? Account;
         internal bool Moving, Ending, KeepPosition;
-        internal bool VisitingShelf;
+        internal bool VisitingShelf, InPlace;
         internal bool? PreviousShelf;
     }
 
@@ -78,12 +78,11 @@ internal sealed partial class HabitApp
         }
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
         if (WidgetWindow(entry) is ProPigWindow existing && (OwnsModalInput(existing) ||
-            DeckView(existing) is { IsEditing: true } or { ShelfBusy: true } || existing.IsLayoutLocked ||
+            DeckView(existing) is { IsEditing: true } or { ShelfBusy: true } || (existing.IsLayoutLocked && images == null) ||
             images != null && DeckView(existing) is { CanVisitShelf: false }))
         {
             // Never move a window in key editing or with a locked position. Bring it forward instead.
             RevealStartWindow(existing);
-            if (images != null && existing.IsLayoutLocked && !OwnsModalInput(existing)) DeckView(existing)?.VisitShelf(images);
             return;
         }
         var window = WidgetWindow(entry) as ProPigWindow;
@@ -100,7 +99,8 @@ internal sealed partial class HabitApp
             Home = WidgetGeometry.Read(window), WasVisible = !opened && window.IsVisible,
             WasMinimized = window.WindowState == WindowState.Minimized, WasMaximized = window.WidgetWasMaximized,
             WasCollapsed = window.IsWidgetCollapsed, WasGroupHidden = groupHiddenWidgets.Contains(window),
-            WasFolded = foldedTogether.Contains(window), Moving = true, Account = firebase.Uid
+            WasFolded = foldedTogether.Contains(window), Moving = true, Account = firebase.Uid,
+            InPlace = window.IsLayoutLocked
         };
         // A window minimized from maximized reports Minimized; Windows still remembers to restore it maximized.
         if (summon.WasMinimized && RestoresMaximized(window)) summon.WasMaximized = true;
@@ -109,10 +109,13 @@ internal sealed partial class HabitApp
         {
             if (!window.IsVisible) window.Show();
             window.SetWidgetCollapsed(false);
-            // Unfolding can re-maximize. A visit is always a normal window beside the pointer.
-            if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
-            MoveBesidePointer(window, pointer);
-            window.SummonTopmost = true;
+            // A locked shelf still owns a visit for Esc and tab restoration, without moving the XL.
+            if (!summon.InPlace)
+            {
+                if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
+                MoveBesidePointer(window, pointer);
+                window.SummonTopmost = true;
+            }
             summon.Placed = ProPigWindow.WidgetScreenBounds(window);
         }
         finally { summon.Moving = false; }
@@ -281,7 +284,7 @@ internal sealed partial class HabitApp
             summon.Moving = true;
             window.SummonTopmost = false;
             var home = summon.Opened ? trackedPlacements.GetValueOrDefault(window)?.Observed : summon.Home;
-            if (home is { } saved)
+            if (!summon.InPlace && home is { } saved)
             {
                 ReturnHome(window, saved, !summon.Opened && summon.WasMaximized);
                 summon.Deck?.RefreshInspectorPlacement();
@@ -342,7 +345,7 @@ internal sealed partial class HabitApp
             }
             summon.Moving = true;
             if (summon.VisitingShelf && summon.Account == firebase.Uid) summon.Deck?.VisitShelf(summon.PreviousShelf);
-            if (summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
+            if (!summon.InPlace && summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
             if (summon.WasCollapsed)
             {
                 window.SetWidgetCollapsed(true);

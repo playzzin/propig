@@ -281,8 +281,7 @@ internal sealed partial class QuickLauncherView
     internal static int DestinationFor(LauncherState snapshot, LauncherItem item)
     {
         var duplicate = snapshot.Groups.FirstOrDefault(group => group.Items.Count == 1 &&
-            group.Items[0].Action == item.Action && string.Equals(group.Items[0].Target, item.Target,
-                item.Action == "web" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase));
+            QuickLauncherStore.SameTarget(group.Items[0], item));
         if (duplicate != null) throw new ArgumentException($"그뚠런처 {duplicate.Slot + 1}번에 이미 있어요.");
         int slot = Enumerable.Range(0, QuickLauncherStore.MaxGroups).FirstOrDefault(
             n => snapshot.Groups.All(g => g.Slot != n), -1);
@@ -298,7 +297,7 @@ internal sealed partial class QuickLauncherView
         var slot = DestinationFor(state, item);
         await Register(at, null, [new GeuttunDeckDropData.Entry(item.Action != "web", item.Target)],
             emptySlot: slot, directSlot: true, copied: [item], sourceCurrent: currentKey);
-        if (state?.Groups.Any(g => g.Slot == slot && g.Items.Count == 1 && g.Items[0].Target == item.Target) != true)
+        if (state?.Groups.Any(g => g.Slot == slot && g.Items.Count == 1 && QuickLauncherStore.SameTarget(g.Items[0], item)) != true)
             throw new ArgumentException("추가하지 못했어요. 런처의 안내를 확인해 주세요.");
         return $"그뚠런처 {slot + 1}번에 추가했어요.";
     }

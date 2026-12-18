@@ -258,6 +258,26 @@ internal static partial class WidgetSessionChecks
             Escape(xl);
             Check(xl.CurrentDeck.VisibleShelf == false && Near(Dips(xl),home), "Return to the prior shelf after a visit.");
             xl.CurrentDeck.VisitShelf(null);
+            xl.ApplyPresentation(new DesktopWidgetPlacement { Window = new(LockPosition: true) });
+            var locked = Dips(xl);
+            foreach (var previous in new bool?[] { false, true, null })
+            {
+                xl.CurrentDeck.VisitShelf(previous);
+                bool target = previous != true;
+                controller.ToggleXLSummon(middle, target);
+                Check(xl.CurrentDeck.VisibleShelf == target && Near(Dips(xl), locked) && xl.IsLayoutLocked,
+                    "A locked visit shows its destination in place.");
+                if (previous == null)
+                {
+                    controller.ToggleXLSummon(middle, !target);
+                    Check(xl.CurrentDeck.VisibleShelf == !target, "A locked visit can switch shelves.");
+                }
+                Check(GeuttunDeckInspectorChecks.SendKey(xl.CurrentDeck, System.Windows.Input.Key.Escape),
+                    "The shelf handles Esc.");
+                Check(xl.CurrentDeck.VisibleShelf == previous && Near(Dips(xl), locked) && xl.IsLayoutLocked && Saved()==saved,
+                    "Esc must restore the previous locked shelf or key page without moving the window.");
+            }
+            xl.ApplyPresentation(new DesktopWidgetPlacement { Window = new(LockPosition: false) });
             controller.ToggleWidgetVisibility();
             Check(!xl.IsVisible,"The group hide shortcut must hide the XL fixture.");
             controller.ToggleXLSummon(middle);

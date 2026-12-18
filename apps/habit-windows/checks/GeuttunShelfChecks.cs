@@ -149,7 +149,14 @@ internal static class GeuttunShelfChecks
     {
         var store = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
         var state = store.AddPage("웹앱");
-        store.SetKey(state.ActivePageId, 0, new("기존 버튼", "web", "https://example.test/", "#744585", "globe"));
+        store.SetKey(state.ActivePageId, 0, new("기존 버튼", "web", "https://example.test", "#744585", "globe"));
+        store.SetKey(state.ActivePageId, 6, new("닫힌 런처", "web", "https://closed.test", "#744585", "globe"));
+        var regressions = new List<string>();
+        void Review(bool passed, string label)
+        {
+            if (!passed) regressions.Add(label);
+            Console.WriteLine((passed ? "PASS " : "FAIL ") + label);
+        }
         var before = File.ReadAllBytes(store.FilePath);
         bool active = true;
         int reads = 0, writes = 0, sent = 0, listeners = 0;
@@ -473,6 +480,14 @@ internal static class GeuttunShelfChecks
         Assert(linked.Groups.Any(g => g.Items.Any(i => i.Target == Saved(1)!.Target)), "Linked launcher receives the button");
         ToLauncher();
         Assert(linked.Revision == store.LinkedLauncher.Read().Revision, "Repeat does not duplicate the shortcut");
+        string Feedback() => ((TextBlock)view.FindName("Feedback")).Text;
+        ToLauncher(6);
+        var closed = store.LinkedLauncher.Read();
+        var closedSlot = closed.Groups.Single(g => g.Items.Single().Target == "https://closed.test/").Slot;
+        ToLauncher(6);
+        linked = store.LinkedLauncher.Read();
+        Review(closed.Revision == linked.Revision && Feedback().Contains($"{closedSlot + 1}번에 이미"),
+            "Closed launcher recognizes a URL without a final slash");
         using (var dock = new QuickLauncherView(store.LinkedLauncher, () => active, _ => throw new Exception("Launcher fired")))
         {
             var host = new Window { Content = dock, Width = 630, Height = 140, ShowInTaskbar = false };
@@ -483,9 +498,21 @@ internal static class GeuttunShelfChecks
             Pump();
             ToLauncher(0);
             Until(() => store.LinkedLauncher.Read().Groups.Count == linked.Groups.Count + 1, "Add to the open launcher");
-            var group = store.LinkedLauncher.Read().Groups.Single(g => g.Items.Single().Target == Saved(0)!.Target);
+            var group = store.LinkedLauncher.Read().Groups.Single(g => g.Items.Single().Target == "https://example.test/");
             Until(() => Buttons(dock).Any(b => AutomationProperties.GetAutomationId(b) == "QuickLauncherRun-" + group.Id),
                 "Refresh live launcher with the new key");
+            Until(() => Feedback().Contains("추가했어요") || Feedback().StartsWith('!'), "Live transfer feedback");
+            var live = store.LinkedLauncher.Read();
+            Review(Feedback().Contains($"{group.Slot + 1}번에 추가했어요") &&
+                group.Items[0].Target == "https://example.test/", "Live transfer reports success for normalized URL");
+            ToLauncher(0);
+            Until(() => Feedback().Contains("이미") || store.LinkedLauncher.Read().Revision != live.Revision, "Live repeat feedback");
+            Review(store.LinkedLauncher.Read().Revision == live.Revision && Feedback().Contains($"{group.Slot + 1}번에 이미"),
+                "Open launcher points to the existing slot");
+            var first = new LauncherItem("A", "web", "https://example.test/Path?q=A");
+            var custom = live with { Groups = [group with { Items = [first] }] };
+            foreach (string other in new[] { "https://example.test/path?q=A", "https://example.test/Path?q=a" })
+                Assert(QuickLauncherView.DestinationFor(custom, first with { Target = other }) != group.Slot, "Case-sensitive path and query");
             view.FindLauncher = null;
             host.Close();
         }
@@ -561,6 +588,68 @@ internal static class GeuttunShelfChecks
         Press(Trash("Pinned", Guid.ParseExact(Saved(2)!.Target, "N")));
         Assert(Button("Confirm").IsVisible && Find<TextBlock>("DialogDetail").Text.Contains("키 1개"), "Warn before removing a linked phrase");
         Press(Button("Cancel"));
+        var linkedId = Guid.ParseExact(Saved(2)!.Target, "N");
+        Button Star(string area) => Buttons(Group(area)).Single(b => b.Tag is ShelfText t && t.Id == linkedId &&
+            AutomationProperties.GetAutomationId(b) == "ShelfStar");
+        Press(Button("Record"));
+        Press(Button("Confirm"));
+        Until(() => listeners == 1 && Button("Record").IsEnabled, "Enable isolated clipboard");
+        Press(Star("Pinned"));
+        Press(Button("Confirm"));
+        Until(() => !shelf.Busy && Group("Recents").Children.Count == 1, "Move linked phrase to history");
+        Press(Button("ClearHistory"));
+        Review(Find<TextBlock>("DialogDetail").Text.Contains("키 1개"), "Clear history warns about actual linked keys");
+        Press(Button("Cancel"));
+        Assert(Snapshot().Texts.Any(t => t.Id == linkedId), "Cancel keeps the linked phrase");
+        Press(Button("ClearHistory"));
+        offer!("during-clear");
+        Until(() => Button("Pending").IsVisible, "Wait for copy while confirming");
+        Press(Button("Confirm"));
+        Until(() => !shelf.Busy && undo.IsVisible && Snapshot().Texts.All(t => t.Id != linkedId), "Old history removed");
+        Assert(Snapshot().Texts.Any(t => t.Text == "during-clear"), "New history retained");
+        Press(undo);
+        Until(() => !shelf.Busy && !undo.IsVisible, "History undone");
+        Press(Star("Recents"));
+        Until(() => !shelf.Busy && Snapshot().Texts.Any(t => t.Id == linkedId && t.Pinned), "Re-pin the original ID");
+        Press(Button("Back"));
+        Thread.Sleep(275);
+        Press(Slot(2));
+        Until(() => writes == 7, "Re-pinned phrase resolves on the same key");
+        Assert((string)clip.GetData(DataFormats.UnicodeText) == privateText, "Re-pinned phrase content");
+        Press(Deck("ClipPage"));
+        offer!("undo-A");
+        offer!("undo-B");
+        Until(() => Snapshot().Texts.Any(t => t.Text == "undo-B"), "Two new copies");
+        if (Button("Pending").IsVisible) Press(Button("Pending"));
+        var a = Snapshot().Texts.Single(t => t.Text == "undo-A");
+        var b = Snapshot().Texts.Single(t => t.Text == "undo-B");
+        Press(Trash("Recents", a.Id));
+        Until(() => !shelf.Busy && undo.IsVisible, "A removed");
+        Press(Trash("Recents", b.Id));
+        Until(() => !shelf.Busy, "B removed");
+        offer!(b.Text);
+        Until(() => Snapshot().Texts.Any(t => t.Text == b.Text && t.Id != b.Id), "New B");
+        var newer = Snapshot().Texts.Single(t => t.Text == b.Text);
+        Assert(GeuttunDeckInspectorChecks.SendKey(view, Key.Z, ModifierKeys.Control), "Undo duplicate B");
+        Until(() => !shelf.Busy, "First undo settled");
+        Assert(undo.IsVisible && Snapshot().Texts.Contains(newer), "Newer B stays and A can still be undone");
+        Press(undo);
+        Until(() => !shelf.Busy, "Second undo settled");
+        Review(Snapshot().Texts.Contains(a) && Snapshot().Texts.Single(t => t.Text == b.Text) == newer && !undo.IsVisible,
+            "Duplicate B does not block the earlier undo for A");
+        Press(Trash("Recents", newer.Id));
+        Until(() => !shelf.Busy && undo.IsVisible, "Delete B before a transient storage failure");
+        var index = Path.Combine(GeuttunShelfStore.FolderFor(store.FilePath), "library.bin");
+        using (var held = new FileStream(index, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Press(undo);
+            Until(() => !shelf.Busy, "First restoration fails");
+            Assert(undo.IsVisible, "Storage errors preserve undo");
+        }
+        Press(undo);
+        Until(() => !shelf.Busy && Snapshot().Texts.Contains(newer), "Retry after releasing the file");
+        Press(Button("Record"));
+        Until(() => listeners == 0, "Stop isolated clipboard");
         var unlinked = Snapshot().Texts.First(t => t.Pinned && t.Text != privateText);
         Press(Trash("Pinned", unlinked.Id));
         Until(() => !Snapshot().Texts.Contains(unlinked) && undo.IsVisible, "Delete before expiry");
@@ -574,9 +663,10 @@ internal static class GeuttunShelfChecks
         Press(Trash("Gallery", keyPicture));
         Assert(!Button("Confirm").IsVisible && Snapshot().Pictures.Length == 4, "Stale account cannot delete");
         Press(Tool("Gallery", "복사만 하기"));
-        Assert(writes == 6, "Stale account blocked");
+        Assert(writes == 7, "Stale account blocked");
         window.Close();
         Pump();
         Assert(listeners == 0, "No leaked listener");
+        Assert(regressions.Count == 0, string.Join(" / ", regressions));
     }
 }

@@ -181,8 +181,14 @@ internal sealed partial class QuickLauncherStore
         return item with { Title = item.Title.Trim(), Target = target };
     }
 
-    private static bool SameTarget(LauncherItem left, LauncherItem right) => left.Action == right.Action &&
-        string.Equals(left.Target, right.Target, left.Action == "web" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    internal static bool SameTarget(LauncherItem left, LauncherItem right)
+    {
+        if (left.Action != right.Action) return false;
+        if (left.Action != "web") return string.Equals(left.Target, right.Target, StringComparison.OrdinalIgnoreCase);
+        // Use the same URL form as Normalize. Path, query and fragment remain case-sensitive.
+        return GeuttunDeckDropTargets.Web(left.Target) is { } url &&
+            url.AbsoluteUri == GeuttunDeckDropTargets.Web(right.Target)?.AbsoluteUri;
+    }
 
     private static List<LauncherItem> NewItems(IEnumerable<LauncherItem> candidates, List<LauncherItem> existing)
     {

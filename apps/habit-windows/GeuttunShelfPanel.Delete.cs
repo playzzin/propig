@@ -163,7 +163,10 @@ internal sealed partial class GeuttunShelfPanel
         if (!Here || Modal || removing || copying) return;
         var seen = state.Texts.Where(t => !t.Pinned).ToHashSet();
         if (seen.Count == 0) return;
-        Ask("최근 기록을 모두 지울까요?", "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다.", "지우기", () => _ = Clear());
+        int links = seen.Sum(t => LinkCount(t.Id));
+        var detail = "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다.";
+        if (links > 0) detail = $"연결된 키 {links}개의 문구도 지워져요. 키 배치는 유지되며, 되돌린 뒤 별을 다시 누르면 같은 키로 쓸 수 있어요. " + detail;
+        Ask("최근 기록을 모두 지울까요?", detail, "지우기", () => _ = Clear());
         async Task Clear()
         {
             if (!Here || removing) return;
@@ -201,10 +204,11 @@ internal sealed partial class GeuttunShelfPanel
                 // New copies and pinned items always win over old history. Never evict them on undo.
                 int pins = texts.Count(t => t.Pinned);
                 int recent = texts.Count - pins;
+                int duplicates = 0;
                 // Reinsert from the end so adjacent and non-adjacent deletions both regain their order.
                 foreach (var t in entry.Order == null ? entry.Texts : entry.Texts.Reverse())
                 {
-                    if (texts.Any(x => x.Id == t.Id || x.Text == t.Text)) continue;
+                    if (texts.Any(x => x.Id == t.Id || x.Text == t.Text)) { duplicates++; continue; }
                     int index = -1;
                     if (entry.Order is { } order)
                         for (int i = Array.IndexOf(order, t.Id) + 1; i < order.Length && index < 0; i++)
@@ -222,7 +226,10 @@ internal sealed partial class GeuttunShelfPanel
                         recent++;
                     }
                 }
-                if (texts.Count == s.Texts.Length) throw new InvalidOperationException("같은 문구가 있거나 보관 한도에 도달했어요.");
+                // A newer copy already satisfies this undo. Consume just this entry on
+                // success so the next Ctrl+Z can reach older deletions. I/O failures never commit.
+                if (duplicates == entry.Texts.Length) return s;
+                if (texts.Count == s.Texts.Length) throw new InvalidOperationException("보관 한도나 보관 기간을 확인해 주세요.");
                 return s with { Texts = texts.ToArray() };
             }, imports: entry.Pictures, committed: () =>
             {
@@ -231,7 +238,8 @@ internal sealed partial class GeuttunShelfPanel
                 deletions.RemoveAll(d => ReferenceEquals(entry, d.Entry));
                 RefreshUndo();
                 int count = entry.Pictures?.Length ?? entry.Texts.Count(state.Texts.Contains);
-                Say(count < entry.Texts.Length ? $"새 기록을 유지하고 {count}개를 복원했어요." : "삭제를 되돌렸어요.");
+                Say(count == 0 ? "같은 문구가 이미 있어 새 기록을 유지했어요." :
+                    count < entry.Texts.Length ? $"새 기록을 유지하고 {count}개를 복원했어요." : "삭제를 되돌렸어요.");
             });
         }
         finally { removing = false; if (Here) SyncSelectionTools(); }
