@@ -69,6 +69,7 @@ internal static partial class LauncherFeatureChecks
                 Pass(visible.Length==keys.Length && visible.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
                     $"{width}x{height} logical desktop, {visible.Length} accessible targets, min {visible.Min(b=>b.ActualWidth):F0}x{visible.Min(b=>b.ActualHeight):F0}");
                 if(width==1707) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled.png");
+                if(width==1463) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled-175.png");
                 if(width==1280) GeuttunDeckEditorFlowChecks.Capture(view,"deck-scaled-200.png");
             }
             var deckProfile = store.ActiveProfile(store.Read());
@@ -76,7 +77,7 @@ internal static partial class LauncherFeatureChecks
             void VerifyWorkAreas(int columns, int rows)
             {
                 // Vary the usable height (taskbar and frame) in addition to full-screen DPI.
-                foreach (var (w, h) in new[] { (2560, 672), (1463, 411), (1463, 325), (1280, 360),
+                foreach (var (w, h) in new[] { (2560, 672), (1463, 411), (1463, 480), (1463, 325), (1280, 360),
                              (1280, 336), (1280, 312), (1280, 274), (1200, 256), (1707, 480) })
                 {
                     view.Width = w;
@@ -117,7 +118,7 @@ internal static partial class LauncherFeatureChecks
 
     private static void VerifyTouchCommands(GeuttunDeckView deck)
     {
-        var tools = new[] { "XlProfiles", "ProfileMenu", "FindKey", "ModelPitch", "Edit", "DeckTools" }
+        var tools = new[] { "XlProfiles", "ProfileMenu", "ImagePage", "ClipPage", "FindKey", "ModelPitch", "Edit", "DeckTools" }
             .Select(name => (Control)deck.FindName(name)).ToList();
         foreach (var name in new[] { "ProfileChips", "PageChips", "MonitorChips" })
             tools.AddRange(((Panel)deck.FindName(name)).Children.OfType<Button>());

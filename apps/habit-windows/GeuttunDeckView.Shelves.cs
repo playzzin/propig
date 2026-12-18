@@ -53,7 +53,9 @@ internal sealed partial class GeuttunDeckView
     private void FitShelfTabs()
     {
         ShelfTabs.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
-        var wide = Layout.ActualWidth >= (ProfileRail.IsVisible ? 865 : 715);
+        // Short touch screens dock the header beside the keys. The deck's total
+        // width no longer tells us how much room is left for the profile picker.
+        var wide = !sideTools && Layout.ActualWidth >= (ProfileRail.Visibility == Visibility.Visible ? 865 : 715);
         ImageLabel.Visibility = ClipLabel.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
     }
 

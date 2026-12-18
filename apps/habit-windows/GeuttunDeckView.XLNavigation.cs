@@ -127,7 +127,7 @@ internal sealed partial class GeuttunDeckView
         if (target == touchTarget) return;
         // Fixed-width profile and settings controls can still be smaller than a fingertip
         // after scaling the surrounding grid. Restore their normal minima off the panel.
-        regularTargets ??= new Control[] { XlProfiles, ProfileMenu, NewProfile, FindKey, Edit, ModelPitch,
+        regularTargets ??= new Control[] { XlProfiles, ProfileMenu, NewProfile, ImagePage, ClipPage, FindKey, Edit, ModelPitch,
                 DeckTools, UndoNotice, Pages, Previous, Next, PageMenu, WelcomeLink, WelcomeClose, GroupParent, GroupExit }
             .Select(control => (control, control.MinWidth, control.MinHeight)).ToArray();
         foreach (var (control, width, height) in regularTargets)
@@ -192,6 +192,7 @@ internal sealed partial class GeuttunDeckView
         if (Gathered) FitRunKeys();
         var roomy = ActualWidth >= 430 && !SingleRow;
         UpdateProfileVisibility();
+        FitShelfTabs();
         ProfileRail.Width = SingleRow ? ProfileWidth : double.NaN;
         ProfileRail.HorizontalAlignment = SingleRow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
         Grid.SetRow(XlPager, SingleRow ? 0 : 1);
@@ -201,9 +202,9 @@ internal sealed partial class GeuttunDeckView
         DeckTools.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         FindKey.IsEnabled = state != null;
-        FindLabel.Visibility = ActualWidth >= 700 ? Visibility.Visible : Visibility.Collapsed;
+        FindLabel.Visibility = !sideTools && ActualWidth >= 700 ? Visibility.Visible : Visibility.Collapsed;
         FindHotkey.Visibility = !sideTools && ActualWidth >= 900 ? Visibility.Visible : Visibility.Collapsed;
-        GridSymbol.Visibility = ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
+        GridSymbol.Visibility = !sideTools && ActualWidth >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ModelPitch.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         PageLabel.Visibility = roomy ? Visibility.Visible : Visibility.Collapsed;
         DeckBody.Margin = new Thickness(shortPanel || ActualWidth < 400 || ActualHeight < 255 ? 1 : 2);
