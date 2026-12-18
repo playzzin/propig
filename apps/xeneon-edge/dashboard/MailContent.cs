@@ -16,7 +16,19 @@ internal static partial class MailReader
     public static Task<MailContent> ReadLetter(string folder,string account,string id,CancellationToken stop)=>
         Task.Run(()=>ReadOnlyConnector.Run(folder,"mail",stop,async (request,_)=>{
             var payload=await Payload(request,account,id);
-            return Collect(payload,(route,mime,token)=>RawPart(folder,account,id,route,mime,token));
+            // Several embedded images may need the same original MIME message.
+            // Share that read for this open letter only.
+            Task<string>? raw=null;var gate=new object();
+            async Task<byte[]> Download(int[] route,string mime,CancellationToken token){
+                Task<string> pending;
+                lock(gate){
+                    if(raw==null||raw.IsCanceled||raw.IsFaulted)raw=RawMessage(folder,account,id,token);
+                    pending=raw;
+                }
+                var source=await pending.WaitAsync(token).ConfigureAwait(false);
+                return await Task.Run(()=>Extract(source,route,mime),token).ConfigureAwait(false);
+            }
+            return Collect(payload,Download);
         }),stop);
 
     static string Header(JsonElement part,string name){
@@ -28,7 +40,7 @@ internal static partial class MailReader
 
     internal static MailContent Collect(JsonElement payload,Func<int[],string,CancellationToken,Task<byte[]>> download){
         var inline=new Dictionary<string,MailFile>(StringComparer.OrdinalIgnoreCase);
-        var files=new List<MailFile>();var html=new List<string>();
+        var files=new List<MailFile>();
         void Visit(JsonElement part,int[] route){
             if(route.Length>15||part.ValueKind!=JsonValueKind.Object||files.Count+inline.Count>=60)return;
             var mime=Text(part,"mime_type").Split(';')[0].Trim().ToLowerInvariant();
@@ -37,11 +49,11 @@ internal static partial class MailReader
                 return;
             }
             var name=Text(part,"filename");
-            bool attachment=Header(part,"Content-Disposition").StartsWith("attachment",StringComparison.OrdinalIgnoreCase);
+            var disposition=Header(part,"Content-Disposition");
+            bool attachment=disposition.StartsWith("attachment",StringComparison.OrdinalIgnoreCase);
             var cid=Header(part,"Content-ID").Trim('<','>',' ');
             if(!part.TryGetProperty("body",out var body)||body.ValueKind!=JsonValueKind.Object)return;
             if(!attachment&&name==""&&mime is "text/html" or "text/plain"){
-                if(mime=="text/html")html.Add(Text(body,"content"));
                 return;
             }
             bool photo=mime.StartsWith("image/")&&!mime.Contains("svg");
@@ -56,36 +68,63 @@ internal static partial class MailReader
                 if(mime.StartsWith("text/")&&decoded.Length>0)return Task.FromResult(Encoding.UTF8.GetBytes(decoded));
                 return download(route,mime,token);
             }
-            var item=new MailFile(name,false,false,Load);
-            if(photo&&cid.Length>0&&!attachment)inline.TryAdd(cid,item with{Inline=true});
+            bool inBody=photo&&disposition.StartsWith("inline",StringComparison.OrdinalIgnoreCase);
+            var item=new MailFile(name,inBody,false,Load);
+            if(photo&&cid.Length>0)inline.TryAdd(cid,item);
             else files.Add(item);
         }
         Visit(payload,[]);
+        // The same URL or CID can appear more than once. Keep every occurrence,
+        // but decode it only once. The random marker never leaves this method.
         var images=new List<MailFile>();
-        var seen=new HashSet<string>(StringComparer.Ordinal);
-        foreach(string source in html){
-            foreach(Match tag in Regex.Matches(source,@"(?i)<img\b[^>]{0,7000000}>",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))){
-                if(images.Count>=45)break;
-                if(Regex.IsMatch(tag.Value,@"(?i)(?:\b(?:width|height)\s*=\s*['""]?[01](?:px)?(?:['""\s/>]|$)|display\s*:\s*none)"))continue;
-                var match=Regex.Match(tag.Value,@"(?i)\ssrc\s*=\s*(?:""([^""]+)""|'([^']+)'|([^\s>]+))");
-                if(!match.Success)continue;
-                var url=WebUtility.HtmlDecode(match.Groups.Cast<Group>().Skip(1).First(g=>g.Success).Value).Trim();
-                if(!seen.Add(url))continue;
-                if(url.StartsWith("cid:",StringComparison.OrdinalIgnoreCase)){
-                    if(inline.Remove(Uri.UnescapeDataString(url[4..]),out var file))images.Add(file);
-                }else if(MailMedia.Inline(url,"본문 이미지 "+(images.Count+1)) is {} image)images.Add(image);
+        var references=new Dictionary<string,int>(StringComparer.Ordinal);
+        var positions=new List<List<MailPlacement>>();
+        var marker="\uE000"+Guid.NewGuid().ToString("N");
+        int tags=0;
+        string Picture(string tag){
+            if(tags>=160||tag.Length>7000000)return "";
+            if(Regex.IsMatch(tag,@"(?i)(?:\s(?:width|height)\s*=\s*['""]?[01](?:px)?(?:['""\s/>]|$)|display\s*:\s*none|visibility\s*:\s*hidden|(?:height|width)\s*:\s*[01]px\b)"))return "";
+            var match=Regex.Match(tag,@"(?i)\s(?:data-src|src)\s*=\s*(?:""([^""]+)""|'([^']+)'|([^\s>]+))");
+            if(!match.Success)return "";
+            var url=WebUtility.HtmlDecode(match.Groups.Cast<Group>().Skip(1).First(g=>g.Success).Value).Trim();
+            bool embedded=url.StartsWith("cid:",StringComparison.OrdinalIgnoreCase);
+            if(embedded)url="cid:"+Uri.UnescapeDataString(url[4..]).Trim('<','>').ToLowerInvariant();
+            if(!references.TryGetValue(url,out var index)){
+                if(images.Count>=45)return "";
+                MailFile? image;
+                if(embedded){
+                    if(!inline.Remove(url[4..],out var part))return "";
+                    image=part with{Inline=true};
+                }else image=MailMedia.Inline(url,"본문 이미지 "+(images.Count+1));
+                if(image==null)return "";
+                index=images.Count;images.Add(image);references[url]=index;positions.Add([]);
             }
+            tags++;
+            return marker+index+"\uE001";
         }
-        return new(BodyText(payload),files.Concat(images).Concat(inline.Values).Take(80).ToArray());
+        string marked=BodyText(payload,Picture);
+        if(images.Count==0)return new(BodyText(payload),files.Concat(inline.Values).Take(80).ToArray());
+        int removed=0,order=0;
+        var text=Regex.Replace(marked,marker+@"(\d+)\uE001",m=>{
+            int index=int.Parse(m.Groups[1].Value);
+            positions[index].Add(new(m.Index-removed,order++));
+            removed+=m.Length;
+            return "";
+        });
+        int skip=text.Length-text.TrimStart().Length;
+        text=text.Trim();
+        for(int i=0;i<images.Count;i++)
+            images[i]=images[i] with{Places=positions[i].Select(p=>new MailPlacement(Math.Clamp(p.at-skip,0,text.Length),p.order)).ToArray()};
+        return new(text,files.Take(80-images.Count).Concat(images).Concat(inline.Values).Take(80).ToArray());
     }
 
     static byte[] Base64(string value){
         string data=value.Replace('-','+').Replace('_','/');
         return Convert.FromBase64String(data.PadRight((data.Length+3)/4*4,'='));
     }
-    // A Gmail full response may contain only a part reference. Read the same
-    // message's MIME source on a tap, without following links in the message.
-    static async Task<byte[]> RawPart(string folder,string account,string id,int[] route,string type,CancellationToken token)=>
+    // A full response can contain only a part reference. Fetch the selected
+    // message's original MIME once, without opening any of its links.
+    static async Task<string> RawMessage(string folder,string account,string id,CancellationToken token)=>
         await Task.Run(()=>ReadOnlyConnector.Run(folder,"mail",token,async (request,stop)=>{
             await CheckProfile(request,account);
             var message=await request("gmail.read_email",new{message_id=id,format="raw"});
@@ -94,7 +133,7 @@ internal static partial class MailReader
             if(raw.Length==0)throw new InvalidDataException();
             if(raw.Length>56000000)throw new MailMedia.TooLarge();
             stop.ThrowIfCancellationRequested();
-            return Extract(Encoding.Latin1.GetString(Base64(raw)),route,type);
+            return Encoding.Latin1.GetString(Base64(raw));
         }),token);
 
     internal static byte[] Extract(string raw,int[] route,string type){

@@ -79,7 +79,7 @@ internal static partial class MailReader
     }
 
     // Never forward HTML, remote resources or MIME attachment bytes to the home screen.
-    internal static string BodyText(JsonElement payload)
+    internal static string BodyText(JsonElement payload,Func<string,string>? picture=null)
     {
         const int max=400000;
         int left=max;
@@ -93,7 +93,10 @@ internal static partial class MailReader
             if(kind.StartsWith("multipart/")&&part.TryGetProperty("parts",out var parts)&&parts.ValueKind==JsonValueKind.Array){
                 bool alternate=kind=="multipart/alternative";
                 IEnumerable<JsonElement> children=parts.EnumerateArray();
-                if(alternate)children=children.OrderBy(p=>Text(p,"mime_type").Equals("text/plain",StringComparison.OrdinalIgnoreCase)?0:1);
+                if(alternate)children=children.OrderBy(p=>{
+                    var type=Text(p,"mime_type").Split(';')[0].Trim().ToLowerInvariant();
+                    return picture==null?(type=="text/plain"?0:1):(type is "text/html" or "multipart/related"?0:1);
+                });
                 var text=new StringBuilder();
                 foreach(var child in children){
                     var section=ReadPart(child,depth+1);
@@ -106,7 +109,7 @@ internal static partial class MailReader
             }
             if(kind is not ("text/plain" or "text/html")||!part.TryGetProperty("body",out var body)||body.ValueKind!=JsonValueKind.Object)return "";
             var raw=Text(body,"content");
-            var value=(kind=="text/html"?HtmlText(raw):raw).Trim();
+            var value=(kind=="text/html"?HtmlText(raw,picture):raw).Trim();
             if(value.Length>left)value=value[..left];
             left-=value.Length;
             return value;
@@ -122,7 +125,7 @@ internal static partial class MailReader
     }
 
     // HTML-only mail is converted to text without a browser or a network-capable parser.
-    static string HtmlText(string html)
+    static string HtmlText(string html,Func<string,string>? picture)
     {
         var text=new StringBuilder();
         int pos=0;
@@ -156,6 +159,8 @@ internal static partial class MailReader
                 if(ch=='>')break;
             }
             pos=i+1;
+            if(tag=="img"&&picture!=null&&i<html.Length&&html[start+1]!='/')
+                text.Append(picture(html[start..pos]));
             if(html[start+1]!='/'&&tag is "style" or "script" or "head" or "svg" or "template" or "noscript"){
                 if(pos>=html.Length)break;
                 int end=html.IndexOf("</"+tag,pos,StringComparison.OrdinalIgnoreCase);

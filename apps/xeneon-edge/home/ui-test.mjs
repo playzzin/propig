@@ -188,7 +188,7 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   const files=[
     {name:'이번 달 읽을 책.pdf',kind:'pdf',supported:true},
     {name:'준비물.txt',kind:'text',supported:true},
-    {name:'본문 이미지 1',kind:'image',inline:true,external:true,supported:true},
+    {name:'본문 이미지 1',kind:'image',inline:true,external:true,supported:true,places:[{at:nText.indexOf('이달'),order:0}]},
     {name:'미지원.exe',kind:'unsupported',supported:false}
   ];
   const canvas=await page.evaluate(()=>{
@@ -211,10 +211,18 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     return {...req,preview:params[4],code:'preview',view:{image:canvas,page:num,pages:index===0?2:1}};
   };
   const haveFile=()=>page.waitForFunction(()=>document.querySelector('#h-media-image')?.naturalWidth>0);
+  const auto=async req=>{
+    const jobs=await page.evaluate(r=>sent.filter(m=>m.startsWith('mail:file:'+r.provider+':'+r.request+':')&&m.endsWith(':inline')),req);
+    return jobs.map(m=>({...req,preview:m.split(':')[4],index:+m.split(':')[5],code:'preview',view:{image:canvas,page:0,pages:1}}));
+  };
   await send({...selectedN,body:nText,files});
-  assert.equal(await label('#h-letter-text'),nText);
-  await count('#h-letter img,#h-letter a',0);
-  assert.ok((await lastMessage()).startsWith('mail:body:'));
+  await count('#h-letter img,#h-letter a,#h-letter [aria-label="본문 이미지 보기"]',0);
+  const [im]=await auto(selectedN);assert.equal(im.index,2);
+  await send({...im,provider:'g'});await count('#h-letter img',0);
+  await send(im);await page.waitForFunction(()=>document.querySelector('#h-letter-text img')?.naturalWidth>0);
+  assert.equal(await page.locator('#h-letter-text').textContent(),nText);
+  assert.ok(await page.locator('#h-letter-text').evaluate(el=>el.firstChild.data.startsWith('안녕')&&el.childNodes[1].querySelector('img')&&el.lastChild.data.startsWith('이달')));
+  await count('#h-letter a',0);
   await shot('mail-files');
   await byName('첨부파일 보기');
   const pdf=await preview(selectedN,0);await send(pdf);await haveFile();
@@ -231,10 +239,10 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.equal(await label('#h-media-text'),'한글 문서 <script>');
   await tap('[data-file="3"]');assert.match(await label('#h-media-status'),/지원하지/);
   await tap('#h-media-back');
-  await byName('본문 이미지 보기');
-  const im=await preview(selectedN,2);await send(im);await haveFile();
+  await tap('#h-letter-text img');await haveFile();
+  assert.equal((await auto(selectedN)).length,1);
   await tap('#h-media-back');await count('#h-media img',0);await send(im);await count('#h-media img',0);
-  assert.equal(await label('#h-letter-text'),nText);
+  assert.equal(await page.locator('#h-letter-text').textContent(),nText);
   await tap('#h-letter-back');
   assert.equal(await lastMessage(),'mail:cancel');
   await count('.mail-row',2);
@@ -242,13 +250,12 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   assert.equal(await page.evaluate(()=>sent.filter(s=>s.startsWith('mail:open')).length),0);
   await tap('.mail-row:has([data-provider="네이버"])');
   const nInline=await bodyRequest('n','a'.repeat(64));
-  await send({...nInline,body:'',files:[{...files[2],external:false}]});
-  await send(await preview(nInline,0));
-  await page.waitForFunction(()=>document.querySelector('#h-letter-inline img')?.naturalWidth>0);
+  await send({...nInline,body:'',files:[{...files[2],external:false,places:[{at:0,order:0}]}]});
+  await send((await auto(nInline))[0]);
+  await page.waitForFunction(()=>document.querySelector('#h-letter-text img')?.naturalWidth>0);
   await shot('mail-inline');
   assert.ok(await page.locator('#h-letter-scroll').evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth));
-  await tap('#h-letter-inline img');
-  await send(await preview(nInline,0));await haveFile();
+  await tap('#h-letter-text img');await haveFile();
   await send({type:'letter',code:'park'});
   await count('#h-letter[hidden]',1);assert.equal(await page.locator('#h-letter-text').textContent(),'');
   await count('#h-letter img',0);
@@ -448,19 +455,25 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await send({...brief,mail:sentFiles});await count('.mail-row',1);
   await tap('.mail-row');
   const onlyImage=await bodyRequest('g','11223344');
-  await send({...onlyImage,body:'',files:[files[2]]});
-  await byName('본문 이미지 보기');
-  const gm=await preview(onlyImage,0);
-  await send({...gm,view:{image:'https://example.invalid/never',page:0,pages:1}});
-  await count('#h-media img',0);await count('#h-media-again[hidden]',1);
-  await tap('[data-file="0"]');await send({...await preview(onlyImage,0),code:'unavailable'});
-  await tap('#h-media-again');
-  await send(await preview(onlyImage,0));await haveFile();
+  const mixed=Array.from({length:4},(_,i)=>({...files[2],name:'사진 '+i,places:[{at:i+1,order:i}]}));
+  mixed[0].places.push({at:5,order:5});
+  await send({...onlyImage,body:'가나다라마바',files:mixed});
+  const first=await auto(onlyImage);assert.deepEqual(first.map(j=>j.index),[0,1,2]);
+  await send(first[2]);await send(first[0]);
+  const jobs=await auto(onlyImage);assert.equal(jobs.length,4);
+  await send({...first[1],view:{image:'https://example.invalid/never',page:0,pages:1}});
+  await send(jobs[3]);await count('#h-letter-text img',4);
+  await byName('이미지 다시 불러오기');const retry=(await auto(onlyImage)).at(-1);
+  assert.equal(retry.index,1);await send(retry);
+  await count('#h-letter-text img',5);
+  assert.deepEqual(await page.locator('#h-letter-text img').evaluateAll(a=>a.map(i=>i.alt)),['사진 0','사진 1','사진 2','사진 3','사진 0']);
+  assert.equal(await page.locator('#h-letter-text').textContent(),'가나다라마바');
+  await tap('#h-letter-text img');await haveFile();
   await send({...brief,mail:{state:'account'}});
   await count('#h-letter[hidden]',1);await count('#h-media img',0);
   await send({...brief,mail});await byName('최근','#hub-tools');
   await count('.mail-row',4);
-  console.log('PASS on-demand Gmail and NAVER media, paging, zoom, provider and stale-request guards');
+  console.log('PASS automatic Gmail and NAVER pictures, ordering, duplicates, retry, attachment paging, zoom and stale-request guards');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.hub-menu button')].every(el=>
     el.clientHeight>=90&&el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1)));
   await byName('안 읽음','#hub-tools');await count('.mail-row',2);

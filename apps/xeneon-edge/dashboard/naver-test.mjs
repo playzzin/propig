@@ -58,10 +58,18 @@ try{
   assert.equal(await letter('read',target),null);
   await page.evaluate(()=>history.replaceState({},'','/v2/read/-1/123'));
   const result=await letter('read',target);
-  assert.deepEqual(result.files,[{name:'문서.pdf',inline:false,url:pdf},{name:'본문 이미지 1',inline:true,url:'https://example.invalid/photo.jpg'}]);
+  assert.deepEqual(result.files,[{name:'문서.pdf',inline:false,url:pdf},{name:'본문 이미지 1',inline:true,url:'https://example.invalid/photo.jpg',places:[{at:0,order:0}]}]);
   await page.setContent(message.replaceAll('download.mail.naver.com','bad.invalid'));
   assert.equal((await letter('read',target)).files.length,1);
-  console.log('PASS NAVER attachments, virtual folder -1, sender markup and image-only content');
+  const mixedMail=message.replace(/<div class="mail_view_contents_inner">.*<\/div><\/div><\/div>$/,
+    '<div class="mail_view_contents_inner">첫째<img data-src="https://example.invalid/1">둘째<img data-src="https://example.invalid/2">셋째<img data-src="https://example.invalid/1">끝</div></div></div>');
+  await page.setContent(mixedMail);
+  const interleaved=await letter('read',target);
+  assert.equal(interleaved.body,'첫째둘째셋째끝');
+  assert.deepEqual(interleaved.files[1].places,[{at:2,order:0},{at:6,order:2}]);
+  assert.deepEqual(interleaved.files[2].places,[{at:4,order:1}]);
+  assert.equal(await page.locator('.mail_view_contents_inner').innerText(),'첫째둘째셋째끝');
+  console.log('PASS NAVER virtual folder -1, attachment guards and interleaved image positions');
   const task='<b>할 일 쓰기</b><b>전체 할 일</b>';
   assert.equal((await read('calendar',task+'<p>등록된 할 일이 없습니다.</p>','tasks')).count,0);
   assert.equal(await read('calendar',task,'tasks'),null);

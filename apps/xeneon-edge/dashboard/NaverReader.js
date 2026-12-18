@@ -77,8 +77,7 @@ function readNaver(tab,bind,letter) {
       if(!title||clean(title)!==letter.title)return null;
       const bodies=nodes(view,'.mail_view_body .mail_view_contents_inner').filter(shown);
       if(bodies.length!==1)return null;
-      const raw=bodies[0].innerText.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/g,'').trim();
-      const files=[],seen=new Set();
+      const files=[];
       // Only NAVER's own attachment panel may provide a signed file URL.
       for(const row of nodes(view,'.mail_view_body .file_attachments .file_item')){
         if(row.closest('.mail_view_contents,.mail_view_contents_inner')||files.length>=35)continue;
@@ -89,17 +88,38 @@ function readNaver(tab,bind,letter) {
         if(/^\.[a-z0-9]+$/i.test(ext)&&!name.toLowerCase().endsWith(ext.toLowerCase()))name+=ext;
         files.push({name,url:link.href,inline:false});
       }
-      let size=0,images=0;
-      for(const image of nodes(bodies[0],'img')){
-        if(images>=45)break;
-        if(['width','height'].some(k=>/^[01](px)?$/i.test(image.getAttribute(k)||''))||image.style.display==='none')continue;
-        const source=['data-src','data-original','data-original-src','data-image-src','src'].map(k=>image.getAttribute(k)).find(s=>/^(https:|\/\/|data:image\/|\/[^/])/i.test(s||''));
-        if(!source)continue;
-        let url;try{url=new URL(source,location.href).href;}catch{continue;}
-        if(seen.has(url)||size+url.length>1400000)continue;
-        seen.add(url);size+=url.length;
-        files.push({name:'본문 이미지 '+(++images),url,inline:true});
-      }
+      // Read the rendered text in one pass. Temporary text nodes preserve the
+      // positions of images through innerText's whitespace and table handling.
+      const token='X'+crypto.randomUUID().replaceAll('-','')+'X';
+      const markers=[],indexes=new Map();
+      let size=0,images=0,marked;
+      try{
+        for(const image of nodes(bodies[0],'img')){
+          if(markers.length>=160)break;
+          const style=getComputedStyle(image);
+          if(!shown(image)||style.opacity==='0'||['width','height'].some(k=>
+            /^[01](px)?$/i.test(image.getAttribute(k)||'')||/^[01]px$/.test(image.style[k])))continue;
+          const source=['data-src','data-original','data-original-src','data-image-src','src'].map(k=>image.getAttribute(k)).find(s=>/^(https?:|\/\/|data:image\/|\/[^/])/i.test(s||''));
+          if(!source)continue;
+          let url;try{url=new URL(source,location.href).href;}catch{continue;}
+          let index=indexes.get(url);
+          if(index===undefined){
+            if(images>=45||size+url.length>1400000)continue;
+            index=files.length;indexes.set(url,index);size+=url.length;
+            files.push({name:'본문 이미지 '+(++images),url,inline:true,places:[]});
+          }
+          const node=document.createTextNode(token+index+'X');
+          markers.push(node);image.before(node);
+        }
+        marked=bodies[0].innerText.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/g,'');
+      }finally{for(const node of markers)node.remove();}
+      let removed=0,order=0;
+      const plain=marked.replace(new RegExp(token+'(\\d+)X','g'),(marker,index,offset)=>{
+        files[+index].places.push({at:offset-removed,order:order++});removed+=marker.length;
+        return '';
+      });
+      const leading=plain.length-plain.trimStart().length,raw=plain.trim();
+      for(const file of files)for(const pos of file.places||[])pos.at=Math.max(0,Math.min(400000,raw.length,pos.at-leading));
       if(!raw&&!files.length)return {code:'empty'};
       return {code:'ok',body:raw.length>400000?raw.slice(0,400000)+'\n\n[긴 메일의 앞부분만 표시합니다.]':raw,...(files.length?{files}:{})};
     }

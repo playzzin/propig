@@ -120,9 +120,8 @@
 #home .letter-steps small{text-align:center;color:var(--mut);font-size:3.1vh;font-variant-numeric:tabular-nums}
 #home #h-letter button:disabled{opacity:.39}
 #home #h-letter-files{display:flex;align-items:center;gap:2vh;flex-wrap:wrap;margin:0 0 2.7vh}
-#home #h-letter-files button{display:flex;gap:1.2vh;align-items:center;max-width:46%;min-width:0;min-height:9.5vh;color:#bbdcff;background:#244567;font-size:3.7vh}
+#home #h-letter-files button{display:flex;gap:1.2vh;align-items:center;max-width:100%;min-width:0;min-height:9.5vh;color:#bbdcff;background:#244567;font-size:3.7vh}
 #home #h-letter-files button:first-of-type{background:#19494e;color:#99f6de}
-#home #h-letter-files small{color:#b9cada;font-size:3vh}
 #home #h-letter-files button span,#home #h-media-name,#home #h-media-list button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 #home #h-letter-files svg,#home #h-media-list svg{flex:none;width:4.6vh;height:4.6vh}
 #home #h-letter:has(#h-media:not([hidden])) :is(.letter-bar,.letter-content){display:none}
@@ -147,8 +146,11 @@
 #home #hub-info[data-view="mail"] #hub-tools button{font-size:3.55vh;padding-inline:.6em;white-space:nowrap}
 #home #h-media-list b{font:700 2.8vh/1.1 "Segoe UI","Malgun Gothic",sans-serif;min-width:6.3vh;flex:none}
 #home #h-media-frame{min-height:0}
-#home #h-letter-inline{margin:2vh auto;text-align:center;color:#c4d6ea;font-size:3.6vh}
-#home #h-letter-inline img{display:block;max-width:100%;height:auto;margin:auto;background:white;border-radius:1.2vh;touch-action:pan-y;cursor:zoom-in}
+#home .letter-picture{display:block;line-height:0;text-align:center;max-width:100%}
+#home .letter-picture img{display:block;max-width:100%;height:auto;margin:auto;background:white;touch-action:pan-y;cursor:zoom-in}
+#home .letter-picture img:focus-visible{outline:.4vh solid var(--mint);outline-offset:-.4vh}
+#home .letter-picture.loading,#home .letter-picture.failed{line-height:1.3;padding:1.8vh;background:#18324a;color:#c4d6ea;font-size:3.3vh}
+#home .letter-picture.failed button{font-size:3.3vh;min-height:8vh;margin:auto}
 #home #h-media-frame:has(img){min-height:100%;display:flex;align-items:center}
 #home #h-media-frame img{flex:none}
 #home #h-dialog{inset:14vh 83vh;z-index:7;box-shadow:0 0 0 170vh #041022aa;text-align:center;gap:3vh;align-items:center}

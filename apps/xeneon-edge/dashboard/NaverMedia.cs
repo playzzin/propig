@@ -10,7 +10,7 @@ sealed partial class NaverFeed
     Card? withFiles;
     int filesVersion;
     bool fileError;
-    sealed record LetterFile(string name,string url,bool inline);
+    sealed record LetterFile(string name,string url,bool inline,MailPlacement[]? places=null);
     public void Media(string message)=>media.Handle(message,"n",post);
     public void ClearFiles(){filesVersion++;withFiles=null;fileError=false;}
     public async void FindFiles(){
@@ -66,8 +66,8 @@ sealed partial class NaverFeed
             if(string.IsNullOrWhiteSpace(it.url)||string.IsNullOrWhiteSpace(it.name))continue;
             if(it.url.Length<16000&&Uri.TryCreate(it.url,UriKind.Absolute,out var uri)&&
                Official(uri)){
-                items.Add(new(it.name,it.inline,it.inline&&uri.IdnHost=="download.mail.naver.com",stop=>Attachment(uri,stop)));
-            }else if(it.inline&&MailMedia.Inline(it.url,it.name) is {} photo)items.Add(photo);
+                items.Add(new(it.name,it.inline,it.inline&&uri.IdnHost=="download.mail.naver.com",stop=>Attachment(uri,stop)){Places=it.places});
+            }else if(it.inline&&MailMedia.Inline(it.url,it.name) is {} photo)items.Add(photo with{Places=it.places});
             else if(!it.inline)items.Add(new(it.name,false,false,null));
         }
         return items.ToArray();

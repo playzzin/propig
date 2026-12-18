@@ -12,9 +12,13 @@ using Windows.Storage.Streams;
 
 namespace XeneonDashboard;
 
+// UTF-16 offsets map to the same positions in the dashboard's text nodes.
+internal sealed record MailPlacement(int at,int order);
+
 // These references live only while this letter is open. Only Describe() is sent to the panel.
 internal sealed record MailFile(string Name,bool Inline,bool Remote,Func<CancellationToken,Task<byte[]>>? Load)
 {
+    public MailPlacement[]? Places {get;init;}
     public string Extension=>Path.GetExtension(Name).ToLowerInvariant();
     public string Kind=>Inline?"image":Extension switch{
         ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic" or ".tif" or ".tiff" or ".avif"=>"image",
@@ -22,7 +26,7 @@ internal sealed record MailFile(string Name,bool Inline,bool Remote,Func<Cancell
         ".txt" or ".csv" or ".tsv" or ".log" or ".md" or ".json" or ".xml" or ".docx" or ".pptx" or ".xlsx" or ".hwpx"=>"text",
         _=>"unsupported"
     };
-    public object Describe()=>new{name=SafeName(Name),inline=Inline,external=Remote,kind=Kind,supported=Load!=null&&Kind!="unsupported"};
+    public object Describe()=>new{name=SafeName(Name),inline=Inline,places=Places,external=Remote,kind=Kind,supported=Load!=null&&Kind!="unsupported"};
     static string SafeName(string s)=>new(s.Where(c=>!char.IsControl(c)&&c is not (>= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069')).Take(240).ToArray());
 }
 
@@ -34,10 +38,14 @@ internal sealed class MailMedia
     string? selected;
     MailFile[] files=[];
     CancellationTokenSource? active;
+    readonly Dictionary<int,CancellationTokenSource> pictures=new();
     byte[]? current;
     int last=-1;
     public void Close(){
-        active?.Cancel();active=null;selected=null;files=[];current=null;last=-1;
+        selected=null;
+        foreach(var pending in pictures.Values.ToArray())pending.Cancel();
+        pictures.Clear();
+        active?.Cancel();active=null;files=[];current=null;last=-1;
     }
     public object[] Open(string request,MailFile[] items){
         Close();selected=request;files=items.Take(80).ToArray();
@@ -51,8 +59,25 @@ internal sealed class MailMedia
         if(selected==null||message.Length>140||!message.StartsWith("mail:file:"+provider+":",StringComparison.Ordinal))return;
         var parts=message.Split(':');
         if(parts.Length!=7||parts[3]!=selected||!Token(parts[4])||!int.TryParse(parts[5],out int index)||
-           index<0||index>=files.Length||!int.TryParse(parts[6],out int page)||page<0||page>5000)return;
+           index<0||index>=files.Length)return;
         var file=files[index];var request=selected;var preview=parts[4];
+        if(parts[6]=="inline"){
+            // Body images load independently of a manually selected attachment.
+            if(!file.Inline||file.Kind!="image"||file.Load==null||pictures.ContainsKey(index)||pictures.Count>=3)return;
+            using var picture=new CancellationTokenSource(TimeSpan.FromSeconds(78));
+            pictures[index]=picture;
+            bool Live()=>request==selected&&pictures.GetValueOrDefault(index)==picture;
+            try{
+                var bytes=await file.Load(picture.Token);
+                if(!Live())return;
+                var view=await Task.Run(()=>Render(file,bytes,0,picture.Token,true),picture.Token);
+                if(Live())send(new{type="letter",provider,request,preview,code="preview",view});
+            }catch(Exception){
+                if(Live())send(new{type="letter",provider,request,preview,code="unavailable"});
+            }finally{if(Live())pictures.Remove(index);}
+            return;
+        }
+        if(!int.TryParse(parts[6],out int page)||page<0||page>5000)return;
         active?.Cancel();
         using var pending=active=new CancellationTokenSource(TimeSpan.FromSeconds(80));
         var stop=pending.Token;
@@ -78,7 +103,7 @@ internal sealed class MailMedia
 
     internal sealed class TooLarge:Exception {}
     internal sealed record Page(string? image,string? text,int page,int pages);
-    internal static async Task<Page> Render(MailFile file,byte[] data,int page,CancellationToken stop){
+    internal static async Task<Page> Render(MailFile file,byte[] data,int page,CancellationToken stop,bool inline=false){
         if(data.Length>Limit)throw new TooLarge();
         if(file.Kind=="unsupported")throw new NotSupportedException();
         if(file.Kind=="text")return new(null,DocumentText(file.Extension,data),0,1);
@@ -107,7 +132,7 @@ internal sealed class MailMedia
         var w=decoder.OrientedPixelWidth;var h=decoder.OrientedPixelHeight;
         if(w==0||h==0||(long)w*h>64000000)throw new TooLarge();
         double factor=Math.Min(1,Math.Min(3200.0/w,10000.0/h));
-        factor=Math.Min(factor,Math.Sqrt(11000000.0/w/h));
+        factor=Math.Min(factor,Math.Sqrt((inline?4000000.0:11000000.0)/w/h));
         var transform=new BitmapTransform{ScaledWidth=(uint)Math.Max(1,w*factor),ScaledHeight=(uint)Math.Max(1,h*factor)};
         using var thumb=await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,
             transform,ExifOrientationMode.RespectExifOrientation,ColorManagementMode.ColorManageToSRgb);
@@ -183,7 +208,7 @@ internal sealed class MailMedia
         return output.ToString().Trim();
     }
 
-    // External images are fetched only on a tap. Use an anonymous connection
+    // When a letter is opened, fetch external images using an anonymous connection
     // pinned to a public IPv4 address, including on every redirect.
     internal static bool Public(IPAddress a){
         if(a.AddressFamily!=AddressFamily.InterNetwork)return false;
@@ -231,6 +256,7 @@ internal sealed class MailMedia
                 return new(name,true,false,_=>Task.FromResult(Convert.FromBase64String(url[(split+1)..])));
         }
         if(url.StartsWith("//",StringComparison.Ordinal))url="https:"+url;
+        if(url.StartsWith("http://",StringComparison.OrdinalIgnoreCase))url="https://"+url[7..];
         return url.Length<=12000&&Uri.TryCreate(url,UriKind.Absolute,out var uri)&&Https(uri)?
             new(name,true,true,stop=>Image(uri,stop)):null;
     }

@@ -589,7 +589,6 @@ function mountPlanner(app, picture, condition) {
     const file=opened?.files?.[index];
     if(!file)return;
     if(!fileView)opened.scroll=pageText.scrollTop;
-    if(opened.inlineToken){opened.inlineToken=null;$('letter-inline').hidden=true;}
     const previous=fileView;
     const token=ticket();
     fileView={index,page,token,zoom:previous?.index===index?previous.zoom:1};
@@ -615,6 +614,12 @@ function mountPlanner(app, picture, condition) {
     }
     $('media-back').focus({preventScroll:true});
     if(!file.supported){notify('mail:cancel-file');fileError('unsupported');return;}
+    const picture=opened.pictures?.get(index);
+    if(picture?.source){showCached(index,picture.source);return;}
+    if(picture&&picture.source===undefined){
+      fileView.pendingPicture=index;
+      $('media-status').textContent='본문 이미지를 불러오고 있어요…';return;
+    }
     $('media-status').textContent=file.external?'외부 이미지를 불러오고 있어요…':'미리보기를 불러오고 있어요…';
     fileTimer=setTimeout(()=>{
       if(fileView?.token===token){notify('mail:cancel-file');fileError('unavailable');}
@@ -628,38 +633,91 @@ function mountPlanner(app, picture, condition) {
   $('media-prev').onclick=()=>openFile(fileView.index,fileView.page-1);
   $('media-next').onclick=()=>openFile(fileView.index,fileView.page+1);
   $('media-again').onclick=()=>openFile(fileView.index,fileView.page);
-  // Keep images embedded in image-only mail visible. External requests
-  // still require an explicit tap, even if the message has no text.
-  function inlinePhoto(d){
-    if(!opened||!opened.inlineToken||opened.inlineToken!==d.preview||
-       d.request!==opened.request||d.provider!==opened.provider)return false;
-    const box=$('letter-inline'),index=opened.inlineIndex;
-    opened.inlineToken=null;box.replaceChildren();box.hidden=true;
-    const source=d.view?.image;
-    if(d.code==='preview'&&typeof source==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(source)){
-      const img=make('img');
-      img.draggable=false;img.alt=opened.files[index].name;
-      img.onload=()=>{if(img.isConnected)measureLetter();};
-      img.onerror=()=>{if(img.isConnected){box.hidden=true;measureLetter();}};
-      img.onclick=()=>openFile(index);box.append(img);
-      box.hidden=false;img.src=source;
-    }
-    measureLetter();return true;
-  }
-  function showFiles(files){
-    filePills.replaceChildren();filePills.hidden=!files.length;
-    $('letter-inline').replaceChildren();$('letter-inline').hidden=true;
+  // Only the host resolves image locations. Insert placeholders in document order
+  // before any requests so slow images cannot reorder the rest of the letter.
+  function composeLetter(text,files){
+    const out=$('letter-text'),places=[];
+    out.replaceChildren();filePills.replaceChildren();
+    opened.pictures=new Map();opened.queue=[];opened.inFlight=new Map();
     const count=files.filter(f=>!f.inline).length;
+    filePills.hidden=count===0;
     if(count){
       const first=files.findIndex(f=>!f.inline);
       const name=(count>1?'첨부 '+count+'개':'첨부')+'  ·  '+files[first].name;
       filePills.append(btn('','첨부파일 보기',()=>openFile(first),make('span','',name)));
     }
-    if(files.length>count){
-      const first=files.findIndex(f=>f.inline);
-      filePills.append(btn('','본문 이미지 보기',()=>openFile(first),'본문 이미지 '+(files.length-count)+'장 보기'));
+    files.forEach((file,index)=>{
+      if(!file.inline||file.kind!=='image'||!file.supported)return;
+      const points=file.places?.length?file.places:[{at:text.length,order:index}];
+      for(const {at,order} of points){
+        if(Number.isInteger(at)&&at>=0&&at<=text.length)places.push({at,order,index});
+      }
+    });
+    let offset=0;
+    for(const {at,index} of places.sort((a,b)=>a.at-b.at||a.order-b.order)){
+      if(at>offset)out.append(document.createTextNode(text.slice(offset,at)));
+      offset=at;
+      if(!opened.pictures.has(index)){
+        opened.pictures.set(index,{boxes:[],index});
+        opened.queue.push(index);
+      }
+      const box=make('span','letter-picture loading','이미지 불러오는 중…');
+      opened.pictures.get(index).boxes.push(box);out.append(box);
     }
-    if(files.some(f=>f.external))filePills.append(make('small','','외부 이미지를 열면 발신자가 열람 사실을 알 수 있어요.'));
+    if(offset<text.length)out.append(document.createTextNode(text.slice(offset)));
+    loadPictures();
+  }
+  function loadPictures(){
+    while(opened?.queue?.length&&opened.inFlight.size<3){
+      const index=opened.queue.shift(),token=ticket(),picture=opened.pictures.get(index);
+      for(const box of picture.boxes){
+        box.className='letter-picture loading';box.textContent='이미지 불러오는 중…';
+      }
+      opened.inFlight.set(token,picture);
+      picture.timer=setTimeout(()=>{
+        if(opened?.inFlight?.get(token)===picture)inlinePhoto({provider:opened.provider,request:opened.request,preview:token});
+      },82000);
+      notify(['mail','file',opened.provider,opened.request,token,index,'inline'].join(':'));
+    }
+  }
+  function failedPicture(picture){
+    picture.source=null;
+    for(const box of picture.boxes){
+      box.className='letter-picture failed';
+      box.replaceChildren(btn('','이미지 다시 불러오기',()=>{
+        if(opened?.pictures?.get(picture.index)!==picture||picture.retrying)return;
+        picture.retrying=true;opened.queue.unshift(picture.index);loadPictures();
+      },'이미지를 불러오지 못했어요 · 다시 시도'));
+    }
+    measureLetter();
+  }
+  function inlinePhoto(d){
+    if(!opened||opened.request!==d.request||opened.provider!==d.provider)return false;
+    const picture=opened.inFlight?.get(d.preview);
+    if(!picture)return false;
+    opened.inFlight.delete(d.preview);clearTimeout(picture.timer);picture.retrying=false;
+    const {index}=picture,source=d.view?.image;
+    if(d.code==='preview'&&typeof source==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(source)){
+      picture.source=source;
+      for(const box of picture.boxes){
+        const img=make('img');
+        img.draggable=false;img.alt=opened.files[index].name;img.tabIndex=0;
+        img.setAttribute('role','button');img.setAttribute('aria-label',img.alt+' 확대');
+        img.onclick=()=>openFile(index);
+        img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openFile(index);}};
+        img.onload=()=>{if(img.isConnected)measureLetter();};
+        img.onerror=()=>{if(img.isConnected)failedPicture(picture);};
+        box.className='letter-picture';box.replaceChildren(img);img.src=source;
+      }
+    }else failedPicture(picture);
+    if(fileView?.pendingPicture===index)showCached(index,picture.source);
+    loadPictures();measureLetter();return true;
+  }
+  function showCached(index,image){
+    if(!fileView||fileView.index!==index)return;
+    delete fileView.pendingPicture;
+    displayFile({provider:opened.provider,request:opened.request,preview:fileView.token,
+      code:image?'preview':'unavailable',view:{page:0,pages:1,image}});
   }
   function measureLetter(){
     if(!opened||disposed)return;
@@ -684,7 +742,8 @@ function mountPlanner(app, picture, condition) {
   }
   function closeLetter(){
     if(!opened)return;
-    opened=null;exitFile();clearTimeout(letterTimer);showFiles([]);
+    for(const picture of opened.inFlight?.values()||[])clearTimeout(picture.timer);
+    opened=null;exitFile();clearTimeout(letterTimer);filePills.replaceChildren();filePills.hidden=true;
     if(!disposed)notify('mail:cancel');
     letter.hidden=true;
     for(const id of ['source','sender','time','title','message','text'])$('letter-'+id).replaceChildren();
@@ -696,7 +755,6 @@ function mountPlanner(app, picture, condition) {
     if(!opened||opened.request!==d.request||opened.provider!==d.provider||!opened.waiting)return;
     clearTimeout(letterTimer);opened.waiting=false;
     opened.files=d.code==='ok'&&Array.isArray(d.files)?d.files:[];
-    showFiles(opened.files);
     const ok=d.code==='ok'&&typeof d.body==='string'&&(!!d.body.trim()||opened.files.length>0);
     const reason={
       changed:'메일 목록이 바뀌었어요. 목록에서 다시 선택하세요.',
@@ -707,15 +765,7 @@ function mountPlanner(app, picture, condition) {
     $('letter-message').textContent=ok?'':reason[d.code]||'본문을 불러오지 못했어요. 잠시 후 다시 시도하세요.';
     $('letter-retry').hidden=ok||['empty','changed','account'].includes(d.code);
     // Untrusted message data never becomes a link, HTML or an executable action.
-    $('letter-text').textContent=ok?d.body:'';
-    if(ok&&!d.body.trim()){
-      const index=opened.files.findIndex(f=>f.inline&&!f.external&&f.kind==='image'&&f.supported);
-      if(index>=0){
-        opened.inlineIndex=index;opened.inlineToken=ticket();
-        $('letter-inline').hidden=false;$('letter-inline').textContent='본문 이미지를 불러오고 있어요…';
-        notify(['mail','file',opened.provider,opened.request,opened.inlineToken,index,0].join(':'));
-      }
-    }
+    composeLetter(ok?d.body:'',opened.files);
     measureLetter();
   }
   function requestLetter(){

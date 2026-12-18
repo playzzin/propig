@@ -79,6 +79,22 @@ internal static class MailTests
         check(content.Files[0].Kind=="pdf"&&content.Files[1].Kind=="unsupported"&&content.Files[2].Inline&&
               content.Files[3].Remote&&content.Files[3].Inline,"attachment and inline classification");
         check(System.Text.Encoding.ASCII.GetString(await content.Files[2].Load!(default))=="abc","decode inline MIME image");
+        const string htmlMessage="<div>첫째<img src='https://cdn.example.org/cover'>둘째<img src='cid:logo'>셋째<img src='https://cdn.example.org/cover'>끝</div>";
+        var mixed=MailReader.Collect(JsonSerializer.SerializeToElement(new{mime_type="multipart/alternative",parts=new object[]{
+            plain,new{mime_type="multipart/related",parts=new object[]{
+                new{mime_type="text/html",body=new{content=htmlMessage}},
+                new{mime_type="image/png",filename="mark.png",headers=new[]{new{name="Content-ID",value="<logo>"}},body=new{base64_url_content="YWJj"}}
+            }}
+        }}),(_,_,_)=>throw new Exception("no lookup during parsing"));
+        check(mixed.Body=="첫째둘째셋째끝"&&mixed.Files.Length==2,"use the image-bearing HTML alternative without sending markup");
+        check(mixed.Files[0].Places!.SequenceEqual([new MailPlacement(2,0),new MailPlacement(6,2)])&&
+              mixed.Files[1].Places!.SequenceEqual([new MailPlacement(4,1)]),"ordered text positions and repeated source");
+        check(mixed.Files[0].Remote&&!mixed.Files[1].Remote&&mixed.Files.All(f=>f.Inline),"inline CID and external images");
+        var noCid=MailReader.Collect(JsonSerializer.SerializeToElement(new{
+            mime_type="image/jpeg",filename="inline.jpg",headers=new[]{new{name="Content-Disposition",value="inline"}},
+            body=new{base64_url_content="YWJj"}
+        }),(_,_,_)=>throw new Exception("unexpected read"));
+        check(noCid.Files.Single().Inline,"standalone inline MIME part without HTML");
         var media=new MailMedia();
         var info=JsonSerializer.Serialize(media.Open("req",content.Files));
         check(!info.Contains("private")&&!info.Contains("example.org")&&!info.Contains("YWJj"),"no signed URLs, IDs or bytes in metadata");
@@ -91,7 +107,8 @@ internal static class MailTests
         check(MailReader.Extract(mime,[1],"application/pdf").AsSpan().SequenceEqual("%PDF-"u8),"decode selected MIME part");
         try{MailReader.Extract(mime,[0],"application/pdf");throw new Exception("MIME mismatch");}
         catch(InvalidDataException){check(true,"block mismatched attachment");}
-        check(MailMedia.Inline("http://example.invalid/","url")==null&&MailMedia.Inline("https://127.0.0.1/","url")==null&&
+        check(!MailMedia.Https(new Uri("http://example.invalid/"))&&MailMedia.Inline("http://example.invalid/","url")?.Remote==true,"upgrade external pictures to HTTPS only");
+        check(MailMedia.Inline("https://127.0.0.1/","url")==null&&
             MailMedia.Inline("https://user@example.org/x","url")==null&&MailMedia.Inline("https://internal.local/path","url")==null,"reject local and credentialed URLs");
         check(new[]{"127.0.0.1","10.1.2.3","172.16.1.1","192.168.1.1","169.254.169.254","::1"}.All(ip=>!MailMedia.Public(System.Net.IPAddress.Parse(ip))),"prevent local image fetches");
         var note=await MailMedia.Render(new("표.csv",false,false,null),System.Text.Encoding.UTF8.GetBytes("가,나\n1,2"),0,default);
@@ -110,6 +127,17 @@ internal static class MailTests
         media.Handle("mail:file:g:active:test:0:0","g",_=>sent=true);
         media.Close();gate.SetResult([1,2,3]);await Task.Yield();
         check(!sent,"cancel file when closing a letter");
+        var requests=new List<CancellationToken>();
+        var waiting=new TaskCompletionSource<byte[]>();
+        Task<byte[]> Fetch(CancellationToken t){requests.Add(t);return waiting.Task;}
+        media.Open("news",[new("poster.png",true,false,Fetch),new("logo.jpg",true,true,Fetch),new("other.jpg",false,false,Fetch)]);
+        media.Handle("mail:file:g:news:first:0:inline","g",_=>sent=true);
+        media.Handle("mail:file:g:news:second:1:inline","g",_=>sent=true);
+        media.Handle("mail:file:g:news:skip:2:inline","g",_=>sent=true);
+        media.Handle("mail:cancel-file","g",_=>sent=true);
+        check(requests.Count==2&&requests.All(t=>!t.IsCancellationRequested),"independent inline requests exclude attachments");
+        media.Close();waiting.SetResult([]);await Task.Yield();
+        check(requests.All(t=>t.IsCancellationRequested)&&!sent,"closing the letter cancels all pictures");
         calls.Clear();count=0;
         data=await MailReader.Fetch(Fake,expected);
         check(data.count==0&&!data.unread.Any()&&calls.Count==3,"no extra search when inbox has no unread messages");
