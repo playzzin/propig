@@ -177,14 +177,18 @@ internal sealed partial class QuickLauncherStore
     {
         if (!ValidShape(item)) throw InvalidTarget();
         var target = item.Action == "web" ? GeuttunDeckDropTargets.Web(item.Target)!.AbsoluteUri :
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Target));
+            LocalTarget(item.Target);
         return item with { Title = item.Title.Trim(), Target = target };
     }
+
+    internal static string LocalTarget(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     internal static bool SameTarget(LauncherItem left, LauncherItem right)
     {
         if (left.Action != right.Action) return false;
-        if (left.Action != "web") return string.Equals(left.Target, right.Target, StringComparison.OrdinalIgnoreCase);
+        if (left.Action != "web") return GeuttunDeckDropTargets.IsLocalShape(left.Target) &&
+            GeuttunDeckDropTargets.IsLocalShape(right.Target) &&
+            string.Equals(LocalTarget(left.Target), LocalTarget(right.Target), StringComparison.OrdinalIgnoreCase);
         // Use the same URL form as Normalize. Path, query and fragment remain case-sensitive.
         return GeuttunDeckDropTargets.Web(left.Target) is { } url &&
             url.AbsoluteUri == GeuttunDeckDropTargets.Web(right.Target)?.AbsoluteUri;

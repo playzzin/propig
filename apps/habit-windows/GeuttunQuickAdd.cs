@@ -15,18 +15,39 @@ internal static class GeuttunQuickAdd
     internal static Button Tile(Button button, string title, string glyph, bool dock = false)
     {
         var icon = new TextBlock { Text = glyph, FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 7, 0) };
+            FontSize = 17, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         icon.SetResourceReference(TextBlock.ForegroundProperty, dock ? "QrAccent" : "HabitMint");
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(icon);
+        var chip = new Border { Child = icon, Width = 29, Height = 29, CornerRadius = new(9),
+            Background = new SolidColorBrush(Color.FromArgb(22, 100, 207, 170)), Margin = new(0,0,7,0) };
+        row.Children.Add(chip);
         row.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center });
         button.Content = row;
         button.Padding = new(3);
         button.Margin = new(3);
-        button.MinHeight = 44;
+        button.MinHeight = 46;
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Motion(button, chip);
         return button;
+    }
+
+    internal static void Motion(Button button, FrameworkElement art)
+    {
+        void Paint(bool pressed) => GeuttunDeckBrandFace.PressSurface(art, pressed, button.IsMouseOver);
+        button.MouseEnter += (_, _) => Paint(button.IsPressed);
+        button.MouseLeave += (_, _) => Paint(false);
+        button.PreviewMouseLeftButtonDown += (_, _) => Paint(true);
+        button.PreviewMouseLeftButtonUp += (_, _) => Paint(false);
+        button.LostMouseCapture += (_, _) => Paint(false);
+    }
+
+    // Preview only the host. Never put a query string or user credentials into status text.
+    internal static string AddressHint(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "웹 주소를 입력하면 이름과 로고를 자동으로 찾습니다.";
+        return GeuttunDeckDropTargets.Web(WebAddress(value)) is { } url
+            ? $"웹사이트  ·  {url.IdnHost}" : "웹 주소를 확인해 주세요. 예) music.youtube.com";
     }
 
     internal static string WebAddress(string value)
@@ -36,6 +57,26 @@ internal static class GeuttunQuickAdd
             !text.Contains(':') && !text.Contains('\\') && !text.Any(char.IsWhiteSpace))
             text = "https://" + text;
         return text;
+    }
+
+    internal static string? BrowseReplacement(Window owner, string action)
+    {
+        if (action == "folder")
+        {
+            var folder = new OpenFolderDialog { Title = "다시 연결할 폴더 선택" };
+            return folder.ShowDialog(owner) == true ? folder.FolderName : null;
+        }
+        var file = new OpenFileDialog { Title = action == "app" ? "다시 연결할 앱 선택" : "다시 연결할 파일 선택",
+            DereferenceLinks = false, CheckFileExists = true,
+            Filter = action == "app" ? "앱 또는 바로가기|*.exe;*.lnk" : "모든 파일|*.*" };
+        return file.ShowDialog(owner) == true ? file.FileName : null;
+    }
+
+    internal static GeuttunDeckKey Reconnect(GeuttunDeckKey original, GeuttunDeckKey replacement)
+    {
+        if (original.Action is not ("folder" or "app" or "file") || original.Action != replacement.Action)
+            throw new InvalidOperationException("기존 키와 같은 종류의 앱, 파일 또는 폴더를 선택해 주세요.");
+        return original with { Target = replacement.Target };
     }
 }
 
@@ -48,7 +89,43 @@ internal sealed partial class GeuttunDeckView
         if (IsLoaded && current()) openWidget(WidgetEntry.QuickLauncher.Id);
     }
 
-    private async Task SendToLauncher(RegisterAt at, GeuttunDeckKey key)
+    private void RevealLauncherButton(RegisterAt at, GeuttunDeckKey key)
+    {
+        if (!SameRegistration(at) || Page?.Keys.GetValueOrDefault(at.Slot) != key || !LauncherGroupChoice.Valid(key.Target)) return;
+        WithFeedback(() =>
+        {
+            var ids = key.Target.Split('/');
+            var launcher = store.LinkedLauncher;
+            var snapshot = launcher.LinkedProfile(ids[0]);
+            var match = ProgramLibrary.Index(snapshot).FirstOrDefault(row => row.PageId == ids[1]);
+            if (match == null) { Say("! 런처 버튼을 찾지 못했어요. F2로 다시 연결하세요.", true); return; }
+            LauncherWorkspaceSession.Host?.RouteResult(match, false, launcher);
+        });
+    }
+
+    private async Task RepairPath(int slot, GeuttunDeckKey key)
+    {
+        if (Window.GetWindow(this) is not { } window || Page?.Keys.GetValueOrDefault(slot) != key ||
+            !CanLocate || !FlushInspectorEdit()) return;
+        var at = RegistrationAt(slot, GeuttunDeckBatchKind.Edit);
+        try
+        {
+            var path = GeuttunQuickAdd.BrowseReplacement(window, key.Action);
+            if (path == null || !SameRegistration(at)) return;
+            Say("선택한 경로를 확인하고 있어요.");
+            var keys = await ResolveEntries([new(true, path)], CancellationToken.None);
+            if (!CanLocate || !SameRegistration(at)) return;
+            var repair = GeuttunQuickAdd.Reconnect(key, keys.Single());
+            if (CommitSlotChanges(at, [new(slot, key, repair)], restoring: false, label: "경로 다시 연결"))
+                ShowLayoutNotice("기존 이름과 그림으로 다시 연결했어요");
+        }
+        catch (Exception error) when (RegistrationError(error))
+        {
+            if (SameRegistration(at)) Say("! " + ErrorText(error), true);
+        }
+    }
+
+    private async Task SendToLauncher(RegisterAt at, GeuttunDeckKey key, bool connect = false)
     {
         bool Valid() => SameRegistration(at) && !launching && !RegistrationInProgress &&
             Page?.Keys.GetValueOrDefault(at.Slot) == key && !ShelfOpen;
@@ -59,18 +136,45 @@ internal sealed partial class GeuttunDeckView
             var item = ProgramTransfer.AsButton(key);
             var valid = store.WatchSourceKey(at.Profile, at.Page, at.Slot, key, Valid);
             if (!valid()) { Say("! 키가 바뀌었어요. 다시 선택해 주세요.", true); return; }
+            var before = linked.Read();
+            var duplicate = QuickLauncherView.MatchingButton(before, item);
+            if (duplicate != null)
+            {
+                if (connect) Connect(before, duplicate);
+                else Say($"그뚠런처 {duplicate.Slot + 1}번에 이미 있어요. ‘런처와 연결’로 함께 관리할 수 있어요.");
+                return;
+            }
             string message;
             if (FindLauncher?.Invoke() is { } view)
                 message = await view.AddDeckShortcut(linked.FilePath, item, valid);
             else
             {
-                var before = linked.Read();
                 int slot = QuickLauncherView.DestinationFor(before, item);
                 if (!valid()) return;
                 linked.AddAt(before.Revision, slot, null, [item]);
                 message = $"그뚠런처 {slot + 1}번에 추가했어요.";
             }
-            if (SameRegistrationLocation(at)) Say(message);
+            if (!SameRegistrationLocation(at)) return;
+            if (!connect) { Say(message); return; }
+            var saved = linked.Read();
+            if (saved.ActiveProfileId == before.ActiveProfileId && QuickLauncherView.MatchingButton(saved, item) is { } group)
+                Connect(saved, group);
+            else Say("! 런처에 추가했지만 목록이 바뀌어 키는 그대로 두었어요.", true);
+
+            void Connect(LauncherState snapshot, LauncherGroup target)
+            {
+                // No cross-store lock. A stale or failed link leaves the original key usable.
+                if (!valid() || target.Workspace != null || target.Items.Count != 1 ||
+                    !QuickLauncherStore.SameTarget(target.Items[0], item))
+                {
+                    Say("! 키 또는 런처가 바뀌었어요. 확인 후 다시 연결해 주세요.", true);
+                    return;
+                }
+                var updated = key with { Action = GeuttunDeckActions.LauncherGroup,
+                    Target = $"{snapshot.ActiveProfileId}/{target.Id}" };
+                if (CommitSlotChanges(at, [new(at.Slot, key, updated)], restoring: false, label: "런처 연결"))
+                    ShowLayoutNotice($"런처 {target.Slot + 1}번과 연결했어요");
+            }
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -89,7 +193,7 @@ internal sealed partial class GeuttunDeckView
         if (!Vacant(at)) return;
         if (QuickAdd != null) QuickAdd.IsOpen = false;
         var anchor = buttons[slot];
-        var body = new StackPanel { Width = 304 };
+        var body = new StackPanel { Width = Math.Clamp(owner.ActualWidth - 36, 286, 332) };
         var title = new TextBlock { Text = $"{slot + 1}번 키에 추가", FontSize = 16,
             FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new(4,0,0,0) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
@@ -128,7 +232,7 @@ internal sealed partial class GeuttunDeckView
             };
             return b;
         }
-        var cancel = Command("취소", "Cancel", () => anchor.Focus());
+        var cancel = Command("닫기", "Cancel", () => anchor.Focus());
         DockPanel.SetDock(cancel, Dock.Right);
         header.Children.Add(cancel);
         header.Children.Add(title);
@@ -146,9 +250,15 @@ internal sealed partial class GeuttunDeckView
             field.SetResourceReference(TextBox.CaretBrushProperty, "HabitText");
             AutomationProperties.SetName(field, "웹 주소");
             AutomationProperties.SetAutomationId(field, "DeckQuickAddress");
-            var tip = new TextBlock { Text = "웹 주소를 입력하면 이름과 로고를 자동으로 찾습니다.",
+            var tip = new TextBlock { Text = GeuttunQuickAdd.AddressHint(""),
                 TextWrapping = TextWrapping.Wrap, Margin = new(5,5,5,9), FontSize = 12 };
             tip.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            field.TextChanged += (_, _) =>
+            {
+                tip.Text = GeuttunQuickAdd.AddressHint(field.Text);
+                tip.SetResourceReference(TextBlock.ForegroundProperty,
+                    GeuttunDeckDropTargets.Web(GeuttunQuickAdd.WebAddress(field.Text)) == null ? "HabitMuted" : "HabitMint");
+            };
             void Submit()
             {
                 var address = GeuttunQuickAdd.WebAddress(field.Text);
@@ -172,7 +282,18 @@ internal sealed partial class GeuttunDeckView
             };
             body.Children.Add(field);
             body.Children.Add(tip);
-            body.Children.Add(submit);
+            var confirm = new UniformGrid { Columns = 2 };
+            confirm.Children.Add(Command("‹  뒤로", "Back", () =>
+            {
+                body.Children.Remove(confirm);
+                body.Children.Remove(field);
+                body.Children.Remove(tip);
+                title.Text = $"{slot + 1}번 키에 추가";
+                actions.Visibility = Visibility.Visible;
+                actions.Children[1].Focus();
+            }, false));
+            confirm.Children.Add(submit);
+            body.Children.Add(confirm);
             field.Focus();
         }
         void FromFiles(string[] paths)
@@ -206,7 +327,7 @@ internal sealed partial class GeuttunDeckView
             Tile("이미지", "Image", "\uEB9F", () => LinkShelf(at, true));
             Tile("고정 문구", "Phrase", "\uE718", () => LinkShelf(at, false));
             Tile("붙여넣기", "Paste", "\uE77F", () => _ = RegisterFrom(slot, readClipboard));
-            Tile("더 많은 기능", "Editor", "\uE713", () => EditSlot(slot, focusSearch: true));
+            Tile("상세 설정", "Editor", "\uE713", () => EditSlot(slot, focusSearch: true));
         }
         else
         {
@@ -278,10 +399,13 @@ internal sealed partial class GeuttunDeckView
 
 internal sealed partial class QuickLauncherView
 {
+    internal static LauncherGroup? MatchingButton(LauncherState snapshot, LauncherItem item) =>
+        snapshot.Groups.FirstOrDefault(group => group.Workspace == null && group.Items.Count == 1 &&
+            QuickLauncherStore.SameTarget(group.Items[0], item));
+
     internal static int DestinationFor(LauncherState snapshot, LauncherItem item)
     {
-        var duplicate = snapshot.Groups.FirstOrDefault(group => group.Items.Count == 1 &&
-            QuickLauncherStore.SameTarget(group.Items[0], item));
+        var duplicate = MatchingButton(snapshot, item);
         if (duplicate != null) throw new ArgumentException($"그뚠런처 {duplicate.Slot + 1}번에 이미 있어요.");
         int slot = Enumerable.Range(0, QuickLauncherStore.MaxGroups).FirstOrDefault(
             n => snapshot.Groups.All(g => g.Slot != n), -1);

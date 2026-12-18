@@ -12,7 +12,7 @@
                 <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Border CornerRadius="9" Background="{DynamicResource GeuttunBrushSurfaceSunken}"
                         BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}" BorderThickness="1" Padding="10,2">
                     <DockPanel>
@@ -29,7 +29,9 @@
                         </Grid>
                     </DockPanel>
                 </Border>
-                <Button x:Name="Dismiss" Grid.Column="1" Width="29" Margin="5,0,0,0" Style="{DynamicResource XlNavigation}"
+                <Button x:Name="IncludeShelf" Grid.Column="1" Margin="6,0,0,0" Style="{DynamicResource XlNavigation}"
+                        Content="＋ 보관함" ToolTip="이번 검색에 이 PC의 이미지와 고정 문구를 포함합니다. 최근 복사 기록은 제외합니다."/>
+                <Button x:Name="Dismiss" Grid.Column="2" Width="31" Margin="4,0,0,0" Style="{DynamicResource XlNavigation}"
                         AutomationProperties.Name="찾기 닫기" ToolTip="찾기 닫기 (Esc)">
                     <Path Width="12" Height="12" StrokeThickness="1.5" Stroke="{DynamicResource HabitText}" Data="M1,1 L11,11 M1,11 L11,1"/>
                 </Button>

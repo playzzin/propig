@@ -6,14 +6,23 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record ShelfText(Guid Id, string Text, DateTimeOffset At, bool Pinned = false);
+internal sealed record ShelfText(Guid Id, string Text, DateTimeOffset At, bool Pinned = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category = null);
 internal sealed record ShelfPicture(Guid Id, string Name, int Width, int Height, int Bytes,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Favorite = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Favorite = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category = null);
 internal sealed record ShelfState(bool Record, ShelfText[] Texts, ShelfPicture[] Pictures, bool CopyOnly = false)
 {
     internal static readonly ShelfState Empty = new(false, [], []);
     internal const int MaxRecent = 100, MaxPinned = 30, MaxChars = 16_384;
     internal const int MaxPictures = 64, LifetimeDays = 30;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExcludedApps { get; init; }
+
+    internal static bool Matches(string value, string? category, string query) =>
+        query.StartsWith('#') ? category?.Contains(query[1..], StringComparison.OrdinalIgnoreCase) == true :
+        value.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            category?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
 
     internal ShelfState WithoutExpired(DateTimeOffset now)
     {
@@ -26,7 +35,7 @@ internal sealed record ShelfState(bool Record, ShelfText[] Texts, ShelfPicture[]
         if (!Record || !ValidText(text)) return this;
         var match = Texts.FirstOrDefault(t => t.Text == text);
         if (match?.Pinned == true) return this;
-        var entry = new ShelfText(match?.Id ?? Guid.NewGuid(), text, at);
+        var entry = new ShelfText(match?.Id ?? Guid.NewGuid(), text, at, Category: match?.Category);
         return this with { Texts = [.. Texts.Where(t => t.Pinned), entry,
             .. Texts.Where(t => !t.Pinned && t.Id != entry.Id).Take(MaxRecent - 1)] };
     }
@@ -148,6 +157,31 @@ internal sealed class GeuttunShelfStore
         return data;
     }
 
+    // Compare only same-size candidates, on a worker. Unreadable originals are never discarded.
+    internal ShelfImport[] NewPictures(ShelfPicture[] existing, ShelfImport[] incoming)
+    {
+        var unique = new List<ShelfImport>();
+        foreach (var image in incoming)
+        {
+            if (unique.Any(x => x.Data.AsSpan().SequenceEqual(image.Data))) continue;
+            bool matches = false;
+            foreach (var saved in existing.Where(x => x.Bytes == image.Data.Length &&
+                x.Width == image.Info.Width && x.Height == image.Info.Height))
+            {
+                try
+                {
+                    if (!ReadPicture(saved).AsSpan().SequenceEqual(image.Data)) continue;
+                    matches = true;
+                    break;
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or CryptographicException)
+                { /* Allow re-import if the only matching original is unreadable. */ }
+            }
+            if (!matches) unique.Add(image);
+        }
+        return unique.ToArray();
+    }
+
     private void Write(string path, byte[] data)
     {
         var cipher = ProtectedData.Protect(data, entropy, DataProtectionScope.CurrentUser);
@@ -165,15 +199,25 @@ internal sealed class GeuttunShelfStore
         File.Move(temp, path, overwrite: true);
     }
 
+    internal ShelfState ReadForSearch()
+    {
+        CheckFolder();
+        // A read-only search must not prune history or save settings.
+        var snapshot = ReadIndex();
+        return snapshot with { Texts = snapshot.Texts.Where(t => t.Pinned).ToArray() };
+    }
+
     private ShelfState ReadIndex()
     {
         try
         {
             var state = JsonSerializer.Deserialize<ShelfState>(ReadBytes(index, MaxIndex));
             if (state?.Texts == null || state.Pictures == null || state.Texts.Length > ShelfState.MaxRecent + ShelfState.MaxPinned ||
-                state.Texts.Any(t => t == null || !ShelfState.ValidText(t.Text)) ||
+                state.ExcludedApps is { Length: > 512 } ||
+                state.Texts.Any(t => t == null || !ShelfState.ValidText(t.Text) || t.Category is { Length: > 32 }) ||
                 state.Pictures.Length > ShelfState.MaxPictures || state.Pictures.Any(p => p == null ||
-                    string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Bytes is < 1 or > GeuttunShelfImages.MaxBytes))
+                    string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Category is { Length: > 32 } ||
+                    p.Bytes is < 1 or > GeuttunShelfImages.MaxBytes))
                 throw new InvalidDataException();
             return state;
         }

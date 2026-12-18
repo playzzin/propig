@@ -7,7 +7,8 @@ internal sealed partial class GeuttunShelfPanel
 {
     // Short-lived, account-scoped undos never enter the profile, disk history or clipboard.
     private const int UndoLimit = 32 * 1024 * 1024;
-    private sealed record Removed(ShelfText[] Texts, Guid[]? Order = null, ShelfImport[]? Pictures = null)
+    private sealed record Removed(ShelfText[] Texts, Guid[]? Order = null, ShelfImport[]? Pictures = null,
+        Arrangement? Edit = null)
     {
         internal int Bytes => Pictures?.Sum(i => i.Data.Length) ?? Texts.Sum(t => t.Text.Length * sizeof(char));
     }
@@ -35,12 +36,16 @@ internal sealed partial class GeuttunShelfPanel
         if (deletions.Count > 0)
         {
             var seconds = (deletions[^1].Until - now + 999) / 1000;
-            UndoDelete.Content = $"되돌리기  {seconds}초";
-            UndoDelete.Visibility = Visibility.Visible;
+            var edit = deletions[^1].Entry.Edit;
+            UndoDelete.Visibility = Show(edit == null);
+            UndoArrange.Visibility = Show(edit != null);
+            UndoArrange.ToolTip = $"{edit?.Label} 실행 취소 (Ctrl+Z)";
+            (edit == null ? UndoDelete : UndoArrange).Content = $"되돌리기  {seconds}초";
             return;
         }
         undoTimer.Stop();
         UndoDelete.Visibility = Visibility.Collapsed;
+        UndoArrange.Visibility = Visibility.Collapsed;
         if (Here && Status.Text == deletionMessage) Guide();
         deletionMessage = null;
     }
@@ -190,13 +195,29 @@ internal sealed partial class GeuttunShelfPanel
 
     private async Task RestoreDeleted()
     {
-        if (!Here || Modal || removing || copying) return;
+        if (!Here || Modal || removing || copying || organizing || importing || selecting || sorting) return;
         RefreshUndo();
         if (deletions.Count == 0) return;
         var entry = deletions[^1].Entry;
         removing = true;
         try
         {
+            if (entry.Edit is { } edit)
+            {
+                bool restored = false;
+                await Change(s =>
+                {
+                    var next = edit.Restore(s);
+                    restored = next != null;
+                    return next ?? s;
+                }, committed: () =>
+                {
+                    deletions.RemoveAll(d => ReferenceEquals(entry, d.Entry));
+                    RefreshUndo();
+                    Say(restored ? $"{edit.Label} 변경을 되돌렸어요." : "목록이 바뀌어 새 항목과 배치를 유지했어요.");
+                });
+                return;
+            }
             await Change(s =>
             {
                 if (entry.Pictures != null) return s;

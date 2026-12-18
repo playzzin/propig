@@ -34,6 +34,13 @@ internal sealed partial class GeuttunShelfPanel
                 if (!PastThreshold(point)) return;
                 // Transfer capture before ButtonBase can turn the drag into a click.
                 if (!CaptureMouse()) { CancelSort(); return; }
+                if (Keyboard.Modifiers == ModifierKeys.Alt && !selecting && sortSource?.Source.Tag is ShelfPicture picture)
+                {
+                    e.Handled = true;
+                    sortSource = null;
+                    _ = DragImageOutside(picture);
+                    return;
+                }
             }
             TrackSort(point);
             if (sorting) e.Handled = true;
@@ -48,6 +55,25 @@ internal sealed partial class GeuttunShelfPanel
         {
             if (ReferenceEquals(e.OriginalSource, this) && sorting) CancelSort();
         };
+    }
+
+    // Only an explicit Alt-drag can share a picture. No plaintext temp file or clipboard write.
+    private async Task DragImageOutside(ShelfPicture picture)
+    {
+        var ticket = revision;
+        copying = true;
+        try
+        {
+            var prepared = await Task.Run(() => GeuttunShelfImages.ForPaste(store.ReadPicture(picture)));
+            if (!Here || !Images || Modal || ticket != revision || !IsMouseCaptured ||
+                Mouse.LeftButton != MouseButtonState.Pressed || !state.Pictures.Contains(picture)) return;
+            ReleaseMouseCapture();
+            var payload = GeuttunShelfImages.ClipboardImage(prepared.Bitmap, prepared.Png);
+            var result = DragDrop.DoDragDrop(this, payload, DragDropEffects.Copy);
+            if (Here && ticket == revision) Say(result == DragDropEffects.Copy ? "이미지를 전달했어요." : "복사를 취소했어요.");
+        }
+        catch (Exception error) when (Recoverable(error)) { if (Here) Say(Warning(error)); }
+        finally { if (IsMouseCaptured) ReleaseMouseCapture(); copying = false; }
     }
 
     internal void StartSort(Button source, Point point)
@@ -145,8 +171,7 @@ internal sealed partial class GeuttunShelfPanel
         organizing = true;
         try
         {
-            await Change(s => s.MoveCards(items, target, placeAfter), "순서를 저장했어요.",
-                committed: () => { ResetSelection(); Fit(); });
+            await Arrange(s => s.MoveCards(items, target, placeAfter), target is ShelfPicture, "순서", "순서를 저장했어요.");
         }
         finally { organizing = false; if (Here) SyncSelectionTools(); }
     }

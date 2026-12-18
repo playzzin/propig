@@ -163,6 +163,19 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
         return 0;
     }
 
+    internal string? PasteTargetName()
+    {
+        var (window, pid) = pasteTarget;
+        if (!ApplicationWindow(window, out var actual) || actual != pid) return null;
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            return process.ProcessName;
+        }
+        catch (Exception error) when (error is ArgumentException or Win32Exception or InvalidOperationException)
+        { return null; }
+    }
+
     internal bool PastePrevious(Func<bool> valid)
     {
         if (source == null || source.IsDisposed || GetForegroundWindow() != source.Handle) return false;

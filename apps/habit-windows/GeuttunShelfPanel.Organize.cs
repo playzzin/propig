@@ -48,7 +48,7 @@ internal sealed partial class GeuttunShelfPanel
     {
         if (!Here || !ready || pick != null || Modal || importing || copying || removing || organizing) return false;
         if (selecting) return true;
-        selectionItems = Images ? [.. state.Pictures] : [.. FilterTexts()];
+        selectionItems = Images ? [.. FilterPictures()] : [.. FilterTexts()];
         if (selectionItems.Length == 0) { selectionItems = null; return false; }
         Fit();
         Render();
@@ -177,11 +177,57 @@ internal sealed partial class GeuttunShelfPanel
             organizing = true;
             try
             {
-                await Change(s => s.SetFavorites(items, on, DateTimeOffset.UtcNow),
-                    on ? "즐겨찾기에 추가했어요." : "즐겨찾기에서 해제했어요.",
-                    committed: () => { ResetSelection(); Fit(); if (on) Scroller.ScrollToTop(); });
+                await Arrange(s => s.SetFavorites(items, on, DateTimeOffset.UtcNow), items[0] is ShelfPicture,
+                    "즐겨찾기", on ? "즐겨찾기에 추가했어요." : "즐겨찾기에서 해제했어요.", on);
             }
             finally { organizing = false; if (Here) SyncSelectionTools(); }
         }
+    }
+
+    // Retain IDs and layout only. Never roll a newer capture or an edited phrase back to old text.
+    private readonly record struct Place(Guid Id, bool Star, DateTimeOffset Time);
+    private sealed record Arrangement(bool Images, string Label, Place[] Before, Place[] After)
+    {
+        internal static Place[] Layout(ShelfState state, bool images) => images
+            ? state.Pictures.Select(p => new Place(p.Id, p.Favorite, default)).ToArray()
+            : state.Texts.Select(t => new Place(t.Id, t.Pinned, t.At)).ToArray();
+
+        internal ShelfState? Restore(ShelfState state)
+        {
+            var ids = After.Select(p => p.Id).ToHashSet();
+            if (!Layout(state, Images).Where(p => ids.Contains(p.Id)).SequenceEqual(After)) return null;
+            if (Images)
+            {
+                var pictures = state.Pictures.ToDictionary(p => p.Id);
+                var ordered = Before.Select(p => pictures[p.Id] with { Favorite = p.Star });
+                return state with { Pictures = ordered.Concat(state.Pictures.Where(p => !ids.Contains(p.Id)))
+                    .OrderByDescending(p => p.Favorite).ToArray() };
+            }
+            var text = state.Texts.ToDictionary(t => t.Id);
+            var restored = Before.Select(p => text[p.Id] with { Pinned = p.Star, At = p.Time });
+            var next = state.Texts.Where(t => !ids.Contains(t.Id)).Concat(restored).OrderByDescending(t => t.Pinned).ToArray();
+            if (next.Count(t => t.Pinned) > ShelfState.MaxPinned || next.Count(t => !t.Pinned) > ShelfState.MaxRecent ||
+                next.Any(t => !t.Pinned && t.At <= DateTimeOffset.UtcNow.AddDays(-ShelfState.LifetimeDays))) return null;
+            return state with { Texts = next };
+        }
+    }
+
+    private async Task Arrange(Func<ShelfState, ShelfState> update, bool images, string label, string message, bool top = false)
+    {
+        Arrangement? undo = null;
+        await Change(s =>
+        {
+            var next = update(s);
+            var previous = Arrangement.Layout(s, images);
+            var saved = Arrangement.Layout(next, images);
+            if (!saved.SequenceEqual(previous)) undo = new(images, label, previous, saved);
+            return next;
+        }, committed: () =>
+        {
+            ResetSelection();
+            Fit();
+            if (top) Scroller.ScrollToTop();
+            if (undo != null) RememberDeleted(new([], Edit: undo), message);
+        });
     }
 }

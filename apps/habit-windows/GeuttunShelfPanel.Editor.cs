@@ -14,12 +14,15 @@ internal sealed partial class GeuttunShelfPanel
         Body.IsEnabled = true;
         Preview.Source = null;
         Editor.Clear();
+        Category.Clear();
+        CategoryRow.Visibility = Visibility.Collapsed;
         submit = remove = null;
         if (open) (Images ? ImagesTab : ClipsTab).Focus();
     }
 
     private void Ask(string title, string detail, string accept, Action action, Action? delete = null,
-        string? content = null, ImageSource? preview = null, bool multiline = false)
+        string? content = null, ImageSource? preview = null, bool multiline = false, string? category = null,
+        bool allowEmpty = false)
     {
         DialogTitle.Text = title;
         DialogDetail.Text = detail;
@@ -29,7 +32,9 @@ internal sealed partial class GeuttunShelfPanel
         Preview.Visibility = Show(preview != null);
         Editor.Visibility = Show(content != null);
         Editor.AcceptsReturn = multiline;
-        Editor.MaxLength = multiline ? ShelfState.MaxChars : 80;
+        Editor.MaxLength = allowEmpty ? 512 : multiline ? ShelfState.MaxChars : 80;
+        CategoryRow.Visibility = Show(category != null);
+        Category.Text = category ?? "";
         Editor.MinHeight = multiline ? 96 : 38;
         Editor.Text = content ?? "";
         AutomationProperties.SetName(Editor, title);
@@ -38,7 +43,7 @@ internal sealed partial class GeuttunShelfPanel
         submit = () =>
         {
             if (!Here) return;
-            if (content != null && !ShelfState.ValidText(Editor.Text))
+            if (!allowEmpty && content != null && !ShelfState.ValidText(Editor.Text))
             {
                 DialogError.Text = "내용을 입력해 주세요.";
                 return;
@@ -52,6 +57,8 @@ internal sealed partial class GeuttunShelfPanel
         else Cancel.Focus();
     }
 
+    private string? EnteredCategory => Category.Text.Trim().TrimStart('#').Trim() is { Length: > 0 } name ? name : null;
+
     private void Details(object item)
     {
         if (!Here) return;
@@ -60,9 +67,13 @@ internal sealed partial class GeuttunShelfPanel
         Ask("이미지 이름 변경", $"{picture.Width} × {picture.Height} px  ·  {picture.Bytes / 1024d:N0} KB", "저장", () =>
         {
             var name = Editor.Text.Trim();
-            _ = Change(s => s with { Pictures = s.Pictures.Select(p => p.Id == picture.Id ? p with { Name = name } : p).ToArray() },
-                "이름을 변경했어요.");
-        }, () => RequestDelete(picture, fromEditor: true), picture.Name, thumbnails.GetValueOrDefault(picture.Id));
+            var category = EnteredCategory;
+            _ = Change(s =>
+            {
+                s.RequireCurrent([picture]);
+                return s with { Pictures = s.Pictures.Select(p => p.Id == picture.Id ? p with { Name = name, Category = category } : p).ToArray() };
+            }, "이미지 정보를 저장했어요.");
+        }, () => RequestDelete(picture, fromEditor: true), picture.Name, thumbnails.GetValueOrDefault(picture.Id), category: picture.Category ?? "");
     }
 
     private void EditText(ShelfText? text, string? pasted = null)
@@ -84,11 +95,11 @@ internal sealed partial class GeuttunShelfPanel
                     DialogError.Text = $"고정 문구는 {ShelfState.MaxPinned}개까지 보관할 수 있어요.";
                     return;
                 }
-                var entry = new ShelfText(text?.Id ?? Guid.NewGuid(), content, DateTimeOffset.UtcNow, text?.Pinned ?? true);
+                var entry = new ShelfText(text?.Id ?? Guid.NewGuid(), content, DateTimeOffset.UtcNow, text?.Pinned ?? true, EnteredCategory);
                 Search.Clear();
                 _ = Save(entry);
             }, text == null ? null : () => RequestDelete(text, fromEditor: true),
-            text?.Text ?? pasted ?? "", multiline: true);
+            text?.Text ?? pasted ?? "", multiline: true, category: text?.Category ?? "");
 
         async Task Save(ShelfText entry)
         {

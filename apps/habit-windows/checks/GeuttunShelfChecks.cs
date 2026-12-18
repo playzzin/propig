@@ -49,12 +49,13 @@ internal static class GeuttunShelfChecks
         Pump();
     }
 
-    private static IEnumerable<Button> Buttons(DependencyObject node)
+    private static IEnumerable<T> Descendants<T>(DependencyObject node) where T : DependencyObject
     {
-        if (node is Button b) yield return b;
+        if (node is T b) yield return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-            foreach (var child in Buttons(VisualTreeHelper.GetChild(node, i))) yield return child;
+            foreach (var child in Descendants<T>(VisualTreeHelper.GetChild(node, i))) yield return child;
     }
+    private static IEnumerable<Button> Buttons(DependencyObject node) => Descendants<Button>(node);
 
     private static void Capture(FrameworkElement view, string name)
     {
@@ -91,6 +92,18 @@ internal static class GeuttunShelfChecks
     {
         var path = GeuttunDeckStore.PathFor(root, "fixture-owner", GeuttunDeckKind.XL);
         var shelf = new GeuttunShelfStore(path);
+        var path1 = new LauncherItem("폴더", "folder", @"C:\Apps");
+        Assert(QuickLauncherStore.SameTarget(path1, path1 with { Target = "c:/apps/" }) &&
+            !QuickLauncherStore.SameTarget(path1, path1 with { Target = "C:/apps2" }), "Canonical Windows paths");
+        Assert(GeuttunShelfClipboard.AppNames("notepad.exe,NOTEPAD; msedge").SequenceEqual(["notepad", "msedge"]),
+            "Source application exclusion list");
+        var broken = new GeuttunDeckKey("캐릭터", "folder", @"C:\Old", "#275D6A", "grid");
+        var candidate = broken with { Title = "새 폴더", Target = @"C:\New", Icon = "folder" };
+        Assert(GeuttunQuickAdd.Reconnect(broken, candidate) == broken with { Target = candidate.Target },
+            "Repair retains the original label, icon and color");
+        try { GeuttunQuickAdd.Reconnect(broken, candidate with { Action = "app" }); throw new Exception("Unsafe repair"); }
+        catch (InvalidOperationException) { }
+        Assert(!GeuttunQuickAdd.AddressHint("https://example.test/path?q=private").Contains("private"), "Only host in hint");
         var now = DateTimeOffset.UtcNow;
         Assert(shelf.Update() == ShelfState.Empty && !Directory.Exists(GeuttunShelfStore.FolderFor(path)), "No side effects on first use");
         var state = ShelfState.Empty with { Record = true };
@@ -241,6 +254,11 @@ internal static class GeuttunShelfChecks
         Press(Deck("ClipPage"));
         Until(() => Button("NewPhrase").IsEnabled, "Shelf loaded");
         Assert(reads == 0 && listeners == 0, "Opening never reads clipboard");
+        Press(Button("Exclusions"));
+        Find<TextBox>("Editor").Text = "notepad.exe, msedge.exe";
+        Press(Button("Confirm"));
+        Until(() => Snapshot().ExcludedApps == "notepad,msedge", "Exclusions persisted independently of recording");
+        Assert(reads == 0 && listeners == 0, "Saving an exclusion never starts recording");
         Capture(view, "first-use");
         Press(Button("Record"));
         Assert(listeners == 0, "Consent before listening");
@@ -374,11 +392,33 @@ internal static class GeuttunShelfChecks
         Assert(reads == 3, "Only user initiated imports read clipboard");
         Press(Tool("Gallery", "전체 보기 · 편집 · 삭제"));
         Find<TextBox>("Editor").Text = "인사하는 그뚠이";
+        Find<TextBox>("Category").Text = "#회사";
         Press(Button("Confirm"));
         Until(() => Buttons(Group("Gallery")).Any(b => b.Tag is ShelfPicture { Name: "인사하는 그뚠이" }), "Renamed");
         var images = Snapshot().Pictures;
+        var pictureStore = new GeuttunShelfStore(store.FilePath);
+        var duplicatePicture = GeuttunShelfImages.Import(pictureStore.ReadPicture(images[0]), "복사본");
+        Assert(pictureStore.NewPictures(images, [duplicatePicture]).Length == 0 &&
+            pictureStore.NewPictures([], [duplicatePicture, duplicatePicture]).Length == 1, "Exact image dedup within and across batches");
+        var imageQuery = Find<TextBox>("ImageSearch");
+        imageQuery.Text = "#회사";
+        Pump();
+        Assert(Pictures() == 1 && Face("Gallery", 0).Tag is ShelfPicture { Category: "회사" } && images[0].Category == "회사",
+            "Image categories survive save and filter");
+        Press(Button("SelectCards"));
+        Press(Button("ChooseAll"));
+        Assert(Find<TextBlock>("SelectionCount").Text.StartsWith("1개"), "Select all is scoped to visible images");
+        Press(Button("SelectCards"));
+        Press(Button("ClearImageSearch"));
+        var searchEntries = DeckMatch.PrivateEntries(new GeuttunShelfStore(store.FilePath).ReadForSearch());
+        Assert(searchEntries.Count == images.Length + Snapshot().Texts.Count(t => t.Pinned) &&
+            DeckMatch.Filter(searchEntries, "#회사").Single().ShelfEntry?.Id == images[0].Id,
+            "Private finder includes categories but not recent clipboard data");
         Drag("Gallery", 0, 2);
         Assert(Snapshot().Pictures[2] == images[0], "Image order persisted");
+        Press(Button("UndoArrange"));
+        Until(() => !shelf.Busy && Snapshot().Pictures.SequenceEqual(images), "Undo restores the original arrangement");
+        Drag("Gallery", 0, 2);
         Press(Button("SelectCards"));
         Press(Face("Gallery", 0));
         Press(Face("Gallery", 1));
@@ -448,6 +488,13 @@ internal static class GeuttunShelfChecks
         Button Slot(int n) => (Button)((UniformGrid)view.FindName("Keys")).Children[n];
         Button Choice(string id) => Buttons(view.QuickAdd!.Child).Single(b => AutomationProperties.GetAutomationId(b) == "DeckQuick" + id);
         GeuttunDeckKey? Saved(int n) => store.Read().Pages.Single(p => p.Id == state.ActivePageId).Keys.GetValueOrDefault(n);
+        var searchItem = DeckMatch.PrivateEntries(Snapshot()).First(m => m.ShelfEntry is { Image: true });
+        var beforeFind = writes;
+        view.FromFinder(searchItem, false);
+        Until(() => view.VisibleShelf == true && Keyboard.FocusedElement is Button { Tag: ShelfPicture p } &&
+            p.Id == searchItem.ShelfEntry!.Value.Id, "Navigate to a shelf result without using it");
+        Assert(beforeFind == writes, "Locate does not paste");
+        Press(Button("Back"));
         Press(Slot(1));
         Assert(view.QuickAdd is { IsOpen: true }, "A vacant key has a simple add surface");
         foreach (var id in new[] { "App", "Web", "File", "Folder", "Image", "Phrase", "Paste", "Editor" })
@@ -457,20 +504,24 @@ internal static class GeuttunShelfChecks
         Assert(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Cancel is read-only");
         Press(Slot(1));
         Press(Choice("Web"));
-        var address = ((StackPanel)Choice("Submit").Parent).Children.OfType<TextBox>().Single();
+        Press(Choice("Back"));
+        Assert(Choice("Web").IsVisible && Saved(1) == null, "Back preserves the vacant key");
+        Press(Choice("Web"));
+        var address = Descendants<TextBox>(view.QuickAdd!.Child).Single(b => AutomationProperties.GetAutomationId(b) == "DeckQuickAddress");
         address.Text = "javascript:bad";
         Press(Choice("Submit"));
         Assert(view.QuickAdd.IsOpen && Saved(1) == null, "Invalid web target stays editable");
         address.Text = "example.test/new";
         Press(Choice("Submit"));
         Until(() => Saved(1) is { Action: "web", Target: "https://example.test/new" }, "HTTPS without a scheme");
-        void ToLauncher(int n = 1)
+        void ToLauncher(int n = 1, bool connect = false)
         {
             var context = Slot(n).ContextMenu!;
             context.PlacementTarget = Slot(n);
             context.IsOpen = true;
             Pump();
-            var item = context.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) == "DeckAddToLauncher");
+            var item = context.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) ==
+                (connect ? "DeckLinkToLauncher" : "DeckAddToLauncher"));
             context.IsOpen = false;
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
             Pump();
@@ -480,6 +531,15 @@ internal static class GeuttunShelfChecks
         Assert(linked.Groups.Any(g => g.Items.Any(i => i.Target == Saved(1)!.Target)), "Linked launcher receives the button");
         ToLauncher();
         Assert(linked.Revision == store.LinkedLauncher.Read().Revision, "Repeat does not duplicate the shortcut");
+        var originalButton = Saved(1)!;
+        ToLauncher(1, connect: true);
+        Until(() => Saved(1)?.Action == GeuttunDeckActions.LauncherGroup, "Explicitly link an existing shortcut");
+        Assert(linked.Revision == store.LinkedLauncher.Read().Revision &&
+            Saved(1)!.Target == linked.ActiveProfileId + "/" + linked.Groups.Single(g => g.Items.Any(i => i.Target == originalButton.Target)).Id &&
+            Saved(1)!.StoredImage == originalButton.StoredImage, "Connect preserves artwork and existing slot");
+        Press(Deck("UndoNotice"));
+        Until(() => Saved(1) == originalButton, "Undo link restores exact independent button");
+        Console.WriteLine("PASS Shelf search, private categories, Windows path matching, arrangement and launcher link undo");
         string Feedback() => ((TextBlock)view.FindName("Feedback")).Text;
         ToLauncher(6);
         var closed = store.LinkedLauncher.Read();

@@ -293,6 +293,24 @@ internal sealed partial class QuickLauncherView
                 b.MinHeight = 44;
                 form.Children.Add(b);
             }
+            if (PreviewExternal == null && LauncherWorkspaceSession.Host is { } host)
+            {
+                var shelves = new UniformGrid { Columns = 2, Margin = new(-3,2,-3,4) };
+                void OpenShelf(bool images)
+                {
+                    if (!host.WorkspaceReady(store)) return;
+                    ManagerWindow?.Close();
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (host.WorkspaceReady(store)) host.ToggleXLSummon(null, images);
+                    }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }
+                shelves.Children.Add(GeuttunQuickAdd.Tile(Option("이미지", "LauncherOpenPictures",
+                    "이미지 보관함 열기", () => OpenShelf(true)), "이미지", "\uEB9F", dock: true));
+                shelves.Children.Add(GeuttunQuickAdd.Tile(Option("클립보드", "LauncherOpenClips",
+                    "고정 문구와 복사 기록 열기", () => OpenShelf(false)), "클립보드", "\uE718", dock: true));
+                form.Children.Add(shelves);
+            }
             Link("앱 자동 전환 설정", "QuickLauncherConnectApps", () =>
             {
                 launcherTab = LauncherTab.Profiles;

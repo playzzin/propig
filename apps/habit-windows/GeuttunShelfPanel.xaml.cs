@@ -17,6 +17,7 @@ internal sealed class ShelfClipboardAccess
     internal Func<IDataObject?> Read { get; init; } = Clipboard.GetDataObject;
     internal Action<IDataObject> Write { get; init; } = data => Clipboard.SetDataObject(data, copy: true);
     internal Func<Func<bool>, bool> Paste { get; init; } = _ => false;
+    internal Func<string?> Destination { get; init; } = () => null;
     internal Func<Window, Func<bool>, Action<string>, IDisposable> Listen { get; init; } =
         (owner, valid, capture) => new GeuttunShelfClipboard(owner, valid, capture);
 }
@@ -55,6 +56,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         InitializeComponent();
         ConfigureOrganize();
         owner.Deactivated += OwnerDeactivated;
+        owner.Activated += OwnerActivated;
         Back.Click += (_, _) => { if (selecting) StopSelecting(); else back(); };
         ImagesTab.Click += (_, _) => Open(true);
         ClipsTab.Click += (_, _) => Open(false);
@@ -75,9 +77,18 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             if (!Images && open) RefreshList();
         };
         ClearSearch.Click += (_, _) => { Search.Clear(); Search.Focus(); };
+        ImageSearch.TextChanged += (_, _) =>
+        {
+            ImageHint.Visibility = Show(ImageSearch.Text.Length == 0);
+            ClearImageSearch.Visibility = Show(ImageSearch.Text.Length != 0);
+            if (Images && open) RefreshList();
+        };
+        ClearImageSearch.Click += (_, _) => { ImageSearch.Clear(); ImageSearch.Focus(); };
+        Exclusions.Click += (_, _) => EditExclusions();
         Record.Click += (_, _) => ToggleRecording();
         ClearHistory.Click += (_, _) => AskClearHistory();
         UndoDelete.Click += (_, _) => _ = RestoreDeleted();
+        UndoArrange.Click += (_, _) => _ = RestoreDeleted();
         undoTimer.Tick += (_, _) => RefreshUndo();
         Pending.Click += (_, _) =>
         {
@@ -97,6 +108,11 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         Scroller.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0) SizeCards(); };
         expiry.Tick += (_, _) => { if (Active && state.Texts.Any(t => !t.Pinned)) _ = Change(); };
         _ = Change();
+    }
+
+    private void OwnerActivated(object? sender, EventArgs args)
+    {
+        if (Here && !Busy) Guide();
     }
 
     // If focus went elsewhere during image decoding, a later activation must not inherit that click.
@@ -152,6 +168,8 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         revision++;
         CloseDialog();
         Search.Clear();
+        ImageSearch.Clear();
+        requestedItem = null;
         Recents.Children.Clear();
         Pinned.Children.Clear();
         Gallery.Children.Clear();
@@ -159,10 +177,15 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         thumbnails.Clear();
     }
 
-    private void Guide() => Say(storageError ?? (!ready ? "보관함을 여는 중이에요." :
-        pick != null ? "항목을 눌러 연결하세요. 키를 누르면 보관함의 복사·붙여넣기 설정을 따릅니다." : copyOnly
-        ? "클릭해 복사  ·  Ctrl+V로 붙여넣기  ·  끌어서 정렬"
-        : "클릭해 붙여넣기  ·  Ctrl+클릭으로 선택  ·  끌어서 정렬"));
+    private void Guide()
+    {
+        var destination = clipboard.Destination();
+        var mode = copyOnly ? "복사만  ·  Ctrl+V로 붙여넣기" :
+            destination != null ? $"붙여넣을 앱  ·  {destination}" : "대상 창이 없으면 복사만 합니다";
+        Mode.ToolTip = mode + "\n눌러서 복사만 / 바로 붙여넣기 전환";
+        Say(storageError ?? (!ready ? "보관함을 여는 중이에요." :
+            pick != null ? "연결할 항목을 눌러 주세요." : mode + (Images ? "  ·  Alt+끌기로 다른 앱에 복사" : "  ·  Ctrl+클릭으로 선택")));
+    }
 
     private void Say(string message)
     {
@@ -170,7 +193,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         Status.ToolTip = message;
     }
 
-    private static bool Recoverable(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException
+    internal static bool Recoverable(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException
         or InvalidOperationException or NotSupportedException or ArgumentException or CryptographicException or JsonException
         or ExternalException or FormatException or System.Security.SecurityException or OverflowException;
 
@@ -211,6 +234,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             if (state.Record && listener == null && !paused)
             {
                 listener = clipboard.Listen(owner, () => Active && Recording, Capture);
+                if (listener is GeuttunShelfClipboard windows) windows.ExcludedApps = () => state.ExcludedApps;
             }
             if (!open) return;
             if (incoming)
@@ -250,6 +274,20 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         if (!Active || !Recording || !ShelfState.ValidText(text)) return;
         var now = DateTimeOffset.UtcNow;
         _ = Change(s => s.Capture(text, now), incoming: true);
+    }
+
+    private void EditExclusions()
+    {
+        if (!ready || !Here || Busy) return;
+        Ask("기록에서 제외할 앱", "실행 파일 이름을 쉼표로 구분하세요. 예) msedge.exe, notepad.exe\n목록이 있으면 출처를 알 수 없는 복사도 건너뜁니다. 기존 기록은 유지됩니다.",
+            "저장", () =>
+            {
+                var names = GeuttunShelfClipboard.AppNames(Editor.Text);
+                if (names.Any(n => n.Length == 0 || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                { DialogError.Text = "경로 없이 앱 이름만 입력해 주세요."; return; }
+                var value = names.Length == 0 ? null : string.Join(",", names);
+                _ = Change(s => s with { ExcludedApps = value }, value == null ? "기록 제외 목록을 비웠어요." : $"앱 {names.Length}개를 기록에서 제외했어요.");
+            }, content: state.ExcludedApps ?? "", allowEmpty: true);
     }
 
     private void ToggleRecording()
@@ -308,9 +346,16 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         {
             if (!ready) await Change();
             if (!ready || !SamePage()) return;
-            var images = await Task.Run(read);
+            var existing = state.Pictures;
+            var requested = await Task.Run(read);
+            // An explicit key import keeps its own ID. Deleting an unrelated photo must not break the key.
+            var images = selected != null ? requested : await Task.Run(() => store.NewPictures(existing, requested));
             if (!SamePage()) return;
-            await Change(message: $"이미지 {images.Length}장을 이 PC에 저장했어요.", imports: images);
+            if (images.Length == 0) { Say("이미 보관한 이미지예요. 같은 파일은 한 번만 저장합니다."); return; }
+            ImageSearch.Clear();
+            var skipped = requested.Length - images.Length;
+            await Change(message: skipped == 0 ? $"이미지 {images.Length}장을 이 PC에 저장했어요."
+                : $"이미지 {images.Length}장 저장  ·  중복 {skipped}장 제외", imports: images);
             if (!SamePage()) return;
             if (selected != null && images.Length == 1 && state.Pictures.Contains(images[0].Info))
                 selected(images[0].Info.Id, true);
@@ -447,20 +492,22 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             if (sorting) CancelSort();
             else if (Modal) CloseDialog();
             else if (selecting) StopSelecting();
+            else if (Images && ImageSearch.Text.Length != 0) ImageSearch.Clear();
             else if (!Images && Search.Text.Length != 0) Search.Clear();
             else back();
             return;
         }
         if (Modal || sorting) return;
         if (key == Key.Enter && e.IsRepeat) { e.Handled = true; return; }
-        if (Keyboard.Modifiers == ModifierKeys.Control && !Images && !selecting && key is Key.F or Key.K)
+        if (Keyboard.Modifiers == ModifierKeys.Control && !selecting && key is Key.F or Key.K)
         {
             e.Handled = true;
-            Search.Focus();
-            Search.SelectAll();
+            var field = Images ? ImageSearch : Search;
+            field.Focus();
+            field.SelectAll();
             return;
         }
-        if (Search.IsKeyboardFocusWithin) return;
+        if (Search.IsKeyboardFocusWithin || ImageSearch.IsKeyboardFocusWithin) return;
         if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.A && pick == null)
         {
             e.Handled = true;
@@ -521,6 +568,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         marks.Clear();
         disposed = true;
         owner.Deactivated -= OwnerDeactivated;
+        owner.Activated -= OwnerActivated;
         listener?.Dispose();
         listener = null;
         expiry.Stop();

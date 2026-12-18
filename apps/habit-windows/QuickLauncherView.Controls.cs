@@ -455,6 +455,7 @@ internal sealed partial class QuickLauncherView
         var sources = new UniformGrid { Columns = 2, Margin = new(-3,1,-3,6) };
         form.Children.Add(sources);
         var heading = Label("웹 주소 또는 경로", 12, "HabitMuted");
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
         form.Children.Add(heading);
         var field = Field("파일 경로 또는 웹 주소", multiline: true);
         field.ToolTip = "웹 주소나 이 PC의 파일·폴더 경로를 한 줄에 하나씩 입력하세요.";
@@ -471,10 +472,18 @@ internal sealed partial class QuickLauncherView
         Source("웹사이트", "QuickLauncherWeb", "\uE774", "웹 주소 입력", () =>
         {
             webInput = true;
-            heading.Text = "웹 주소  ·  music.youtube.com";
+            heading.Text = GeuttunQuickAdd.AddressHint(field.Text);
             field.Focus();
             field.SelectAll();
         });
+        field.TextChanged += (_, _) =>
+        {
+            var value = field.Text.Trim();
+            if (!value.Contains('\n') && (webInput ||
+                GeuttunDeckDropTargets.Web(GeuttunQuickAdd.WebAddress(value)) != null))
+                heading.Text = GeuttunQuickAdd.AddressHint(value);
+            else heading.Text = "웹 주소 또는 경로";
+        };
         Source("폴더", "QuickLauncherFolder", "\uE8B7", "폴더 선택", () => Pick(at, groupId, true, field));
         var nameLabel = Label("이름  ·  비워 두면 자동으로 지정", 12, "HabitMuted");
         nameLabel.Margin = new(0,7,0,0);
@@ -516,8 +525,9 @@ internal sealed partial class QuickLauncherView
             try
             {
                 var value = field.Text.Trim();
-                if (webInput && !value.Contains('\n') && !value.Contains('\r'))
-                    value = GeuttunQuickAdd.WebAddress(value);
+                if (!value.Contains('\n') && !value.Contains('\r') &&
+                    GeuttunDeckDropTargets.Web(GeuttunQuickAdd.WebAddress(value)) is { } website)
+                    value = website.AbsoluteUri;
                 var entries = GeuttunDeckDropData.Capture(new DataObject(DataFormats.UnicodeText, value));
                 if (groupId != null && entries.Length > 1 && name.Length > 0)
                 { Say("그룹에 여러 항목을 추가할 때는 개별 이름을 비워 주세요.", true); return; }
@@ -525,7 +535,7 @@ internal sealed partial class QuickLauncherView
             }
             catch (Exception error) when (Expected(error)) { Report(at, error); }
         }
-        title.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Submit(); } };
+        title.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; if (!e.IsRepeat) Submit(); } };
         field.Focus();
         field.PreviewKeyDown += (_, e) =>
         {
@@ -544,7 +554,7 @@ internal sealed partial class QuickLauncherView
             }
             if (e.Key != Key.Enter) return;
             e.Handled = true;
-            Submit();
+            if (!e.IsRepeat) Submit();
         };
     }
 

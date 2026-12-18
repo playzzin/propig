@@ -25,6 +25,7 @@ internal sealed partial class GeuttunDeckView
         else ReturnToKeys();
     }
     internal Func<Func<bool>, bool>? PasteShelfItem { get; set; }
+    internal Func<string?>? PasteDestination { get; set; }
     internal ShelfClipboardAccess? ShelfAccess { get; init; }
 
     private void ConfigureShelves()
@@ -39,7 +40,8 @@ internal sealed partial class GeuttunDeckView
             var panel = new GeuttunShelfPanel(window, new GeuttunShelfStore(store.FilePath),
                 () => IsLoaded && current(), LeaveShelf, ShelfAccess ?? new ShelfClipboardAccess
                 {
-                    Paste = valid => PasteShelfItem?.Invoke(valid) == true
+                    Paste = valid => PasteShelfItem?.Invoke(valid) == true,
+                    Destination = () => PasteDestination?.Invoke()
                 })
             {
                 LinkCount = id => state == null ? 0 : state.Pages

@@ -142,7 +142,7 @@ internal sealed partial class QuickLauncherView
         AddCancel(actions);
     }
 
-    private void EditMember(At at, LauncherGroup group, int index)
+    private void EditMember(At at, LauncherGroup group, int index, bool repair = false)
     {
         if (!Valid(at) || busy) return;
         var original = group.Items[index];
@@ -154,6 +154,23 @@ internal sealed partial class QuickLauncherView
         var target = Field("항목 대상", original.Target);
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
+        if (original.Action is "app" or "file" or "folder")
+        {
+            void Browse()
+            {
+                if (!Valid(at) || !form.IsAncestorOf(target) || (ManagerWindow ?? Window.GetWindow(this)) is not { } owner) return;
+                try
+                {
+                    var path = GeuttunQuickAdd.BrowseReplacement(owner, original.Action);
+                    if (path == null || !Valid(at) || !form.IsAncestorOf(target)) return;
+                    target.Text = path;
+                    target.Focus();
+                }
+                catch (Exception error) when (Expected(error)) { Report(at, error); }
+            }
+            form.Children.Add(Command("새 경로 선택…", "QuickLauncherReconnect", "선택한 뒤 저장하면 경로를 바꿉니다.", Browse));
+            if (repair) Dispatcher.InvokeAsync(Browse, DispatcherPriority.ContextIdle);
+        }
         string? iconId = original.Icon;
         bool choseIcon = false;
         if (original.Action == "web")
@@ -193,7 +210,7 @@ internal sealed partial class QuickLauncherView
                 var edited = next with
                 {
                     Title = title, Icon = next.Action == "web" ? (original.Action == "web" ? iconId : "globe") : null,
-                    DeckImage = choseIcon ? null : next.Action == "web" && original.Action == "web" ? original.DeckImage : next.DeckImage
+                    DeckImage = choseIcon ? null : next.Action == original.Action && original.DeckImage != null ? original.DeckImage : next.DeckImage
                 };
                 state = RememberEdit(at, () => store.EditItem(at.Revision, group.Id, index, edited), "항목을 변경했어요.");
                 if (edited is { Action: "web", Icon: "globe", DeckImage: null } && WebLogos != null &&

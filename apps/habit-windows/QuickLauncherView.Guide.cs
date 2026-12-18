@@ -47,7 +47,7 @@ internal sealed partial class QuickLauncherView
             form.Children.Add(row);
         }
         Shortcut("바로가기 추가", "Ctrl+N");
-        Shortcut("프로그램 찾기", "Ctrl+K");
+        Shortcut("통합 검색 · 보관함 찾기", "Ctrl+K");
         Shortcut("버튼 편집", "F2");
         Shortcut("복사 · 이동 준비", "Ctrl+C · Ctrl+X");
         Shortcut("빈칸에 붙여넣기", "Ctrl+V");

@@ -68,6 +68,7 @@ internal sealed partial class GeuttunDeckView
                 if (focus?.Focus() != true) FindKey.Focus();
                 return;
             }
+            if (match.ShelfEntry != null) { FromFinder(match, false); return; }
             if (match.Launcher) { LauncherWorkspaceSession.Host?.RouteResult(match,edit,store.LinkedLauncher); return; }
             if (!match.Hidden && (match.ProfileId!=profile || match.Execute)) { FromFinder(match,edit); return; }
             if (match.Hidden)
@@ -90,6 +91,7 @@ internal sealed partial class GeuttunDeckView
                     if (first?.Focus() != true) FindKey.Focus();
                     return;
                 }
+                if (edit && match is { RepairRequested: true, Key: { } missing }) { _ = RepairPath(index, missing); return; }
                 if (edit || editing) EditSlot(index, focusName: edit);
                 var target = buttons[index];
                 if (!edit) target.Focus();

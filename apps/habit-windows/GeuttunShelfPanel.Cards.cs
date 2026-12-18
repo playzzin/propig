@@ -19,12 +19,12 @@ internal sealed partial class GeuttunShelfPanel
         SyncSelectionTools();
         PickTarget.Visibility = Show(pick != null);
         PickTarget.Text = ActualWidth < 480 ? $"{pickSlot + 1}번에 연결" : $"{pickSlot + 1}번 키에 연결할 항목 선택";
-        Placeholder.Text = ActualWidth < 465 ? "검색" : "문구 · 링크 검색   Ctrl+F";
+        Placeholder.Text = ActualWidth < 465 ? "검색" : "문구 · 링크 · #분류   Ctrl+F";
         ImportClipboard.Content = ActualWidth < 520 ? "Ctrl+V" : "붙여넣어 저장";
         ImportFile.Content = ActualWidth < 520 ? "＋ 추가" : "＋ 파일 추가";
-        GalleryTitle.Text = ActualWidth < 475 ? "이미지" : "자주 쓰는 이미지";
-        GalleryTitle.FontSize = ActualWidth < 440 ? 15 : 19;
-        ImageCount.Visibility = Show(ActualWidth >= 395);
+        GalleryHeading.Visibility = Show(ActualWidth >= 690);
+        ImageHint.Text = ActualWidth < 360 ? "검색" : "이미지 · #분류";
+        Exclusions.Visibility = Show(ActualWidth >= 344);
         var touch = ActualWidth > 1450 && ActualWidth > 2.65 * ActualHeight;
         var zoom = touch ? Math.Clamp(Math.Min(ActualHeight / 475, ActualWidth / 1480), 1, 1.5) : 1;
         if (Math.Abs(Surface.LayoutTransform.Value.M11 - zoom) > .01)
@@ -52,7 +52,9 @@ internal sealed partial class GeuttunShelfPanel
         marks.Clear();
         pending = 0;
         Pending.Visibility = Visibility.Collapsed;
-        Privacy.Visibility = Show(!Images && ready && !Recording && !selecting);
+        Privacy.Visibility = Show(!Images && ready && !Recording && !selecting && Search.Text.Length == 0);
+        Exclusions.IsEnabled = ready;
+        Exclusions.SetResourceReference(ForegroundProperty, state.ExcludedApps == null ? "HabitText" : "HabitMint");
         Record.Content = !ready ? "다시 열기" : Recording ? "● 기록 끄기" : "기록 켜기";
         Record.ToolTip = Recording ? "누르면 기록을 끕니다. 기존 문구는 남아요." : "수집 범위를 확인하고 기록 시작";
         Record.SetResourceReference(ForegroundProperty, Recording ? "HabitMint" : "HabitText");
@@ -66,6 +68,11 @@ internal sealed partial class GeuttunShelfPanel
         }
         if (Images) DrawPictures();
         else DrawTexts();
+        if (requestedItem != null)
+        {
+            requestedItem = null;
+            Say("항목이 바뀌었어요. 다시 검색해 주세요.");
+        }
         SyncSelectionTools();
         SizeCards();
     }
@@ -80,16 +87,31 @@ internal sealed partial class GeuttunShelfPanel
 
     private int galleryVersion;
 
+    private Guid? requestedItem;
+
+    internal void RevealItem(Guid id)
+    {
+        if (!Here || Busy) return;
+        ImageSearch.Clear();
+        Search.Clear();
+        requestedItem = id;
+        RefreshList();
+    }
+
+    private ShelfPicture[] FilterPictures() =>
+        state.Pictures.Where(p => ShelfState.Matches(p.Name, p.Category, ImageSearch.Text.Trim())).ToArray();
+
     private void DrawPictures()
     {
-        var pictures = selectionItems?.Cast<ShelfPicture>().ToArray() ?? state.Pictures;
+        var pictures = selectionItems?.Cast<ShelfPicture>().ToArray() ?? FilterPictures();
         var count = pictures.Length;
         ImageCount.Text = $"{count}장  ·  ★ {state.Pictures.Count(p => p.Favorite)}  ·  {state.Pictures.Sum(p => (long)p.Bytes) / 1048576d:0.#} MB";
         Gallery.Children.Clear();
         var at = ++galleryVersion;
         if (count == 0)
         {
-            EmptyState("자주 쓰는 그림을 여기에 놓으세요", "파일을 끌어 놓거나 캡처한 뒤 Ctrl+V를 누르세요.\nPNG · JPG · BMP   /   한 장에 최대 16MB");
+            if (ImageSearch.Text.Trim().Length > 0) EmptyState("일치하는 이미지가 없어요", "이름이나 #분류로 다시 검색해 보세요.");
+            else EmptyState("자주 쓰는 그림을 여기에 놓으세요", "파일을 끌어 놓거나 캡처한 뒤 Ctrl+V를 누르세요.\nPNG · JPG · BMP   /   한 장에 최대 16MB");
             return;
         }
         var visible = new List<(ShelfPicture Item, Button Button, Image Art)>();
@@ -99,10 +121,12 @@ internal sealed partial class GeuttunShelfPanel
             RenderOptions.SetBitmapScalingMode(art, BitmapScalingMode.HighQuality);
             var image = CardButton(p, p.Name, art);
             image.Padding = new Thickness(4);
+            GeuttunQuickAdd.Motion(image, art);
+            image.ClipToBounds = true;
             var footer = new DockPanel { Margin = new Thickness(6, 1, 2, 1), MinHeight = 34 };
             DockPanel.SetDock(footer, Dock.Bottom);
             if (!selecting) AddTools(footer, p);
-            footer.Children.Add(Label(p.Name, 13));
+            footer.Children.Add(Label(p.Category == null ? p.Name : $"#{p.Category}  {p.Name}", 13));
             var card = new DockPanel();
             card.Children.Add(footer);
             var preview = new Grid();
@@ -128,7 +152,7 @@ internal sealed partial class GeuttunShelfPanel
             Gallery.Children.Add(tile);
             visible.Add((p, image, art));
         }
-        if (count < ShelfState.MaxPictures && !selecting)
+        if (state.Pictures.Length < ShelfState.MaxPictures && !selecting && ImageSearch.Text.Length == 0)
         {
             var add = new Button { Content = "＋  이미지 추가", Height = 178, Margin = new Thickness(2, 3, 4, 3),
                 Background = Brushes.Transparent, FontWeight = FontWeights.Medium };
@@ -168,7 +192,7 @@ internal sealed partial class GeuttunShelfPanel
     private ShelfText[] FilterTexts()
     {
         var query = Search.Text.Trim();
-        return state.Texts.Where(t => t.Text.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return state.Texts.Where(t => ShelfState.Matches(t.Text, t.Category, query)).ToArray();
     }
 
     private void DrawTexts()
@@ -212,12 +236,15 @@ internal sealed partial class GeuttunShelfPanel
         var summary = text.Text.Length <= 180 ? text.Text : text.Text[..180] + "…";
         content.Children.Add(Label(summary.ReplaceLineEndings("  ").Trim(), 14));
         var description = text.Pinned ? "즐겨찾기" : Kind(text.Text) + "  ·  " + text.At.ToLocalTime().ToString("MM.dd  HH:mm");
-        var info = Label($"{description}  ·  {text.Text.Length:N0}자", 11);
+        var info = Label($"{(text.Category != null ? $"#{text.Category}  ·  " : "")}{description}  ·  {text.Text.Length:N0}자", 11);
         info.Margin = new Thickness(0, 2, 0, 0);
         info.SetResourceReference(TextBlock.ForegroundProperty, text.Pinned ? "HabitMint" : "HabitMuted");
         content.Children.Add(info);
         var action = CardButton(text, summary, content);
         action.ToolTip = selecting ? "선택 또는 해제" : pick == null ? "클릭해서 사용 · 끌어서 정렬 · 오른쪽 클릭으로 편집" : "눌러서 키에 연결";
+        if (text.Pinned && !selecting && pick == null && (text.Text.Length > 28 || text.Text.Contains('\n')))
+            action.ToolTip = new ToolTip { MaxWidth = 400, Content = new TextBlock { Text = text.Text,
+                TextWrapping = TextWrapping.Wrap, MaxHeight = 240, TextTrimming = TextTrimming.CharacterEllipsis } };
         row.Children.Add(action);
         var card = Frame(row, Marked(text));
         BindCard(card, text, action, check);
@@ -288,6 +315,18 @@ internal sealed partial class GeuttunShelfPanel
         var button = new Button { Tag = item, Content = content, Background = Brushes.Transparent,
             BorderBrush = Brushes.Transparent, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(button, title);
+        if (requestedItem == ShelfState.IdOf(item))
+        {
+            requestedItem = null;
+            var at = revision;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!Here || revision != at || !button.IsVisible || Busy) return;
+                button.BringIntoView();
+                button.Focus();
+                Say("찾은 항목이에요. 누르면 사용할 수 있어요.");
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
         button.Click += (_, _) => ActivateCard(item);
         button.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; if (!selecting) Details(item); };
         return button;
