@@ -91,9 +91,9 @@ internal static partial class QuickLauncherChecks
             a.Activate(); Pump();
             Check(Slot(4).Focus(), "Focus the vacant deck slot.");
             Click(Slot(4)); Pump();
-            Check(Keyboard.FocusedElement is TextBox vacancySearch &&
-                GeuttunDeckInspectorChecks.SendKey(vacancySearch, Key.V, ModifierKeys.Control),
-                "Clicking a vacant key then pressing Ctrl+V accepts a launcher button in the blank search field.");
+            Check(deck.QuickAdd?.IsOpen == true && Keyboard.FocusedElement is Button vacancyAction &&
+                deck.QuickAdd.Child.IsKeyboardFocusWithin && GeuttunDeckInspectorChecks.SendKey(vacancyAction, Key.V, ModifierKeys.Control),
+                "Clicking a vacant key then pressing Ctrl+V accepts a launcher button in quick add.");
             Until(() => KeyAt(4)?.Target == FirstUrl);
             Check(KeyAt(4)?.Image == picture, "The same artwork returns from the launcher.");
             CheckLegacy();

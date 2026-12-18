@@ -53,7 +53,7 @@ internal sealed partial class ProPigWindow
         var form = new StackPanel { Width = 274 };
         var body = new ScrollViewer { Content = form, MaxHeight = Math.Min(602,
             Math.Max(160, MonitorWorkArea().Height * .68)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+          HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly };
         var panel = new Grid();
         var surface = new Border { Margin = new Thickness(7) };
         surface.SetResourceReference(StyleProperty, "WidgetFlyoutSurface");
@@ -74,9 +74,19 @@ internal sealed partial class ProPigWindow
         KeyboardNavigation.SetDirectionalNavigation(panel, KeyboardNavigationMode.Cycle);
         var deck = CurrentDeck;
         Button? focus = null;
+        Panel group = form;
+        void Section(string caption)
+        {
+            var label = new TextBlock { Text = caption, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(4,7,0,3) };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            form.Children.Add(label);
+            group = new UniformGrid { Columns = 2 };
+            form.Children.Add(group);
+        }
         void ActionChip(string id, string text, Action run)
         {
-            var chip = new Button { Content = text, MinHeight = 32, Margin = new Thickness(2,7,2,1) };
+            var chip = new Button { Content = text, MinHeight = 44, Margin = new Thickness(2) };
             chip.SetResourceReference(StyleProperty, "XlChip");
             chip.SetResourceReference(BackgroundProperty, "DeckLauncherSlot");
             AutomationProperties.SetAutomationId(chip, id);
@@ -86,7 +96,7 @@ internal sealed partial class ProPigWindow
                 popup.IsOpen = false;
                 run();
             };
-            form.Children.Add(chip);
+            group.Children.Add(chip);
         }
         if (character)
         {
@@ -101,8 +111,15 @@ internal sealed partial class ProPigWindow
             quickDeckPreferences = preferences;
             preferences.Refresh(presentation?.Window ?? new());
             form.Children.Add(preferences);
-            if (deck is { InWidgetSettings: false, ProfileMenuVisible: false } && !IsWidgetCollapsed)
-                ActionChip("DeckProfiles", "프로필 관리  ›", () => deck.ShowProfileMenu(face));
+            if (deck is { InWidgetSettings: false } && !IsWidgetCollapsed)
+            {
+                Section("연결");
+                ActionChip("DeckScreens", "실행 모니터", () => deck.ShowScreens(true));
+                ActionChip("DeckOpenLauncher", "그뚠런처 열기", deck.OpenLinkedLauncher);
+                Section("관리");
+                ActionChip("DeckProfiles", "프로필 · 백업", () => deck.ShowProfileMenu(face));
+                ActionChip("DeckAllSettings", "전체 설정", () => WidgetSettingsCommand.Execute(WidgetSettingsTab.Display, this));
+            }
         }
         // The character (or gear) stays available even with the toolbar hidden.
         if (character && WidgetActionLabel == null)

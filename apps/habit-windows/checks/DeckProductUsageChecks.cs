@@ -224,6 +224,9 @@ internal static class DeckProductUsageChecks
             Need(notice.IsVisible && store.Read().Pages.Single(p => p.Id == "home").Keys[13] == key, "Pasted page and undo button.");
             GeuttunDeckEditorFlowChecks.Capture(host, "usage-paste.png");
             var row = (Panel)view.FindName("MonitorChips");
+            Need(!row.IsVisible, "Monitor choices are collapsed until the user opens them.");
+            Click((Button)view.FindName("ScreenToggle"));
+            Drain();
             void FullCaptions()
             {
                 var names = row.Children.OfType<Button>().Select(b => (TextBlock)b.Content).ToArray();

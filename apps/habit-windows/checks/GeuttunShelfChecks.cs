@@ -265,9 +265,111 @@ internal static class GeuttunShelfChecks
         Press(Button("DialogDelete"));
         Press(Button("Confirm"));
         Until(() => Pictures() == 3, "Delete only one picture");
+        Press(Button("Back"));
+        window.Width = 976;
+        window.Height = 670;
+        Pump();
+        Button Slot(int n) => (Button)((UniformGrid)view.FindName("Keys")).Children[n];
+        Button Choice(string id) => Buttons(view.QuickAdd!.Child).Single(b => AutomationProperties.GetAutomationId(b) == "DeckQuick" + id);
+        GeuttunDeckKey? Saved(int n) => store.Read().Pages.Single(p => p.Id == state.ActivePageId).Keys.GetValueOrDefault(n);
+        Press(Slot(1));
+        Assert(view.QuickAdd is { IsOpen: true }, "A vacant key has a simple add surface");
+        foreach (var id in new[] { "App", "Web", "File", "Folder", "Image", "Phrase", "Paste", "Editor" })
+            Assert(Choice(id).ActualHeight >= 40, "Quick add touch target " + id);
+        Capture((FrameworkElement)view.QuickAdd!.Child, "quick-add");
+        Press(Choice("Cancel"));
+        Assert(before.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Cancel is read-only");
+        Press(Slot(1));
+        Press(Choice("Web"));
+        var address = ((StackPanel)Choice("Submit").Parent).Children.OfType<TextBox>().Single();
+        address.Text = "javascript:bad";
+        Press(Choice("Submit"));
+        Assert(view.QuickAdd.IsOpen && Saved(1) == null, "Invalid web target stays editable");
+        address.Text = "example.test/new";
+        Press(Choice("Submit"));
+        Until(() => Saved(1) is { Action: "web", Target: "https://example.test/new" }, "HTTPS without a scheme");
+        void ToLauncher(int n = 1)
+        {
+            var context = Slot(n).ContextMenu!;
+            context.PlacementTarget = Slot(n);
+            context.IsOpen = true;
+            Pump();
+            var item = context.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) == "DeckAddToLauncher");
+            context.IsOpen = false;
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+            Pump();
+        }
+        ToLauncher();
+        var linked = store.LinkedLauncher.Read();
+        Assert(linked.Groups.Any(g => g.Items.Any(i => i.Target == Saved(1)!.Target)), "Linked launcher receives the button");
+        ToLauncher();
+        Assert(linked.Revision == store.LinkedLauncher.Read().Revision, "Repeat does not duplicate the shortcut");
+        using (var dock = new QuickLauncherView(store.LinkedLauncher, () => active, _ => throw new Exception("Launcher fired")))
+        {
+            var host = new Window { Content = dock, Width = 630, Height = 140, ShowInTaskbar = false };
+            view.FindLauncher = () => dock;
+            host.Show();
+            Pump();
+            window.Activate();
+            Pump();
+            ToLauncher(0);
+            Until(() => store.LinkedLauncher.Read().Groups.Count == linked.Groups.Count + 1, "Add to the open launcher");
+            var group = store.LinkedLauncher.Read().Groups.Single(g => g.Items.Single().Target == Saved(0)!.Target);
+            Until(() => Buttons(dock).Any(b => AutomationProperties.GetAutomationId(b) == "QuickLauncherRun-" + group.Id),
+                "Refresh live launcher with the new key");
+            view.FindLauncher = null;
+            host.Close();
+        }
+        Press(Slot(2));
+        Press(Choice("Phrase"));
+        Assert(Find<TextBlock>("PickTarget").IsVisible, "Selected vacancy is visible on the shelf");
+        Press(Button("NewPhrase"));
+        const string privateText = "local-only-phrase-731";
+        Find<TextBox>("Editor").Text = privateText;
+        Press(Button("Confirm"));
+        Until(() => Saved(2)?.Action == GeuttunDeckActions.Shelf, "Pin a new phrase and link it directly");
+        Assert(!File.ReadAllText(store.FilePath).Contains(privateText) && Guid.TryParseExact(Saved(2)!.Target, "N", out _),
+            "Deck stores only a local reference");
+        Thread.Sleep(275);
+        Press(Slot(2));
+        Until(() => writes == 4, "Quick phrase copied to the fake clipboard");
+        Assert((string)clip.GetData(DataFormats.UnicodeText) == privateText, "Correct phrase copied");
+        Thread.Sleep(275);
+        Press(Slot(3));
+        Press(Choice("Image"));
+        Press(Buttons(Group("Gallery")).First(b => b.Tag is ShelfPicture && b.Content is not TextBlock));
+        Until(() => Saved(3)?.Action == GeuttunDeckActions.Shelf, "Existing image linked directly");
+        Press(Slot(3));
+        Until(() => writes == 5, "Linked picture copied to fake clipboard");
+        Assert(clip.GetDataPresent("PNG", false) && Saved(0)?.Title == "기존 버튼", "Original key preserved and image resolved");
+        File.WriteAllBytes(file, GeuttunShelfImages.FromBitmap(QuickLauncherCompanion.Portrait("geuttun-wave")!, "인사").Data);
+        void DropPicture()
+        {
+            var args = (DragEventArgs)ctor.Invoke([drop, DragDropKeyStates.None, DragDropEffects.Copy | DragDropEffects.Move,
+                Slot(4), new Point(5, 5)]);
+            args.RoutedEvent = DragDrop.PreviewDropEvent;
+            Slot(4).RaiseEvent(args);
+            Until(() => view.QuickAdd is { IsOpen: true }, "Offer both picture actions");
+            Assert(args.Effects == DragDropEffects.Copy && Saved(4) == null && Choice("OpenFile").IsVisible,
+                "Image drop never moves the file or registers before the user chooses");
+        }
+        DropPicture();
+        Press(Choice("Cancel"));
+        Assert(File.Exists(file) && Saved(4) == null, "Cancelled image stays untouched");
+        DropPicture();
+        Press(Choice("Import"));
+        Until(() => Saved(4)?.Action == GeuttunDeckActions.Shelf, "Image drop adds a private reference");
+        var portable = Path.Combine(root, "copy.geuttun-xl.json");
+        GeuttunDeckTransfer.Write(portable, store, () => active);
+        var json = File.ReadAllText(portable);
+        Assert(store.Read().Version == GeuttunDeckStore.ShelfVersion && File.Exists(file) &&
+            !json.Contains(privateText) && !json.Contains(Saved(2)!.Target) && !json.Contains(Saved(4)!.Target),
+            "Export leaves source files alone and disconnects private shelf links");
+        Press(Deck("ImagePage"));
+        Console.WriteLine("PASS Deck quick add, cancel, HTTPS, duplicate-safe launcher transfer and local phrase/image links.");
         active = false;
         Press(Tool("Gallery", "복사만 하기"));
-        Assert(writes == 3, "Stale account blocked");
+        Assert(writes == 5, "Stale account blocked");
         window.Close();
         Pump();
         Assert(listeners == 0, "No leaked listener");

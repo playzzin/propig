@@ -55,6 +55,11 @@ internal static partial class LauncherFeatureChecks
             Pass(view.ActualWidth==2560 && view.ActualHeight==720 && keys.Length==32 &&
                 keys.All(b=>b.ActualHeight>=44 && b.ActualWidth>=44),
                 $"2560x720 WPF touch render {keys.Length} keys, smallest {keys.Min(b=>b.ActualWidth):F0}x{keys.Min(b=>b.ActualHeight):F0}");
+            var screens = (Button)view.FindName("ScreenToggle");
+            Pass(!((Panel)view.FindName("MonitorChips")).IsVisible && screens.IsVisible, "Resting screen picker is compact.");
+            screens.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, screens));
+            host.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             VerifyTouchGrid(view, 8, 4);
             VerifyTouchCommands(view);
             foreach (var (width,height) in new[]{(2048,576),(1707,480),(1463,411),(1280,360),(3840,2160)})
@@ -118,7 +123,7 @@ internal static partial class LauncherFeatureChecks
 
     private static void VerifyTouchCommands(GeuttunDeckView deck)
     {
-        var tools = new[] { "XlProfiles", "ProfileMenu", "ImagePage", "ClipPage", "FindKey", "ModelPitch", "Edit", "DeckTools" }
+        var tools = new[] { "XlProfiles", "ProfileMenu", "ImagePage", "ClipPage", "FindKey", "ModelPitch", "Edit", "ScreenToggle", "DeckTools" }
             .Select(name => (Control)deck.FindName(name)).ToList();
         foreach (var name in new[] { "ProfileChips", "PageChips", "MonitorChips" })
             tools.AddRange(((Panel)deck.FindName(name)).Children.OfType<Button>());

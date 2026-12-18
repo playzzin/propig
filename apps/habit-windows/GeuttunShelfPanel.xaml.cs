@@ -103,6 +103,18 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
     }
 
     private bool writing;
+    private Action<Guid, bool>? pick;
+    private int pickSlot;
+
+    internal void SelectForKey(int slot, Action<Guid, bool> selected, string? importPath)
+    {
+        pick = selected;
+        pickSlot = slot;
+        Fit();
+        if (!Images) RefreshList();
+        Guide();
+        if (importPath != null) _ = Add(() => GeuttunShelfImages.FromFiles([importPath]));
+    }
 
     internal void Open(bool images)
     {
@@ -126,6 +138,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
 
     internal void Leave()
     {
+        pick = null;
         open = false;
         revision++;
         CloseDialog();
@@ -137,7 +150,8 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         thumbnails.Clear();
     }
 
-    private void Guide() => Say(storageError ?? (!ready ? "보관함을 여는 중이에요." : copyOnly
+    private void Guide() => Say(storageError ?? (!ready ? "보관함을 여는 중이에요." :
+        pick != null ? "항목을 눌러 연결하세요. 키를 누르면 보관함의 복사·붙여넣기 설정을 따릅니다." : copyOnly
         ? "항목을 누르면 복사해요. 원하는 곳에서 Ctrl+V를 누르세요."
         : "한 번 누르면 이전 창에 붙여넣기  ·  복사 아이콘은 복사만  ·  Esc로 돌아가기"));
 
@@ -272,16 +286,24 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
 
     private async Task Add(Func<ShelfImport[]> read)
     {
-        if (!Here || importing || !ready || !Images || Modal) return;
+        if (!Here || importing || !Images || Modal) return;
+        var selected = pick;
+        int at = revision;
+        bool SamePage() => Here && Images && revision == at && pick == selected;
         importing = true;
         ImportFile.IsEnabled = ImportClipboard.IsEnabled = false;
         Say("원본 이미지를 확인하고 있어요.");
         try
         {
+            if (!ready) await Change();
+            if (!ready || !SamePage()) return;
             var images = await Task.Run(read);
-            if (!Active) return;
+            if (!SamePage()) return;
             await Change(message: $"이미지 {images.Length}장을 이 PC에 저장했어요.", imports: images);
-            if (Here && Images)
+            if (!SamePage()) return;
+            if (selected != null && images.Length == 1 && state.Pictures.Contains(images[0].Info))
+                selected(images[0].Info.Id, true);
+            else
             {
                 Gallery.UpdateLayout();
                 Gallery.Children.OfType<Border>().LastOrDefault()?.BringIntoView();
@@ -335,39 +357,71 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         bool Valid() => Here && !Modal && revision == at && (item is ShelfText t ? state.Texts.Any(x => x.Id == t.Id && x.Text == t.Text) :
             item is ShelfPicture p && state.Pictures.Contains(p));
         if (!Valid()) { Say("목록이 바뀌었어요. 다시 선택해 주세요."); RefreshList(); return; }
+        if (!justCopy && pick is { } select)
+        {
+            if (item is ShelfPicture picture) select(picture.Id, true);
+            else if (item is ShelfText { Pinned: true } text) select(text.Id, false);
+            else Say("먼저 문구의 핀을 눌러 고정한 다음 선택해 주세요. 최근 기록은 자동으로 만료됩니다.");
+            return;
+        }
         copying = true;
         try
         {
-            DataObject data;
-            if (item is ShelfPicture picture)
-            {
-                Say("원본을 불러오고 있어요.");
-                var prepared = await Task.Run(() => GeuttunShelfImages.ForPaste(store.ReadPicture(picture)));
-                data = GeuttunShelfImages.ClipboardImage(prepared.Bitmap, prepared.Png);
-            }
-            else
-            {
-                data = new DataObject();
-                data.SetText(((ShelfText)item).Text, TextDataFormat.UnicodeText);
-            }
-            if (!Valid()) return;
-            if (before != GeuttunShelfClipboard.GetClipboardSequenceNumber())
-            {
-                Say("다른 내용이 복사되어 중단했어요. 다시 선택해 주세요.");
-                return;
-            }
-            data.SetData(GeuttunShelfClipboard.OwnFormat, new MemoryStream([1]), autoConvert: false);
-            clipboard.Write(data);
-            lastClick = Environment.TickCount64;
-            var number = GeuttunShelfClipboard.GetClipboardSequenceNumber();
-            writing = true;
-            if (justCopy || copyOnly) Say("복사했어요. 원하는 곳에 Ctrl+V로 붙여넣으세요.");
-            else if (Valid() && clipboard.Paste(() => Valid() && number == GeuttunShelfClipboard.GetClipboardSequenceNumber()))
-                Say("이전 창에 붙여넣기를 요청했어요.");
-            else Say("복사했어요. 붙여넣을 창을 선택하고 Ctrl+V를 누르세요.");
+            if (item is ShelfPicture) Say("원본을 불러오고 있어요.");
+            var message = await SendItem(item, justCopy || copyOnly, before, Valid);
+            if (Here && revision == at) Say(message[2..]);
         }
         catch (Exception error) when (Recoverable(error)) { if (Here) Say(Warning(error)); }
         finally { copying = writing = false; }
+    }
+
+    // Resolve the ID again on every tap. Neither the text nor a picture path is in the key.
+    internal async Task<string> UseKey(string target, Func<bool> currentKey)
+    {
+        if (!Guid.TryParseExact(target, "N", out var id) || !Active || open || copying ||
+            Environment.TickCount64 - lastClick < 250) return "! 잠시 후 다시 눌러 주세요.";
+        int at = revision;
+        bool Valid() => Active && !open && at == revision && currentKey();
+        if (!Valid()) return "! 키가 바뀌었습니다.";
+        var before = GeuttunShelfClipboard.GetClipboardSequenceNumber();
+        copying = true;
+        try
+        {
+            var latest = await Task.Run(() => store.Update());
+            if (!Valid()) return "! 키가 바뀌었습니다.";
+            var item = (object?)latest.Pictures.FirstOrDefault(p => p.Id == id)
+                ?? latest.Texts.FirstOrDefault(t => t.Id == id && t.Pinned);
+            return item == null ? "! 보관함 항목이 없어요. 고정 상태를 확인하거나 키를 다시 연결하세요."
+                : await SendItem(item, latest.CopyOnly, before, Valid);
+        }
+        catch (Exception error) when (Recoverable(error)) { return "! " + Warning(error); }
+        finally { copying = writing = false; }
+    }
+
+    private async Task<string> SendItem(object item, bool onlyCopy, uint before, Func<bool> valid)
+    {
+        DataObject data;
+        if (item is ShelfPicture picture)
+        {
+            var prepared = await Task.Run(() => GeuttunShelfImages.ForPaste(store.ReadPicture(picture)));
+            data = GeuttunShelfImages.ClipboardImage(prepared.Bitmap, prepared.Png);
+        }
+        else
+        {
+            data = new DataObject();
+            data.SetText(((ShelfText)item).Text, TextDataFormat.UnicodeText);
+        }
+        if (!valid() || before != GeuttunShelfClipboard.GetClipboardSequenceNumber())
+            return "! 항목이나 클립보드가 바뀌었어요. 다시 선택해 주세요.";
+        data.SetData(GeuttunShelfClipboard.OwnFormat, new MemoryStream([1]), autoConvert: false);
+        clipboard.Write(data);
+        lastClick = Environment.TickCount64;
+        var number = GeuttunShelfClipboard.GetClipboardSequenceNumber();
+        writing = true;
+        if (onlyCopy) return "✓ 복사했어요. 원하는 곳에 Ctrl+V로 붙여넣으세요.";
+        if (valid() && clipboard.Paste(() => valid() && number == GeuttunShelfClipboard.GetClipboardSequenceNumber()))
+            return "✓ 이전 창에 붙여넣기를 요청했어요.";
+        return "✓ 복사했어요. 붙여넣을 창을 선택하고 Ctrl+V를 누르세요.";
     }
 
     internal void KeyInput(KeyEventArgs e)

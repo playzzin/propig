@@ -499,10 +499,16 @@
             </Grid.ColumnDefinitions>
             <Border Grid.RowSpan="2" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="15" Margin="-10,-2,-4,-2"
                     Background="{DynamicResource DeckLauncherSlot}"/>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="앱을 열 화면">
-                <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.4" Data="M1,2 H17 V12 H1 Z M9,12 V16 M5,16 H13"/>
-                <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitMuted}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,0"/>
-            </StackPanel>
+            <Button x:Name="ScreenToggle" Style="{DynamicResource XlNavigation}" VerticalAlignment="Center"
+                    Padding="4,2" MinHeight="30" Margin="0,0,4,0" ToolTip="앱을 열 화면 선택">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.4" Data="M1,2 H17 V12 H1 Z M9,12 V16 M5,16 H13"/>
+                    <TextBlock x:Name="MonitorLabel" Text="실행 화면" Foreground="{DynamicResource HabitText}" FontSize="12"
+                               FontWeight="SemiBold" Margin="5,0,0,0" MaxWidth="156" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ScreenArrow" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               VerticalAlignment="Center" FontSize="10" Margin="4,0,0,0"/>
+                </StackPanel>
+            </Button>
             <Grid x:Name="MonitorSpace" Grid.Column="1">
                 <Grid x:Name="MonitorChips" HorizontalAlignment="Left" VerticalAlignment="Center"
                              KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="그뚠뎃 실행 화면"/>
@@ -511,7 +517,7 @@
                        FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource GeuttunBrushStatusAttention}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel Orientation="Horizontal" Grid.Column="2" Margin="4,0,0,0" VerticalAlignment="Center">
                 <Button x:Name="DeckTools" Margin="4,0,0,0" Padding="7,4" Style="{DynamicResource XlChip}" Background="{DynamicResource DeckLauncherSlot}"
-                        ToolTip="빠른 설정 · 프로필과 버튼 소리" AutomationProperties.Name="그뚠뎃 빠른 설정">
+                        ToolTip="키 배치 · 효과음 · 모니터와 런처 · 프로필 관리" AutomationProperties.Name="그뚠뎃 빠른 설정">
                     <Path Width="15" Height="14" Stroke="{DynamicResource HabitText}" StrokeThickness="1.4"
                           Stretch="Uniform" Data="M0,3 H4 M8,3 H16 M0,11 H9 M13,11 H16 M4,1 H8 V5 H4 Z M9,9 H13 V13 H9 Z"/>
                 </Button>

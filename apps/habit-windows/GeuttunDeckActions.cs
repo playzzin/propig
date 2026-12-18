@@ -28,7 +28,7 @@ internal sealed record GeuttunDeckAction(string Id, string Name, string Group, s
 
 internal static class GeuttunDeckActions
 {
-    internal const string Media = "media", Profile = "profile", LauncherGroup = "launcher-group";
+    internal const string Media = "media", Profile = "profile", LauncherGroup = "launcher-group", Shelf = "shelf";
 
     internal static IReadOnlyList<GeuttunDeckAction> All { get; } =
     [
@@ -41,6 +41,12 @@ internal static class GeuttunDeckActions
         {
             Accepts = LauncherGroupChoice.Valid, NeedsTarget = true, TargetCaption = "런처 프로필 · 실행 그룹", LocalLink = true,
             MissingHint = "런처에서 항목을 등록한 그룹을 선택하세요.", FileVersion = GeuttunDeckStore.LinkedGroupVersion
+        },
+        new(Shelf, "보관함 키", "그뚠뎃", "이미지 고정 문구", "빈 키에서 이미지 또는 문구를 선택해 연결하세요.")
+        {
+            Accepts = target => Guid.TryParseExact(target, "N", out var id) && id != Guid.Empty,
+            LocalLink = true, NeedsTarget = true, FileVersion = GeuttunDeckStore.ShelfVersion,
+            MissingHint = "이 PC의 보관함에서 연결할 항목을 선택하세요."
         },
         new("layouts", "저장한 위젯 배치 열기", "그뚠뎃", "레이아웃 작업 환경", "저장한 위젯 배치 목록을 엽니다.")
             { InSteps = true, FileVersion = 2 },

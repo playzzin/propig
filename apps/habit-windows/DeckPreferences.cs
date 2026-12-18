@@ -20,11 +20,11 @@ internal sealed class DeckPreferences : StackPanel
     internal DeckPreferences(Action<Func<WidgetWindowOptions, WidgetWindowOptions>> save, bool styleOnly = false, bool quick = false)
     {
         AutomationProperties.SetAutomationId(this, "DeckPreferences");
-        Group(this, "실행 화면 구성", "Style", a => a.Classic ? "classic" : a.Gather ? "gather" : "icons",
+        Group(this, quick ? "화면 · 키 배치" : "실행 화면 구성", "Style", a => a.Classic ? "classic" : a.Gather ? "gather" : "icons",
             (a, v) => a with { Classic = v == "classic", Gather = v == "gather" },
             ("icons", "런처형"), ("gather", "모아 보기"), ("classic", "기존 키패드"));
         if (styleOnly) return;
-        Group(this, "버튼 효과음", "Sound", a => a.MuteClicks ? "off" : "on",
+        Group(this, quick ? "일반 · 버튼 효과음" : "버튼 효과음", "Sound", a => a.MuteClicks ? "off" : "on",
             (a,v) => a with { MuteClicks = v == "off" }, ("on", "켜기"), ("off", "끄기"));
 
         void Group(StackPanel parent, string caption, string id, Func<DeckAppearance, string> read,
@@ -38,7 +38,7 @@ internal sealed class DeckPreferences : StackPanel
             parent.Children.Add(row);
             foreach (var (code, label) in choices)
             {
-                var chip = new Button { Margin = new Thickness(2), MinHeight = 30, FontSize = 12, Padding = new Thickness(1,3,1,3) };
+                var chip = new Button { Margin = new Thickness(2), MinHeight = quick ? 44 : 30, FontSize = 12, Padding = new Thickness(1,3,1,3) };
                 chip.SetResourceReference(StyleProperty, "XlChip");
                 AutomationProperties.SetAutomationId(chip, "Deck" + id + "-" + code);
                 AutomationProperties.SetName(chip, caption + " " + label);

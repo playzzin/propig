@@ -69,6 +69,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
         host.ApplyPresentation(new DesktopWidgetPlacement { Window = new(LockPosition: true) }); Pump();
         Check(!ProPigWindow.ToggleDeckFullscreenCommand.CanExecute(null, host), "The movement lock is respected.");
         host.ApplyPresentation(new DesktopWidgetPlacement()); Pump();
+        Check(toggle.IsEnabled, "Unlocking immediately restores the fullscreen button without another mouse move.");
         Restored();
         host.WindowState = WindowState.Maximized; Pump();
         ClickToggle();

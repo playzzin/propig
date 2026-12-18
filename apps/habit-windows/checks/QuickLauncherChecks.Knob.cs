@@ -116,15 +116,18 @@ internal static partial class QuickLauncherChecks
                 var sheet = Manager(view, "QuickLauncherShowNames");
                 var toggle = Locate<ToggleButton>(sheet, toggleId);
                 Check(toggle is { IsChecked: false }, "Mouse wheel selection should be available without global hotkeys.");
-                Check((Locate<Expander>(sheet, "QuickLauncherKnob") == null) == rehearsal &&
+                Check(Locate<Expander>(sheet, "QuickLauncherKnob") == null &&
                     (Locate<ToggleButton>(sheet, "QuickLauncherReuseApps") == null) == rehearsal,
-                    "Only a regular launcher should offer global hotkeys and real app activation.");
+                    "Wheel selection stays independent of hardware and real app activation is disabled in rehearsal.");
                 toggle!.IsChecked = true;
                 Pump();
                 Check(Find<ToggleButton>(sheet, toggleId).IsChecked == true &&
                     !store.ReadAppearance().KnobEnabled, "Mouse operation registered a global hotkey.");
                 GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)sheet.Content,
                     rehearsal ? "launcher-wheel-preview.png" : "launcher-wheel.png");
+                SwitchTab(sheet, "Connections");
+                Check((Locate<Expander>(sheet, "QuickLauncherKnob") == null) == rehearsal,
+                    "Only the regular launcher can configure global hotkeys from Connections.");
                 CloseManager(view);
                 var saved = new QuickLauncherStore(root, rehearsal ? "wheel-preview" : "wheel-only").ReadAppearance();
                 Check(saved is { UseWheel: true, KnobEnabled: false } &&
@@ -229,7 +232,7 @@ internal static partial class QuickLauncherChecks
                 Check(!view.HandleKnob(1),"Knob input must be opt-in.");
                 Click(Find<ButtonBase>(view, QuickLauncherArrangement.IsStrip(layout) ? "QuickLauncherProfileName" : "QuickLauncherMascot"));
                 var sheet = Manager(view, "QuickLauncherConfigMascot-geuttun-basic");
-                SwitchTab(sheet, "Buttons");
+                SwitchTab(sheet, "Connections");
                 Find<Expander>(sheet,"QuickLauncherKnob").IsExpanded=true;Pump();
                 Click(Find<ButtonBase>(sheet,"QuickLauncherKnobToggle")); Pump();
                 Check(store.ReadAppearance().KnobEnabled,"The opt-in survives a fresh read.");

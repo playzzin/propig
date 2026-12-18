@@ -55,6 +55,7 @@ internal sealed partial class ProPigWindow : Window
         {
             if (value) ExitDeckFullscreen();
             SetValue(IsEditingLayoutProperty, value);
+            if (HasXlFrame) CommandManager.InvalidateRequerySuggested();
         }
     }
     private static readonly DependencyPropertyKey HasXlFramePropertyKey = DependencyProperty.RegisterReadOnly(
@@ -266,6 +267,7 @@ internal sealed partial class ProPigWindow : Window
         }
         if (HasLauncherDock) ApplyLauncherExtent();
         UpdateCaptionHeight();
+        if (HasXlFrame) CommandManager.InvalidateRequerySuggested();
         WidgetCollapseChanged?.Invoke();
     }
 
@@ -279,6 +281,7 @@ internal sealed partial class ProPigWindow : Window
         if (IsLayoutLocked != current.Window.LockPosition)
         {
             SetValue(IsLayoutLockedPropertyKey, current.Window.LockPosition);
+            if (HasXlFrame) CommandManager.InvalidateRequerySuggested();
             UpdateCaptionHeight();
         }
         SetValue(WidgetActionLabelPropertyKey, !current.IsVisible(WidgetPresentation.Toolbar) ? null :

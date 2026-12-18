@@ -10,10 +10,12 @@ internal sealed partial class GeuttunShelfPanel
 {
     private void Fit()
     {
-        Back.Content = ActualWidth < 510 ? "‹ 키" : "‹  키 페이지";
+        Back.Content = pick != null ? "‹ 취소" : ActualWidth < 510 ? "‹ 키" : "‹  키 페이지";
         Mode.Content = copyOnly ? "복사만" : ActualWidth < 425 ? "바로 붙이기" : "바로 붙여넣기";
         Mode.Padding = new Thickness(ActualWidth < 425 ? 5 : 10, 6, ActualWidth < 425 ? 5 : 10, 6);
-        Mode.Visibility = Show(ActualWidth >= 345);
+        Mode.Visibility = Show(ActualWidth >= 345 && pick == null);
+        PickTarget.Visibility = Show(pick != null);
+        PickTarget.Text = ActualWidth < 480 ? $"{pickSlot + 1}번에 연결" : $"{pickSlot + 1}번 키에 연결할 항목 선택";
         Placeholder.Text = ActualWidth < 465 ? "검색" : "문구 · 링크 검색   Ctrl+F";
         ImportClipboard.Content = ActualWidth < 520 ? "Ctrl+V" : "붙여넣어 저장";
         ImportFile.Content = ActualWidth < 520 ? "＋ 추가" : "＋ 파일 추가";
@@ -184,7 +186,7 @@ internal sealed partial class GeuttunShelfPanel
         info.SetResourceReference(TextBlock.ForegroundProperty, text.Pinned ? "HabitMint" : "HabitMuted");
         content.Children.Add(info);
         var action = CardButton(text, summary, content);
-        action.ToolTip = "눌러서 사용 · 오른쪽 클릭으로 전체 내용 보기";
+        action.ToolTip = pick == null ? "눌러서 사용 · 오른쪽 클릭으로 전체 내용 보기" : "눌러서 키에 연결";
         row.Children.Add(action);
         return Frame(row, text.Pinned);
     }

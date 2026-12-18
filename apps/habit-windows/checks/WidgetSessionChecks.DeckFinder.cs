@@ -104,6 +104,10 @@ internal static partial class WidgetSessionChecks
         await Idle();
         Click(shown[^1]);
         await Idle();
+        Check(deck.QuickAdd?.IsOpen == true && before.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+            "The plus tile opens quick add without creating an empty key.");
+        Click(Visuals<Button>(deck.QuickAdd!.Child).Single(b => AutomationProperties.GetAutomationId(b) == "DeckQuickEditor"));
+        await Idle();
         Check(deck.IsEditing && keys.Columns == 8 && keys.Rows == 4 && keys.Children.OfType<Button>().All(b => b.IsVisible) &&
             GeuttunDeckView.GetInspectorSelected(keys.Children[19]) && before.SequenceEqual(File.ReadAllBytes(store.FilePath)),
             "Add opens the real free slot on the device grid without committing a placeholder.");

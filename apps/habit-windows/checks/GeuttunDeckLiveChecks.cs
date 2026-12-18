@@ -203,6 +203,7 @@ internal static partial class WidgetSessionChecks
         }
         CheckEdited(xl);
         var screen = (Panel)xl.FindName("MonitorChips");
+        ClickButton((Button)xl.FindName("ScreenToggle"));
         Check(screen.IsVisible && screen.Children.Count > 0 && xl.FindName("MonitorChoices") == null,
             "The launch destination is selectable directly from buttons.");
         if (screen.Children.Count > 1)

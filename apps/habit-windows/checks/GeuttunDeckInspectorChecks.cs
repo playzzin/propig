@@ -84,10 +84,13 @@ internal static class GeuttunDeckInspectorChecks
             Check(bounds.Width < 900 && !panel.IsVisible && before.SequenceEqual(File.ReadAllBytes(store.FilePath)),
                 "기존 배치를 열어도 저장 파일이 바뀌지 않습니다.");
             Press(Slot(8));
+            Check(view.QuickAdd?.IsOpen == true && host.RestoreBounds == bounds && SavedKey(8) == null,
+                "빈칸을 누르면 기존 크기에서 바로 추가 메뉴를 엽니다.");
+            Press(ById<Button>(view.QuickAdd!.Child, "DeckQuickEditor"));
             CheckPanel(8);
             Check(host.ActualWidth > bounds.Width && host.Left < bounds.Left && host.Left + host.ActualWidth <= work.Right + 1 &&
                 view.InspectorHome?.Bounds == bounds && SavedKey(8) == null,
-                "좁은 창에서 빈 키를 누르면 창이 넓어지고 왼쪽으로 이동합니다.");
+                "좁은 창에서 더 많은 기능을 선택하면 편집 공간을 확보합니다.");
             Check(!Visuals<Button>(panel).Any(b => AutomationProperties.GetName(b) is "저장" or "저장 후 다음 키" or "되돌리기"),
                 "편집 패널은 자동 저장으로 동작합니다.");
             Press(edit);

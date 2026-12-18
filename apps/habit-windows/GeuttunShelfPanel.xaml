@@ -78,6 +78,8 @@
                     </StackPanel>
                 </Button>
                 <Button DockPanel.Dock="Right" x:Name="Mode" ToolTip="항목을 눌렀을 때 복사만 하거나 이전 앱에 붙여넣도록 전환합니다."/>
+                <TextBlock x:Name="PickTarget" DockPanel.Dock="Right" Visibility="Collapsed" FontWeight="SemiBold"
+                           Foreground="{DynamicResource HabitMint}" VerticalAlignment="Center" Margin="5,0"/>
             </DockPanel>
             <Grid Grid.Row="1" Margin="2,0,2,7">
                 <DockPanel x:Name="PhotoTools">

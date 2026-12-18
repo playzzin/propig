@@ -48,7 +48,7 @@ internal static partial class GeuttunDeckEditor
             "widget" => WidgetEntry.QuickLauncher.Id,
             "page" => Selection(page), "audio" => Selection(audio),
             GeuttunDeckActions.Media => Selection(media), GeuttunDeckActions.Profile => Selection(profile),
-            "hotkey" => shortcut.Value, "group" => initial.Target,
+            "hotkey" => shortcut.Value, "group" or GeuttunDeckActions.Shelf => initial.Target,
             _ => Kind(KindId).TypedTarget ? address.Text.Trim() : ""
         };
         internal string Target => KindId == initial.Action &&
@@ -56,6 +56,7 @@ internal static partial class GeuttunDeckEditor
 
         internal string TargetName => KindId switch
         {
+            GeuttunDeckActions.Shelf => "이 PC의 보관함",
             "launcher-group" => availableGroups.FirstOrDefault(g => g.Target == Target)?.Name ?? "",
             "widget" => GeuttunDeckStore.KnownWidgetTargets.GetValueOrDefault(WidgetEntry.CurrentId(Target) ?? Target) ?? WidgetEntry.QuickLauncher.Label,
             "page" => SelectedName(page), "audio" => SelectedName(audio),

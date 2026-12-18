@@ -46,7 +46,7 @@ internal static class GeuttunDeckActionsChecks
             Check(!action.NeedsTarget || !action.Accepts("") && GeuttunDeckKeyLogic.TargetHint(action.Id, "") == action.MissingHint,
                 action.Id + ": 대상이 비면 실행하지 않고 안내합니다.");
             Check(action.TargetCaption == null || action.NeedsTarget, action.Id + ": 대상 칸은 대상이 필요한 동작에만 보입니다.");
-            Check(action.FileVersion <= GeuttunDeckStore.TimeVersion, action.Id + ": 파일 버전이 지원 범위 안에 있습니다.");
+            Check(action.FileVersion <= GeuttunDeckStore.ShelfVersion, action.Id + ": 파일 버전이 지원 범위 안에 있습니다.");
         }
         Check(!GeuttunDeckStore.ValidAction("made-up", "") && !GeuttunDeckStore.ValidAction("sequence", "") &&
             !GeuttunDeckStore.ValidAction("media", "volume") && GeuttunDeckStore.ValidAction("media", "volume-up") &&
