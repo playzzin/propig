@@ -10,6 +10,7 @@ internal sealed partial class DeckMatch
     internal long? LauncherRevision;
     internal int? Member;
     internal bool Execute;
+    internal bool SharedEdit;
     internal bool Launcher => LauncherRevision!=null;
     internal string? GroupSignature;
     public string Scope => ProfileLabel==null ? "" : ProfileLabel+" · "+(Launcher ? "런처" : "그뚠뎃");
@@ -101,6 +102,7 @@ internal sealed partial class QuickLauncherView
             if (Position() is not {} next) return;
             RevealDockGroup(group.Id);
             if(match.Execute) _=Run(next,group.Id,match.Member);
+            else if (edit && match.SharedEdit && group is { Workspace:null, Items.Count:1 }) QuickEditShortcut(next,group);
             else if (edit && match.RepairRequested && match.Member is int member && group.Workspace == null)
                 EditMember(next, group, member, repair: true);
             else if (edit) EditGroup(next,group);

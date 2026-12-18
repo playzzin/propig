@@ -84,6 +84,9 @@ internal sealed class WidgetCharacterButton : Button
 {
     public WidgetCharacterButton()
     {
+        DuoCharacter.Attach(this,() => Window.GetWindow(this) is ProPigWindow { CharacterReady:true },
+            () => (Window.GetWindow(this) as ProPigWindow)?.SearchDeck(),
+            () => (Window.GetWindow(this) as ProPigWindow)?.OpenDeckTools(this));
         Loaded += (_, _) =>
         {
             if (Window.GetWindow(this) is ProPigWindow host) host.RefreshXlCharacter(this);

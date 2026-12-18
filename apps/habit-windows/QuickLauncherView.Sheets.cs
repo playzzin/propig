@@ -311,7 +311,15 @@ internal sealed partial class QuickLauncherView
         badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
         badge.VerticalAlignment = VerticalAlignment.Center;
         info.Children.Add(badge);
-        info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
+        if (group is { Workspace:null, Items.Count:1 })
+        {
+            var quick = Command("빠른 편집", "LauncherQuickEditShortcut", "이름 · 그림 · 실행 대상 (Shift+F2)",
+                () => { if (groups.IsAncestorOf(card) && !titleCard.RenamePending) QuickEditShortcut(at,group); });
+            quick.Padding = new(4,2,4,2);
+            quick.MinHeight = 44;
+            info.Children.Add(quick);
+        }
+        else info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
         var links = new Grid { Margin = new(-2, 0, -2, 7) };
         list.Children.Add(links);

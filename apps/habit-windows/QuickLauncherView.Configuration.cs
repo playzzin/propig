@@ -461,8 +461,15 @@ internal sealed partial class QuickLauncherView
                 }, other.Id == active.Id);
                 chip.MinWidth = 36;
                 chip.MaxWidth = 144;
-                chip.Padding = new(9, 4, 9, 4);
-                chip.Content = new TextBlock { Text = (active.Id == other.Id ? "✓ " : "") + other.Name, TextTrimming = TextTrimming.CharacterEllipsis };
+                chip.Padding = new(5, 4, 5, 4);
+                chip.MinHeight = 48;
+                var chipBody = new DockPanel { IsHitTestVisible = false };
+                chipBody.Children.Add(DuoOverview.Portrait(other.PreviewItem is { } sample ? [ProgramTransfer.ItemKey(sample.Title,sample)] : [],32));
+                var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                titles.Children.Add(new TextBlock { Text = (active.Id == other.Id ? "✓ " : "") + other.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+                titles.Children.Add(new TextBlock { Text = $"버튼 {other.GroupCount}개", FontSize = 11 });
+                chipBody.Children.Add(titles);
+                chip.Content = chipBody;
                 chip.ToolTip = other.Name + "\n끌어서 프로필 순서 바꾸기\n더블클릭 또는 F2로 이름 변경 · 우클릭으로 관리";
                 AutomationProperties.SetHelpText(chip, (string)chip.ToolTip);
                 chip.PreviewMouseLeftButtonDown += (_, e) =>

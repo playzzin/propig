@@ -15,17 +15,22 @@ internal sealed partial class DeckMatch
     public bool Hidden { get; init; }
     public bool CanEdit => Key != null && !Hidden;
     public bool NeedsReview => Notice != null;
+    public bool NeedsRepair => Missing || Warning is "실행 그룹 연결 끊김" or "프로필 연결 끊김";
+    public bool Linked => !Launcher && Key?.Action == GeuttunDeckActions.LauncherGroup && !NeedsReview;
     public string? Badge => Notice switch
     {
         "실행 그룹 연결 끊김" or "프로필 연결 끊김" => "연결 끊김",
         "실행 그룹 확인 필요" => "확인 필요",
-        "현재 배열 밖" or "동작 미설정" or "경로 확인" or "중복" or null => Notice,
+        "경로 확인" => "경로 복구",
+        "중복" => Launcher ? "같은 프로필" : "같은 페이지",
+        null => Linked ? "연결됨" : null,
+        "현재 배열 밖" or "동작 미설정" => Notice,
         _ => "동작 확인"
     };
     public string Location => ShelfEntry is { } item ? item.Image ? "이미지" : "문구" :
         Slot is int slot ? $"{slot + 1:00}" : "페이지";
     public string Accessible => $"{Title} · {Detail}" + (Slot is int ? $" · {Location}번 키" : "") +
-        (Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "") + (Destination.Length>0?" · "+Destination:"");
+        (Linked ? " · 런처 연결됨" : Notice == null ? "" : $" · {Notice}") + (Favorite ? " · 즐겨찾기" : "") + (Destination.Length>0?" · "+Destination:"");
 
     private const string Consonants = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
     private static string Initials(string value) => string.Create(value.Length, value, (chars, text) =>

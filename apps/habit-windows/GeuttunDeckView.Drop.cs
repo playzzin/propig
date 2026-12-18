@@ -537,6 +537,7 @@ internal sealed partial class GeuttunDeckView
 
     private void ShowUndoNotice(string message, string label)
     {
+        (Window.GetWindow(this) as ProPigWindow)?.ReactToEdit(false);
         LayoutNoticeText.Text = message + " ·";
         LayoutNoticeText.ToolTip = message;
         UndoNotice.ToolTip = $"실행 취소 (Ctrl+Z) · {label}";

@@ -98,6 +98,9 @@ internal sealed partial class QuickLauncherView
 
         dockMascot = DockButton("QuickLauncherMascot", "그뚠이 · 바로가기 추가 및 런처 관리", 64, 38);
         dockMascot.VerticalAlignment = VerticalAlignment.Top;
+        DuoCharacter.Attach(dockMascot,() => Live && !busy && !dockFolded && !editingLayout &&
+            (ManagerWindow==null || showingConfiguration) && !profileActionPending, FindProgram,
+            () => ShowLauncherConfiguration());
         dockMascot.Click += (_, _) => { if(!LauncherActivity.Open(store.FilePath)) ShowLauncherConfiguration(LauncherTab.Character); };
         WireDrop(dockMascot, null);
         // A slot owns its right click. The character and the remaining surface share one menu.
@@ -381,7 +384,9 @@ internal sealed partial class QuickLauncherView
             if (busy || !Valid(at) || DockInputBlocked || dockFolded || dockButtons.GetValueOrDefault(group.Id) != run) return;
             if (e.Key is Key.F2 or Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
             {
-                EditGroup(at, group);
+                if (!e.IsRepeat && e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.Shift &&
+                    group is { Workspace:null, Items.Count:1 }) QuickEditShortcut(at,group);
+                else if (!e.IsRepeat) EditGroup(at, group);
                 e.Handled = true;
             }
             else if ((e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key) == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
@@ -638,7 +643,7 @@ internal sealed partial class QuickLauncherView
         else StopNotice();
         if (knobGroup != null) ShowPose("geuttun-think");
         else if (warning) ShowPose("geuttun-rest");
-        else if (busy) ShowPose("geuttun-cheer");
+        else if ((busy || offerUndo) && SystemParameters.ClientAreaAnimation) ShowPose("geuttun-cheer");
         var text = Label(message, 12);
         text.TextWrapping = TextWrapping.Wrap;
         text.MaxWidth = 240;

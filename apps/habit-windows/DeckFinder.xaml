@@ -41,7 +41,7 @@
                 <Button x:Name="PageFilter" Style="{DynamicResource XlNavigation}" Content="페이지"/>
                 <Button x:Name="Favorites" Style="{DynamicResource XlNavigation}" Content="즐겨찾기" ToolTip="현재 프로필에서 별표한 항목"/>
                 <Button x:Name="Review" Style="{DynamicResource XlNavigation}" Content="점검"
-                        ToolTip="같은 대상, 경로 확인, 동작 미설정, 연결 오류, 배열 밖의 키"/>
+                        ToolTip="복구할 경로와 끊긴 연결을 먼저 보여 줍니다. 다른 프로필이나 다른 키 페이지에서 다시 쓰는 앱은 중복으로 세지 않습니다."/>
                 <Button x:Name="Scope" Style="{DynamicResource XlNavigation}" Content="전체 프로필"
                         ToolTip="런처와 그뚠뎃의 모든 프로필 검색 · 선택 항목 실행 Ctrl+Enter" />
                 <TextBlock x:Name="Count" FontSize="11.5" Foreground="{DynamicResource HabitMuted}"
@@ -116,6 +116,13 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding NeedsReview}" Value="True">
                                 <Setter TargetName="Warning" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NeedsRepair}" Value="True">
+                                <Setter TargetName="Warning" Property="Foreground" Value="{DynamicResource GeuttunBrushStatusError}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Linked}" Value="True">
+                                <Setter TargetName="Warning" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Warning" Property="Foreground" Value="{DynamicResource HabitMint}"/>
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>

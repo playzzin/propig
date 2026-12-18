@@ -224,6 +224,13 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
+    internal DateTimeOffset BackupNow()
+    {
+        DateTimeOffset stamp = default;
+        file.ReadOrUpdate(() => throw new InvalidOperationException("버튼을 먼저 저장하면 백업할 수 있어요."),
+            inspect: saved => { ValidateProfiles(saved); stamp = snapshots.SaveNow(); });
+        return stamp;
+    }
     internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
@@ -315,7 +322,7 @@ internal sealed partial class GeuttunDeckStore
             // A selection batch names what the user asked for, even when some keys were already equal.
             return label ?? BatchLabel(kind, changes, keys);
         }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup,
-            protectedSlots: reserved);
+            protectedSlots: reserved, forceSnapshot: !restoring && changes.Count(c => c.Expected != null && c.Value != c.Expected) > 1);
     }
 
     private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,

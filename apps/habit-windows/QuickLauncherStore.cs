@@ -78,7 +78,7 @@ internal sealed partial class QuickLauncherStore
     private const string WorkspaceConflict = "저장한 창 배치와 맞지 않아요. ‘작업 환경 · 화면 변경’에서 대상을 확인해 주세요.";
 
     private LauncherState Access(long revision, Func<List<LauncherGroup>,bool> edit, bool destructive = false,
-        EditProof? expected = null, Action? verifyDeck = null) =>
+        EditProof? expected = null, Action? verifyDeck = null, bool forceBackup = false) =>
         ProfilesAccess(revision, doc =>
         {
             var groups = Active(doc).Groups;
@@ -93,7 +93,7 @@ internal sealed partial class QuickLauncherStore
                     throw new InvalidOperationException(WorkspaceConflict);
             }
             return true;
-        }, forceBackup: destructive, expected: expected, verifyDeck: verifyDeck);
+        }, forceBackup: destructive || forceBackup, expected: expected, verifyDeck: verifyDeck);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {
@@ -400,7 +400,8 @@ internal sealed partial class QuickLauncherStore
         return true;
     });
 
-    internal LauncherState EditItem(long revision, string id, int index, LauncherItem item)
+    internal LauncherState EditItem(long revision, string id, int index, LauncherItem item, bool repairMatches = false,
+        bool renameButton = false)
     {
         var replacement = Normalize(item);
         var before = Read();
@@ -419,10 +420,26 @@ internal sealed partial class QuickLauncherStore
             throw InvalidTarget();
         return Access(revision, groups =>
         {
-            if (previous == replacement) return false;
-            Find(groups, id).Items[index] = replacement;
+            var focus = Find(groups, id);
+            if (focus.Items.ElementAtOrDefault(index) != previous) throw new InvalidOperationException(Stale);
+            if (repairMatches && previous.Action is "app" or "file" or "folder" &&
+                replacement.Action == previous.Action && !SameTarget(previous, replacement))
+            {
+                foreach (var other in groups.Where(g => g.Id != id && g.Workspace == null))
+                {
+                    int at = other.Items.FindIndex(i => SameTarget(i, previous));
+                    if (at < 0) continue;
+                    if (other.Items.Any(i => SameTarget(i, replacement)))
+                        throw new ArgumentException("다른 그룹에 새 경로가 이미 있어요. 이 항목만 변경해 주세요.");
+                    other.Items[at] = other.Items[at] with { Target = replacement.Target };
+                }
+            }
+            bool rename = renameButton && focus.Items.Count == 1 && focus.Workspace == null && focus.Name != replacement.Title;
+            if (previous == replacement && !rename) return false;
+            focus.Items[index] = replacement;
+            if (rename) groups[groups.IndexOf(focus)] = focus with { Name = replacement.Title };
             return true;
-        });
+        }, forceBackup: repairMatches);
     }
 
     internal static string AppearancePathFor(string root, string? uid) =>

@@ -577,6 +577,7 @@ internal sealed partial class GeuttunDeckView
         var id = store.ActiveProfile(snapshot);
         var name = profiles.First(p => p.Id == id).Name;
         var menu = new ContextMenu { PlacementTarget = anchor ?? ProfileMenu, Placement = PlacementMode.Bottom };
+        AddMenuItem(menu, "한눈에 보기 · 순서 변경", () => BrowseLayouts(true), icon:"\uE8A9");
         AddProfileTransfers(menu, id);
         menu.Items.Add(new Separator());
         AddAutoProfileItems(menu, owner, snapshot, id, name);
@@ -591,6 +592,9 @@ internal sealed partial class GeuttunDeckView
         menu.Items.Add(new Separator());
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); }, icon: "\uE896");
         if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); }, icon: "\uE898");
+        var saveNow = AddMenuItem(menu,"지금 백업",() => _ = SaveDeckSnapshot(),icon:"\uE74E");
+        AutomationProperties.SetAutomationId(saveNow,"DeckBackupNow");
+        saveNow.ToolTip = $"이 PC에 현재 프로필과 페이지를 저장합니다. 최근 {GeuttunDeckSnapshots.Limit}개를 보관합니다.";
         AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner), icon: "\uE81C");
         AddMenuItem(menu, "백업 폴더 열기", () =>
         {
@@ -748,6 +752,20 @@ internal sealed partial class GeuttunDeckView
         });
     }
 
+    private async Task SaveDeckSnapshot()
+    {
+        if (choosingSnapshot || !IsLoaded || !current() || !FlushInspectorEdit()) return;
+        choosingSnapshot=true;
+        try
+        {
+            var saved = await Task.Run(store.BackupNow);
+            if (IsLoaded && current()) Say($"✓ {saved.ToLocalTime():HH:mm:ss} 백업 확인 완료 · 이전 배치 복원에서 열 수 있어요.");
+        }
+        catch (Exception e) when (ExpectedError(e))
+        { if (IsLoaded && current()) Say("! "+ErrorText(e),true); }
+        finally { choosingSnapshot=false; }
+    }
+
     private async Task ChooseSnapshot(Window owner)
     {
         bool Available() => IsLoaded && IsVisible && current() && ReferenceEquals(Window.GetWindow(this), owner);
@@ -794,7 +812,10 @@ internal sealed partial class GeuttunDeckView
             choices.SelectionChanged += (_, _) =>
             {
                 if (choices.SelectedItem is not ListBoxItem { Tag: GeuttunDeckSnapshot selected }) return;
-                preview.Text = $"‘{selected.ProfileName}’ · {selected.Counts} → ‘{selected.RestoredName}’";
+                bool room = state != null && store.Profiles(state).Count < GeuttunDeckStore.MaxProfiles;
+                restore.IsEnabled = room;
+                preview.Text = room ? $"‘{selected.ProfileName}’ · {selected.Counts}\n현재 설정을 유지하고 ‘{selected.RestoredName}’으로 추가합니다."
+                    : "프로필이 가득 찼어요. 빈자리를 만든 뒤 새 프로필로 복원하세요.";
                 UIElementAutomationPeer.FromElement(preview)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             };
             choices.SelectedIndex = 0;
