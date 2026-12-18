@@ -164,6 +164,9 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await tap('.mail-row');await count('#h-dialog button',1);await byName('닫기','#h-dialog');
   assert.equal(await page.evaluate(()=>sent.filter(s=>s.startsWith('mail:open')).length),0);
   await byName('네이버 요약 새로고침','#hub-tools');assert.equal(await lastMessage(),'naver:refresh');
+  await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{...feed.cards.mail,count:999,more:true}}}});
+  assert.equal(await label('[data-summary=mail] b'),'999+통');
+  assert.match(await label('.naver-caption'),/999통 이상/);
   await send({type:'naver',feed:{...feed,cards:{...feed.cards,mail:{count:null,items:[{title:'<img src=x>',detail:'무제',unread:true}]}}}});
   await count('.mail-row img',0);assert.equal(await label('.mail-row span'),'<img src=x>');
   await tap('[data-summary=tasks]');await tap('#h-naver');

@@ -47,7 +47,9 @@ function readNaver(tab) {
       items.push({title:clean(title.replace(/^메일\s*제목\s*/,'')),detail:clean(sender,120),time:clean(stamp,18),unread});
     }
     if(!items.length&&!/(받은\s*)?메일이 없(습니다|어요)|메일함이 비어/.test(page))return null;
-    return {items,count:count===0&&items.some(m=>m.unread)?null:count,more:false};
+    // The inbox may display a capped value with a nested plus sign ("이상").
+    const more=count!=null&&(/이상|\+/.test(badge||label)||!!folder?.querySelector('.count .plus'));
+    return {items,count:count===0&&items.some(m=>m.unread)?null:count,more};
   }
   if(tab==='memo'){
     if(!/메모\s*쓰기|새\s*메모/.test(page))return null;

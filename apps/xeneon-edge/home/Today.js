@@ -215,7 +215,7 @@ function mountPlanner(app, picture, condition) {
       const next=rows.find(i=>i.time>=hm(screenNow))||rows[0];
       return [rows.length+'건',next?((next.time||'종일')+' '+next.title):'오늘 일정 없음'];
     }
-    if(key==='mail')return [card.count==null?'메일':card.count.toLocaleString('ko-KR')+'통',first?.detail||first?.title||'받은 메일 없음'];
+    if(key==='mail')return [card.count==null?'메일':card.count.toLocaleString('ko-KR')+more+'통',first?.detail||first?.title||'받은 메일 없음'];
     return [(card.count??card.items.length)+more+'개',first?.title||(key==='tasks'?'할 일 없음':'메모 없음')];
   }
   function updateNaverWidgets(){
@@ -290,7 +290,7 @@ function mountPlanner(app, picture, condition) {
     if(!card){empty(feed?.busy?'네이버를 확인하고 있어요.':'목록을 불러오지 못했어요.\n새로고침을 눌러 주세요.');return;}
     const strip=make('div','naver-caption');
     const stamp=feed.busy?'갱신 중':feed.updated?hm(new Date(feed.updated))+' 확인':'';
-    const desc=key==='mail'?(card.count==null?'받은 메일':'안 읽음 '+card.count.toLocaleString('ko-KR')+'통'):
+    const desc=key==='mail'?(card.count==null?'받은 메일':'안 읽음 '+card.count.toLocaleString('ko-KR')+'통'+(card.more?' 이상':'')):
       key==='calendar'?'오늘부터 이번 달까지':key==='memo'?'최근 메모':'미완료 할 일';
     strip.append(make('span','',desc+' · '+stamp));
     if(key==='mail'){

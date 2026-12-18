@@ -45,6 +45,8 @@ try{
   const marked=row.replace('mail_item unread','mail_item').replace('<button','<div class="toggle_read_wrap"><label aria-label="읽지 않은 메일"></label></div><button');
   const checked=await read('mail','메일 쓰기'+sidebar+'<ul>'+marked+'</ul>');
   assert.equal(checked.count,257);assert.equal(checked.items[0].unread,true);
+  const capped=await read('mail','메일 쓰기'+sidebar.replace('257<br>안읽음','999<span class="plus">이상</span>')+'<ul>'+marked+'</ul>');
+  assert.equal(capped.count,999);assert.equal(capped.more,true);assert.equal(checked.more,false);
   const paper='<li class="paper_item" style="height:200px"><button></button><strong class="paper_title">외출</strong><p class="paper_contents">우산</p></li>';
   assert.equal((await read('memo','메모 쓰기<ul>'+paper+'</ul>')).items[0].title,'외출 · 우산');
   const noTasks='<div class="todo_calendar"><div class="todo_list"><div class="no_list">할 일이 없습니다.</div></div></div>';
