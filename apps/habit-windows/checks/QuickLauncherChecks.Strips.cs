@@ -35,6 +35,11 @@ internal static partial class QuickLauncherChecks
             var thickness = axis ? size.Height : size.Width;
             var railLength = axis ? size.Width : size.Height;
             var occupied = axis ? line.Size.Width : line.Size.Height;
+            // Navigation can reuse the existing margins, but it must not change the
+            // width or the saved length of any of the four compact frames.
+            int priorChrome = profiles ? (pages ? 86 : 48) : (pages ? 80 : 42);
+            Check(Math.Abs(railLength - occupied - priorChrome) < .01,
+                $"{mode} with {n} slots changed its saved rail length.");
             Check(Math.Abs(thickness - 44) <= .5 && line.Slots.All(c => c.Bounds.Width is >= 32 and <= 36 && c.Bounds.Height is >= 32 and <= 36) &&
                 railLength - occupied > 0 && railLength - occupied <= (profiles || pages ? 90 : 85) && (n != 4 || railLength <= (profiles && pages ? 232 : 235)) &&
                 QuickLauncherSkins.Mascots.All(p => QuickLauncherArrangement.Desired(mode,n,p.Id,false,profiles,pages) == size &&
@@ -83,8 +88,22 @@ internal static partial class QuickLauncherChecks
                 {
                     bool needed = id.StartsWith("QuickLauncherProfile",StringComparison.Ordinal) ? profiles : pages;
                     Check((Locate<ButtonBase>(view,id)?.IsVisible == true) == needed, "Profile and page arrows only occupy space when useful.");
-                    if (needed) Usable(id);
+                    if (!needed) continue;
+                    var control = Usable(id);
+                    double edge = profiles ? 19 : 24;
+                    Check(Math.Min(control.ActualWidth, control.ActualHeight) >= edge - .8,
+                        $"{mode} {id} should use at least {edge} DIP of the existing frame.");
+                    if (!control.IsEnabled) continue;
+                    foreach (double share in new[] { .1, .9 })
+                    {
+                        var point = control.TranslatePoint(new Point(
+                            control.ActualWidth * (axis ? share : .5),
+                            control.ActualHeight * (axis ? .5 : share)), host);
+                        Check(TargetButton(host, point) == control, $"{id} lost its outside hit area.");
+                    }
                 }
+                if (pages)
+                    GeuttunDeckEditorFlowChecks.Capture(PaintedDock(view), $"launcher-strip-{mode}-{(profiles ? "multi" : "single")}.png");
                 if (profiles && !axis)
                 {
                     Rect Frame(string id)

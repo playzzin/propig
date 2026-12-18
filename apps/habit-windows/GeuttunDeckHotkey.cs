@@ -133,6 +133,7 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
     private readonly Window owner;
     private HwndSource? source;
     private (nint Window, uint Process) previous;
+    private (nint Window, uint Process) pasteTarget;
 
     internal GeuttunDeckHotkeyTarget(Window owner)
     {
@@ -152,8 +153,22 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
     private nint WindowMessage(nint window, int message, nint request, nint otherWindow, ref bool handled)
     {
         const int activate = 0x0006;
-        if (message == activate && (request.ToInt64() & 0xffff) != 0) Remember(otherWindow);
+        if (message == activate && (request.ToInt64() & 0xffff) != 0)
+        {
+            Remember(otherWindow);
+            // Never fall back to a stale app when the immediate predecessor was a shell or our own window.
+            pasteTarget = ApplicationWindow(otherWindow, out var pid) ? (otherWindow, pid) : default;
+        }
         return 0;
+    }
+
+    internal bool PastePrevious(Func<bool> valid)
+    {
+        if (source == null || source.IsDisposed || GetForegroundWindow() != source.Handle) return false;
+        var (window, pid) = pasteTarget;
+        if (!ApplicationWindow(window, out var actual) || actual != pid || !valid() || !SetForegroundWindow(window)) return false;
+        return GetForegroundWindow() == window && ApplicationWindow(window, out actual) && actual == pid && valid() &&
+            Send(new GeuttunDeckHotkey("Ctrl+V", 0x56, GeuttunDeckHotkey.Modifiers.Ctrl));
     }
 
     private void Remember(nint window)

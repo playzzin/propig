@@ -90,6 +90,16 @@ internal static partial class LauncherFeatureChecks
         for(int i=0;i<30;i++) burst.Signal();
         Pass(!burst.Retry(stale) && burst.Retry(burst.Generation) && burst.Retry(burst.Generation) &&
             !burst.Retry(burst.Generation),"KVM burst prevents stale refresh and stops after two retries");
+        var home = new WidgetMonitorAnchor("DISPLAY6", 10, 25, new string('c', 32));
+        var area = new System.Windows.Rect(0, 0, 2560, 720);
+        var wrong = new WidgetMonitor(1, "DISPLAY6", area, area, 1, true, new string('d', 32));
+        var renamed = wrong with { Handle = 2, Device = "DISPLAY2", StableId = home.StableId };
+        Pass(home.Match([wrong]) == null && home.WaitingForHome(wrong.Device, [wrong]) &&
+            home.WaitingForHome(wrong.Device, [wrong with { StableId = null }]) &&
+            home.WaitingForHome(wrong.Device, [wrong, renamed]) && home.Match([wrong, renamed]) == renamed &&
+            !home.WaitingForHome(renamed.Device, [wrong, renamed]) &&
+            !(home with { StableId = null }).WaitingForHome(wrong.Device, [wrong]),
+            "KVM startup holds a reused number and incomplete identification, accepts the returned panel and legacy anchors");
         var basis=new WorkspaceFrame(Screens[1].Id,.1,.15,.4,.5,3,true);
         Pass(new WorkspaceZones(0,25,75,50).At(0,basis)==basis,"current layout retains maximization and bounds");
         foreach(var d in new[]{Display(4,-3840,0,3840,2160),Display(5,0,0,2560,720),Display(6,-1707,-961,1707,961)})
@@ -139,6 +149,44 @@ internal static partial class LauncherFeatureChecks
         try { store.SaveWorkspace(0,null,6,"실패",Items.ToList(),plan); throw new Exception(); }
         catch (InvalidOperationException) { }
         Pass(File.ReadAllText(store.FilePath)==text,"workspace interrupted stale write keeps original");
+        CheckWorkspaceEdits(plan);
+    }
+
+    private static void CheckWorkspaceEdits(LauncherWorkspace plan)
+    {
+        var root = Directory.CreateTempSubdirectory("workspace-edit-");
+        try
+        {
+            var store = new QuickLauncherStore(root.FullName, "workspace-edit");
+            var saved = store.SaveWorkspace(0, null, 0, "작업실", Items.ToList(), plan with { Focus = 2 });
+            var id = saved.Groups.Single().Id;
+            var extra = new LauncherItem("일정", "web", "https://fixture.invalid/calendar");
+            void Rejected(Action mutation)
+            {
+                var bytes = File.ReadAllBytes(store.FilePath);
+                try { mutation(); throw new Exception("Invalid workspace mutation accepted."); }
+                catch (InvalidOperationException) { }
+                if (!File.ReadAllBytes(store.FilePath).SequenceEqual(bytes)) throw new Exception("Rejected mutation changed saved data.");
+            }
+            Rejected(() => store.Ungroup(saved.Revision, id));
+            Rejected(() => store.EditItem(saved.Revision, id, 1, extra));
+            saved = store.Add(saved.Revision, id, null, [extra]);
+            var group = saved.Groups.Single();
+            Pass(group.Workspace is { Seats.Length: 4, Focus: 2 } added && added.Bound(group) && added.Seats[3] == null,
+                "new targets append empty seats without shifting existing windows");
+            saved = store.Remove(saved.Revision, id, 0);
+            group = saved.Groups.Single();
+            Pass(group.Workspace is { Seats.Length: 3, Focus: 1 } removed && removed.Bound(group) && removed.Seats[1] == plan.Seats[2],
+                "remove preserves the focused target and all other seats");
+            saved = store.EditItem(saved.Revision, id, 0, Items[1] with { Title = "작업 이름" });
+            saved = store.Remove(saved.Revision, id, 1);
+            var path = Path.Combine(root.FullName, "백업" + QuickLauncherStore.ProfileExtension);
+            store.ExportProfile(path, saved.Revision, QuickLauncherSkins.DefaultMascot, () => true);
+            var exported = QuickLauncherStore.InspectProfile(path).Groups.Single();
+            Pass(exported.Workspace is { Focus: -1 } copy && copy.Bound(exported) && copy.Deck == null,
+                "workspace export round trip drops removed focus and preserves bindings");
+        }
+        finally { root.Delete(true); }
     }
 
     private sealed class Fake:WorkspaceOps
@@ -186,6 +234,27 @@ internal static partial class LauncherFeatureChecks
         Pass(!linked.Canceled && linked.Failed==1 && linked.FailedIndices.Length==0,"linked group routes through workspace, absent deck host reported");
         fake.Current=[Screens[1]];
         var degraded=await Run();
+        Pass(degraded.Moves.Count(m => m.Pending) == 2, "missing displays are pending even after a successful fallback");
+        var cycle = degraded.Moves;
+        for (int turn = 0; turn < 20; turn++)
+        {
+            fake.Current = [Screens[1]];
+            cycle = await engine.Reflow(cycle, false, () => true, default);
+            if (cycle.Length != 3 || cycle.Count(m => m.Pending) != 2 ||
+                cycle.Any(m => m.After.Frame.Display != Screens[1].Id)) throw new Exception($"Fallback {turn}");
+            // Partial scans should leave both late monitors pending, even at the same bounds.
+            cycle = await engine.Reflow(cycle, false, () => true, default);
+            if (cycle.Count(m => m.Pending) != 2) throw new Exception($"Late KVM retry {turn}");
+            fake.Current = turn % 2 == 0 ? Screens.Reverse().ToArray() : Screens;
+            cycle = await engine.Reflow(cycle, false, () => true, default);
+            if (cycle.Length != 3 || cycle.Any(m => m.Pending || m.After.Frame.Display != m.Home.Display ||
+                !WorkspaceFrame.Near(m.After.Frame.Fit(Screens.Single(d => d.Id == m.Home.Display)),
+                    m.Home.Fit(Screens.Single(d => d.Id == m.Home.Display)))) || launches != 0)
+                throw new Exception($"Reconnect {turn}");
+        }
+        Pass(store.Read().Revision == s.Revision, "20 KVM remove/late retry/reconnect cycles, 60 original placements and no relaunch");
+        fake.Current = [Screens[1]];
+        await engine.Reflow(cycle, false, () => true, default);
         var temporary=fake.Windows.ToArray();
         fake.Current=[];
         try { await engine.Reflow(degraded.Moves,false,()=>true,default); throw new Exception("empty monitor list consumed history"); }
@@ -284,8 +353,7 @@ internal static partial class LauncherFeatureChecks
         var fixedResult=await engine.Restore(group,()=>true,Start,_=>false,Deck,default,repair.Result.Steps);
         Pass(fixedResult.Steps is [{Index:2,Failed:false}] && fixedResult.Moves.Single().After.Frame.Display==Screens[1].Id
             && launches==before+1,"repair only failed seat and change display, successful windows skipped");
-        var undo=store.UndoForNextEdit(s.Revision);
-        store.Remove(s.Revision,group.Id);
+        var (_, undo) = store.ReversibleEdit(() => store.Remove(s.Revision,group.Id), s.SourceProof);
         Pass(undo().Groups.Single().Id==group.Id,"workspace delete and undo preserve link");
     }
 

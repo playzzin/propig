@@ -114,6 +114,72 @@ internal static class GeuttunDeckSelectionChecks
             Pump();
             view.OpenEditor();
             Pump();
+            // Do not refocus the grid here. Clicking a vacancy can hand focus to the catalog.
+            Pick(1);
+            Check(KeyAt(1, Key.C, ModifierKeys.Control) && clipboard?.GetDataPresent(ProgramTransfer.DeckFormat, false) == true,
+                "Ctrl+C on a single key must copy the key.");
+            var beforeClickPaste = Bytes();
+            Pick(6);
+            var clickTarget = (UIElement)Keyboard.FocusedElement;
+            var oldReads = reads;
+            var handled = GeuttunDeckInspectorChecks.SendKey(clickTarget, Key.V, ModifierKeys.Control);
+            Pump();
+            Check(handled && reads == oldReads + 1 && Saved(first).GetValueOrDefault(6) == shortcut,
+                $"Click vacancy and Ctrl+V failed. Focus={clickTarget.GetType().Name}, handled={handled}, clipboard reads={reads-oldReads}.");
+            Check(GeuttunDeckInspectorChecks.SendKey((UIElement)Keyboard.FocusedElement, Key.Z, ModifierKeys.Control)
+                && Bytes().SequenceEqual(beforeClickPaste), "Immediate undo after click-paste restores the exact target.");
+            Console.WriteLine("PASS Ctrl+C then click vacant key, Ctrl+V and Ctrl+Z at natural keyboard focus.");
+            var transferButton = Find<Button>("InspectorTransfer");
+            Pick(1);
+            Check(transferButton.IsVisible && Equals(transferButton.Content, "복사"), "Show a key-specific copy action.");
+            Press(transferButton);
+            Pick(7);
+            Check(transferButton.IsVisible && Equals(transferButton.Content, "붙여넣기") &&
+                AutomationProperties.GetName(transferButton).Contains("8번"), "Show the exact paste target.");
+            GeuttunDeckEditorFlowChecks.Capture(host, "deck-clipboard-vacancy.png");
+            Press(transferButton);
+            Check(Saved(first).GetValueOrDefault(7) == shortcut, "The inspector button pastes to the selected vacancy.");
+            Press(Find<Button>("UndoNotice"));
+            Check(Bytes().SequenceEqual(beforeClickPaste), "Undo the inspector action.");
+            Pick(1);
+            Check(KeyAt(1, Key.C, ModifierKeys.Control, imeProcessed: true), "IME-processed single key copy.");
+            Pick(6);
+            var blankSearch = (TextBox)Keyboard.FocusedElement;
+            blankSearch.Text = "검색 중";
+            oldReads = reads;
+            // Inspect the preview only. A native TextBox paste would read the user's real clipboard.
+            var searchHandled = GeuttunDeckInspectorChecks.WithModifiers(ModifierKeys.Control, () =>
+            {
+                var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(blankSearch),
+                    Environment.TickCount, Key.V) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                blankSearch.RaiseEvent(input);
+                return input.Handled;
+            });
+            Check(!searchHandled && reads == oldReads && Bytes().SequenceEqual(beforeClickPaste),
+                "A nonempty search keeps its own editing gestures.");
+            blankSearch.Clear();
+            Check(GeuttunDeckInspectorChecks.SendKey(blankSearch, Key.V, ModifierKeys.Control, imeProcessed: true) &&
+                Saved(first).GetValueOrDefault(6) == shortcut, "An IME-processed paste still reaches the selected vacant key.");
+            Press(Find<Button>("UndoNotice"));
+            Console.WriteLine("PASS inspector copy/paste, selected vacancy, Korean keyboard and text editing boundary.");
+            void MenuKey(int index, Key key)
+            {
+                var button = Slot(index);
+                var menu = button.ContextMenu!;
+                menu.PlacementTarget = button;
+                menu.IsOpen = true;
+                Pump();
+                Check(GeuttunDeckInspectorChecks.SendKey(menu, key, ModifierKeys.Control) && !menu.IsOpen,
+                    "Ctrl+C/V targets and dismisses the key menu.");
+                Pump();
+            }
+            MenuKey(1, Key.C);
+            MenuKey(7, Key.V);
+            Check(Saved(first).GetValueOrDefault(7) == shortcut, "Menu paste must use the right-clicked key.");
+            Press(Find<Button>("UndoNotice"));
+            Check(Bytes().SequenceEqual(beforeClickPaste), "Undo menu paste without changing the source.");
+            Console.WriteLine("PASS Ctrl+C/V in a key menu acts on the right-clicked key, then undo.");
+            clipboard = null;
             Pick(1);
             Pick(10, ModifierKeys.Control);
             Selection(1, 10);
@@ -236,6 +302,13 @@ internal static class GeuttunDeckSelectionChecks
                 clipboard.GetData("ProPig.XL.KeyReference.v1", false) is MemoryStream { Length: 16 },
                 "IME-processed Ctrl+C on a focused blank key copies the selected block as an opaque reference.");
             Press(Find<Button>("CopyPicked"));
+            Pick(11);
+            Check(GeuttunDeckInspectorChecks.SendKey((UIElement)Keyboard.FocusedElement, Key.V, ModifierKeys.Control) &&
+                Saved(first).GetValueOrDefault(11) == shortcut && Saved(first).GetValueOrDefault(20) == link,
+                "A block pasted through vacancy search must keep the original offsets.");
+            Selection(11);
+            Press(Find<Button>("UndoNotice"));
+            Check(!Saved(first).ContainsKey(11) && !Saved(first).ContainsKey(20), "Undo the entire block in one step.");
             Pick(1);
             before = Bytes();
             var beforeSelfPaste = store.HistoryLabel(store.Read());

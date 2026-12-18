@@ -19,7 +19,11 @@ internal sealed partial class GeuttunDeckView
     {
         ProfileCopy.Click += (_, _) => CopyCurrentProfile();
         ProfilePaste.Click += (_, _) => PasteProfiles();
-        ProfileBatch.Click += (_, _) => WithFeedback(ShowProfileBatch);
+        ProfileBatch.Click += (_, _) => WithFeedback(() =>
+        {
+            if (SingleProfile) ShowProfileMenu(ProfileBatch);
+            else ShowProfileBatch();
+        });
         PickKeys.Click += (_, _) =>
         {
             if (!CanSelectKeys || !FlushInspectorEdit()) return;
@@ -89,7 +93,11 @@ internal sealed partial class GeuttunDeckView
             ? Visibility.Visible : Visibility.Collapsed;
         ClearPicked.Content = count > 1 ? $"{count}개 삭제" : "삭제";
         AutomationProperties.SetName(ClearPicked, $"선택한 키 {count}개 삭제");
+        ProfileBatch.Content = SingleProfile ? "프로필 관리" : "프로필 정리";
+        ProfileBatch.ToolTip = SingleProfile ? "프로필 추가 · 이름 변경 · 자동 전환 · 복원" : "여러 프로필 복사 · 페이지 이동 · 삭제";
         ProfileTools.Visibility = pickingKeys || HasMultiSelection ? Visibility.Collapsed : Visibility.Visible;
+        InspectorTransfer.Visibility = inspector != null && !UsesCheckedKeys && !InWidgetSettings
+            ? Visibility.Visible : Visibility.Collapsed;
         ProfileCopy.ToolTip = state == null ? "프로필 복사" :
             $"‘{store.Profiles(state).First(p => p.Id == store.ActiveProfile(state)).Name}’ 전체 복사 (Ctrl+C)";
     }
@@ -138,6 +146,7 @@ internal sealed partial class GeuttunDeckView
             writeClipboard(data);
             if (!IsLoaded || !current()) return;
             copiedBinding = null;
+            RefreshDragSource();
             copiedProfiles = copy;
             var label = ids.Count == 1 ? $"‘{saved.Profiles[0].Name}’" : $"프로필 {ids.Count}개";
             Say($"✓ {label} 복사됨 · Ctrl+V로 새 프로필 만들기");

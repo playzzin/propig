@@ -22,6 +22,12 @@ internal sealed partial class GeuttunDeckView
 
     private readonly Dictionary<int, (Tap Tap, CancellationTokenSource Timer)> pendingTaps = [];
     private PressContact? mousePress, spacePress;
+    private readonly record struct CapPress(int Slot, int Revision, int Devices);
+    private CapPress? mouseCap, spaceCap, canceledClick;
+    private readonly record struct OpenBinding(string Profile, string Page, int Slot, string Action, string Target,
+        string? Monitor, int LinkRevision);
+    private (OpenBinding Binding, long Started)? lastOpen;
+    private int deviceRevision;
     private int? enterPressSlot;
     private PressSource? keyboardHold;
     private (TouchDevice Device, PressContact Contact)? touchPress;
@@ -33,7 +39,7 @@ internal sealed partial class GeuttunDeckView
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
 
-    private bool CanLaunchKey => XLVisible && current() && !editorDialogOpen && !RegistrationInProgress;
+    private bool CanLaunchKey => XLVisible && !ShelfOpen && current() && !editorDialogOpen && !RegistrationInProgress;
     private bool CanPressKeys => CanLaunchKey && !editing;
 
     private PressSource? PressSourceAt(int slot, bool trial = false) => (uint)slot < (uint)buttons.Count && CanLaunchKey && trial == editing &&
@@ -51,8 +57,11 @@ internal sealed partial class GeuttunDeckView
     {
         button.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            mouseCap = null;
             FinishContact(ref mousePress, activate: false);
+            if (!editing && Keyboard.Modifiers == ModifierKeys.Control) return;
             if (!FlushOtherTaps(slot)) { e.Handled = true; return; }
+            if (CanPressKeys) mouseCap = new(slot, revision, deviceRevision);
             if (PressSourceAt(slot) is { } source && TrackContact(source, pointer: true))
                 mousePress = BeginContact(source, pointer: true);
         };
@@ -119,7 +128,7 @@ internal sealed partial class GeuttunDeckView
     internal bool HandleSlotPressKey(int slot, Key key, ModifierKeys modifiers, bool repeat)
     {
         // An Enter press handled on the source key remains handled if it turns the page under focus.
-        if (key == Key.Enter && repeat && enterPressSlot == slot) return true;
+        if (repeat && key is Key.Enter or Key.Space && (CanPressKeys || enterPressSlot == slot)) return true;
         if (key is not (Key.Enter or Key.Space) || !CanPressKeys) return false;
         if (IsBackSlot(slot) && key == Key.Enter && modifiers == ModifierKeys.None)
         {
@@ -136,6 +145,7 @@ internal sealed partial class GeuttunDeckView
             if (key == Key.Enter) enterPressSlot = slot;
             return true;
         }
+        if (key == Key.Space) spaceCap = new(slot, revision, deviceRevision);
         if (PressSourceAt(slot) is not { } source) return false;
         if (shiftEnter && source.Key.Hold != null)
         {
@@ -215,6 +225,20 @@ internal sealed partial class GeuttunDeckView
 
     private void ReleaseForClick(PressContact? contact, int slot, bool isMouse)
     {
+        // WPF reuses the same Button for a different key (even an empty or Back slot).
+        // Only fence an actual down/up pair. A UI Automation Invoke has neither event.
+        ref var cap = ref (isMouse ? ref mouseCap : ref spaceCap);
+        if (cap is { } down && down.Slot == slot &&
+            (down.Revision != revision || down.Devices != deviceRevision || !CanPressKeys))
+        {
+            if (contact != null) contact.Consumed = true;
+            canceledClick = down;
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (canceledClick == down) canceledClick = null;
+            }, DispatcherPriority.Input);
+        }
+        cap = null;
         if (contact == null || contact.Source.Slot != slot) return;
         contact.Released = true;
         contact.HoldTimer?.Cancel();
@@ -228,11 +252,14 @@ internal sealed partial class GeuttunDeckView
 
     private bool CompleteSlotPress(int slot)
     {
+        if (powerSuspended) return true;
+        var canceled = canceledClick?.Slot == slot;
+        if (canceled) canceledClick = null;
         if (mousePress is { Released: true } mouse && mouse.Source.Slot == slot)
-            FinishContact(ref mousePress, activate: true);
+            FinishContact(ref mousePress, activate: !canceled);
         else if (spacePress is { Released: true } space && space.Source.Slot == slot)
-            FinishContact(ref spacePress, activate: true);
-        else return false;
+            FinishContact(ref spacePress, activate: !canceled);
+        else return canceled;
         return true;
     }
 
@@ -295,11 +322,34 @@ internal sealed partial class GeuttunDeckView
         catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
     }
 
+    private bool RepeatedOpen(PressSource source, GeuttunDeckStep? step)
+    {
+        // A shell request can return before the second release of a double click.
+        // Do not delay the first tap or combine deliberate controls or configured gestures.
+        if (step != null || source.Key.Double != null ||
+            source.Key.Action is not ("web" or "app" or "file" or "folder" or "reveal" or GeuttunDeckActions.LauncherGroup))
+        {
+            lastOpen = null;
+            return false;
+        }
+        // A redraw alone must not rearm the same URL. Keep no reference to the key's
+        // artwork. A launcher group can change its members without changing its ID.
+        var binding = new OpenBinding(source.Profile, source.Page, source.Slot, source.Key.Action,
+            source.Key.Target, state?.SelectedMonitorId, source.Key.Action == GeuttunDeckActions.LauncherGroup ? revision : 0);
+        var now = KeyClock.GetTimestamp();
+        if (lastOpen is { } last && last.Binding == binding &&
+            KeyClock.GetElapsedTime(last.Started, now).TotalMilliseconds < System.Windows.Forms.SystemInformation.DoubleClickTime)
+            return true;
+        lastOpen = (binding, now);
+        return false;
+    }
+
     private void Activate(PressSource source, GeuttunDeckStep? step = null, string? variant = null)
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
         if (step == null && (source.Key.Action == "none" || source.Key.MissingTarget() != null)) EditSlot(source.Slot);
         else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
+        else if (RepeatedOpen(source, step)) return;
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);
         else _ = RunXL(source, step, variant);
     }
@@ -312,11 +362,13 @@ internal sealed partial class GeuttunDeckView
         else _ = RunXL(source, null, null);
     }
 
-    internal void ResetPendingPress() => RefreshPressContext(unloading:true);
+    internal void ResetPendingPress() => ResetDeviceContacts();
 
     internal void ResetDeviceContacts()
     {
-        if (!XLVisible) return;
+        dragStart = null;
+        wheelDelta = 0;
+        ClearKeyResult();
         RefreshPressContext(deviceChange: true);
         if (Mouse.Captured is Button key && buttons.Contains(key)) key.ReleaseMouseCapture();
     }
@@ -337,6 +389,8 @@ internal sealed partial class GeuttunDeckView
         if (keyboardHold is { } hold && (clearContacts || !SamePressSource(hold))) keyboardHold = null;
         if (clearContacts)
         {
+            lastOpen = null;
+            deviceRevision++;
             // Consume a trailing WPF Click on release, even if the USB switch kept focus.
             if (!deviceChange) mousePress = spacePress = null;
             enterPressSlot = null;
@@ -348,7 +402,7 @@ internal sealed partial class GeuttunDeckView
         }
         foreach (var (slot, pending) in pendingTaps.ToArray())
             if (clearContacts || !SamePressSource(pending.Tap.Source)) RemovePendingTap(slot);
-        if (sequenceRun is { } run && (unloading || !SamePressSource(run.Source, requireActivePage: false)))
+        if (sequenceRun is { } run && (clearContacts || !SamePressSource(run.Source, requireActivePage: false)))
             CancelSequence();
     }
 }

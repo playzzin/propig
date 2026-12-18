@@ -166,9 +166,14 @@ internal static class GeuttunDeckInspectorChecks
             address.Text = "https://example.test/loaded";
             Press(Command("이전 키 ‹"));
             CheckPanel(7);
-            Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" } &&
+            Check(SavedKey(8) is { Action: "web", Icon: "globe", Target: "https://example.test/loaded" } &&
                 !Visuals<TextBlock>(Slot(8)).Any(t => AutomationProperties.GetAutomationId(t) == "XLKeyNeedsTarget"),
                 "다른 키로 이동하기 전에 주소를 저장하고 느낌표를 지웁니다.");
+            Press(Command("다음 키 ›"));
+            Named<TextBox>(panel, "동작 대상").Text = "";
+            Press(Command("이전 키 ‹"));
+            Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" },
+                "대상 입력을 취소했을 때 마지막으로 저장된 웹 주소를 보존합니다.");
             Press(edit);
 
             host.MaxWidth = 310;
@@ -221,6 +226,11 @@ internal static class GeuttunDeckInspectorChecks
             Check(((ScrollViewer)view.FindName("InspectorViewport")).VerticalOffset == 0,
                 "새 키로 옮긴 뒤 이전 편집 위치 대신 미리보기부터 보여 줍니다.");
             var clear = (Button)view.FindName("InspectorClear");
+            var transfer = (Button)view.FindName("InspectorTransfer");
+            Check(transfer.IsVisible && transfer.ContentTemplate != null &&
+                AutomationProperties.GetName(transfer).Contains("10번 키") &&
+                Math.Abs(transfer.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1,
+                "좁은 패널의 복사 아이콘은 옮긴 키를 가리키며 실행 취소와 같은 줄에 있어야 합니다.");
             Check(Math.Abs(clear.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1 &&
                 chip.ActualWidth >= 35, "좁은 패널에서도 키 번호와 비우기, 실행 취소가 한 줄에 들어갑니다.");
             Check(AutomationProperties.GetHelpText((Button)view.FindName("InspectorClear")).Contains("10번 키"),

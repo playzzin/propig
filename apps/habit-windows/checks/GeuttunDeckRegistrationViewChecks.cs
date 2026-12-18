@@ -29,7 +29,8 @@ internal static class GeuttunDeckRegistrationViewChecks
         IDataObject clip = Data(DataFormats.UnicodeText, "https://example.test/paste");
         var clipboardWrites = 0;
         var view = new GeuttunDeckView(store, () => current, _ => calls++,
-            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; }, data => { clipboardWrites++; clip = data; });
+            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; }, data => { clipboardWrites++; clip = data; })
+            { WebLogos = WebLinkLogoChecks.Run(store.LinkedLauncher.FilePath) };
         var host = new Window { Width=670,Height=420,Content=view,ShowInTaskbar=false,Title="XL registration fixture" };
         host.Show();host.Activate();Pump();
         T Named<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
@@ -62,6 +63,8 @@ internal static class GeuttunDeckRegistrationViewChecks
             web.SetData(DataFormats.UnicodeText,"https://different.test/");
             Send(Slot(1), DragDrop.PreviewDropEvent, web);
             Until(() => Get(1)?.Target == "https://example.test/first" && undo.IsVisible, "Unicode URL 교체를 기다립니다.");
+            Until(() => WebLinkLogoChecks.Visible(Slot(1)), "Registered link displays its downloaded logo.");
+            Check(Get(1)?.Image == null && calls == 0, "Logos do not replace key data or launch the link.");
             Check(notice.Text == "2번 키를 바꿨어요 ·", "교체 결과와 실행 취소가 표시됩니다.");
             Press(undo);Check(Get(1)==old,"Single replacement undo restores old binding.");
 

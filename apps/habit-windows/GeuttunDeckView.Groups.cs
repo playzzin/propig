@@ -123,7 +123,10 @@ internal sealed partial class GeuttunDeckView
                 preview.ToolTip = GeuttunDeckArtwork.MissingArtworkHint;
                 AutomationProperties.SetHelpText(preview, GeuttunDeckArtwork.MissingArtworkHint);
             }
-            preview.Children.Add(new Viewbox { Child = image, Width = 16, Height = 16 });
+            var box = new Viewbox { Child = image, Width = 16, Height = 16 };
+            if (WebLinkLogos.Automatic(child))
+                WebLogos?.Bind(box, child.Target, 16, logo => box.Child = logo);
+            preview.Children.Add(box);
         }
         return preview;
     }

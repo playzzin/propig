@@ -20,6 +20,15 @@ internal sealed partial class GeuttunDeckView
                 GetDropHint(element) != null ? value : GetKeyDragSource(element) ? "이동 중" : ((SlotButton)element).selectionStatus ?? value));
 
         private string? selectionStatus;
+        internal FaceStamp? Painted { get; set; }
+        internal TextBlock? Caption { get; set; }
+        internal Image? StillPicture { get; set; }
+
+        protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnIsPressedChanged(e);
+            if (GetTemplateChild("Cap") is Border cap) GeuttunDeckBrandFace.PressSurface(cap, IsPressed);
+        }
 
         internal SlotButton() => AutomationProperties.SetItemStatus(this, "");
 

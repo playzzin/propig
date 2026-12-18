@@ -29,7 +29,7 @@ internal sealed partial class QuickLauncherStore
         })));
         if (group.Workspace != null) signature = LauncherWorkspace.Digest(signature+LauncherWorkspace.Signature(group));
         if (Approved.ContainsKey((FilePath, signature))) return true;
-        var file = new WidgetSettingsFile<AppearanceFile>(AppearancePath);
+        var file = new WidgetSettingsFile<AppearanceFile>(AppearancePath, profileByteLimit: 8192);
         void Check(AppearanceFile settings)
         {
             if (settings.Version != 1 || settings.ConfirmedGroups is { Count: > 48 } ||

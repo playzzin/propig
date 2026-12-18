@@ -18,7 +18,7 @@ internal sealed partial class GeuttunDeckView
         internal RegisterAt? Destination { get; set; }
     }
 
-    private enum DropSource { External, Swap, Catalog }
+    private enum DropSource { External, Swap, Catalog, Launcher }
 
     public static readonly DependencyProperty DropCaptionProperty = DependencyProperty.RegisterAttached(
         "DropCaption", typeof(string), typeof(GeuttunDeckView));
@@ -29,6 +29,10 @@ internal sealed partial class GeuttunDeckView
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
     public static string? GetDropHint(DependencyObject element) => element.GetValue(DropHintProperty) as string;
+
+    public static readonly DependencyProperty InsertionLineProperty = DependencyProperty.RegisterAttached(
+        "InsertionLine", typeof(Thickness), typeof(GeuttunDeckView), new PropertyMetadata(new Thickness(2)));
+    public static Thickness GetInsertionLine(DependencyObject element) => (Thickness)element.GetValue(InsertionLineProperty);
 
     private readonly Func<IDataObject?> readClipboard;
     private CancellationTokenSource? resolving;
@@ -112,6 +116,10 @@ internal sealed partial class GeuttunDeckView
     private bool HistoryKeyFocus()
     {
         var focus = Keyboard.FocusedElement;
+        // Following a key to another page and returning via a tab should not lose the last
+        // edit. Open pickers and text inputs retain their own keyboard handling.
+        if (XlPager.IsKeyboardFocusWithin && !IsXLDropDownOpen && !InWidgetSettings &&
+            (PageChips.IsKeyboardFocusWithin || focus == Previous || focus == Next || focus == Pages)) return true;
         if (ReferenceEquals(focus, this) || ProfileTools.IsKeyboardFocusWithin || ProfileChips.IsKeyboardFocusWithin ||
             EditActions.IsKeyboardFocusWithin || focus is Button button && buttons.Contains(button)) return true;
         var source = focus as DependencyObject;
@@ -125,7 +133,23 @@ internal sealed partial class GeuttunDeckView
 
     private void WireRegistration(Button button, int slot)
     {
+        // WPF does not focus a button on a right click. Esc must not leave Delete
+        // targeting a previously focused shortcut when the menu is dismissed.
+        button.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            if (!e.Handled && !editing && !InWidgetSettings && CanUseLayoutHistory()) button.Focus();
+        };
         bool Focused() => current() && IsLoaded && ReferenceEquals(Keyboard.FocusedElement, button);
+        // WPF's default Copy and Paste gestures don't match Key.ImeProcessed.
+        // Never reinterpret composition events from a text field or shortcut recorder.
+        button.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Handled || !Focused() || e.Key != Key.ImeProcessed || Keyboard.Modifiers != ModifierKeys.Control ||
+                e.ImeProcessedKey is not (Key.C or Key.V)) return;
+            var command = e.ImeProcessedKey == Key.C ? ApplicationCommands.Copy : ApplicationCommands.Paste;
+            e.Handled = true;
+            if (!e.IsRepeat && command.CanExecute(null, button)) command.Execute(null, button);
+        };
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {
             if (Focused()) CopyBinding(slot);
@@ -159,6 +183,12 @@ internal sealed partial class GeuttunDeckView
                         GeuttunDeckCatalogDrag.Matches(data, catalog.Id)
                         ? allowed & DragDropEffects.Copy : DragDropEffects.None;
                 }
+                if (!InWidgetSettings && !editorDialogOpen && !Page.Keys.ContainsKey(slot) &&
+                    ProgramDrag<GeuttunDeckKey>.Match(data, store.LinkedLauncher))
+                {
+                    source = DropSource.Launcher;
+                    return allowed & DragDropEffects.Copy;
+                }
                 if (!GeuttunDeckDropData.Advertised(data)) return DragDropEffects.None;
                 // External sources must never remove their original files on a successful registration.
                 return (allowed & DragDropEffects.Link) != 0 ? DragDropEffects.Link : allowed & DragDropEffects.Copy;
@@ -178,6 +208,7 @@ internal sealed partial class GeuttunDeckView
                     PaintDropHint(button, "add", $"{slot + 1}번 복사", $"{slot + 1}번 복사");
                     return;
                 }
+                if (!editing) { PreviewRunDrop(button, slot, e); return; }
                 ConsiderKeyHover(button, slot);
                 if (ReadyToGroup(slot)) PaintDropHint(button, "group", "놓으면 키 폴더 만들기");
                 else if (dragging?.Group == Page?.Id) PaintDropHint(button, "add", "키 폴더에 놓기");
@@ -185,7 +216,8 @@ internal sealed partial class GeuttunDeckView
                 return;
             }
             bool occupied = Page!.Keys.ContainsKey(slot);
-            if (source == DropSource.External)
+            if (source == DropSource.Launcher) PaintDropHint(button, "add", "런처에서 복사", $"{slot + 1}번 복사");
+            else if (source == DropSource.External)
             {
                 var label = occupied ? $"{slot + 1}번 교체" : $"{slot + 1}번 등록";
                 PaintDropHint(button, occupied ? "occupied" : "add", label, label);
@@ -207,9 +239,23 @@ internal sealed partial class GeuttunDeckView
             ClearDropHint();
             if (e.Effects == DragDropEffects.None) return;
             if (kind == DropSource.Swap && dragging is { } source)
-                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot), ReadyToGroup(slot), e.Effects == DragDropEffects.Copy);
+                source.Drop = new(RegistrationAt(slot, GeuttunDeckBatchKind.Edit), Page!.Keys.GetValueOrDefault(slot),
+                    ReadyToGroup(slot), e.Effects == DragDropEffects.Copy, InsertionEdge(button, slot, e));
             else if (kind == DropSource.Catalog && catalogDrag is { } catalog)
                 catalog.Destination = catalog.At with { Slot = slot };
+            else if (kind == DropSource.Launcher)
+            {
+                var at = RegistrationAt(slot, GeuttunDeckBatchKind.Paste);
+                try
+                {
+                    if (!ProgramDrag<GeuttunDeckKey>.Match(e.Data, store.LinkedLauncher, key =>
+                    {
+                        if (!CanUseLayoutHistory() || !SameRegistration(at) || !FlushInspectorEdit() || !SameRegistration(at)) return;
+                        if (OfferRegistration(at, [new(slot, null, key)], label: "런처에서 복사")) FollowPlacedKey(slot);
+                    })) e.Effects = DragDropEffects.None;
+                }
+                catch (Exception error) when (RegistrationError(error)) { e.Effects = DragDropEffects.None; }
+            }
             else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
         };
     }
@@ -229,6 +275,7 @@ internal sealed partial class GeuttunDeckView
     {
         if (dropOver == null) return;
         SetDropHint(dropOver, null);
+        dropOver.ClearValue(InsertionLineProperty);
         dropOver.ClearValue(DropCaptionProperty);
         AutomationProperties.SetItemStatus(dropOver, "");
         dropOver = null;
@@ -347,7 +394,7 @@ internal sealed partial class GeuttunDeckView
             Say("… 등록할 키 확인 중");
             var keys = await ResolveEntries(entries, pending.Token);
             if (!SameRegistration(at) || pending.IsCancellationRequested) return;
-            var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys);
+            var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys, Page?.Unavailable ?? 0);
             if (OfferRegistration(at, changes) && kind == GeuttunDeckBatchKind.Registration)
                 FollowPlacedKey(changes[0].Slot);
         }
@@ -399,6 +446,12 @@ internal sealed partial class GeuttunDeckView
         }
         var before = state;
         if (!CommitSlotChanges(at, changes, restoring: existingBinding, label: label, addedGroups: addedGroups)) return false;
+        if (at.Kind == GeuttunDeckBatchKind.Paste && editing && (pickingKeys || selectedSlots.Count > 0))
+        {
+            // Never leave Delete targeting the original checked keys after pasting elsewhere.
+            pickingKeys = false;
+            FollowPlacedKey(changes[0].Slot);
+        }
         var locations = changes.Count(c => c.Value?.Action == "reveal");
         var feedback = changes.Length == 1
             ? $"{SlotName(changes[0].Slot)}를 {(changes[0].Expected == null ? "등록했어요" : "바꿨어요")}"
@@ -415,6 +468,8 @@ internal sealed partial class GeuttunDeckView
         try
         {
             state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label, addedGroups: addedGroups);
+            if (!restoring && at.Kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste)
+                foreach (var change in changes) WebLogos?.Register(change.Value, change.Expected);
             moving = null;
             Display();
             if (!changes.Any(change => Page!.Keys.GetValueOrDefault(change.Slot) != change.Expected)) return false;
@@ -495,7 +550,8 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshRegistration()
     {
-        if (state == null || copiedBinding is { } source && !store.Profiles(state).Any(p => p.Id == source.Profile))
+        if (state == null || copiedBinding is { } source && !store.Profiles(state).Any(p => p.Id == source.Profile) ||
+            copiedBinding?.Cut is { } cut && !store.SourceKeyMatches(state, cut.Profile, cut.PageId, cut.Slot, cut.Key))
             copiedBinding = null;
         ClearDropHint();
         resolving?.Cancel();

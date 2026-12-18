@@ -92,11 +92,12 @@ internal static class GeuttunDeckDropData
     }
 
     internal static GeuttunDeckSlotChange[] Plan(IReadOnlyList<GeuttunDeckKey> keys, bool batch, int slot, int capacity,
-        IReadOnlyDictionary<int, GeuttunDeckKey> previous)
+        IReadOnlyDictionary<int, GeuttunDeckKey> previous, ulong unavailable = 0)
     {
         if (keys.Count == 0 || slot < 0 || slot >= capacity) throw Invalid();
         if (!batch && keys.Count == 1) return [new(slot, previous.GetValueOrDefault(slot), keys[0])];
-        var empty = Enumerable.Range(slot, capacity - slot).Where(i => !previous.ContainsKey(i)).Take(keys.Count).ToArray();
+        var empty = Enumerable.Range(slot, capacity - slot)
+            .Where(i => !previous.ContainsKey(i) && (unavailable & (1UL << i)) == 0).Take(keys.Count).ToArray();
         if (empty.Length < keys.Count) throw new ArgumentException($"{slot + 1}번 키부터 빈 자리가 {empty.Length}개입니다. {keys.Count}개를 놓으려면 앞쪽 키나 다른 페이지를 선택하세요.");
         return keys.Select((key, i) => new GeuttunDeckSlotChange(empty[i], null, key)).ToArray();
     }

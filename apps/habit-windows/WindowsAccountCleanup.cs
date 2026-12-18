@@ -40,6 +40,7 @@ internal sealed class WindowsAccountCleanup(string root)
     private IEnumerable<string> Profiles(string uid)
     {
         var profile = PublicWidgetView.AccountProfileName(uid);
+        yield return GeuttunShelfStore.FolderFor(GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL));
         foreach (var folder in BrowserFolders)
         {
             foreach (var (parent, prefix) in new[] { ("WidgetBrowser", "WV2Profile_" + folder + "-"), (folder, "WV2Profile_") })

@@ -43,6 +43,20 @@ internal static partial class LauncherFeatureChecks
                 "workspace theme and relinked deck copy");
             Pass(receipt.Undo().Groups.Count==0 && target.LinkedDeck.Profiles(target.LinkedDeck.Read()).Count==1 &&
                 target.ReadAppearance().Tint!="pink","bundle rollback without launching");
+
+            var collision = new QuickLauncherStore(dir.FullName, "share-restore");
+            var pending = collision.ImportShare(0, bundle, new() { [(2,0)] = Items[1] }, null, true, true);
+            var file = collision.FilePath;
+            var replacement = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(file))!;
+            replacement["Profiles"]![0]!["Name"] = "다른 창에서 저장";
+            File.WriteAllText(file + ".new", replacement.ToJsonString());
+            File.Move(file + ".new", file, true);
+            var latest = File.ReadAllBytes(file);
+            var deckBytes = File.ReadAllBytes(collision.LinkedDeck.FilePath);
+            try { pending.Undo(); throw new Exception("A stale import undo replaced the other window's data."); }
+            catch (QuickLauncherStore.HistoryConflict) { }
+            Pass(latest.SequenceEqual(File.ReadAllBytes(file)) && deckBytes.SequenceEqual(File.ReadAllBytes(collision.LinkedDeck.FilePath)) &&
+                collision.ReadAppearance().Tint == "pink", "same-revision restore prevents undo across launcher, deck and theme");
         }
         finally { dir.Delete(true); }
     }

@@ -129,6 +129,42 @@ internal static class QuickLauncherFrameChecks
             finally { window.Close(); }
         }
 
+        foreach (string shape in new[] { "square", "honeycomb", "radial", "vertical", "horizontal" })
+        {
+            var size = QuickLauncherArrangement.Desired(shape, 12, pet, multipleProfiles: true);
+            var first = new ProPigWindow("Touch restore", 300, 300, "그뚠 런처");
+            var next = new ProPigWindow("Reopen", 300, 300, "그뚠 런처");
+            try
+            {
+                first.UseLauncherDock(pet, shape, 12, true);
+                first.RestoreLauncherZoom(size.Width * 1.3, 100, savedHeight: size.Height * 1.3);
+                var fitted = first.LauncherExpandedFor(new Size(312, 312));
+                var dockPlacement = new DesktopWidgetPlacement
+                {
+                    Width = fitted.Width, Height = fitted.Height,
+                    LauncherSizing = new(fitted.Width, fitted.Height, first.LauncherZoom!.Value)
+                };
+                var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dockPlacement);
+                var saved = System.Text.Json.JsonSerializer.Deserialize<DesktopWidgetPlacement>(bytes)!;
+                next.UseLauncherDock(pet, shape, 12, true);
+                next.RestoreLauncherZoom(saved.Width, 100, savedHeight: saved.Height, sizing: saved.LauncherSizing);
+                Require(next.LauncherTouchSize && Math.Abs(next.LauncherExpandedFor(room).Width - size.Width * 1.3) < 1,
+                    shape + " lost the wide touch preset after reopening a constrained window.");
+                Require(saved.LauncherSizing!.For(fitted.Width + 10, fitted.Height) == null &&
+                    (saved.LauncherSizing with { Zoom = 12 }).For(fitted.Width, fitted.Height) == null,
+                    "Stale or invalid zoom must not override a replacement placement.");
+                for (int change = 0; change < 20; change++)
+                {
+                    var rect = new Rect(new Point(30, 30), fitted);
+                    next.RestoreWidgetGeometry(rect, null, Rect.Empty, false, saved.LauncherSizing.Zoom);
+                    Require(next.LauncherTouchSize && Math.Abs(next.LauncherExpandedFor(room).Height - size.Height * 1.3) < 1,
+                        shape + " lost touch sizing during a display transition.");
+                }
+            }
+            finally { first.Close(); next.Close(); }
+        }
+        Console.WriteLine("PASS launcher touch zoom, five saved shapes, stale replacement ignored and 20 monitor restores each.");
+
         CheckCase("Prior vertical with character", "vertical", 154, 342, 1);
         CheckCase("Prior 130% vertical", "vertical", 200.2, 444.6, 1.3);
         CheckCase("Prior vertical without character", "vertical", 154, 286, 1);
@@ -166,6 +202,15 @@ internal static class QuickLauncherFrameChecks
         Require(anchor.HasValue && WidgetMonitor.Fit(monitor.Work, new Rect(anchor.Value.Position, compact)).Location ==
             new Point(-1280 + 70, 35), "Migration preserves the anchored position at negative coordinates and 150% DPI.");
         Require(WidgetMonitor.Restore(placement, []) == null, "A disconnected saved monitor still falls back to normal recovery.");
+        var reused = monitor with { StableId = new string('b', 32) };
+        var edge = monitor with { StableId = new string('a', 32), Device = "RENAMED", Scale = 1.75 };
+        placement.MonitorAnchor = placement.MonitorAnchor with { StableId = edge.StableId };
+        Require(WidgetMonitor.Restore(placement, [reused]) == null,
+            "Do not attach the saved layout to an unrelated display using the previous device number.");
+        Require(WidgetMonitor.Restore(placement, [reused, edge]) is { } moved && moved.Monitor == edge &&
+            moved.Position == new Point(edge.Work.Left + 70, edge.Work.Top + 35),
+            "Restore the same screen by stable ID at 175 percent, even after display renumbering.");
+        Require(WidgetMonitor.Restore(placement, [monitor])?.Monitor == monitor, "Preserve compatibility with unidentified monitors.");
         Console.WriteLine("PASS compact launcher restoration for V1/V2 frames, intentional zoom, partial/invalid bounds, profile chrome, presets and mixed DPI.");
     }
 
