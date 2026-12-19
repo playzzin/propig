@@ -198,15 +198,20 @@ internal sealed partial class GeuttunDeckStore
     // Cut only publishes a ticket. Validate both ends against the same saved layout on paste,
     // including a hidden legacy binding which may look like a vacancy in the grid.
     internal GeuttunDeckState PlaceKeyInVacancy(string profile, string from, int slot, GeuttunDeckKey expected,
-        string to, int destination, bool copy = false)
+        string to, int destination, bool copy = false, bool switchPage = false)
     {
         List<ReservedDeckKey> reserved = [];
         return EditLayout(state =>
         {
-            if (state.ActivePageId != to || !SourceKeyMatches(state, profile, from, slot, expected))
+            if (state.ActivePageId != (switchPage ? from : to) || !SourceKeyMatches(state, profile, from, slot, expected))
                 throw new InvalidOperationException(Changed);
             var source = Page(state, from);
             var target = Page(state, to);
+            if (switchPage)
+            {
+                if (target.IsGroup || from == to) throw new InvalidOperationException(Changed);
+                state.ActivePageId = to;
+            }
             CheckWritableSlot(source, slot);
             CheckWritableSlot(target, destination);
             if (target.IsGroup && expected.Action == "group")

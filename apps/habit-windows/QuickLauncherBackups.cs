@@ -11,6 +11,13 @@ internal sealed partial class QuickLauncherStore
         ? message + " 자동 백업에 실패했어요. 저장 공간과 권한을 확인하세요." : message;
 
     internal DateTimeOffset[] BackupDates() => snapshots.Dates();
+    internal DateTimeOffset BackupNow()
+    {
+        DateTimeOffset stamp=default;
+        file.ReadOrUpdate(()=>throw new InvalidOperationException("버튼을 먼저 저장하면 백업할 수 있어요."),
+            inspect:saved=>{ Prepare(saved); stamp=snapshots.SaveNow(); });
+        return stamp;
+    }
     internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private ProfilesFile ReadBackup(DateTimeOffset stamp)
@@ -50,7 +57,7 @@ internal sealed partial class QuickLauncherView
     private void AddBackupPicker(Panel parent, At at)
     {
         var panel = new StackPanel { Margin = new(0,4,0,4) };
-        var section = Identify(new Expander { Header = "자동 백업에서 복원", Content=panel, Margin = new(2,5,2,4) },
+        var section = Identify(new Expander { Header = "백업과 복원", Content=panel, Margin = new(2,5,2,4) },
             "LauncherBackupHistory","자동 백업에서 복원");
         section.SetResourceReference(ForegroundProperty,"HabitText");
         parent.Children.Add(section);
@@ -85,9 +92,10 @@ internal sealed partial class QuickLauncherView
         restore.IsEnabled = false;
         panel.Children.Add(restore);
         int ticket = 0;
-        section.Expanded += (_,_) =>
+        void LoadDates()
         {
-            if (!Current() || dates.Items.Count > 0) return;
+            if (!Current()) return;
+            dates.Items.Clear();
             try
             {
                 foreach (var stamp in store.BackupDates())
@@ -96,7 +104,22 @@ internal sealed partial class QuickLauncherView
                 else dates.SelectedIndex=0;
             }
             catch (Exception error) when (Expected(error)) { hint.Text="백업 폴더를 열 수 없어요."; }
-        };
+        }
+        section.Expanded += (_,_) => { if (dates.Items.Count==0) LoadDates(); };
+        async Task Backup()
+        {
+            if (!Current() || !panel.IsEnabled) return;
+            panel.IsEnabled=false;
+            hint.Text="현재 프로필을 백업하고 있어요.";
+            try
+            {
+                await Task.Run(store.BackupNow);
+                if (Current()) LoadDates();
+            }
+            catch (Exception e) when (Expected(e)) { if (Current()) hint.Text="백업 실패 · 저장한 버튼과 디스크 공간을 확인하세요."; }
+            finally { panel.IsEnabled=true; }
+        }
+        panel.Children.Insert(0,Command("지금 백업","LauncherBackupNow","이 PC에 현재 런처 프로필을 저장하고 확인합니다.",()=>_=Backup()));
         dates.SelectionChanged += async (_,_) =>
         {
             var request=++ticket;

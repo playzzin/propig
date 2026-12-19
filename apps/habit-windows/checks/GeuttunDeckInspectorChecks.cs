@@ -32,7 +32,8 @@ internal static class GeuttunDeckInspectorChecks
         var root = Directory.CreateTempSubdirectory("xl-inspector-");
         var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
         var page = store.AddPage("작업 배치").ActivePageId;
-        var original = new GeuttunDeckKey("기존 메모", "widget", "quick-launcher", "#40586A", "note", Hold: new("folder", root.FullName));
+        var original = new GeuttunDeckKey("기존 메모", "widget", "quick-launcher", "#40586A", "note", Hold: new("folder", root.FullName))
+            { Look = new DeckLook(2, 3, 1, 14) };
         var noAction = new GeuttunDeckKey("라벨", "none", "", "#42566A", "star");
         store.SetKey(page, 7, original);
         store.SetKey(page, 10, noAction);
@@ -116,6 +117,7 @@ internal static class GeuttunDeckInspectorChecks
             title.Text = "집중";
             Check(SavedKey(7) == original, "텍스트 입력마다 파일을 쓰지 않습니다.");
             Until(() => SavedKey(7)?.Title == "집중", "400ms 입력 지연 후 저장합니다.");
+            Check(SavedKey(7)?.Look == original.Look, "F2로 이름을 바꿔도 버튼 꾸미기를 유지합니다.");
             title.Text = "집중 메모";
             Until(() => SavedKey(7)?.Title == "집중 메모", "같은 칸에서 다시 멈추면 최신 이름을 저장합니다.");
             Check(SavedKey(7) == original with { Title = "집중 메모" } && SendKey(title, Key.Z, ModifierKeys.Control),

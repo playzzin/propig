@@ -98,9 +98,14 @@ internal sealed partial class GeuttunDeckSnapshots
         finally { TryDelete(temporary); }
     }
 
-    internal void BeforeWrite(bool whileEditing, bool force = false)
+    internal void BeforeWrite(bool whileEditing, bool force = false) => Save(whileEditing,force);
+
+    internal DateTimeOffset SaveNow() => Save(true,true) ??
+        throw new IOException("백업을 확인할 수 없어요. 저장 공간과 폴더 권한을 확인하세요.");
+
+    private DateTimeOffset? Save(bool whileEditing, bool force)
     {
-        if (!File.Exists(filePath)) return;
+        if (!File.Exists(filePath)) return null;
         lock (session)
         {
             var now = clock.GetTimestamp();
@@ -109,11 +114,12 @@ internal sealed partial class GeuttunDeckSnapshots
             {
                 if (session.LastFailure is { } failed)
                 {
-                    if (clock.GetElapsedTime(failed, now) < TimeSpan.FromMinutes(1)) return;
+                    if (clock.GetElapsedTime(failed, now) < TimeSpan.FromMinutes(1)) return null;
                 }
                 else if (session.LastSuccess is { } previous &&
-                    (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return;
+                    (!whileEditing || clock.GetElapsedTime(previous, now) < TimeSpan.FromHours(1))) return null;
             }
+            DateTimeOffset? verified = null;
             try
             {
                 CheckDirectory();
@@ -127,6 +133,12 @@ internal sealed partial class GeuttunDeckSnapshots
                 try
                 {
                     File.Copy(filePath, temporary);
+                    // Never rotate an earlier recovery point until the copy matches.
+                    using (var source = File.OpenRead(filePath))
+                    using (var copy = File.OpenRead(temporary))
+                        if (source.Length != copy.Length ||
+                            !System.Security.Cryptography.SHA256.HashData(source).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(copy)))
+                            throw new IOException("백업 파일이 원본과 다릅니다.");
                     // Persist the creation order separately from the displayed wall time.
                     // Leave a gap even on file systems with coarse time resolution.
                     var writtenAt = wallTime.UtcDateTime;
@@ -135,6 +147,7 @@ internal sealed partial class GeuttunDeckSnapshots
                     File.SetLastWriteTimeUtc(temporary, writtenAt);
                     File.Move(temporary, PathFor(stamp));
                     written = true;
+                    verified = stamp;
                     session.LastSuccess = now;
                     session.LastFailure = null;
                 }
@@ -151,6 +164,7 @@ internal sealed partial class GeuttunDeckSnapshots
                 if (!written) session.LastFailure = now;
                 if (!session.WarningReported) session.WarningPending = true;
             }
+            return verified;
         }
     }
 

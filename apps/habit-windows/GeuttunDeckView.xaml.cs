@@ -125,7 +125,9 @@ internal sealed partial class GeuttunDeckView : UserControl
             }
             else if (e.Key == Key.F2 && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
             {
-                EditSlot(slot, focusName: true);
+                if (!e.IsRepeat && Keyboard.Modifiers == ModifierKeys.Shift && Page?.Keys.GetValueOrDefault(slot) is { } key &&
+                    ProgramTransfer.CanBeButton(key)) QuickEditSlot(slot);
+                else if (!e.IsRepeat) EditSlot(slot, focusName: true);
                 e.Handled = true;
             }
         };
@@ -244,6 +246,31 @@ internal sealed partial class GeuttunDeckView : UserControl
             var editItem = AddMenuItem(menu, SlotName(slot) + " 편집…", () => EditSlot(slot), icon: "\uE70F");
             editItem.InputGestureText = "F2";
             AutomationProperties.SetAutomationId(editItem, "GeuttunDeckEditSlot");
+            if (Page is { IsGroup:false } currentPage && !currentPage.IsReserved(slot) && !currentPage.Keys.ContainsKey(slot))
+            {
+                var workspace = AddMenuItem(menu,"작업 환경 연결…",() =>
+                {
+                    if (menuRevision==revision) PickWorkspace(slot);
+                },icon:"\uE7F4");
+                AutomationProperties.SetAutomationId(workspace,"DeckWorkspaceLink");
+            }
+            if (Page?.Keys.GetValueOrDefault(slot) is { } protectedKey)
+            {
+                var toggle=AddMenuItem(menu,protectedKey.ButtonLocked ? "버튼 잠금 해제" : "버튼 잠금",
+                    () => { if (menuRevision==revision) ToggleKeyLock(slot,protectedKey); }, icon:protectedKey.ButtonLocked ? "\uE785" : "\uE72E");
+                AutomationProperties.SetAutomationId(toggle,"DeckButtonLock");
+                toggle.ToolTip="실행은 유지하고 이동·삭제·덮어쓰기를 막습니다.";
+                if (protectedKey.ButtonLocked)
+                {
+                    editItem.IsEnabled=false;
+                    AddMenuItem(menu,"복사",() => CopyBinding(slot),icon:"\uE8C8");
+                    return;
+                }
+                bool batch = editing && selectedSlots.Contains(slot) && HasMultiSelection;
+                var style = AddMenuItem(menu, batch ? "선택한 키 꾸미기…" : "버튼 꾸미기…",
+                    () => { if (menuRevision == revision) StyleButtons(slot, batch); }, icon: "\uE790");
+                AutomationProperties.SetAutomationId(style, "DeckStyle");
+            }
             if (CanGroupSelection) AddMenuItem(menu, "키 폴더로 만들기", CreateSelectionGroup, icon: "\uE8B7");
             if (editing && selectedSlots.Contains(slot) && HasMultiSelection)
             {
@@ -263,9 +290,23 @@ internal sealed partial class GeuttunDeckView : UserControl
                 };
                 AddMenuItem(menu, "키 이동 준비 (Ctrl+X)", cutFromMenu, icon: "\uE8C6");
             }
+            if (!editing && Page?.Keys.GetValueOrDefault(slot) is { Action: GeuttunDeckActions.Shelf } shelfKey)
+            {
+                var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Edit);
+                var relink = AddMenuItem(menu, "보관함 다시 연결…",
+                    () => LinkShelf(ticket, shelfKey.Icon == "grid", existing: shelfKey), icon: "\uE71B");
+                relink.ToolTip = "이름과 모양은 그대로 두고 이미지나 고정 문구를 다시 선택합니다.";
+                AutomationProperties.SetAutomationId(relink, "DeckRelinkShelf");
+            }
             if (Page?.Keys.GetValueOrDefault(slot) is { } key && ProgramTransfer.CanBeButton(key))
             {
                 var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
+                var quick = AddMenuItem(menu, "빠른 편집…", () =>
+                {
+                    if (SameRegistration(ticket)) QuickEditSlot(slot);
+                }, icon: "\uE8C1");
+                quick.InputGestureText = "Shift+F2";
+                AutomationProperties.SetAutomationId(quick, "DeckQuickEditShortcut");
                 var send = AddMenuItem(menu, "그뚠런처에 추가", () => _ = SendToLauncher(ticket, key), icon: "\uE8FD");
                 AutomationProperties.SetAutomationId(send, "DeckAddToLauncher");
                 send.ToolTip = "런처에 독립된 사본을 만듭니다. 이 키는 그대로 유지합니다.";
@@ -276,6 +317,15 @@ internal sealed partial class GeuttunDeckView : UserControl
             else if (Page?.Keys.GetValueOrDefault(slot) is { Action: GeuttunDeckActions.LauncherGroup } linked)
             {
                 var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Edit);
+                if (linkedChoices.GetValueOrDefault(linked.Target) is { Count:1, Symbol:null })
+                {
+                    var shared = AddMenuItem(menu,"연결된 버튼 편집…",() => RevealLauncherButton(ticket,linked,true), icon:"\uE70F");
+                    shared.ToolTip = "런처와 이 버튼에 연결된 키의 실행 대상 및 이름을 함께 변경합니다.";
+                    AutomationProperties.SetAutomationId(shared,"DeckEditSharedButton");
+                    var detach = AddMenuItem(menu,"독립 버튼으로 전환",() => DetachLauncherButton(ticket,linked), icon:"\uE8C8");
+                    detach.ToolTip = "현재 실행 대상과 그림을 유지하고 이 키만 연결 해제합니다. Ctrl+Z로 되돌릴 수 있습니다.";
+                    AutomationProperties.SetAutomationId(detach,"DeckDetachShortcut");
+                }
                 var reveal = AddMenuItem(menu, "런처에서 보기", () => RevealLauncherButton(ticket, linked), icon: "\uE8A7");
                 reveal.ToolTip = "실행하지 않고 연결된 런처 버튼으로 이동합니다.";
                 AutomationProperties.SetAutomationId(reveal, "DeckShowLauncherLink");
@@ -451,6 +501,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
+        if (warning && announce) (Window.GetWindow(this) as ProPigWindow)?.ReactToEdit(true);
         successTimer.Stop();
         if (!warning && !editing && message.StartsWith('✓')) successTimer.Start();
         if (message.Length == 0) message = RestingStatus();
@@ -512,12 +563,14 @@ internal sealed partial class GeuttunDeckView : UserControl
         });
     }
 
+    private int refreshLinksQueued;
     private void LauncherGroupsChanged(string path)
     {
         if (!string.Equals(store.LinkedLauncher.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
-            Dispatcher.HasShutdownStarted) return;
+            Dispatcher.HasShutdownStarted || Interlocked.Exchange(ref refreshLinksQueued,1) != 0) return;
         Dispatcher.InvokeAsync(() =>
         {
+            Interlocked.Exchange(ref refreshLinksQueued,0);
             if (!IsLoaded || !current()) return;
             linksLoaded = false;
             CloseFinder();
@@ -605,6 +658,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             var name = SlotName(i) + (back ? " · " + BackCaption : reserved ? " · 이전 버전 키 보관 중" :
                 key == null ? EmptyCaption(i) : " · " + LinkedCaption(key, key.Title));
             if (key?.Action == "none") name += " · 동작 없음";
+            if (key?.ButtonLocked == true) name += " · 잠김";
             if (editing && i >= GeuttunDeckGrid.Default.Capacity) name += " · 화면 전용 키";
             AutomationProperties.SetName(button, name);
             var gestures = "";
@@ -705,6 +759,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             return;
         }
         var menu = new ContextMenu { PlacementTarget = PageMenu, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        AddMenuItem(menu, "한눈에 보기 · 순서 변경", () => BrowseLayouts(false), icon:"\uE8A9");
         AddMenuItem(menu, "페이지 추가…", () => EditPageName(owner, null, expected), count < GeuttunDeckStore.MaxPages, "\uE710");
         AddMenuItem(menu, "이름 변경…", () => EditPageName(owner, page, expected), icon: "\uE70F");
         AddMenuItem(menu, "페이지 삭제…", () =>

@@ -29,6 +29,38 @@ internal sealed partial class QuickLauncherView
         ManagerWindow?.Close();
     }
 
+    private void QuickEditShortcut(At at, LauncherGroup group)
+    {
+        if (busy || !Valid(at) || group is not { Workspace:null, Items.Count:1 } ||
+            (ManagerWindow ?? Window.GetWindow(this)) is not { } owner) return;
+        var old = group.Items[0];
+        var original = ProgramTransfer.ItemKey(group.Name,old);
+        SetBusy(true);
+        try
+        {
+            var result = DuoShortcutEditor.Show(owner,original,$"그뚠런처  ·  {group.Slot+1}번",false,
+                () => Valid(at) && owner.IsVisible,PreviewExternal == null ? new GeuttunDeckLauncher(start:start) : null);
+            if (result == null || !Valid(at) || result.Key == original) return;
+            var edited = ProgramTransfer.AsButton(result.Key) with
+            {
+                Title = result.Key.Title == original.Title ? old.Title : result.Key.Title,
+                Extra = old.Extra,
+                Icon = original.Icon == result.Key.Icon && original.Image == result.Key.Image ? old.Icon :
+                    result.Key.Action == "web" ? result.Key.Icon : null,
+                DeckImage = original.Image == result.Key.Image ? old.DeckImage : result.Key.StoredImage
+            };
+            state = RememberEdit(at, () => store.EditItem(at.Revision,group.Id,0,edited,
+                renameButton:result.Key.Title!=original.Title),"빠른 편집");
+            if (edited is { Action:"web", Icon:"globe", DeckImage:null } && WebLogos != null)
+                _ = WebLogos.Get(edited.Target,register:true);
+            RenderGroups();
+            Say("버튼을 저장했어요.",offerUndo:state.Revision!=at.Revision);
+            FocusGroup(group.Id);
+        }
+        catch(Exception e) when (Expected(e)) { Report(at,e); }
+        finally { if (at.Lifetime == lifetime) SetBusy(false); }
+    }
+
     private void EditGroup(At at, LauncherGroup group)
     {
         if (busy || !Valid(at)) return;
@@ -154,6 +186,7 @@ internal sealed partial class QuickLauncherView
         var target = Field("항목 대상", original.Target);
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
+        CheckBox? repairOthers = null;
         if (original.Action is "app" or "file" or "folder")
         {
             void Browse()
@@ -169,6 +202,16 @@ internal sealed partial class QuickLauncherView
                 catch (Exception error) when (Expected(error)) { Report(at, error); }
             }
             form.Children.Add(Command("새 경로 선택…", "QuickLauncherReconnect", "선택한 뒤 저장하면 경로를 바꿉니다.", Browse));
+            int otherCount = state?.Groups.Count(g => g.Id != group.Id && g.Workspace == null &&
+                g.Items.Any(i => QuickLauncherStore.SameTarget(i, original))) ?? 0;
+            if (otherCount > 0 && group.Workspace == null)
+            {
+                repairOthers = Identify(new CheckBox { Content = $"같은 경로 {otherCount}개도 함께 변경", MinHeight = 38,
+                    VerticalContentAlignment = VerticalAlignment.Center, Foreground = Colors.SheetInk,
+                    ToolTip = "이 프로필의 같은 종류만 변경합니다. 이름과 그림은 유지합니다." },
+                    "LauncherRepairMatching", "같은 경로 함께 변경");
+                form.Children.Add(repairOthers);
+            }
             if (repair) Dispatcher.InvokeAsync(Browse, DispatcherPriority.ContextIdle);
         }
         string? iconId = original.Icon;
@@ -212,7 +255,9 @@ internal sealed partial class QuickLauncherView
                     Title = title, Icon = next.Action == "web" ? (original.Action == "web" ? iconId : "globe") : null,
                     DeckImage = choseIcon ? null : next.Action == original.Action && original.DeckImage != null ? original.DeckImage : next.DeckImage
                 };
-                state = RememberEdit(at, () => store.EditItem(at.Revision, group.Id, index, edited), "항목을 변경했어요.");
+                state = RememberEdit(at, () => store.EditItem(at.Revision, group.Id, index, edited,
+                    repairMatches: repairOthers?.IsChecked == true,
+                    renameButton: group.Name == original.Title), "항목을 변경했어요.");
                 if (edited is { Action: "web", Icon: "globe", DeckImage: null } && WebLogos != null &&
                     (choseIcon || original.Target != edited.Target))
                     _ = WebLogos.Get(edited.Target, register: true);

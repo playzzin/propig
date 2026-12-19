@@ -35,7 +35,7 @@ internal sealed class GeuttunShelfClipboard : IDisposable
 
     private nint OnMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message != UpdateMessage || stopped || !enabled()) return 0;
+        if (message != UpdateMessage || stopped || DuoPrivacy.Current.Active || !enabled()) return 0;
         var sequence = GetClipboardSequenceNumber();
         if (pending == sequence) return 0;
         pending = sequence;
@@ -49,7 +49,7 @@ internal sealed class GeuttunShelfClipboard : IDisposable
     private void ReadAfterNotification(object? sender, EventArgs args)
     {
         retry.Stop();
-        if (stopped || !enabled() || pending != GetClipboardSequenceNumber() || !IsClipboardFormatAvailable(UnicodeText)) return;
+        if (stopped || DuoPrivacy.Current.Active || !enabled() || pending != GetClipboardSequenceNumber() || !IsClipboardFormatAvailable(UnicodeText)) return;
         if (!OpenClipboard(0))
         {
             if (++attempts < 5)

@@ -270,7 +270,7 @@ internal sealed partial class GeuttunDeckView
         if (phase != "busy") keyLight.Start();
     }
 
-    private async Task RunXL(PressSource press, GeuttunDeckStep? step, string? variant)
+    private async Task RunXL(PressSource press, GeuttunDeckStep? step, string? variant, bool fresh = false)
     {
         if (state == null) return;
         var generation = revision;
@@ -287,7 +287,10 @@ internal sealed partial class GeuttunDeckView
         try
         {
             var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
-            var observation = new GeuttunDeckStore.LaunchObservation();
+            var observation = new GeuttunDeckStore.LaunchObservation
+            {
+                Reuse = !fresh && step == null && !press.Trial && DirectApp(key) && LauncherActivity.Assisted(store.LinkedLauncher)
+            };
             // Only a direct deck press can use the private shelf, never a sequence or remote command.
             var pending = step == null && action == GeuttunDeckActions.Shelf
                 ? ShelfHost.Content is GeuttunShelfPanel panel
@@ -322,6 +325,7 @@ internal sealed partial class GeuttunDeckView
                 return;
             }
             var closed = !warning && CloseGroupAfterRun(latest, press);
+            if (!warning && !press.Trial && step == null) DuoUseHistory.Mark(store.LinkedLauncher.FilePath,key);
             if (turn && !warning && !closed) { state = latest; Display(); }
             if (!closed && (!turn || warning || variant != null && Page?.Id == press.Page))
                 Light(source, warning ? "warning" : "ok");
@@ -624,6 +628,18 @@ internal sealed partial class GeuttunDeckView
                 }
                 ((SlotButton)buttons[slot]).Caption = caption;
             }
+            if (key.Look is { } look && !SystemParameters.HighContrast)
+                Decorate(grid, ((SlotButton)buttons[slot]).Caption, look, scale);
+            if (key.ButtonLocked)
+            {
+                var padlock=new Border { Margin=new(3), CornerRadius=new(5), Padding=new(3), IsHitTestVisible=false,
+                    HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
+                    Child=new TextBlock { FontFamily=new FontFamily("Segoe MDL2 Assets"),Text="\uE72E",FontSize=10 } };
+                padlock.SetResourceReference(Border.BackgroundProperty,"GeuttunBrushSurfaceRaised");
+                Grid.SetColumnSpan(padlock,2);
+                if (editing) padlock.Margin=new(18,2,2,2);
+                grid.Children.Add(padlock);
+            }
         }
         if (editing && keySize > 0)
         {
@@ -659,7 +675,7 @@ internal sealed partial class GeuttunDeckView
         }
         if(!editing && key is { Action:"app" or "launcher-group" })
             LauncherActivity.Badge(grid,buttons[slot],store.LinkedLauncher,key.Action=="app"?key.Target:null,
-                key.Action=="launcher-group"?key.Target.Split('/').Last():null,disconnected);
+                key.Action=="launcher-group"?key.Target.Split('/').Last():null,disconnected,deck:true);
         return grid;
     }
 }

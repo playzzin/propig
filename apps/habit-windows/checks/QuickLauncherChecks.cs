@@ -26,6 +26,8 @@ internal static partial class QuickLauncherChecks
     {
         if (args is ["--quick-launcher"]) Run();
         else if (args is ["--program-library"]) RunLibrary();
+        else if (args is ["--duo"]) RunScenario("--duo-child", 90_000);
+        else if (args is ["--duo-child"]) Native(CheckDuo);
         else if (args is ["--program-library-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, library: true));
         else if (args is ["--launcher-clipboard"]) RunClipboard();
         else if (args is ["--launcher-clipboard-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, clipboard: true));
@@ -56,6 +58,7 @@ internal static partial class QuickLauncherChecks
         RunShortcutDrop();
         RunClipboard();
         RunLibrary();
+        RunScenario("--duo-child", 90_000);
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
         RunDock();
         RunSkins();

@@ -34,7 +34,8 @@ internal sealed partial class QuickLauncherView
             Owner = owner, Title = "그뚠 런처 · 바로가기", WindowStyle = WindowStyle.None, AllowsTransparency = true,
             Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height,
             Width = 290, MinWidth = 140, ShowInTaskbar = false, ShowActivated = true, Top = owner.Top, Left = owner.Left,
-            WindowStartupLocation = WindowStartupLocation.Manual, SnapsToDevicePixels = true
+            WindowStartupLocation = WindowStartupLocation.Manual, SnapsToDevicePixels = true,
+            Template = (ControlTemplate)FindResource("QuickLauncherSheetFrame")
         };
         Identify(surface, "QuickLauncherManager", "그뚠 런처 옆창");
         ManagerWindow = surface;
@@ -311,8 +312,21 @@ internal sealed partial class QuickLauncherView
         badge.SetResourceReference(Border.BackgroundProperty, "QrAccent");
         badge.VerticalAlignment = VerticalAlignment.Center;
         info.Children.Add(badge);
-        info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
+        if (group is { Workspace:null, Items.Count:1 })
+        {
+            var quick = Command("빠른 편집", "LauncherQuickEditShortcut", "이름 · 그림 · 실행 대상 (Shift+F2)",
+                () => { if (groups.IsAncestorOf(card) && !titleCard.RenamePending) QuickEditShortcut(at,group); });
+            quick.Padding = new(4,2,4,2);
+            quick.MinHeight = 44;
+            info.Children.Add(quick);
+        }
+        else info.Children.Add(Label(group.Items.Count > 0 ? $"바로가기 {group.Items.Count}개" : "빈 실행 그룹", 11, "HabitMuted"));
         list.Children.Add(info);
+        var lockToggle=Command(group.ButtonLocked ? "버튼 잠금 해제" : "버튼 잠금", "LauncherButtonLock",
+            "이동·삭제·덮어쓰기 방지", () => { if (groups.IsAncestorOf(card)) ToggleGroupLock(at,group); });
+        lockToggle.MinHeight=38;
+        lockToggle.Margin=new(0,0,0,6);
+        list.Children.Add(lockToggle);
         var links = new Grid { Margin = new(-2, 0, -2, 7) };
         list.Children.Add(links);
         void Link(string title, string id, string hint, Action click, bool narrow = false)

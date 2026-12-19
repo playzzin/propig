@@ -15,6 +15,12 @@ internal sealed record GeuttunDeckKey(string Title, string Action, string Target
     [JsonConstructor]
     private GeuttunDeckKey() : this(null!, null!, null!, null!, null!) { }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ButtonLocked { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeckLook? Look { get; init; }
+
     [JsonIgnore]
     public string? Image
     {
@@ -149,9 +155,13 @@ internal sealed partial class GeuttunDeckStore
             string? profile = null;
             var reserved = historyKeys ?? [];
             Action? protect = null;
+            List<ProtectedKey>? locked = null;
             void Inspect(GeuttunDeckState state)
             {
                 ValidateProfiles(state);
+                // History restores complete keys, including gestures hidden by the current catalog.
+                // Compare like for like on both sides of the edit.
+                if (change != null) locked = LockedButtons(state);
                 ProjectInstalledKeys(state, change == null ? historyKeys : reserved);
             }
             void Update(GeuttunDeckState state)
@@ -160,13 +170,10 @@ internal sealed partial class GeuttunDeckStore
                 var oldVersion = state.Version;
                 var oldGrid = GeuttunDeckGrid.For(state);
                 var oldPin = GeuttunDeckGrid.Pinned(state);
-                // Use the file ID and Windows change time to reuse the last verified fingerprint.
-                // Fall back to hashing when the file system cannot report a change time.
+                // Do not attach new edits to a journal for different bytes, even on a coarse clock.
                 // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
                 if (history.Profile != null && ((!keepProfileHistory && history.Profile != profile) || beforeRead == null ||
-                    beforeRead != history.Revision || !HistoryFileMatches() || history.Fingerprint == null ||
-                    (!replayingHistory && beforeRead.Value.Identity is not { Changed: not 0 } &&
-                        history.Fingerprint != ReadFileFingerprint())))
+                    beforeRead != history.Revision || !HistoryFileMatches()))
                 {
                     if (replayingHistory) throw StaleHistory();
                     history.Clear();
@@ -188,6 +195,7 @@ internal sealed partial class GeuttunDeckStore
                 // If the owner populated that slot, the new key takes its place.
                 foreach (var key in reserved)
                     if (key.Unchanged) key.Keys[key.Slot] = key.Original;
+                CheckLockedButtons(locked, state);
                 MarkExtensions(state);
                 ValidateProfiles(state);
                 bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
@@ -197,7 +205,7 @@ internal sealed partial class GeuttunDeckStore
                     snapshots.ProtectUpgrade(oldVersion, state.Version, ValidatedVersion);
                     snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
                     // A replay must still match the original bytes after validation and backup.
-                    if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
+                    if (replayingHistory && !HistoryFileMatches())
                         throw StaleHistory();
                 };
             }
@@ -224,6 +232,13 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
+    internal DateTimeOffset BackupNow()
+    {
+        DateTimeOffset stamp = default;
+        file.ReadOrUpdate(() => throw new InvalidOperationException("버튼을 먼저 저장하면 백업할 수 있어요."),
+            inspect: saved => { ValidateProfiles(saved); stamp = snapshots.SaveNow(); });
+        return stamp;
+    }
     internal void OpenBackupFolder() => snapshots.OpenFolder();
 
     private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
@@ -315,7 +330,7 @@ internal sealed partial class GeuttunDeckStore
             // A selection batch names what the user asked for, even when some keys were already equal.
             return label ?? BatchLabel(kind, changes, keys);
         }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup,
-            protectedSlots: reserved);
+            protectedSlots: reserved, forceSnapshot: !restoring && changes.Count(c => c.Expected != null && c.Value != c.Expected) > 1);
     }
 
     private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,

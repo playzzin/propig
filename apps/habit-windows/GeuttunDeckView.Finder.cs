@@ -37,7 +37,20 @@ internal sealed partial class GeuttunDeckView
     private bool CanLocate => IsLoaded && current() && !InWidgetSettings && !editorDialogOpen &&
         !RegistrationInProgress && !launching && !IsSequenceRunning && moving == null && Page != null;
 
-    private void OpenFinder()
+    internal void QuickSearch(Action? dismiss = null)
+    {
+        if (FinderPopup.IsOpen) { CloseFinder(); dismiss?.Invoke(); return; }
+        if (editing || !CanVisitShelf || !CanLocate) return;
+        var shelf = VisibleShelf;
+        if (shelf.HasValue) ReturnToKeys();
+        OpenFinder(smart:true, cancel:() =>
+        {
+            if (shelf is bool images) VisitShelf(images);
+            dismiss?.Invoke();
+        });
+    }
+
+    private void OpenFinder(bool smart = false, Action? cancel = null)
     {
         if (!CanLocate || IsXLDropDownOpen || !FlushInspectorEdit() || state == null || Page == null) return;
         var from = Page.Id;
@@ -50,7 +63,7 @@ internal sealed partial class GeuttunDeckView
         var focus = Keyboard.FocusedElement as UIElement;
         var openedAt = revision;
         DeckFinder? finder = null;
-        finder = new DeckFinder(matches, name, Accept, store.LinkedLauncher, () => CanLocate && openedAt == revision);
+        finder = new DeckFinder(matches, name, Accept, store.LinkedLauncher, () => CanLocate && openedAt == revision, smart:smart);
         var work = host?.MonitorWorkArea() ?? SystemParameters.WorkArea;
         finder.Width = Math.Min(work.Width, Math.Clamp(ActualWidth - 8, 336, 456));
         finder.MaxHeight = Math.Clamp(work.Height - 16, 195, 460);
@@ -66,6 +79,7 @@ internal sealed partial class GeuttunDeckView
             if (match == null)
             {
                 if (focus?.Focus() != true) FindKey.Focus();
+                cancel?.Invoke();
                 return;
             }
             if (match.ShelfEntry != null) { FromFinder(match, false); return; }

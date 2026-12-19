@@ -19,7 +19,7 @@ internal sealed partial class QuickLauncherView
     private int inputSession = 1;
     private int launchGeneration;
     private bool resettingInput;
-    private bool DockInputBlocked => inputSuspended || resettingInput;
+    private bool DockInputBlocked => inputSuspended || resettingInput || DuoPrivacy.Current.Active;
 
     private void AttachInputMonitor()
     {
@@ -159,7 +159,7 @@ internal sealed partial class QuickLauncherView
     private bool TryRefreshNotice(string message, bool warning)
     {
         // Only reuse a passive message. Controls with buttons or a countdown own their lifetime.
-        if (busy && warning || knobGroup != null || !IsVisible || dockFolded || dockStatus == null ||
+        if (DuoPrivacy.Current.Active || busy && warning || knobGroup != null || !IsVisible || dockFolded || dockStatus == null ||
             notification is not { IsOpen: true, IsHitTestVisible: false, Child: Border frame } || noticeTimer == null)
             return false;
         var text = frame.Child switch

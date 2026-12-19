@@ -198,9 +198,11 @@ internal static partial class GeuttunDeckEditorFlowChecks
             }
             var menu = Open();
             Capture(menu, "xl-character.png");
+            var shortcuts = Visuals<Button>(menu).Select(AutomationProperties.GetAutomationId)
+                .Where(id => id.StartsWith("Deck")).OrderBy(id => id, StringComparer.Ordinal);
             Check(Visuals<Button>(menu).Count(b => AutomationProperties.GetAutomationId(b).StartsWith("XLCharacter-")) == 6 &&
-                !Visuals<DeckPreferences>(menu).Any() && !Visuals<Button>(menu).Any(b => AutomationProperties.GetAutomationId(b).StartsWith("Deck")),
-                "The character picker only changes the title character.");
+                !Visuals<DeckPreferences>(menu).Any() && shortcuts.SequenceEqual(["DeckFaceFind", "DeckFaceOptions"]),
+                "The character picker must have six poses and exactly two shortcuts, without embedding the settings panel.");
             var stale = Id<Button>(menu, "XLCharacter-geuttun-rest");
             Press(Id<Button>(menu,"XLCharacter-geuttun-wave")); Pump();
             Check(placement.Window.XlCharacter == "geuttun-wave" && image.Source == QuickLauncherCompanion.Portrait("geuttun-wave"),

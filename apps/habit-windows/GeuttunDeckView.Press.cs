@@ -51,7 +51,7 @@ internal sealed partial class GeuttunDeckView
         store.SourceKeyMatches(state, source.Profile, source.Page, source.Slot, source.Key);
 
     private bool TrackContact(PressSource source, bool pointer) =>
-        (pointer && source.Key.Hold != null) || source.Key.Double != null || sequenceRun?.Source == source;
+        (pointer && (source.Key.Hold != null || DirectApp(source.Key))) || source.Key.Double != null || sequenceRun?.Source == source;
 
     private void WirePressLogic(Button button, int slot)
     {
@@ -203,11 +203,11 @@ internal sealed partial class GeuttunDeckView
         var canceled = CancelSequenceFrom(source);
         var firstTap = canceled ? null : TakeDoubleTap(source);
         var contact = new PressContact(source, firstTap, canceled || !SamePressSource(source));
-        if (!contact.Consumed && pointer && source.Key.Hold is { } step) _ = WaitForHold(contact, step);
+        if (!contact.Consumed && pointer && (source.Key.Hold != null || DirectApp(source.Key))) _ = WaitForHold(contact, source.Key.Hold);
         return contact;
     }
 
-    private async Task WaitForHold(PressContact contact, GeuttunDeckStep step)
+    private async Task WaitForHold(PressContact contact, GeuttunDeckStep? step)
     {
         using var timer = new CancellationTokenSource();
         contact.HoldTimer = timer;
@@ -217,7 +217,8 @@ internal sealed partial class GeuttunDeckView
             if (timer.IsCancellationRequested || contact.Released || contact.Consumed || !SamePressSource(contact.Source)) return;
             contact.Consumed = true;
             RemovePendingTap(contact.Source.Slot);
-            Activate(contact.Source, step, "길게");
+            if (step != null) Activate(contact.Source, step, "길게");
+            else await AppWindowMenu(contact.Source);
         }
         catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
         finally { contact.HoldTimer = null; }
