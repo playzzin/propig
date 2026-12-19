@@ -140,8 +140,9 @@ function mountPlanner(app, picture, condition) {
   const noteDate=d=>textOf(dateOf(d))+' ('+weekdays[dateOf(d).getDay()]+')';
   function ingest(){
     const board=data.board;
-    tasks=data.todo.items.filter(t=>t.day===today||!t.day).map(t=>({...t,done:data.todo.done.includes(t.day+'/'+t.key)}))
-      .sort((a,b)=>Number(a.done)-Number(b.done)||Number(!a.day)-Number(!b.day));
+    // Today's list holds only tasks due today. Undated Google tasks stay in Google and are not shown here.
+    tasks=data.todo.items.filter(t=>t.day===today).map(t=>({...t,done:data.todo.done.includes(t.day+'/'+t.key)}))
+      .sort((a,b)=>Number(a.done)-Number(b.done));
     notes=board.items.filter(i=>i.kind==='note').sort((a,b)=>Number(b.pin)-Number(a.pin));
     habits=board.items.filter(i=>i.kind==='habit');
     checks=new Set(board.checks);
@@ -961,7 +962,7 @@ function mountPlanner(app, picture, condition) {
         const day=state.view==='agenda'?textOf(dateOf(item.day))+' · ':'';
         subtitle=day+(item.remote?item.holiday?'공휴일':'Google 캘린더':data.todo.signed?'Google 전송 대기':'이 PC')+(lead>=0?(lead?' · '+lead+'분 전 알림':' · 시작 알림'):'');
       }
-      if(kind==='task')subtitle=(!item.day?'날짜 없음 · ':'')+(item.dirty&&(data.todo.signed||item.external)?'Google 전송 대기':item.provider||'이 PC');
+      if(kind==='task')subtitle=item.dirty&&(data.todo.signed||item.external)?'Google 전송 대기':item.provider||'이 PC';
       if(kind==='note')read.append(icon(item.pin?'pin':'sticky-note'));
       read.append(caption(item.title,subtitle),icon(item.remote&&!(item.edit&&data.todo.signed)||item.attempt?'chevron-right':'pencil'));line.append(read);body.append(line);
     }

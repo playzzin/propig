@@ -82,7 +82,7 @@ internal static class TaskMerge
             if(state.Checked(row))result.done.Add(row.day+"/"+row.key);
         }
         foreach(var x in all.Values){
-            // Undated tasks show under today, so drop them the day after they are finished.
+            // Undated tasks have no day to age out by, so drop them the day after they are finished.
             if(x.day==""&&x.completed&&x.finished is {} end&&string.CompareOrdinal(end.LocalDateTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),today)<0)continue;
             var local=Imported(x,keymap.GetValueOrDefault(x.Uid));
             result.items.Add(local);

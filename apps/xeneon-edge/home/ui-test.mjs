@@ -500,6 +500,8 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   const linked=structuredClone(brief);
   Object.assign(linked.todo,{link:'linked',signed:true,hasClient:true,waiting:0});
   Object.assign(linked.todo.items[0],{external:true,provider:'내 할 일'});
+  // An undated Google task is not one of today's tasks. It is neither listed nor counted.
+  linked.todo.items.push({key:'f'.repeat(32),day:'',title:'날짜 없는 할 일',external:true,provider:'내 할 일'});
   Object.assign(linked.calendar.events[0],{id:'own',edit:true});
   linked.calendar.events.push({start:today+'T15:00:00+09:00',end:today+'T16:00:00+09:00',key:'e'.repeat(24),title:'초대받은 모임'});
   linked.board.items=[{kind:'reminder',id:'r1',title:'일정',lead:10,link:'c'.repeat(24)},{kind:'note',id:'n1',title:'주말 산책 코스 찾아보기',pin:true},{kind:'habit',id:'h1',title:'물 마시기',day:today,days:'1111111',on:true},
@@ -512,6 +514,8 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await send({type:'page',page:4,id:3});await send({type:'page',page:1,id:4});await send(linked);
   assert.equal(await label('#h-link'),'Google 연결됨');assert.match(await label('#h-syncstamp'),/^Google 09:15 갱신/);
   await tap('[data-open=tasks]');assert.match(await label('#hub-content'),/내 할 일/);
+  assert.doesNotMatch(await label('#hub-content'),/날짜 없/);await count('#hub-content .hub-line',2);
+  assert.match(await label('[data-open=tasks]'),/1 \/ 2/);
   await byName('주간 계획 정리');assert.match(await label('#h-origin'),/Google 할 일에 저장/);
   await page.fill('#h-text','주간 계획 완성');await tap('#h-save');
   assert.equal((await answer('list','rename')).title,'주간 계획 완성');await count('#h-edit[hidden]',1);
