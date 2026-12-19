@@ -36,18 +36,26 @@
                     <Path Width="12" Height="12" StrokeThickness="1.5" Stroke="{DynamicResource HabitText}" Data="M1,1 L11,11 M1,11 L11,1"/>
                 </Button>
             </Grid>
-            <DockPanel Grid.Row="1" Margin="0,10,0,7">
+            <StackPanel Grid.Row="1" Margin="0,8,0,5">
+            <DockPanel>
                 <Button x:Name="Everything" Style="{DynamicResource XlNavigation}" Content="전체"/>
                 <Button x:Name="PageFilter" Style="{DynamicResource XlNavigation}" Content="페이지"/>
                 <Button x:Name="Favorites" Style="{DynamicResource XlNavigation}" Content="즐겨찾기" ToolTip="현재 프로필에서 별표한 항목"/>
                 <Button x:Name="Review" Style="{DynamicResource XlNavigation}" Content="점검"
-                        ToolTip="같은 대상, 경로 확인, 동작 미설정, 연결 오류, 배열 밖의 키"/>
+                        ToolTip="복구할 경로와 끊긴 연결을 먼저 보여 줍니다. 다른 프로필이나 다른 키 페이지에서 다시 쓰는 앱은 중복으로 세지 않습니다."/>
                 <Button x:Name="Scope" Style="{DynamicResource XlNavigation}" Content="전체 프로필"
                         ToolTip="런처와 그뚠뎃의 모든 프로필 검색 · 선택 항목 실행 Ctrl+Enter" />
                 <TextBlock x:Name="Count" FontSize="11.5" Foreground="{DynamicResource HabitMuted}"
                            TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            AutomationProperties.LiveSetting="Polite" Margin="3,0"/>
             </DockPanel>
+            <DockPanel x:Name="HistoryRow" Visibility="Collapsed" Margin="0,4,0,0">
+                <Button x:Name="Recent" Content="최근 실행" Style="{DynamicResource XlNavigation}"/>
+                <Button x:Name="Frequent" Content="자주 사용" Style="{DynamicResource XlNavigation}"/>
+                <Button x:Name="ClearRecent" Content="기록 지우기" HorizontalAlignment="Right" Style="{DynamicResource XlNavigation}"
+                        ToolTip="이 PC에서 두 앱을 켠 뒤 실행한 기록만 지웁니다. 버튼과 즐겨찾기는 유지됩니다."/>
+            </DockPanel>
+            </StackPanel>
             <ListBox x:Name="Results" Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0"
                      AutomationProperties.Name="찾기 결과" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
@@ -116,6 +124,13 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding NeedsReview}" Value="True">
                                 <Setter TargetName="Warning" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NeedsRepair}" Value="True">
+                                <Setter TargetName="Warning" Property="Foreground" Value="{DynamicResource GeuttunBrushStatusError}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Linked}" Value="True">
+                                <Setter TargetName="Warning" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Warning" Property="Foreground" Value="{DynamicResource HabitMint}"/>
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>

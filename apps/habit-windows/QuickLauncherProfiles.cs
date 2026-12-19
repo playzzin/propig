@@ -9,6 +9,7 @@ internal sealed record LauncherProfile(string Id, string Name)
     internal string Layout { get; init; } = QuickLauncherStore.DefaultLayout;
     internal string? Mascot { get; init; }
     internal int GroupCount { get; init; }
+    internal LauncherItem? PreviewItem { get; init; }
     internal IReadOnlyList<string> Apps { get; init; } = [];
 }
 
@@ -112,14 +113,18 @@ internal sealed partial class QuickLauncherStore
             if (recording is { } request && ReferenceEquals(this, request.Owner)) request.Capture(data);
             int previous = data.Version;
             var before = Active(data);
+            var priorCount = before.Groups.Sum(g=>g.Items.Count);
             var layout = (before.Id, before.Layout, before.ButtonCount);
+            var protectedGroups = LockedButtons(data);
             if (!(changed = edit!(data))) return;
+            CheckLockedButtons(protectedGroups,data);
             if (data.Revision == long.MaxValue) throw new InvalidDataException("빠른 실행의 저장 버전을 갱신할 수 없습니다.");
             data.Version = 2;
             data.Revision++;
             ValidateProfiles(data);
             var after = Active(data);
-            bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount);
+            bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount) ||
+                priorCount - after.Groups.Sum(g=>g.Items.Count) > 1;
             protect = () =>
             {
                 verifyDeck?.Invoke();
@@ -152,7 +157,8 @@ internal sealed partial class QuickLauncherStore
             {
                 SourcePath = FilePath, SourceProof = written ?? Proof(saved, source), ActiveProfileId = active.Id,
                 Profiles = saved.Profiles!.Select(p => new LauncherProfile(p.Id, p.Name)
-                    { Layout = p.Layout, Mascot = p.Mascot, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [] }).ToArray(),
+                    { Layout = p.Layout, Mascot = p.Mascot, GroupCount = p.Groups.Count, Apps = p.LinkedApps?.ToArray() ?? [],
+                      PreviewItem = p.Groups.Find(g=>g.Items.Count!=0)?.Items[0] }).ToArray(),
                 AppSwitchPaused = saved.AppSwitchPaused, ManualProfileId = saved.ManualProfileId,
                 Layout = active.Layout, ButtonCount = active.ButtonCount, ProfileMascot = active.Mascot
             };

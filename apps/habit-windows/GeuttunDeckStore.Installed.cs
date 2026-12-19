@@ -27,8 +27,8 @@ internal sealed partial class GeuttunDeckStore
         }
     }
 
-    // The editor sees only installed actions. A visual edit must also change
-    // the original, otherwise the old gestures vanish on the next write.
+    // Apply appearance edits and shelf relinks to the full key too. The editor
+    // cannot see retired gestures and must not erase them on these changes.
     private static void PreserveAppearanceEdits(List<ReservedDeckKey> bindings)
     {
         for (int i = 0; i < bindings.Count; i++)
@@ -36,12 +36,14 @@ internal sealed partial class GeuttunDeckStore
             var entry = bindings[i];
             if (entry.Unchanged || !entry.Keys.TryGetValue(entry.Slot, out var edited)) continue;
             if (entry.Visible == null) throw ReservedSlot(entry.Slot);
-            GeuttunDeckKey WithAppearance(GeuttunDeckKey key) => key with
+            GeuttunDeckKey WithEdits(GeuttunDeckKey key) => key with
             {
-                Title = edited.Title, Color = edited.Color, Icon = edited.Icon, StoredImage = edited.StoredImage
+                Target = key.Action == GeuttunDeckActions.Shelf ? edited.Target : key.Target,
+                Title = edited.Title, Color = edited.Color, Icon = edited.Icon, StoredImage = edited.StoredImage,
+                Look = edited.Look, ButtonLocked = edited.ButtonLocked
             };
-            if (WithAppearance(entry.Visible) == edited)
-                bindings[i] = entry with { Visible = edited, Original = WithAppearance(entry.Original) };
+            if (WithEdits(entry.Visible) == edited)
+                bindings[i] = entry with { Visible = edited, Original = WithEdits(entry.Original) };
         }
     }
 

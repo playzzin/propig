@@ -48,7 +48,11 @@ internal sealed partial class QuickLauncherView
         }
         Shortcut("바로가기 추가", "Ctrl+N");
         Shortcut("통합 검색 · 보관함 찾기", "Ctrl+K");
+        Shortcut("빠른 실행 · 복사", GeuttunXLSummonHotkey.SearchShortcut);
+        Shortcut("개인정보 보호 · 해제", GeuttunXLSummonHotkey.PrivacyShortcut);
         Shortcut("버튼 편집", "F2");
+        Shortcut("단일 버튼 빠른 편집", "Shift+F2");
+        Shortcut("그뚠이 두 번 클릭 · 길게 누르기", "찾기 · 설정");
         Shortcut("복사 · 이동 준비", "Ctrl+C · Ctrl+X");
         Shortcut("빈칸에 붙여넣기", "Ctrl+V");
         Shortcut("버튼 비우기", "Delete");

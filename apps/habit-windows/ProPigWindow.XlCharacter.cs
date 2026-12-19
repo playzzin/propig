@@ -39,7 +39,9 @@ internal sealed partial class ProPigWindow
         face.CommandParameter = face;
         face.ToolTip = ShowHeaderCharacter ? "그뚠이 표정 바꾸기" : "그뚠이 표시";
         AutomationProperties.SetName(face, (string)face.ToolTip);
-        AutomationProperties.SetHelpText(face, "클릭하면 표정을 고르고, 끌면 위젯을 이동합니다.");
+        const string gestures = "클릭 · 표정과 메뉴    두 번 클릭 · 찾기\n길게 누르기 · 설정    끌기 · 창 이동";
+        AutomationProperties.SetHelpText(face,gestures);
+        if (ShowHeaderCharacter) face.ToolTip=gestures;
         face.ApplyTemplate();
         if (face.Template?.FindName("Character", face) is Image image &&
             QuickLauncherCompanion.Portrait(XlPose) is { } portrait)
@@ -90,6 +92,13 @@ internal sealed partial class ProPigWindow
             chip.SetResourceReference(StyleProperty, "XlChip");
             chip.SetResourceReference(BackgroundProperty, "DeckLauncherSlot");
             AutomationProperties.SetAutomationId(chip, id);
+            AutomationProperties.SetName(chip,text);
+            var glyph = id switch
+            {
+                "DeckScreens" => "\uE7F4", "DeckOpenLauncher" => "\uE8A7", "DeckProfiles" => "\uE8B7",
+                "DeckFaceFind" => "\uE721", _ => "\uE713"
+            };
+            GeuttunQuickAdd.Tile(chip,text,glyph);
             chip.Click += (_, _) =>
             {
                 if (!Current() || deck != CurrentDeck) return;
@@ -101,6 +110,12 @@ internal sealed partial class ProPigWindow
         if (character)
         {
             focus = AddPoses(form, Current, () => popup.IsOpen = false);
+            if (deck is { InWidgetSettings:false } && !IsWidgetCollapsed)
+            {
+                Section("빠른 메뉴");
+                ActionChip("DeckFaceFind","찾기",deck.SearchFromCharacter);
+                ActionChip("DeckFaceOptions","빠른 설정",()=>OpenDeckTools((Button)face));
+            }
         }
         else
         {
@@ -116,6 +131,10 @@ internal sealed partial class ProPigWindow
                 Section("연결");
                 ActionChip("DeckScreens", "실행 모니터", () => deck.ShowScreens(true));
                 ActionChip("DeckOpenLauncher", "그뚠런처 열기", deck.OpenLinkedLauncher);
+                ActionChip("DeckSmartSearch", "빠른 실행", () => deck.QuickSearch());
+                ActionChip("DeckWindowTools", "실행 상태 · 창", deck.WindowOptions);
+                ActionChip("DeckWorkspaces", "작업 환경", () => deck.PickWorkspace());
+                ActionChip("DeckPrivacy", "개인정보 보호", DuoPrivacy.Current.Hide);
                 Section("관리");
                 ActionChip("DeckProfiles", "프로필 · 백업", () => deck.ShowProfileMenu(face));
                 ActionChip("DeckAllSettings", "전체 설정", () => WidgetSettingsCommand.Execute(WidgetSettingsTab.Display, this));

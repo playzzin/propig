@@ -78,6 +78,16 @@ internal static class GeuttunQuickAdd
             throw new InvalidOperationException("기존 키와 같은 종류의 앱, 파일 또는 폴더를 선택해 주세요.");
         return original with { Target = replacement.Target };
     }
+
+    internal static GeuttunDeckSlotChange[] Repairs(IReadOnlyDictionary<int, GeuttunDeckKey> keys, int slot,
+        GeuttunDeckKey replacement)
+    {
+        var original = keys[slot];
+        var id = ProgramLibrary.Identity(original) ?? throw new InvalidOperationException("원래 경로를 확인할 수 없어요.");
+        return keys.Where(k => ProgramLibrary.Identity(k.Value) == id)
+            .OrderByDescending(k => k.Key == slot).ThenBy(k => k.Key)
+            .Select(k => new GeuttunDeckSlotChange(k.Key, k.Value, Reconnect(k.Value, replacement))).ToArray();
+    }
 }
 
 internal sealed partial class GeuttunDeckView
@@ -89,7 +99,29 @@ internal sealed partial class GeuttunDeckView
         if (IsLoaded && current()) openWidget(WidgetEntry.QuickLauncher.Id);
     }
 
-    private void RevealLauncherButton(RegisterAt at, GeuttunDeckKey key)
+    private void DetachLauncherButton(RegisterAt at, GeuttunDeckKey linked)
+    {
+        if (!SameRegistration(at) || Page?.Keys.GetValueOrDefault(at.Slot) != linked ||
+            !LauncherGroupChoice.Valid(linked.Target) || !FlushInspectorEdit()) return;
+        WithFeedback(() =>
+        {
+            var ids = linked.Target.Split('/');
+            var profile = store.LinkedLauncher.LinkedProfile(ids[0]);
+            var group = profile.Groups.FirstOrDefault(g => g.Id == ids[1]);
+            if (group is not { Workspace:null, Items.Count:1 })
+                throw new InvalidOperationException("연결된 앱이 변경됐어요. 런처에서 확인하세요.");
+            var item = ProgramTransfer.AsKey(ids[0],group);
+            var independent = linked with { Action=item.Action, Target=item.Target, Title=item.Title,
+                Icon=item.Icon, StoredImage=linked.StoredImage ?? item.StoredImage };
+            if (CommitSlotChanges(at,[new(at.Slot,linked,independent)],false,"연결 해제"))
+            {
+                WebLogos?.Register(independent,linked);
+                ShowLayoutNotice("이 키만 독립 버튼으로 바꿨어요");
+            }
+        });
+    }
+
+    private void RevealLauncherButton(RegisterAt at, GeuttunDeckKey key, bool edit = false)
     {
         if (!SameRegistration(at) || Page?.Keys.GetValueOrDefault(at.Slot) != key || !LauncherGroupChoice.Valid(key.Target)) return;
         WithFeedback(() =>
@@ -99,8 +131,29 @@ internal sealed partial class GeuttunDeckView
             var snapshot = launcher.LinkedProfile(ids[0]);
             var match = ProgramLibrary.Index(snapshot).FirstOrDefault(row => row.PageId == ids[1]);
             if (match == null) { Say("! 런처 버튼을 찾지 못했어요. F2로 다시 연결하세요.", true); return; }
-            LauncherWorkspaceSession.Host?.RouteResult(match, false, launcher);
+            match.SharedEdit = edit;
+            LauncherWorkspaceSession.Host?.RouteResult(match, edit, launcher);
         });
+    }
+
+    private void QuickEditSlot(int slot)
+    {
+        if (!CanLocate || ShelfOpen || !FlushInspectorEdit() || Window.GetWindow(this) is not { } owner ||
+            Page?.Keys.GetValueOrDefault(slot) is not {} key || !ProgramTransfer.CanBeButton(key)) return;
+        var at = RegistrationAt(slot,GeuttunDeckBatchKind.Edit);
+        bool Valid() => SameRegistration(at) && !ShelfOpen && Page?.Keys.GetValueOrDefault(slot) == key;
+        DuoShortcutEditor.Result? result = null;
+        if (!ShowEditorDialog(() => (result = DuoShortcutEditor.Show(owner,key,$"그뚠뎃  ·  {slot+1}번",true,Valid,launcher)) != null)
+            || !Valid() || result == null) return;
+        if (result.Key != key)
+        {
+            if (!CommitSlotChanges(at,[new(slot,key,result.Key)],false,"빠른 편집")) return;
+            WebLogos?.Register(result.Key,key);
+            ShowLayoutNotice("버튼을 저장했어요");
+            if (IsInspectorSlot(slot)) BindInspector(slot, false);
+        }
+        if (result.Connect && SameRegistrationLocation(at) && Page?.Keys.GetValueOrDefault(slot) == result.Key)
+            _ = SendToLauncher(RegistrationAt(slot,GeuttunDeckBatchKind.Edit),result.Key,connect:true);
     }
 
     private async Task RepairPath(int slot, GeuttunDeckKey key)
@@ -115,9 +168,18 @@ internal sealed partial class GeuttunDeckView
             Say("선택한 경로를 확인하고 있어요.");
             var keys = await ResolveEntries([new(true, path)], CancellationToken.None);
             if (!CanLocate || !SameRegistration(at)) return;
-            var repair = GeuttunQuickAdd.Reconnect(key, keys.Single());
-            if (CommitSlotChanges(at, [new(slot, key, repair)], restoring: false, label: "경로 다시 연결"))
-                ShowLayoutNotice("기존 이름과 그림으로 다시 연결했어요");
+            var changes = GeuttunQuickAdd.Repairs(at.Keys, slot, keys.Single());
+            if (changes.Length > 1)
+            {
+                var answer = MessageBox.Show(window,
+                    $"이 페이지에서 같은 경로를 쓰는 키 {changes.Length}개를 모두 다시 연결할까요?\n\n" +
+                    $"예   ·   {changes.Length}개 모두 변경\n아니요   ·   {slot+1}번만 변경\n취소   ·   변경하지 않음",
+                    "경로 복구", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
+                if (answer == MessageBoxResult.Cancel || !CanLocate || !SameRegistration(at)) return;
+                if (answer != MessageBoxResult.Yes) changes = [changes[0]];
+            }
+            if (CommitSlotChanges(at, changes, restoring: false, label: "경로 다시 연결"))
+                ShowLayoutNotice($"키 {changes.Length}개를 기존 이름과 그림으로 다시 연결했어요");
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -182,15 +244,15 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    private bool Vacant(RegisterAt at) => SameRegistration(at) && !editing && !ShelfOpen &&
+    private bool CanRegisterAt(RegisterAt at, GeuttunDeckKey? expected = null) => SameRegistration(at) && !editing && !ShelfOpen &&
         !launching && !RegistrationInProgress && !editorDialogOpen && !IsBackSlot(at.Slot) &&
-        at.Slot < buttons.Count && Page?.Keys.ContainsKey(at.Slot) == false;
+        at.Slot < buttons.Count && Page is { } page && !page.IsReserved(at.Slot) && page.Keys.GetValueOrDefault(at.Slot) == expected;
 
     private void ShowQuickAdd(int slot, string? droppedImage = null)
     {
         if (state == null || Page == null || Window.GetWindow(this) is not { } owner) return;
         var at = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
-        if (!Vacant(at)) return;
+        if (!CanRegisterAt(at)) return;
         if (QuickAdd != null) QuickAdd.IsOpen = false;
         var anchor = buttons[slot];
         var body = new StackPanel { Width = Math.Clamp(owner.ActualWidth - 36, 286, 332) };
@@ -211,7 +273,7 @@ internal sealed partial class GeuttunDeckView
             Child = surface, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 2 };
         KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetDirectionalNavigation(surface, KeyboardNavigationMode.Cycle);
-        bool Valid() => QuickAdd == popup && popup.IsOpen && Vacant(at);
+        bool Valid() => QuickAdd == popup && popup.IsOpen && CanRegisterAt(at);
         void Finish(Action run)
         {
             bool valid = Valid();
@@ -298,7 +360,7 @@ internal sealed partial class GeuttunDeckView
         }
         void FromFiles(string[] paths)
         {
-            if (!Vacant(at)) return;
+            if (!CanRegisterAt(at)) return;
             _ = RegisterFrom(slot, () => new DataObject(DataFormats.FileDrop, paths), GeuttunDeckBatchKind.Registration);
         }
         void Browse(string type)
@@ -364,17 +426,28 @@ internal sealed partial class GeuttunDeckView
         popup.IsOpen = true;
     }
 
-    private void LinkShelf(RegisterAt at, bool images, string? path = null)
+    private void LinkShelf(RegisterAt at, bool images, string? path = null, GeuttunDeckKey? existing = null)
     {
-        if (!Vacant(at) || ShelfHost.Content is not GeuttunShelfPanel panel) return;
+        if (!CanRegisterAt(at, existing) || ShelfHost.Content is not GeuttunShelfPanel panel) return;
         OpenShelf(images);
         if (!ShelfOpen) return;
         panel.SelectForKey(at.Slot, (id, isImage) =>
         {
             ReturnToKeys();
-            if (!Vacant(at))
+            if (!CanRegisterAt(at, existing))
             {
-                Say("! 배치가 바뀌어 키를 추가하지 않았어요. 빈칸을 다시 선택해 주세요.", true);
+                Say("! 배치가 바뀌어 연결하지 않았어요. 키를 다시 선택해 주세요.", true);
+                return;
+            }
+            if (existing != null)
+            {
+                var replacement = existing with { Target = id.ToString("N") };
+                if (replacement == existing) Say("이미 같은 항목에 연결되어 있어요.");
+                else if (CommitSlotChanges(at, [new(at.Slot, existing, replacement)], false, "보관함 다시 연결"))
+                {
+                    ShowLayoutNotice($"{at.Slot + 1}번 키를 다시 연결했어요");
+                    buttons[at.Slot].Focus();
+                }
                 return;
             }
             var title = (isImage ? "이미지 " : "문구 ") + (at.Slot + 1);
@@ -392,7 +465,7 @@ internal sealed partial class GeuttunDeckView
             Path.GetExtension(files[0]).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".bmp")) return false;
         var at = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
         var path = files[0];
-        Dispatcher.InvokeAsync(() => { if (Vacant(at)) ShowQuickAdd(slot, path); });
+        Dispatcher.InvokeAsync(() => { if (CanRegisterAt(at)) ShowQuickAdd(slot, path); });
         return true;
     }
 }

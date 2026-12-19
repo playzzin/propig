@@ -78,10 +78,33 @@ internal sealed class ProgramLibrary(QuickLauncherStore owner)
         return entries;
     }
 
+    // Cross-profile reuse is intentional. A separate deck page or folder is a different
+    // editing surface. Launcher members share a single ordered list within each profile.
+    internal static void Classify(IEnumerable<DeckMatch> entries)
+    {
+        var first = new Dictionary<(bool Dock, string? Profile, string Page, string Id), DeckMatch>();
+        var identities = new Dictionary<(string Action,string Target),string?>();
+        foreach (var entry in entries)
+        {
+            entry.Duplicate = false;
+            if (entry.ProgramId == null && entry.Key is {} key)
+            {
+                var pair = (key.Action,key.Target);
+                if (!identities.TryGetValue(pair,out var identity)) identities.Add(pair,identity=Identity(key));
+                entry.ProgramId=identity;
+            }
+            if (entry.ProgramId is not { } id || entry.Key?.Action == GeuttunDeckActions.LauncherGroup) continue;
+            var scope = (entry.Launcher, entry.ProfileId, entry.Launcher ? "" : entry.PageId, id);
+            if (first.TryGetValue(scope, out var previous)) previous.Duplicate = entry.Duplicate = true;
+            else first.Add(scope, entry);
+        }
+    }
+
     // Run only on a worker. No probing of URLs, UNC paths, mapped or removable drives.
     internal static HashSet<string> CheckPaths(IEnumerable<DeckMatch> entries, CancellationToken stop)
     {
         HashSet<string> missing = [], checkedIds = [];
+        var drives = new Dictionary<char,bool>();
         foreach (var row in entries)
         {
             if (stop.IsCancellationRequested) break;
@@ -89,8 +112,10 @@ internal sealed class ProgramLibrary(QuickLauncherStore owner)
                 row.ProgramId is not { } id || !checkedIds.Add(id)) continue;
             try
             {
-                if (new DriveInfo(key.Target[..3]).DriveType == DriveType.Fixed &&
-                    !GeuttunDeckLauncher.CanUseTarget(key.Action, key.Target)) missing.Add(id);
+                var drive = char.ToUpperInvariant(key.Target[0]);
+                if (!drives.TryGetValue(drive,out var local))
+                    drives[drive] = local = new DriveInfo(key.Target[..3]).DriveType == DriveType.Fixed;
+                if (local && !GeuttunDeckLauncher.CanUseTarget(key.Action, key.Target)) missing.Add(id);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             { missing.Add(id); }

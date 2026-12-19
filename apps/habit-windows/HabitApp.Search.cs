@@ -13,7 +13,8 @@ internal sealed partial class LauncherPreferences
         dial??=new();
         if (!key.With.HasFlag(GeuttunDeckHotkey.Modifiers.Ctrl) || !key.With.HasFlag(GeuttunDeckHotkey.Modifiers.Alt))
             return "일반 입력을 보호하려면 Ctrl과 Alt를 함께 사용하세요.";
-        return new[]{dial.Left,dial.Right,dial.Press,GeuttunXLSummonHotkey.Shortcut}.Any(c=>
+        return new[]{dial.Left,dial.Right,dial.Press,GeuttunXLSummonHotkey.Shortcut,GeuttunXLSummonHotkey.ImagesShortcut,
+            GeuttunXLSummonHotkey.ClipsShortcut,GeuttunXLSummonHotkey.SearchShortcut,GeuttunXLSummonHotkey.PrivacyShortcut}.Any(c=>
             GeuttunDeckHotkey.Named(c) is {} d && d.Key==key.Key && d.With==key.With) ?
             "노브 또는 그뚠뎃 호출과 겹치는 조합입니다." : null;
     }
@@ -41,7 +42,7 @@ internal sealed partial class HabitApp
     {
         if (LauncherPreferences.Conflict(key,store.ReadAppearance().KnobKeys) is {} problem) return problem;
         if (key==searchKey?.Keys.Left) return null;
-        var next=new QuickLauncherKnobHotkeys(_=>RouteResult(null,false,store),new(key),single:true);
+        var next=new QuickLauncherKnobHotkeys(_=>{ if (!DuoPrivacy.Current.Active) RouteResult(null,false,store); },new(key),single:true);
         if(next.Error is {} error) { next.Dispose();return error; }
         ReleaseSearch();
         searchKey=next;

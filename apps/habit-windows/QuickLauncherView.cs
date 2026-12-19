@@ -427,6 +427,13 @@ internal sealed partial class QuickLauncherView : UserControl, IDisposable
                 reuseApps:appearance.ReuseApps, retry:retry?.Failed);
             if (!Current()) return;
             if (!result.Canceled && result.FailedIndices.Length != 0) retryGroup = new(at,groupId,result.FailedIndices);
+            if (!result.Canceled && result.Failed == 0 && retry == null &&
+                state!.Groups.FirstOrDefault(g => g.Id == groupId) is { } launched)
+            {
+                var key = index is int member && launched.Items.ElementAtOrDefault(member) is { } item
+                    ? ProgramTransfer.ItemKey(item.Title,item) : ProgramTransfer.AsKey(state.ActiveProfileId,launched);
+                DuoUseHistory.Mark(store.FilePath,key);
+            }
             Say(result.Message, result.Failed > 0 || result.Canceled);
         }
         catch (Exception error) when (Expected(error)) { if (Current()) Report(at, error); }

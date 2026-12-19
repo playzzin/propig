@@ -60,8 +60,10 @@ internal sealed partial class DeckFinder : UserControl
     private List<DeckMatch>? privateEntries;
 
     internal DeckFinder(List<DeckMatch> index, string profile, Action<DeckMatch?, bool> accept,
-        QuickLauncherStore owner, Func<bool> current, bool launcher = false)
+        QuickLauncherStore owner, Func<bool> current, bool launcher = false, bool smart = false)
     {
+        immediate = smart;
+        historyOwner = owner.FilePath;
         library = new(owner);
         this.current = current;
         this.index = index;
@@ -75,9 +77,14 @@ internal sealed partial class DeckFinder : UserControl
             Hint.Text = "버튼·그룹 이름, 초성, #번호";
             AutomationProperties.SetName(Query, Hint.Text);
         }
-        foreach (var row in index) row.ProgramId = ProgramLibrary.Identity(row.Key);
-        foreach (var group in index.Where(r => r.ProgramId != null).GroupBy(r => r.ProgramId).Where(g => g.Count() > 1))
-            foreach (var row in group) row.Duplicate = true;
+        ProgramLibrary.Classify(index);
+        if (smart)
+        {
+            Hint.Text = "빠른 실행 · 앱, 웹, 초성";
+            AutomationProperties.SetName(Query, Hint.Text);
+            Context.Text = "전체 검색 준비 중";
+            Loaded += BeginQuickSearch;
+        }
         var initial=index.ToList();
         IncludeShelf.Click += async (_, _) =>
         {
@@ -115,9 +122,8 @@ internal sealed partial class DeckFinder : UserControl
                 if (!current() || stop.IsCancellationRequested) return;
                 expanded=!expanded;
                 index.Clear(); index.AddRange(rows);
-                foreach(var row in index) { row.ProgramId=ProgramLibrary.Identity(row.Key); row.Duplicate=false; }
-                foreach(var g in index.Where(x=>x.CanStar).GroupBy(x=>x.ProgramId).Where(g=>g.Count()>1))
-                    foreach(var row in g) row.Duplicate=true;
+                ProgramLibrary.Classify(index);
+                reviewDirty=true;
                 Scope.Content=expanded?"현재 프로필":"전체 프로필";
                 Context.Text=expanded?"전체 프로필":profile;
                 PageFilter.Visibility=expanded || !launcher?Visibility.Visible:Visibility.Collapsed;
@@ -133,8 +139,15 @@ internal sealed partial class DeckFinder : UserControl
         };
         filter = Everything;
         Loaded += LoadIndicators;
-        Unloaded += (_, _) => { stop.Cancel(); privateEntries = null; Results.ItemsSource = null; };
-        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review })
+        Unloaded += (_, _) => { stop.Cancel(); pathCheck?.Cancel(); privateEntries = null; Results.ItemsSource = null; };
+        ClearRecent.Click += (_,_) =>
+        {
+            DuoUseHistory.Clear(historyOwner);
+            filter=Everything;
+            Refresh();
+            Query.Focus();
+        };
+        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review, Recent, Frequent })
             choice.Click += (_, _) => { filter = choice; Refresh(); Query.Focus(); };
         Dismiss.Click += (_, _) => accept(null, false);
         ResetFilter.Click += (_, _) =>
@@ -170,21 +183,41 @@ internal sealed partial class DeckFinder : UserControl
         Refresh();
     }
 
+    private readonly bool immediate;
+    private readonly string historyOwner;
+    private void BeginQuickSearch(object sender, RoutedEventArgs args)
+    {
+        Loaded -= BeginQuickSearch;
+        Scope.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, Scope));
+    }
+
+    private static bool Direct(DeckMatch match) => match.ShelfEntry != null ||
+        match is { CanEdit:true, Missing:false, Warning:null, Key.Action:"app" or "file" or "folder" or "web" or GeuttunDeckActions.LauncherGroup };
+    private int indexGeneration;
+    private CancellationTokenSource? pathCheck;
     private async void LoadIndicators(object sender, RoutedEventArgs e)
     {
         Loaded -= LoadIndicators;
+        var generation = ++indexGeneration;
+        pathCheck?.Cancel();
+        bool Valid() => generation == indexGeneration && !stop.IsCancellationRequested && current();
         if (!index.Any(m => m.CanStar)) return;
         try
         {
             var saved = await Task.Run(library.Read);
-            if (!stop.IsCancellationRequested && current() && !starChanged && saved.Count > 0) ApplyStars(saved);
+            if (Valid() && !starChanged && (saved.Count > 0 || index.Any(m => m.Favorite))) ApplyStars(saved);
         }
-        catch (Exception error) when (ProgramLibrary.StorageError(error)) { StarError(); }
-        if (stop.IsCancellationRequested || !current()) return;
+        catch (Exception error) when (ProgramLibrary.StorageError(error)) { if (Valid()) StarError(); }
+        if (!Valid()) return;
+        using var check = new CancellationTokenSource();
+        pathCheck=check;
         var snapshot=index.ToArray();
-        var missing = await Task.Run(() => ProgramLibrary.CheckPaths(snapshot, stop.Token));
-        if (stop.IsCancellationRequested || !current() || missing.Count == 0) return;
+        HashSet<string> missing;
+        try { missing = await Task.Run(() => ProgramLibrary.CheckPaths(snapshot, check.Token)); }
+        finally { if (ReferenceEquals(pathCheck,check)) pathCheck=null; }
+        if (!Valid() || missing.Count == 0 && !index.Any(m => m.Missing)) return;
         foreach (var row in index) row.Missing = row.ProgramId is { } id && missing.Contains(id);
+        reviewDirty=true;
         Refresh(Results.SelectedItem as DeckMatch);
     }
 
@@ -223,27 +256,43 @@ internal sealed partial class DeckFinder : UserControl
     private DeckMatch? RowAt(object source) => source is DependencyObject child &&
         ItemsControl.ContainerFromElement(Results, child) is ListBoxItem { DataContext: DeckMatch row } ? row : null;
 
+    private bool reviewDirty=true;
     private void Refresh(DeckMatch? keep = null)
     {
         pressed = null;
-        Review.Content = $"점검 {index.Count(m => m.NeedsReview)}";
+        if (reviewDirty)
+        {
+            var issues = index.Count(m => m.NeedsReview);
+            var repair = index.Count(m => m.NeedsRepair);
+            reviewDirty=false;
+            Review.Content = $"점검 {issues}";
+            Review.ToolTip = $"복구 필요 {repair}개 · 확인 {issues - repair}개\n다른 프로필이나 다른 키 페이지의 같은 앱은 정상입니다.";
+        }
         Hint.Visibility = Query.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review })
+        var suggestions=DuoUseHistory.List(historyOwner,index,filter==Frequent);
+        HistoryRow.Visibility = suggestions.Length==0 ? Visibility.Collapsed : Visibility.Visible;
+        if (suggestions.Length==0 && (filter==Recent || filter==Frequent)) filter=Everything;
+        foreach (var choice in new[] { Everything, PageFilter, Favorites, Review, Recent, Frequent })
         {
             if (choice == filter) choice.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeChoiceSelected");
             else choice.ClearValue(BackgroundProperty);
             AutomationProperties.SetItemStatus(choice, choice == filter ? "선택됨" : "");
         }
         var source = privateEntries == null ? index : index.Concat(privateEntries);
-        var rows = DeckMatch.Filter(source.Where(row => filter == Everything ||
-            (filter == PageFilter ? row.Key == null && row.ShelfEntry == null : filter == Favorites ? row.Favorite : row.NeedsReview)), Query.Text).ToList();
+        if (filter == Review) source = source.Where(r => r.NeedsReview).OrderByDescending(r => r.NeedsRepair);
+        else if (filter == PageFilter) source = source.Where(r => r.Key == null && r.ShelfEntry == null);
+        else if (filter == Favorites) source = source.Where(r => r.Favorite);
+        else if (filter == Recent || filter == Frequent) source = suggestions;
+        else if (immediate && Query.Text.Length==0 && suggestions.Length!=0)
+            source = DuoUseHistory.List(historyOwner,index,true).Take(4).Concat(source).Distinct();
+        var rows = DeckMatch.Filter(source, Query.Text).ToList();
         Count.Text = $"{rows.Count}개";
         Results.Height = Math.Clamp(rows.Count, 2, 6) * 48 + 6;
         Results.ItemsSource = rows;
         Results.SelectedIndex = rows.Count == 0 ? -1 : keep == null ? 0 : Math.Max(0, rows.IndexOf(keep));
         Empty.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyTitle.Text = string.IsNullOrWhiteSpace(Query.Text) && filter == Favorites ? "별표를 눌러 즐겨찾기에 추가하세요" :
-            filter == Review && string.IsNullOrWhiteSpace(Query.Text) ? "점검할 항목이 없어요" : "일치하는 항목이 없어요";
+            filter == Review && string.IsNullOrWhiteSpace(Query.Text) ? "정상 · 점검할 항목이 없어요" : "일치하는 항목이 없어요";
         RefreshSelection();
     }
 
@@ -258,12 +307,19 @@ internal sealed partial class DeckFinder : UserControl
         Context.ToolTip=match?.Accessible;
         Locate.Content = match?.ShelfEntry != null ? "보관함에서 보기  ↵" :
             match?.Hidden == true ? "배열 보기  ↵" : match?.Key == null ? "페이지 이동  ↵" : "위치 보기  ↵";
+        if (immediate && match != null && Direct(match))
+        {
+            Locate.Content = match.ShelfEntry != null ? "복사  ↵" : "바로 실행  ↵";
+            Locate.ToolTip = match.ShelfEntry != null ? "선택한 항목을 클립보드에 복사합니다." : "Enter로 실행 · F2로 편집";
+        }
         if (match != null) Results.ScrollIntoView(match);
     }
 
     private void Submit(bool edit, bool repair = false)
     {
         if (Results.SelectedItem is not DeckMatch match || edit && !match.CanEdit) return;
+        if (immediate && (!Scope.IsEnabled || !IncludeShelf.IsEnabled)) return;
+        match.Execute = immediate && !edit && Direct(match);
         match.RepairRequested = repair && match.Missing;
         accept(match, edit);
     }

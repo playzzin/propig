@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
@@ -82,17 +83,70 @@ internal sealed partial class ProPigWindow
 // Only the character handles this gesture. Editors, scroll areas and selection keep their normal input.
 internal sealed class WidgetCharacterButton : Button
 {
+    private DispatcherTimer? pendingPicker;
+    private bool pointerRelease;
+    private bool secondPress;
+
     public WidgetCharacterButton()
     {
+        DuoCharacter.Attach(this,() => Window.GetWindow(this) is ProPigWindow { CharacterReady:true },
+            null,
+            () => (Window.GetWindow(this) as ProPigWindow)?.OpenDeckTools(this));
         Loaded += (_, _) =>
         {
             if (Window.GetWindow(this) is ProPigWindow host) host.RefreshXlCharacter(this);
         };
+        Unloaded += (_,_) => CancelPicker();
+    }
+
+    // A light-dismiss popup takes mouse capture. Opening it on the first mouse-up
+    // routes the second press to the popup instead of the title character.
+    private void CancelPicker()
+    {
+        pendingPicker?.Stop();
+        pendingPicker = null;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        pointerRelease = IsMouseCaptured && IsPressed;
+        try { base.OnMouseLeftButtonUp(e); }
+        finally { pointerRelease = secondPress = false; }
+    }
+
+    protected override void OnClick()
+    {
+        CancelPicker();
+        if (!pointerRelease || Window.GetWindow(this) is not ProPigWindow { CharacterReady: true } host)
+        {
+            base.OnClick();
+            return;
+        }
+        // Open on release so the end of the second press cannot dismiss the new finder.
+        if (secondPress)
+        {
+            Dispatcher.InvokeAsync(host.SearchDeck, DispatcherPriority.Input);
+            return;
+        }
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            { Interval = GeuttunDeckView.DoublePressWindow };
+        pendingPicker = timer;
+        timer.Tick += (_,_) =>
+        {
+            if (pendingPicker != timer) return;
+            CancelPicker();
+            if (IsVisible && IsEnabled && IsKeyboardFocusWithin && host.CharacterReady && Window.GetWindow(this) == host &&
+                host.XlCharacterPicker?.IsOpen != true && Mouse.LeftButton == MouseButtonState.Released)
+                base.OnClick();
+        };
+        timer.Start();
     }
 
     private Point? pressed;
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
+        secondPress = pendingPicker != null && Keyboard.Modifiers == ModifierKeys.None;
+        CancelPicker();
         pressed = e.GetPosition(this);
         base.OnPreviewMouseLeftButtonDown(e);
     }

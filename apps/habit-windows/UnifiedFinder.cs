@@ -10,6 +10,7 @@ internal sealed partial class DeckMatch
     internal long? LauncherRevision;
     internal int? Member;
     internal bool Execute;
+    internal bool SharedEdit;
     internal bool Launcher => LauncherRevision!=null;
     internal string? GroupSignature;
     public string Scope => ProfileLabel==null ? "" : ProfileLabel+" · "+(Launcher ? "런처" : "그뚠뎃");
@@ -101,6 +102,7 @@ internal sealed partial class QuickLauncherView
             if (Position() is not {} next) return;
             RevealDockGroup(group.Id);
             if(match.Execute) _=Run(next,group.Id,match.Member);
+            else if (edit && match.SharedEdit && group is { Workspace:null, Items.Count:1 }) QuickEditShortcut(next,group);
             else if (edit && match.RepairRequested && match.Member is int member && group.Workspace == null)
                 EditMember(next, group, member, repair: true);
             else if (edit) EditGroup(next,group);
@@ -112,11 +114,21 @@ internal sealed partial class QuickLauncherView
 
 internal sealed partial class GeuttunDeckView
 {
+    private async Task CopySearchItem(Guid id)
+    {
+        if (ShelfHost.Content is not GeuttunShelfPanel panel || !CanVisitShelf) return;
+        var opened = revision;
+        bool Valid() => CanLocate && !ShelfOpen && opened == revision;
+        var result = await panel.UseKey(id.ToString("N"), Valid, copyOnly:true);
+        if (Valid()) Say(result, result.StartsWith('!'));
+    }
+
     internal void FromFinder(DeckMatch match,bool edit)
     {
         if (match.ShelfEntry is { } item)
         {
             if (!CanVisitShelf || !CanLocate) { Say("편집을 마친 뒤 보관함을 열어 주세요."); return; }
+            if (match.Execute) { _ = CopySearchItem(item.Id); return; }
             OpenShelf(item.Image);
             if (ShelfOpen && ShelfHost.Content is GeuttunShelfPanel panel) panel.RevealItem(item.Id);
             return;

@@ -395,9 +395,23 @@ internal static partial class WidgetSessionChecks
                 200, "OK", "Content-Type: text/html\r\nContent-Security-Policy: default-src 'none'")
             : environment.CreateWebResourceResponse(null, 403, "Denied", "");
         var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess && core.Source == address);
+        // Ignore an unrelated initialization navigation. Keep the fixture origin and block all external requests.
+        ulong? navigation = null;
+        core.NavigationStarting += (_, args) => { if (args.Uri == address) navigation = args.NavigationId; };
+        core.NavigationCompleted += (_, args) =>
+        {
+            if (navigation != args.NavigationId) return;
+            if (args.IsSuccess && core.Source == address) loaded.TrySetResult(true);
+            else loaded.TrySetException(new InvalidOperationException($"Legacy fixture navigation failed ({args.WebErrorStatus})."));
+        };
+        core.ProcessFailed += (_, args) => loaded.TrySetException(new InvalidOperationException($"Legacy fixture WebView2 {args.ProcessFailedKind}."));
         core.Navigate(address);
-        Check(await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)), "The isolated real account WebView2 profile did not navigate.");
+        // A fresh Windows runner can spend over 10 s starting its first renderer.
+        try { await loaded.Task.WaitAsync(TimeSpan.FromSeconds(35)); }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Isolated account fixture navigation timed out (seed={seed}, started={navigation.HasValue}).", ex);
+        }
         string[] keys = [store.JournalPrefix + LegacyCached, store.JournalPrefix + LegacyPending, store.JournalPrefix + "review-old",
             store.DraftPrefix + LegacyPending, store.JournalPrefix + "invalid", store.DraftPrefix + "mismatched-draft-address", "geuttun-local-memo:v1:guest:other",
             "geuttun-local-memo:v1:account:someone-else:other"];
