@@ -41,6 +41,7 @@ export default function Header({
     const pathname = usePathname();
     const Title = /^\/corp\/(?:company\/(?:introduction|ceo-intro|staff-intro|product-introduction)|partnership\/(?:business|advertising|investment|sponsorship)|careers\/(?:jobs|apply))\/?$/.test(pathname ?? '') ? 'span' : 'h1';
     const homePath = getSiteHomePath(currentSite, siteData);
+    const showMobileName = currentSite === 'shop' || currentSite === 'blog' || currentSite === 'corp';
     const { settings } = useSystem();
     const [isLoginOpen, setIsLoginOpen] = useState(false);
     const openLogin = useCallback(() => setIsLoginOpen(true), []);
@@ -83,7 +84,7 @@ export default function Header({
                     <Link
                         href={homePath}
                         className="mobile-brand-link"
-                        data-show-name={currentSite === 'shop' || undefined}
+                        data-show-name={showMobileName || undefined}
                         aria-label={`${siteName} 홈`}
                         title={`${siteName} 홈`}
                         onClick={(event) => {
@@ -108,7 +109,7 @@ export default function Header({
                         ) : (
                             <i className="fa-solid fa-layer-group" aria-hidden="true" />
                         )}
-                        {currentSite === 'shop' && <span>{siteName}</span>}
+                        {showMobileName && <span>{siteName}</span>}
                     </Link>
 
                     {title && (

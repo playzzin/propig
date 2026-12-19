@@ -29,12 +29,13 @@ const bundle = await build({
         import { createRoot } from 'react-dom/client';
         import { flushSync } from 'react-dom';
         import { LoginModal } from './src/components/LoginModal';
+        import { resolveSiteModeName } from './src/constants/siteHome';
         import { ProfileButton } from './src/components/ProfileButton';
         import { Auth, Menu, Navigation } from 'login-fixture';
         const sites = {
-            corp: { name: '기업', icon: 'building', menu: [] },
-            blog: { name: '블로그', icon: 'pen-nib', menu: [] },
-            shop: { name: 'propig', icon: 'bullseye', menu: [] },
+            corp: { name: resolveSiteModeName('corp', '그냥돼지'), icon: 'building', menu: [] },
+            blog: { name: resolveSiteModeName('blog', '블로그'), icon: 'pen-nib', menu: [] },
+            shop: { name: resolveSiteModeName('shop', 'propig'), icon: 'bullseye', menu: [] },
             admin: { name: '통합 관리', icon: 'shield-halved', menu: [] },
             'account-menu': { name: '우측 메뉴', icon: 'user', menu: [] },
         };
@@ -192,11 +193,11 @@ try {
         await reset();
         assert.equal(await page.getByRole('radio').count(), 4);
         assert.equal(await page.getByRole('radio', { name: /우측 메뉴/ }).count(), 0);
-        for (const name of ['블로그', 'propig', '통합 관리', '기업']) await select(name);
+        for (const name of ['그뚠스토리', '그뚠앱', '통합 관리', '그뚠엔터']) await select(name);
         await noNavigation();
         assert.equal((await events()).closes, 0);
     });
-    for (const [name, site, href] of [['기업', 'corp', '/corp'], ['블로그', 'blog', '/blog'], ['propig', 'shop', '/propig']]) {
+    for (const [name, site, href] of [['그뚠엔터', 'corp', '/corp'], ['그뚠스토리', 'blog', '/blog'], ['그뚠앱', 'shop', '/propig']]) {
         await scenario(`guest continues to ${site} at ${href}`, async () => {
             await reset({ pathname: '/bookmarks' }); await select(name);
             await page.getByRole('button', { name: new RegExp(`로그인 없이 ${name} 둘러보기`) }).click();
@@ -215,22 +216,22 @@ try {
         await scenario(`${pathname} preserves admin login intent despite guest corp fallback`, async () => {
             await reset({ pathname, site: 'corp' });
             assert.equal(await page.getByRole('radio', { name: /^통합 관리/ }).isChecked(), true);
-            assert.equal(await page.getByRole('radio', { name: /^기업/ }).isChecked(), false);
+            assert.equal(await page.getByRole('radio', { name: /^그뚠엔터/ }).isChecked(), false);
             assert.equal(await page.getByRole('button', { name: '통합 관리에 로그인', exact: true }).count(), 1);
             assert.equal(await page.getByRole('button', { name: /로그인 없이/ }).count(), 0);
             await noNavigation();
         });
     }
     await scenario('public browse ignores incomplete credentials and native email validation', async () => {
-        await reset(); await select('블로그');
+        await reset(); await select('그뚠스토리');
         await page.getByLabel('이메일', { exact: true }).fill('invalid-email');
         await page.getByLabel('비밀번호', { exact: true }).fill('x');
-        await page.getByRole('button', { name: /로그인 없이 블로그 둘러보기/ }).click();
+        await page.getByRole('button', { name: /로그인 없이 그뚠스토리 둘러보기/ }).click();
         await settle();
         const firstAttempt = await events();
         if (firstAttempt.pushes.length === 0) {
             const validation = await page.locator('.auth-alert.error').allTextContents();
-            await page.getByRole('button', { name: /로그인 없이 블로그 둘러보기/ }).click();
+            await page.getByRole('button', { name: /로그인 없이 그뚠스토리 둘러보기/ }).click();
             await settle();
             assert.deepEqual(firstAttempt.pushes, ['/blog'], JSON.stringify({
                 firstAttempt, validation, secondAttempt: await events(),
@@ -243,7 +244,7 @@ try {
     });
     await scenario('admin login waits for matching identity and access then navigates once', async () => {
         await reset(); await select('통합 관리'); await beginEmail();
-        assert.equal(await page.getByRole('radio', { name: /^기업/ }).isDisabled(), true);
+        assert.equal(await page.getByRole('radio', { name: /^그뚠엔터/ }).isDisabled(), true);
         await page.evaluate(() => window.fixture.resolve('admin-user'));
         await update({ user: { uid: 'other-user' }, role: 'admin', loading: false }); await noNavigation();
         await update({ user: { uid: 'admin-user' }, role: 'admin', loading: true }); await noNavigation();
@@ -265,24 +266,24 @@ try {
         await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('type')), 'radio', 'denied selection must leave a keyboard entry into the remaining sites');
         await page.keyboard.press('ArrowRight');
-        assert.equal(await page.getByRole('radio', { name: /^블로그/ }).isChecked(), true);
+        assert.equal(await page.getByRole('radio', { name: /^그뚠스토리/ }).isChecked(), true);
         await page.keyboard.press('Tab');
         await page.keyboard.press('Enter');
         assert.deepEqual((await events()).pushes, ['/blog']);
     });
     for (const kind of ['email', 'google']) {
         await scenario(`${kind} failure preserves selected site and dialog`, async () => {
-            await reset(); await select('블로그');
+            await reset(); await select('그뚠스토리');
             if (kind === 'email') await beginEmail();
             else await page.getByRole('button', { name: 'Google로 계속하기', exact: true }).click();
             await page.evaluate((code) => window.fixture.reject(code), kind === 'email' ? 'auth/invalid-credential' : 'auth/popup-closed-by-user');
             await page.getByRole('alert').waitFor(); await noNavigation();
-            assert.equal(await page.getByRole('radio', { name: /^블로그/ }).isChecked(), true);
+            assert.equal(await page.getByRole('radio', { name: /^그뚠스토리/ }).isChecked(), true);
             assert.equal(await page.getByRole('dialog').count(), 1);
         });
     }
     await scenario('persistent wrapper resets credentials, error, password visibility and mode on reopen', async () => {
-        await reset(); await select('블로그'); await beginEmail();
+        await reset(); await select('그뚠스토리'); await beginEmail();
         await page.evaluate(() => window.fixture.reject('auth/invalid-credential'));
         await page.getByRole('alert').waitFor();
         await page.getByRole('button', { name: '비밀번호 표시', exact: true }).click();
@@ -294,8 +295,8 @@ try {
         assert.equal(await page.getByLabel('비밀번호', { exact: true }).inputValue(), '');
         assert.equal(await page.getByLabel('비밀번호', { exact: true }).getAttribute('type'), 'password');
         assert.equal(await page.getByRole('alert').count(), 0);
-        assert.equal(await page.getByRole('radio', { name: /^기업/ }).isChecked(), true);
-        await select('블로그');
+        assert.equal(await page.getByRole('radio', { name: /^그뚠엔터/ }).isChecked(), true);
+        await select('그뚠스토리');
         await page.getByRole('button', { name: '계정 만들기', exact: true }).click();
         await page.getByRole('dialog', { name: '회원가입', exact: true }).waitFor();
         await page.getByLabel('이메일', { exact: true }).fill('another@example.test');
@@ -305,12 +306,12 @@ try {
         await page.getByRole('dialog', { name: '로그인', exact: true }).waitFor();
         assert.equal(await page.getByLabel('이메일', { exact: true }).inputValue(), '');
         assert.equal(await page.getByLabel('비밀번호', { exact: true }).inputValue(), '');
-        assert.equal(await page.getByRole('radio', { name: /^기업/ }).isChecked(), true);
+        assert.equal(await page.getByRole('radio', { name: /^그뚠엔터/ }).isChecked(), true);
         await noNavigation();
     });
     await scenario('before-navigation veto preserves dialog and current mode', async () => {
-        await reset({ veto: true }); await select('블로그');
-        await page.getByRole('button', { name: /로그인 없이 블로그 둘러보기/ }).click();
+        await reset({ veto: true }); await select('그뚠스토리');
+        await page.getByRole('button', { name: /로그인 없이 그뚠스토리 둘러보기/ }).click();
         await noNavigation(); assert.deepEqual((await events()).navigationEvents, ['/blog']);
         assert.equal(await page.getByRole('dialog').count(), 1); assert.equal((await events()).closes, 0);
     });
@@ -332,6 +333,7 @@ try {
         const menu = page.getByRole('menu', { name: '계정 및 작업 환경' }); await menu.waitFor();
         assert.equal(await menu.getByRole('radio').count(), 0);
         assert.equal(await menu.getByRole('menuitem', { name: /^사이트 선택/ }).count(), 1);
+        assert.match(await menu.getByRole('menuitem', { name: /^사이트 선택/ }).textContent(), /현재 그뚠엔터/);
         await menu.getByRole('menuitem', { name: /^사이트 선택/ }).click();
         await page.getByRole('dialog', { name: '사이트 선택' }).waitFor();
         assert.equal(await page.getByRole('menu').count(), 0);
@@ -351,6 +353,7 @@ try {
     for (const [width, height] of [[1365, 900], [390, 844]]) {
         await scenario(`actual dialog CSS fits ${width}px viewport without horizontal overflow`, async () => {
             await page.setViewportSize({ width, height }); await reset();
+            assert.deepEqual(await page.locator('.auth-site-option strong').allTextContents(), ['그뚠엔터', '그뚠스토리', '그뚠앱', '통합 관리']);
             const bounds = await page.locator('.auth-modal-card').evaluate((card) => {
                 const rect = card.getBoundingClientRect();
                 return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
@@ -362,8 +365,8 @@ try {
             assert.ok(bounds.top >= 0 && bounds.bottom <= height + 1, JSON.stringify(bounds));
             assert.ok(bounds.overflow <= 1 && bounds.documentOverflow <= 1, JSON.stringify(bounds));
             assert.ok(bounds.columns.split(' ').length === 2, 'real two-column picker CSS must load');
-            await page.getByRole('button', { name: /로그인 없이 기업 둘러보기/ }).scrollIntoViewIfNeeded();
-            assert.equal(await page.getByRole('button', { name: /로그인 없이 기업 둘러보기/ }).isVisible(), true);
+            await page.getByRole('button', { name: /로그인 없이 그뚠엔터 둘러보기/ }).scrollIntoViewIfNeeded();
+            assert.equal(await page.getByRole('button', { name: /로그인 없이 그뚠엔터 둘러보기/ }).isVisible(), true);
         });
     }
     await scenario('no browser errors or external network requests', async () => {

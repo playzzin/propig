@@ -26,7 +26,7 @@ try{
   }
   assert.equal(await shell.getByText('버킷리스트',{exact:true}).count(),0);
   await page.waitForFunction(()=>document.querySelector('[data-dashboard-design="calm"]')?.getAnimations({subtree:true}).every(a=>a.effect?.getTiming().iterations===Infinity||a.playState==='finished'));
-  assert.equal(await shell.getByRole('heading',{level:1}).textContent(),'그뚠웹');
+  assert.equal(await shell.getByRole('heading',{level:1}).textContent(),'그뚠앱');
   const title=await shell.getByRole('heading',{level:1}).boundingBox();assert(title.y<500,'main title must lead first viewport');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&document.body.scrollWidth<=innerWidth+1));
   if(reducedMotion==='reduce')assert.equal(await shell.evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length),0);

@@ -266,7 +266,9 @@ export function AppLayout({ children }: AppLayoutProps) {
   const pathname = usePathname();
   const { currentSite, filteredMenu, siteData } = useMenuContext();
   const dashboardBrand = useDashboardBrand();
-  const siteName = currentSite === 'shop' ? dashboardBrand : siteData[currentSite]?.name || currentSite.toUpperCase();
+  const siteName = currentSite === 'shop' && dashboardBrand === '그뚠뎃'
+    ? dashboardBrand
+    : siteData[currentSite]?.name || currentSite.toUpperCase();
   const menuPlacement = getSiteMenuPlacement(currentSite, siteData[currentSite]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);

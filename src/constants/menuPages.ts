@@ -1,3 +1,5 @@
+import { DEFAULT_SITE_HOME_MENU_ITEMS, SITE_MODE_NAMES } from '@/constants/siteHome';
+
 export interface MenuPageOption {
   path: string;
   label: string;
@@ -8,7 +10,7 @@ export interface MenuPageOption {
 
 export const MENU_PAGE_OPTIONS: MenuPageOption[] = [
   { path: '/admin', label: '관리 홈', group: '관리', icon: 'shield-halved', keywords: ['dashboard', 'home'] },
-  { path: '/blog', label: '블로그 대시보드', group: '블로그', icon: 'pen-nib', keywords: ['blog', 'dashboard', 'content'] },
+  { path: '/blog', label: DEFAULT_SITE_HOME_MENU_ITEMS.blog.text, group: SITE_MODE_NAMES.blog, icon: 'pen-nib', keywords: ['블로그', 'blog', 'dashboard', 'content'] },
   { path: '/', label: '사이트 홈', group: '공통', icon: 'house', keywords: ['site home', 'main'] },
   { path: '/sticky-notes', label: '스티커 메모', group: '관리', icon: 'note-sticky', keywords: ['sticky notes', 'memo'] },
   { path: '/bookmarks', label: '스마트 북마크', group: '관리', icon: 'bookmark', keywords: ['bookmarks'] },

@@ -7,6 +7,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { z } from 'zod';
 import { auth } from '@/firebase/config';
 import { useAuth } from '@/contexts/AuthContext';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 const identifier = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 export const invitationTokenSchema = z.string().min(32).max(512).regex(/^[A-Za-z0-9_-]+$/);
@@ -150,7 +151,7 @@ export default function InvitationAcceptance() {
     {!fragment || authentication.loading || sdk === 'server' ? <p role="status">초대와 로그인 상태를 확인하고 있습니다.</p> :
       !fragment.secret ? <p role="alert">유효한 초대 링크가 없습니다. 관리자에게 받은 원본 링크를 다시 열어 주세요.</p> :
         <AcceptanceActions key={`${sdk}:${authentication.currentUser?.uid ?? ''}`} secret={fragment.secret} sdk={sdk} />}
-    <Link href="/propig">ProPig 홈</Link>
+    <Link href="/propig">{SITE_MODE_NAMES.shop} 홈</Link>
   </InvitationShell>;
 }
 function AcceptanceActions({ secret, sdk }: { secret: Secret; sdk: string }) {
