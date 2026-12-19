@@ -1,0 +1,490 @@
+/* Reserve space for touch targets even when the source label is shortened. */
+[data-size=s] .top #source {min-width:5.4rem;flex:none;}
+[data-size=s] .meter,[data-size=s] .top #source span {display:none;}
+[data-size=s].idle .top #source span {display:inline;}
+[data-size=s] .top .utilities {gap:1rem;}
+[data-size=s] .top .utilities button {min-width:5.7rem;width:5.7rem;min-height:5.6rem;}
+[data-size=s] .top .utilities #openAlbums {width:auto;}
+
+#diagnosticText {background:#061120;color:white;font:2rem monospace;user-select:text;max-height:8rem;}
+#player.simple #explore .found .resultMenu {position:static;flex:none;width:max(44px,5.5rem);height:max(44px,5.5rem);
+ min-width:44px;min-height:44px;padding:0;line-height:1;border-radius:50%;font-size:2.2rem;}
+@media (max-height:300px) {
+  #player.simple #explore .found .resultMenu {display:none;}
+}
+#library .shelfAction {white-space:nowrap;}
+#player.simple #source:after{display:none;}
+#player.simple #musicNav {display:flex;gap:1rem;z-index:4;min-width:0;align-items:center;}
+#player.simple #musicNav button {display:flex;gap:1.15rem;flex:1;padding:0 1.5rem;background:none;
+ color:var(--pale);border:none;border-radius:2rem;min-width:0;min-height:6.8rem;font-size:2.85rem;font-weight:650;}
+#player.simple #musicNav span {display:inline;}
+#player.simple #musicNav [aria-pressed=true] {color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
+#musicNav button svg {width:3.35rem;height:3.35rem;}
+#player.simple.wideMusic {--rail:33%;display:grid;grid-template-columns:var(--rail) minmax(0,1fr);
+ grid-template-rows:7.4rem minmax(0,1fr) 10.8rem 6.3rem 10.2rem;
+ grid-template-areas:"top nav" "art music" "meta music" "time music" "keys music";padding:1.8rem 3.6rem 2rem;gap:0 4rem;}
+#player.simple.wideMusic[data-size=l] {--rail:35%;}
+#player.simple.wideMusic #musicNav {grid-area:nav;align-self:center;justify-content:flex-start;}
+#player.simple.wideMusic #musicNav button {max-width:28rem;}
+#player.simple.wideMusic #musicNav #showPlayer {display:none;}
+#player.simple.wideMusic .top {gap:.6rem;}
+#player.simple.wideMusic .utilities {gap:.45rem;}
+#player.simple .meter {display:none;}
+#player.simple:not(.idle) :is(#words,#list) {display:inline-flex;}
+#player.simple.wideMusic[data-size=l] #source span {display:none;}
+#player.simple.wideMusic .transport {grid-area:keys;gap:1.6rem;}
+#player.simple.wideMusic[data-size=xl] .transport {gap:4rem;}
+#player.simple.wideMusic .sound {display:flex;grid-area:nav;justify-self:end;width:21rem;margin:0;z-index:5;}
+#player.simple.wideMusic #musicNav {padding-right:23rem;}
+#player.simple.wideMusic.idle .sound {display:none;}
+#player.simple.wideMusic .sleeve {visibility:visible;}
+#player.simple.wideMusic :is(.lyrics,.queue) {display:none;grid-area:music;padding:1.6rem 4rem;}
+#player.simple.wideMusic[data-panel=queue] .queue,#player.simple.wideMusic[data-panel=lyrics] .lyrics {display:flex;}
+#player.simple.wideMusic :is(#library,#explore,#home) {
+  position:relative;inset:auto;grid-area:music;min-width:0;min-height:0;align-self:stretch;
+  border-radius:2.7rem;margin-top:1.6rem;border:.12rem solid #ffffff19;
+  padding:2rem 2.6rem;background:linear-gradient(132deg,#ffffff09,#ffffff03),#080f1ab8;
+}
+#player.simple.wideMusic #library {gap:1.25rem;grid-template-rows:7.8rem minmax(0,1fr) 8rem;}
+#player.simple.wideMusic .albumDetail {grid-template-columns:33% minmax(0,1fr);gap:3rem;}
+#player.simple.wideMusic[data-size=l] .recordActions {flex-direction:column;}
+#player.simple.wideMusic[data-size=l] .recordInfo .albumImage {width:min(98cqw,100cqh - 24rem);height:min(98cqw,100cqh - 24rem);}
+#player.simple.wideMusic[data-size=l] #findAlbum {width:18rem;}
+#player.simple.wideMusic[data-size=l] #sortAlbums span {display:none;}
+#player.simple.wideMusic[data-size=l] #sortAlbums {padding:0;}
+#player.simple.wideMusic[data-size=l] #exploreBody {gap:1.7rem;}
+#player.simple.wideMusic[data-size=l] #filters button {font-size:2.05rem;padding:0 1.1rem;}
+#player.simple.wideMusic[data-size=l] #keyboard button {font-size:2.35rem;}
+#player.simple.wideMusic[data-size=l] #keyboard :is(.wide,.shifted,.space,.go) {font-size:1.9rem;}
+#player.simple.wideMusic #library :is(#miniToggle,#miniSong) {display:none;}
+#player.simple.wideMusic footer {justify-content:end;}
+#player.simple.wideMusic:has(#explore:not([hidden])) .utilities {visibility:visible;}
+#player.simple.wideMusic:has(#explore:not([hidden])) .meta {max-width:100%;}
+#player.simple:not(.wideMusic) {--nav:8.6rem;padding-top:calc(var(--nav) + 1rem);}
+#player.simple:not(.wideMusic) #musicNav {position:absolute;top:1rem;left:2rem;right:2rem;height:calc(var(--nav) - 2rem);}
+#player.simple:not(.wideMusic) #musicNav button {font-size:2.45rem;gap:.7rem;min-height:6rem;padding:0 .6rem;}
+#player.simple:not(.wideMusic).inMenu>:is(.top,.artwork,.sleeve,.meta,.transport,.timeline,.sound,.queue,.lyrics,#timerBadge) {visibility:hidden;}
+#player.simple:not(.wideMusic) :is(#library,#home,#explore) {position:absolute;inset:var(--nav) 0 0;min-width:0;min-height:0;}
+#player.simple:not(.wideMusic) #home {padding:0 2.4rem 1.4rem;}
+#player.simple[data-size=s] {--nav:5.8rem;grid-template-rows:5.5rem minmax(0,1fr) 4.5rem 6.6rem;padding-bottom:1rem;}
+#player.simple[data-size=s] #musicNav {top:.55rem;height:4.8rem;gap:.8rem;}
+#player.simple[data-size=s] #musicNav button {min-height:4.8rem;font-size:2.15rem;}
+#player.simple[data-size=s] .transport button {height:6.1rem;width:6.1rem;min-height:6.1rem;min-width:6.1rem;}
+#player.simple[data-size=s] #source {min-width:5rem;min-height:5.4rem;}
+
+#player.simple[data-size=s] .utilities {gap:.55rem;}
+#player.simple[data-size=s] .utilities button {min-width:5.4rem;width:5.4rem;}
+#player.simple[data-size=s] .utilities svg {width:3.1rem;}
+#player.simple[data-size=s] h1 {font-size:2.95rem;line-height:1.25;}
+#player.simple[data-size=s] #artist {font-size:2rem;}
+#player.simple[data-size=s]:is([data-panel=queue],[data-panel=lyrics]) .sleeve {visibility:hidden;}
+#player.simple[data-size=s] :is(.queue,.lyrics) {grid-area:art;gap:.6rem;display:none;}
+#player.simple[data-size=s][data-panel=queue] .queue,#player.simple[data-size=s][data-panel=lyrics] .lyrics {display:flex;}
+#player.simple[data-size=s] .sectionTitle {font-size:2.1rem;gap:.35rem;}
+#player.simple[data-size=s] .queue .sectionTitle svg {display:none;}
+#player.simple[data-size=s] .queue .sectionTitle button {padding:0 .5rem;}
+#player.simple[data-size=s] .line {font-size:2.45rem;}
+#player.simple[data-size=s] #timerBadge {top:7.5rem;}
+#player.simple[data-size=s] #library {grid-template-rows:5.5rem minmax(0,1fr) 5.7rem;padding:.35rem 2rem .85rem;}
+#player.simple[data-size=s] .albumTile small {font-size:1.65rem;}
+#player.simple[data-size=s] .albumCard {--side:min(100cqw,100cqh - 6.3rem);}
+#player.simple[data-size=s] .recordInfo .albumImage {height:min(95cqw,100cqh - 6.8rem);width:min(95cqw,100cqh - 6.8rem);}
+#player.simple[data-size=s] .recordActions button {font-size:1.8rem;padding:0 .8rem;}
+#player.simple[data-size=s] #keyboard button {font-size:2.25rem;}
+#player.simple[data-size=m] .finding #exploreBody {grid-template-rows:minmax(0,1fr) 24rem;}
+#player.simple.vertical:is([data-size=l],[data-size=xl]) .lyrics,#player.simple.vertical:is([data-size=l],[data-size=xl]) .queue {display:flex;}
+#player.simple #status {z-index:10;}
+#player.simple #status button:not(#dismiss) {font-size:2.4rem;min-height:6.2rem;}
+#player.simple #status #copyStatus {color:var(--accent);}
+#player.simple[data-size=s] #status p {font-size:1.95rem;line-height:1.4;}
+#player.simple[data-size=s] #status button:not(#dismiss) {font-size:2rem;min-height:4.6rem;}
+#player.simple #toast {bottom:11%;white-space:nowrap;}
+#launchWait {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2rem;background:#090e19ef;z-index:11;}
+#launchWait strong {max-width:85%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:3.6rem;}
+#launchWait #cancelLaunch {padding:0 3rem;background:#ffffff18;color:var(--accent);}
+#player.simple.wideMusic[data-size=xl] .recordInfo .albumImage {width:min(98cqw,100cqh - 8.1rem);height:min(98cqw,100cqh - 8.1rem);}
+#player.simple.wideMusic .recordInfo>strong {display:none;}
+#player.simple.wideMusic .recordInfo {gap:.8rem;}
+#player.simple[data-size=s] #library .playAll {right:calc((100% - var(--side)) / 2 - 2.25rem);width:5rem;height:5rem;min-height:5rem;min-width:5rem;}
+#player.simple[data-size=s] #explore .found {padding:.25rem .75rem;gap:.6rem;}
+#player.simple[data-size=s] #explore #catalog {gap:.65rem;}
+#player.simple[data-size=s] #explore #matches {gap:.5rem;}
+#player.simple[data-size=s] #explore .found img {width:5.5rem;height:5.5rem;}
+#player.simple[data-size=s] #explore .found .foundText small {margin:0;}
+/* The native Music window has a single entry point at every size. */
+#player.simple #musicNav #launchMusic{
+  flex:1.65;max-width:38rem;min-width:31rem;gap:1.1rem;border-radius:99rem;
+  background:#fff;color:#14161a;line-height:1.15;white-space:nowrap;font-size:2.65rem;
+  box-shadow:0 .3rem 1rem #0003;margin:0;padding:0 1.6rem;font-weight:750;
+}
+#player.simple #musicNav #launchMusic svg {color:#e91d39;fill:#e91d39;width:3.9rem;height:3.9rem;}
+#player.simple #musicNav #launchMusic[aria-busy=true]{opacity:.72;}
+#player.simple:not(.wideMusic) #musicNav #launchMusic {flex:1.7;min-width:24rem;font-size:2.05rem;padding:0 .7rem;gap:.55rem;}
+#player.simple:not(.wideMusic) #musicNav #launchMusic svg{width:3rem;height:3rem;}
+#player.simple:not(.wideMusic) #musicNav button:not(#launchMusic){gap:.45rem;white-space:nowrap;}
+#player.simple.vertical #musicNav button:not(#launchMusic) svg,
+#player.simple[data-size=s] #musicNav button:not(#launchMusic) svg{display:none;}
+#player.simple[data-size=s] #musicNav #launchMusic{font-size:1.95rem;min-width:22rem;}
+#player.simple #toast{white-space:normal;text-align:center;word-break:keep-all;}
+
+/* A persistent listening area and a separate collection on XL landscape. */
+.utilities :is(#words,#list) span {display:none}
+#player.simple.wideMusic:not(.triple):not(.idle) .utilities :is(#words,#list) {display:inline-flex}
+#player.simple.triple {
+  grid-template-columns:minmax(0,30fr) minmax(0,32fr) minmax(0,38fr);
+  grid-template-areas:"top listen nav" "art words music" "meta words music" "time words music" "keys words music";
+  grid-template-rows:max(48px,7.2rem) minmax(0,1fr) 10.7rem 6.5rem 10rem;
+  gap:0 3.4rem; padding:1.8rem 3.2rem 2rem;
+}
+#player.simple.triple.idle {
+  grid-template-areas:"top nav nav" "art music music" "meta music music";
+  grid-template-rows:7.2rem minmax(0,1fr) 17rem;
+}
+#player.simple.triple.idle .meta {align-self:start}
+#player.simple.triple.idle :is(#listenTabs,.lyrics,.queue),
+#player.simple.triple #musicNav :is(#openAlbums,#showPlayer),
+#player.simple.triple #openHome svg,#player.simple.triple .lyrics .sectionTitle,
+#player.simple.triple #library :is(#closeAlbums,#shelfModes) {display:none}
+#player.simple.triple .top {grid-area:top;min-width:0;gap:1rem}
+#player.simple.triple .sound {grid-area:top;justify-self:center;margin-left:10rem;width:20rem}
+#player.simple.triple .transport {gap:3.2rem}
+#player.simple.triple :is(.lyrics,.queue) {
+  grid-area:words;border:0;margin-top:1.6rem;padding:0 2.1rem;
+  border-left:.12rem solid #ffffff21;border-right:.12rem solid #ffffff21
+}
+#player.simple.triple #musicNav, #listenTabs {display:flex;align-items:center;padding:0;gap:.8rem}
+#listenTabs {grid-area:listen;padding:0 2.1rem}
+#player.simple.triple #musicNav button:where(:not(#launchMusic,#showPlayer,#openAlbums)),#player.simple.triple #listenTabs button {
+  display:inline-flex;flex:none;min-width:8rem;white-space:nowrap;font-size:2.65rem;
+  min-height:6.8rem;border-radius:2rem;padding:0 1.8rem;font-weight:650;gap:1rem;color:var(--pale)
+}
+#player.simple.triple #musicNav [aria-pressed=true]:not(#openAlbums),#player.simple.triple #listenTabs button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)
+}
+#player.simple.triple #musicNav #openSearch {margin-left:auto;background:#ffffff0d;color:white}
+#player.simple.triple #musicNav #launchMusic {flex:none;font-size:2.45rem;min-width:30rem;height:6.8rem}
+#player.simple.triple #listenTabs button#disable {font-size:2.2rem;font-weight:500;padding:0 1rem}
+#listenTabs svg {width:3.2rem;height:3.2rem}
+#player.simple.triple #timerBadge {grid-area:art;inset:auto 0 0 auto}
+#player.simple.triple #library {
+  grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) 6.8rem;
+  gap:1.4rem;padding:1.5rem 1.8rem;border-radius:2.8rem
+}
+#player.triple #shelfBody {grid-row:1;grid-column:1/-1}
+#player.triple #library .shelfHead {grid-area:2/1;gap:1.2rem}
+#player.triple #library footer {grid-area:2/2;border:0;padding:0;gap:.6rem}
+#player.triple #shelfTools {gap:1rem}
+#player.triple #findAlbum {width:17rem}
+#player.triple #sortAlbums,#player.triple #findAlbum {font-size:2.25rem;min-height:6.5rem;padding:0 1.6rem;gap:.8rem}
+#player.triple #sortAlbums span:empty {display:none}
+#player.triple #shelfCount {font-size:2.35rem}
+#player.triple #pager {gap:.5rem}
+#player.triple #albumPage {min-width:7rem;font-size:2.25rem}
+#player.triple #library :is(.shelfHead,footer) button {min-width:6.4rem;min-height:6.4rem}
+#player.triple .albumGrid {gap:1.2rem}
+#player.triple .albumCard {
+  --side:min(100cqh - 1.5rem,10.2rem);display:flex;gap:1rem;align-items:center;
+  border-radius:1.8rem;background:#ffffff0a;padding-right:1.2rem
+}
+#player.triple .albumCard[aria-current=true] {background:color-mix(in srgb,var(--accent) 12%,transparent);
+  box-shadow:inset 0 0 0 .17rem color-mix(in srgb,var(--accent) 49%,transparent)}
+#player.triple .albumTile {
+  flex:1;min-width:0;width:auto;height:100%;grid-template-columns:var(--side) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:.45rem 1.45rem;padding:0 0 0 .8rem;
+  text-align:left;align-items:start;justify-items:start;border-radius:1.6rem;line-height:1.25
+}
+#player.triple .albumTile .albumImage {grid-row:1/3;align-self:center;border-radius:1.25rem}
+#player.triple .albumTile :is(strong,small) {width:100%;margin:0}
+#player.triple .albumTile strong {font-size:2.45rem;align-self:end;letter-spacing:-.055rem}
+#player.triple .albumTile small {font-size:2.2rem}
+#player.triple #library .playAll {position:static;width:6.6rem;height:6.6rem;min-width:6.6rem;min-height:6.6rem;
+  background:#ffffff11;color:#fff;box-shadow:none;font-size:2.5rem}
+#player.triple #library .albumCard[aria-current=true] .playAll {background:var(--accent);color:#081717}
+.playingBadge {flex:none;white-space:nowrap;color:var(--accent);font-size:2.2rem;font-weight:700;pointer-events:none}
+.albumCard .playingBadge {position:absolute;top:.6rem;left:1rem;background:#091216ed;padding:.45rem 1rem;border-radius:1rem}
+#player.triple .albumCard .playingBadge {left:.8rem;top:auto;bottom:.85rem;width:var(--side);font-size:2.2rem;text-align:center;padding:.35rem .2rem}
+#player.triple #library.spacious .albumCard {--side:min(100cqh - 3rem,14rem)}
+#player.triple #library.spacious .albumTile {padding-left:1.5rem;gap:1.4rem 1.6rem}
+#player.triple #library.spacious .albumTile strong {
+  font-size:2.55rem;display:-webkit-box;white-space:normal;overflow-wrap:anywhere;
+  word-break:keep-all;text-wrap:balance;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.32
+}
+#player.triple #library.spacious .albumTile small {width:calc(100% - 7.6rem);margin-top:.8rem}
+#player.triple #library.spacious .playAll {position:absolute;inset:auto 1.8rem 4.1rem auto}
+#player.triple #library.spacious .albumCard .playingBadge {left:1.5rem;bottom:calc((100% - var(--side)) / 2)}
+#player.simple.triple #library.detail {grid-template-rows:6.6rem minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+#player.triple #library.detail .shelfHead {grid-area:1/1}
+#player.triple #library.detail #shelfBody {grid-area:2/1}
+#player.triple #library.detail footer {grid-area:2/1;align-self:end;justify-self:center;z-index:2;background:#102226;
+  border-radius:1.6rem;padding:.8rem 1.6rem;pointer-events:none}
+#player.triple #library.detail footer:has(#shelfHint:empty) {display:none}
+#player.triple #library.detail #shelfTitle {font-size:3rem}
+#player.triple #library.detail #shelfHint {font-size:2.2rem}
+#player.simple #library.detail .albumDetail {grid-template-columns:minmax(0,1fr);grid-template-rows:7rem minmax(0,1fr);gap:1.2rem}
+#player.simple #library.detail .recordInfo {container-type:normal;height:100%;align-items:center;justify-content:start;flex-direction:row;gap:1.6rem}
+#player.simple #library.detail .recordInfo .albumImage {width:6.8rem;height:6.8rem;border-radius:1.2rem}
+#player.simple #library.detail .recordInfo strong {display:none}
+#player.simple #library.detail .recordActions {flex-direction:row;align-items:center}
+#player.simple #library.detail .recordActions button {
+  font-size:2.4rem;font-weight:650;min-height:6.4rem;min-width:9rem;padding:0 2.2rem;letter-spacing:-.04rem
+}
+#library .editPlaylist {border:.1rem solid #ffffff26;background:#ffffff0e}
+#player.triple #library .trackRows {padding:0 .3rem}
+#player.triple #library .trackRow {padding:1rem .8rem;gap:1.5rem}
+#player.triple .trackLabel strong {font-size:2.7rem}
+#player.triple #home .pick {flex-basis:calc((100% - 1.5rem)/2);min-width:0}
+#player.triple.idle #home .pick {flex-basis:calc((100% - 4.5rem)/4)}
+#player.simple .pickText small,#player.simple .item small {font-size:2.2rem}
+#player.simple #lines:has(.note) {mask-image:none}
+#player.simple #lines .note {line-height:1.55;text-wrap:balance;gap:1.8rem;padding:1rem 1.8rem;white-space:normal}
+#player.simple #lines .note button {min-height:6.4rem;flex:none;font-size:2.4rem}
+#player.simple #lines .lyricsConsent button {background:var(--accent);color:#09151c;min-width:19rem;font-weight:700}
+#player.simple #lines[aria-busy=true] .note::before {content:"";width:4.8rem;height:4.8rem;border-radius:50%;
+ border:.45rem solid #ffffff24;border-top-color:var(--accent);animation:spin .85s linear infinite}
+#player.triple #lines .note {margin:auto 2rem;min-height:100%;gap:3.4rem;font-size:2.85rem}
+#player.triple #lines .lyricsConsent {background:linear-gradient(155deg,#ffffff0e,#ffffff04);
+  min-height:0;padding:5rem 4rem;border-radius:3rem;position:relative;top:50%;transform:translateY(-50%)}
+#player.triple #lines .lyricsConsent button {min-width:24rem;min-height:7.6rem;font-size:2.9rem}
+#player.triple #lines .line {font-size:3.55rem;font-weight:600;padding:1.45rem 1.9rem;color:#ffffff78}
+#player.triple #lines .line.current {font-size:4.35rem;line-height:1.33;font-weight:750;color:#fff;letter-spacing:-.11rem}
+#player.triple #lines {container-type:size}
+#player.triple #lines .line:first-child {margin-top:43cqh}
+#player.triple #lines .line:last-child {margin-bottom:43cqh}
+#player.triple .plain {font-size:3.45rem;padding:2rem 1.9rem}
+#player.triple .queue .sectionTitle button,#player.simple #disable {min-height:6.4rem}
+#player.simple :is(#seek,#volume) {height:6.4rem}
+/* Compact players keep a direct lyric target when a library panel is open. */
+#player.simple:not(.wideMusic) #musicNav #words svg {display:none}
+#player.simple:not(.wideMusic) #musicNav #words {display:flex}
+#player.simple:not(.wideMusic) #musicNav button {font-size:2.25rem;min-height:6.4rem}
+#player.simple:not(.wideMusic) #musicNav button:not(#launchMusic) svg {display:none}
+#player.simple:not(.wideMusic) #musicNav #launchMusic {font-size:2.2rem;min-width:24rem}
+#player.simple.vertical[data-size=m] :is(.lyrics,.queue) {grid-area:art}
+#player.simple.vertical[data-size=l]:not([data-panel=queue]) .queue,
+#player.simple.vertical[data-size=l][data-panel=queue] .lyrics {display:none}
+#player.simple.vertical[data-size=l][data-panel=queue] .queue {display:flex}
+#player.simple.wideMusic:not(.triple) .utilities #words {display:inline-flex;width:auto;gap:.55rem}
+#player.simple.idle:not(.triple)[data-panel=lyrics] .lyrics:has(#lines) {display:flex}
+#player.simple.idle.wideMusic:not(.triple)[data-panel=lyrics] .lyrics {grid-area:music}
+#player.simple.idle:not(.wideMusic)[data-panel=lyrics] > :is(.top,.sleeve,.meta) {visibility:hidden}
+#player.simple.idle:not(.wideMusic)[data-panel=lyrics] > .lyrics {
+  position:absolute;grid-area:auto;inset:var(--nav) 2rem 1rem;z-index:3;background:#101c25;
+  padding:0 2rem;border-radius:2rem
+}
+#player.simple.wideMusic:not(.triple) .utilities #words span {display:inline;font-size:2.4rem}
+#player.simple.vertical #library.detail .albumDetail {display:grid}
+#player.simple:is(.vertical,[data-size=m],[data-size=s]) #library.detail .recordActions button {
+  padding:0 1.35rem;font-size:2.2rem;min-width:8rem
+}
+#player.simple[data-size=s] {--nav:7.4rem;grid-template-rows:6.4rem minmax(0,1fr) 6.4rem 6.4rem;padding-top:var(--nav);padding-bottom:.55rem}
+#player.simple[data-size=s] #musicNav {top:.45rem;height:6.4rem}
+#player.simple[data-size=s] #musicNav #launchMusic {min-width:24rem;font-size:2.2rem}
+#player.simple[data-size=s] .top :is(#source,button),#player.simple[data-size=s] .transport button {min-width:6.4rem;min-height:6.4rem;width:6.4rem;height:6.4rem}
+#player.simple[data-size=s] #artist {font-size:2.2rem}
+#player.simple[data-size=s] h1 {font-size:2.65rem;margin:0}
+#player.simple[data-size=s][data-panel=lyrics] .lyrics {grid-area:1/1/-1/-1;background:#101c25;z-index:3;border-radius:2rem;padding:0 2rem}
+#player.simple[data-size=s] .sectionTitle {font-size:2.2rem}
+#player.simple[data-size=s] #lines .note {font-size:2.25rem;padding:.8rem;gap:1rem;line-height:1.35}
+#player.simple[data-size=s] #lines .note button {font-size:2.2rem}
+#player.simple[data-size=s] #lines:has(.openLyrics) .note {flex-flow:row wrap;align-content:center}
+#player.simple[data-size=s] .line {padding:1rem 0}
+#player.simple[data-size=s] #library {padding:.2rem 1.8rem .8rem;gap:.4rem;grid-template-rows:6.5rem minmax(0,1fr) 6.5rem}
+#player.simple[data-size=s] #library :is(.shelfHead,footer) button,#player.simple[data-size=s] #library #shelfModes button,
+#player.simple[data-size=s] #library :is(#findAlbum,#albumSearch) {height:6.4rem;min-height:6.4rem;min-width:6.4rem;font-size:2.2rem}
+#player.simple[data-size=s] #library #shelfModes {padding:0}
+#player.simple[data-size=s] #library footer {padding:0}
+#player.simple[data-size=s] #library .albumTile :is(strong,small) {font-size:2.2rem;line-height:1.25;margin:0}
+#player.simple[data-size=s] #library .playAll {min-width:6.4rem;min-height:6.4rem;width:6.4rem;height:6.4rem;right:.5rem;top:.3rem}
+#player.simple[data-size=s] #library.detail .albumDetail {gap:.3rem;grid-template-rows:6.4rem minmax(0,1fr)}
+#player.simple[data-size=s] #library.detail .recordInfo .albumImage {display:none}
+#player.simple[data-size=s] #library.detail footer {display:none}
+#player.simple[data-size=s] #library.detail {grid-template-rows:6.5rem minmax(0,1fr)}
+#player.simple[data-size=s] #library.detail .recordInfo {justify-content:center}
+#player.simple[data-size=s] .albumCard .playingBadge {top:0;left:0}
+#player.simple #library.detail .trackLabel small,#player.simple #library.detail .trackTime,
+#player.simple #library #shelfHint,#player.simple #library #albumPage,#player.simple #library #shelfCount {font-size:2.2rem}
+#player.simple #timerBadge {min-height:6.4rem;font-size:2.2rem}
+#player.simple.wideMusic #timerBadge {grid-area:art;inset:auto auto 0 0}
+#player.simple:not(.wideMusic) #timerBadge {grid-area:art;inset:auto auto 0 0}
+#player.simple:not(.wideMusic):is([data-panel=lyrics],[data-panel=queue]) #timerBadge {visibility:hidden}
+#player.triple #library .trackRows {scroll-snap-type:y proximity}
+#player.triple #library .trackRows>:is(.songGroup,.trackRow) {height:25%;scroll-snap-align:start}
+#player.triple #library .trackRows .trackRow {height:100%;padding-block:.4rem}
+#player.triple #library .trackRows>.trackRow {height:25%}
+#player.simple:not(.wideMusic) #musicNav #launchMusic {min-width:27.6rem}
+#player.simple.wideMusic[data-size=l] #musicNav button:not(#launchMusic) {gap:.6rem;font-size:2.55rem;padding:0 .5rem;white-space:nowrap}
+#player.simple[data-size=m][data-panel=lyrics] .lyrics {grid-area:art;gap:.5rem}
+#player.simple[data-size=m][data-panel=lyrics] #lines .note {font-size:2.2rem;line-height:1.35;gap:.8rem;padding:.2rem 1rem}
+#player.simple[data-size=m][data-panel=lyrics] #lines .note:has(.openLyrics) {flex-flow:row wrap;align-content:center}
+#player.simple[data-size=m][data-panel=lyrics] .line {padding:.8rem 0;font-size:2.7rem}
+#player.simple[data-size=m][data-panel=lyrics] .line.current {font-size:3.35rem}
+#player.simple[data-size=m][data-panel=lyrics] .meta {align-self:center}
+#player.simple[data-size=m]:not(.inMenu)[data-panel=lyrics] {grid-template-rows:7rem minmax(0,1fr) 8rem 6.4rem 9rem}
+#player.simple[data-size=m][data-panel=lyrics] h1 {font-size:3rem;margin:0}
+#player.simple[data-size=m][data-panel=lyrics] #artist {font-size:2.35rem}
+#player.simple[data-size=m][data-panel=lyrics] .play {width:8.8rem;height:8.8rem}
+#player.simple #source,#player.simple #library :is(.songMore,.trackOptions),
+#player.simple .queue .sectionTitle button {min-height:6.4rem;min-width:6.4rem}
+#player.simple #albumSearch {height:6.4rem}
+#player.simple[data-size=s] #musicNav button,#player.simple #musicNav #words {min-width:6.4rem}
+#player.simple[data-size=s][data-panel=lyrics] > :is(.top,.transport,.timeline,.meta) {visibility:hidden}
+#player.simple.short #library #sortAlbums span {display:none}
+#player.simple.short #library #sortAlbums {padding:0}
+#player.simple.short #library #findAlbum {width:14rem}
+#player.simple.short #library #shelfModes button {padding:0 .8rem}
+#player.simple.short #musicNav {gap:.4rem;inset-inline:1.2rem}
+#player.simple.short #musicNav button:not(#launchMusic) {padding:0 .2rem}
+#player.simple.short #musicNav #launchMusic {min-width:25.6rem}
+#player.simple.short #musicNav #launchMusic svg {display:none}
+#player.simple.short .albumCard .playingBadge {top:auto;bottom:6rem;font-size:2.2rem;left:1rem}
+#player.simple[data-size=s] .pickText :is(small,strong),#player.simple[data-size=s] .pickText strong {font-size:2.2rem}
+#player.simple .queue .sectionTitle button {font-size:2.3rem}
+#player.simple .item {min-height:6.4rem}
+#player.simple .shelfHead #shelfCount {font-size:2.2rem}
+
+/* A larger lyric view is temporary. The shelf stays mounted at its scroll position. */
+#player.simple.triple #listenTabs #expandLyrics {margin-left:auto;gap:.8rem;background:#ffffff0c;font-size:2.35rem}
+#player.simple.triple #listenTabs #expandLyrics[aria-pressed=true] {color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
+#player.simple.triple #listenTabs #expandLyrics:not([hidden]) + #disable {margin-left:.4rem}
+#player.simple.triple #listenTabs #expandLyrics svg {width:2.85rem;height:2.85rem}
+#player.simple.triple.readingLyrics :is(#library,#home,#explore) {visibility:hidden}
+#player.simple.triple.readingLyrics .lyrics {grid-column:2/-1;border-right:0;padding-inline:3.2rem}
+#player.simple.triple.readingLyrics #lines .line {font-size:4.2rem;padding-block:1.45rem;text-align:center;text-wrap:balance}
+#player.simple.triple.readingLyrics #lines .line.current {font-size:6.1rem;color:var(--accent);line-height:1.35}
+#player.simple.triple.readingLyrics #lines .plain {font-size:4.9rem;text-align:center;line-height:1.7}
+.lyrics {position:relative}
+#lines {overflow-anchor:none;overscroll-behavior:contain}
+#followLine {position:absolute;bottom:1rem;right:2.2rem;background:var(--accent);color:#08141c;box-shadow:0 .6rem 2rem #0007;
+  font-weight:700;min-height:6.4rem;padding:0 2rem;font-size:2.25rem;gap:.9rem}
+#followLine::before {content:'';width:1.2rem;height:1.2rem;background:currentColor;border-radius:50%}
+#player.simple.triple #lines .line:first-child {margin-top:50cqh}
+#player.simple.triple #lines .line:last-child {margin-bottom:50cqh}
+#player.simple.triple #lines .line {text-wrap:balance}
+#player.simple .plain {word-break:keep-all;overflow-wrap:anywhere}
+#lines:has(.lyricVersion) {mask-image:none}
+.lyricVersion {padding:1rem 1.5rem 0;font-size:2.25rem;font-weight:650;line-height:1.45;color:var(--accent);word-break:keep-all}
+.lyricSource {display:block;margin-top:.4rem;font-size:2.2rem;font-weight:450;color:var(--pale);overflow-wrap:anywhere}
+
+/* Keep an unresponsive player recoverable without a second music tab. */
+#checkMusic {display:none}
+#player.simple.wideMusic.needsAttention #home {position:relative;justify-content:center}
+#player.simple.wideMusic.needsAttention #checkMusic {display:flex;flex-direction:column;gap:1.6rem;align-items:center;
+  text-align:center;padding:0 2rem 12rem;text-wrap:balance;word-break:keep-all}
+#checkMusic strong {font-size:3.9rem;letter-spacing:-.13rem}
+#checkMusic span {color:var(--pale);font-size:2.65rem}
+#player.simple.wideMusic.needsAttention #playHelp {grid-area:music;inset:55% 0 auto;margin-inline:auto;
+  width:max-content;height:max-content;max-width:94%;min-height:7.8rem;font-size:2.7rem;padding:1rem 3rem;gap:1.6rem}
+#player.simple.wideMusic.needsAttention #playHelp::after {width:1.2rem;height:1.2rem;border-width:.35rem .35rem 0 0}
+
+/* The shelf keyboard filters the loaded items only. */
+#player.simple #library #findTrack {font-size:2.3rem;gap:1rem;padding:0 1.7rem}
+#findTrack span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:16rem}
+#findTrack svg,#resetTrack svg {width:2.9rem;height:2.9rem}
+#library #findTrack[aria-pressed=true] {color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
+#player.simple #library #resetTrack {width:6.4rem;min-width:6.4rem}
+#player.simple:not(.wideMusic) #library #findTrack {gap:.5rem;padding:0 .95rem}
+#player.simple:not(.wideMusic) #findTrack span {max-width:10.5rem}
+#player.simple #library.detail #onlySaved {padding-inline:1rem;font-size:2.2rem}
+#player.simple #library.detail #findTrack[aria-pressed=true] svg {display:none}
+#player.simple #library.detail:has(#onlySaved:not([hidden])) #findTrack[aria-pressed=true] span {max-width:9rem}
+#player.simple.vertical #library.detail:has(#resetTrack:not([hidden])) #shelfCount,
+#player.simple:not(.wideMusic) #library.detail:has(#onlySaved:not([hidden])) #shelfCount {display:none}
+#player.simple.vertical #library.detail:has(#resetTrack:not([hidden])) #shelfTitle,
+#player.simple:not(.wideMusic) #library.detail:has(#onlySaved:not([hidden])) #shelfTitle {margin-right:auto}
+#player.simple:not(.wideMusic) #library.detail #shelfTitle {font-size:2.6rem}
+#player.simple:not(.triple) #library.detail .shelfHead {gap:.8rem;flex-wrap:nowrap}
+#player.simple:not(.wideMusic) #library.detail:has(#onlySaved:not([hidden])) #findTrack[aria-pressed=false] span {display:none}
+#player.simple #library[inert] {visibility:hidden}
+#shelfFinder {position:absolute;inset:0;z-index:6;min-width:0;min-height:0;display:grid;align-content:center;
+  grid-template-rows:7.6rem 9.6rem minmax(28rem,36rem);gap:1.3rem;
+  padding:2rem 1.8rem;background:radial-gradient(ellipse at 10% 0,color-mix(in srgb,var(--accent) 13%,transparent),transparent 70%),#0d1420}
+#player.wideMusic #shelfFinder {grid-area:music;inset:1.6rem 0 0;border:.12rem solid #ffffff19;border-radius:2.7rem}
+#player.triple.idle #shelfFinder {padding-inline:clamp(1.8rem,9%,18rem)}
+.finderHead,.finderHead label,#localHints,#localKeys>div {display:flex;align-items:center;gap:1rem;min-width:0}
+.finderHead label {flex:1;border:.15rem solid #ffffff20;padding:0 .6rem 0 1.9rem;height:100%;border-radius:4rem;background:#ffffff0d}
+.finderHead label:focus-within {border-color:var(--accent)}
+#localQuery {background:none;outline:none;color:white;font:inherit;font-size:2.8rem;user-select:text;
+  min-width:0;flex:1;padding:0;height:100%;border:0;touch-action:manipulation}
+#localCount {color:var(--accent);text-align:center;font-size:2.4rem;min-width:6.4rem}
+#cancelFinder {background:#ffffff10;font-size:2.35rem;padding:0 2rem}
+#resetQuery,#cancelFinder {min-width:6.4rem;min-height:6.4rem}
+#resetQuery svg {width:3rem;height:3rem}
+#localHints {justify-content:center;color:var(--pale);font-size:2.4rem}
+#localHints .localHit {flex:1;min-width:0;justify-content:space-between;text-align:left;gap:1.5rem;height:100%;
+  border-radius:1.6rem;background:#ffffff0c;color:#fff;padding-inline:1.8rem}
+.localHit span {min-width:0}
+.localHit :is(strong,small) {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.localHit small {color:var(--pale);font-size:2.2rem}
+.localHit .hitAction {color:var(--accent);flex:none;font-size:2.25rem}
+#localKeys {display:grid;min-width:0;min-height:0;grid-template-rows:repeat(4,minmax(0,1fr));gap:.8rem}
+#localKeys>div {justify-content:center;gap:.8rem}
+#localKeys button {height:100%;min-width:0;min-height:0;flex:1;max-width:10.6%;font-size:3.1rem;font-weight:600;
+  border-radius:1.4rem;background:#ffffff12;border:.1rem solid #ffffff0d}
+#localKeys :is(.wide,.shifted,.space,.go) {max-width:none;flex:1.5;font-size:2.35rem;background:#ffffff1e}
+#localKeys .space {flex:4}
+#localKeys .go {flex:2.6;font-weight:700}
+#localKeys .go,#localKeys .shifted,#localKeys button:active {background:var(--accent);color:#09151c}
+#player.simple:is(.vertical,.short) #shelfFinder {padding-inline:.75rem}
+#player.simple:is(.vertical,.short) :is(#localKeys,#localKeys>div) {gap:.4rem}
+#player.simple[data-size=s] #shelfFinder {padding:.4rem .75rem;gap:.5rem;grid-template-rows:6.45rem minmax(0,1fr)}
+#player.simple[data-size=s] #localKeys {gap:.35rem}
+#player.simple[data-size=s] #localHints {display:none}
+#player.simple[data-size=s] #localKeys button {font-size:2.6rem}
+#player.simple[data-size=s] #localKeys :is(.wide,.shifted,.space,.go) {font-size:2.2rem}
+#player.simple[data-size=s] #localQuery {font-size:2.4rem;min-height:6.4rem}
+#player.simple[data-size=s] .finderHead label {border:0;box-shadow:inset 0 0 0 .15rem var(--accent)}
+#library .trackRows {overflow-anchor:none}
+
+#player.simple.wideMusic.needsAttention #playHelp {inset:44% 0 auto}
+#resumeList {display:flex;flex:none;gap:1.5rem;align-items:center;justify-content:center;
+ background:var(--accent);color:#11191e;font-size:2.75rem;height:8.6rem;max-width:100%;border-radius:5rem;padding:0 3.3rem}
+#resumeList svg {height:4rem;width:4rem;flex:none}
+#resumeList span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#player .meta:has(#resumeList:not([hidden])) :is(#song,#artist) {display:none}
+#player .meta #resumeList {margin:auto}
+#player #home #resumeList {order:-3;align-self:center;min-height:6.4rem;height:6.8rem;font-size:2.3rem}
+#player.simple #reconnecting {font-size:2.4rem;z-index:25;white-space:nowrap}
+
+/* A single row controls lyrics, upcoming tracks and the full queue on XL. */
+#player.simple.triple .queue .sectionTitle,
+#player.simple.triple[data-panel=queue] #listenTabs :is(#disable,#expandLyrics) {display:none}
+#player.simple.triple #listenTabs button {padding-inline:1.35rem;gap:.8rem}
+#player.simple.triple #listenTabs #disable {min-height:max(48px,6.4rem);min-width:max(48px,12.5rem)}
+#player.simple:not(.triple) #disable {min-height:max(48px,6.4rem);min-width:max(48px,9rem)}
+#player.simple #recoveryCard {
+  position:absolute;z-index:8;inset:0;margin:auto;display:flex;flex-direction:column;justify-content:center;
+  gap:1.35rem;height:max-content;width:fit-content;max-width:94%;border:.15rem solid #ffffff21;
+  padding:2.6rem 3.4rem;border-radius:2.6rem;background:#14232c;box-shadow:0 1rem 4rem #0006;
+  color:#f6ffff;font-size:2.9rem;line-height:1.38;text-align:center;word-break:keep-all;text-wrap:balance
+}
+#player.simple #recoveryCard span {color:var(--pale);font-size:2.25rem}
+#player.simple.wideMusic.needsAttention #recoveryCard {grid-area:music}
+#player.simple.triple #recoveryCard {font-size:3.25rem;padding:3.7rem 5rem;gap:1.8rem}
+#player.simple.triple #recoveryCard span {font-size:2.55rem}
+#player.simple.vertical #recoveryCard {padding-inline:2rem}
+#player.simple:has(#recoveryCard:not([hidden])) :is(#playHelp,#toast) {display:none}
+
+/* The two views share the same count as their rendered song window. */
+#player.simple.triple:not([data-panel=queue]) #listenTabs #count {display:none}
+#player.simple #count {font-size:2.2rem;font-weight:500;white-space:nowrap;color:var(--pale)}
+#player.simple .queue .item {gap:1.6rem;padding:.85rem 1.15rem;min-height:6.4rem;align-items:center}
+#player.simple .queue .item:not(:has(img)) {padding-block:.48rem}
+#player.simple .queue .item img {height:6.4rem;width:6.4rem;border-radius:1rem}
+#player.simple .queueInfo {flex:1;min-width:0;line-height:1.21}
+#player.simple .queue .item[aria-current=true] {background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
+#player.simple .queueLength,#player.simple .queueNow {flex:none;white-space:nowrap;font-size:2.2rem;line-height:1.3}
+#player.simple .queueLength {font-variant-numeric:tabular-nums;color:var(--pale)}
+#player.simple .queueNow {font-weight:650}
+#player.simple .queueStatus {flex:none;font-size:2.2rem;line-height:1.3;white-space:nowrap}
+#player.simple .queue .item:disabled:not([aria-current]):not([aria-busy]) {color:var(--pale);opacity:.62}
+#player.simple .queue .item[aria-busy] {color:var(--accent);box-shadow:inset .4rem 0 var(--accent)}
+#player.simple .item[aria-current=true] .queueLength {color:inherit}
+#player.simple[data-size=s] .queue .sectionTitle {min-height:6.4rem;gap:.3rem}
+#player.simple[data-size=s] .queue .sectionTitle button {flex:none;white-space:nowrap;padding:0 .25rem;font-size:2.2rem}
+#player.simple[data-size=s] #count {font-size:0}
+#player.simple[data-size=s] #count::after {content:attr(data-short);font-size:2.2rem;font-variant-numeric:tabular-nums}
+#player.simple[data-size=s] .queue .item {gap:.8rem;padding:.45rem .6rem}
+#player.simple[data-size=s] .queue .item img {width:4.8rem;height:4.8rem}
+#player.simple[data-size=s] .queue .item strong {font-size:2.35rem}
+#player.simple[data-size=s] .queueNow {display:none}
+#player.simple[data-size=s] .queue .item[aria-current=true] {box-shadow:inset .4rem 0 var(--accent)}
