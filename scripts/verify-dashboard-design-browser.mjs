@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 import {createStaticExportServer} from './serve-static-export.mjs';
 const apk = JSON.parse(await readFile('public/downloads/android/manifest.json', 'utf8')).shop;
 const server=await createStaticExportServer('.next-static-export');
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base=`http://127.0.0.1:${server.address().port}`;
-const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,args:['--no-sandbox']});
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,chromiumSandbox:process.platform === 'win32'});
+const localOnly = route => new URL(route.request().url()).origin === base ? route.continue() : route.abort();
 try{
  for(const width of [1440,390])for(const reducedMotion of ['no-preference','reduce']){
-  const context=await browser.newContext({viewport:{width,height:1000},reducedMotion});
+  const context=await browser.newContext({viewport:{width,height:1000},reducedMotion,serviceWorkers:'block'});
+  await context.route('**/*', localOnly);
   await context.addInitScript(()=>{if(!localStorage.getItem('propig:installed-apps:v1'))localStorage.setItem('propig:installed-apps:v1',JSON.stringify(['memos','habit','todo','bucket']));});
   await context.addInitScript(()=>localStorage.setItem('propig:widget-layout:v1',JSON.stringify({order:['bucket','memo','habit','todo'],hidden:['bucket']})));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -52,7 +56,7 @@ try{
   const reset=shell.getByRole('button',{name:'초기화',exact:true});await page.keyboard.press('Tab');await reset.focus();
   assert(await reset.evaluate(el=>getComputedStyle(el).outlineStyle!=='none'),'visible keyboard focus');
   await shell.evaluate(el=>el.scrollTop=0);
-  await page.screenshot({path:`/tmp/propig-calm-${width}-${reducedMotion}.png`});
+  await page.screenshot({path:join(tmpdir(),`propig-calm-${width}-${reducedMotion}.png`)});
   const dashboardName = await shell.getByRole('heading', { level: 1 }).innerText();
   const apkLabel = dashboardName === '그뚠웹' ? apk.label : dashboardName;
   const download = shell.getByRole('link', { name: apkLabel + ' APK 다운로드', exact: true });
@@ -71,7 +75,7 @@ try{
     serviceWorkers: 'block',
   });
   try {
-    await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    await context.route('**/*', localOnly);
     if (windows) {
       await context.addInitScript(() => {
         // Accept only the initial ready message. No account or token is supplied.
