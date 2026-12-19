@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <PropertyGroup>
+    <UseLocalProfile Condition="'$(UseLocalProfile)' == ''">false</UseLocalProfile>
+    <DefaultItemExcludes>$(DefaultItemExcludes);.local/**</DefaultItemExcludes>
+    <ProfileFlavor Condition="'$(UseLocalProfile)' == 'true'">local</ProfileFlavor>
+    <ProfileFlavor Condition="'$(ProfileFlavor)' == ''">portable</ProfileFlavor>
+    <SurfaceDir>$(BaseIntermediateOutputPath)surface/$(Configuration)/$(ProfileFlavor)</SurfaceDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../ConversationLinks.cs" Link="ConversationLinks.cs" />
+    <Compile Include="../home/HomeBoard.cs;../home/Reminders.cs" Link="Home/%(Filename)%(Extension)" />
+    <Compile Include="$(SurfaceDir)/DisplayProfile.g.cs" />
+    <Compile Remove="SitePanel.cs" Condition="'$(UseLocalProfile)' == 'true'" />
+    <Compile Include=".local/CyPanel.cs" Condition="'$(UseLocalProfile)' == 'true'" />
+    <EmbeddedResource Include=".local/CyReader.js" LogicalName="XeneonDashboard.CyReader.js" Condition="'$(UseLocalProfile)' == 'true'" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
+    <PackageReference Include="Google.Apis.Auth" Version="1.73.0" />
+    <EmbeddedResource Include="Album.html" />
+    <EmbeddedResource Include="$(SurfaceDir)/Home.html;$(SurfaceDir)/Extras.html;$(SurfaceDir)/Dashboard.html;$(SurfaceDir)/CyBoard.html"
+                      LogicalName="XeneonDashboard.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="ComposeSurfaces" BeforeTargets="PrepareForBuild">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          Command="node &quot;../home/compose.mjs&quot; &quot;$(SurfaceDir)&quot; $(ProfileFlavor)" />
+  </Target>
+  <Target Name="TrimUnusedWpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup>
+  </Target>
+</Project>
