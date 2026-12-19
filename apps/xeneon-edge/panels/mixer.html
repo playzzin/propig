@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제논 엣지 · 오디오 믹서</title>
+<style>
+*{box-sizing:border-box}
+:root{background:#000;color:#f6f9ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none;color-scheme:dark}
+body{margin:0;height:100vh;overflow:hidden;display:grid;place-items:center}
+main{container-type:size;width:min(100vw,121vh);height:min(82.64vw,100vh);padding:0 2.8cqw;display:grid;grid-template-rows:20% 1fr}
+header{display:flex;align-items:center;justify-content:space-between;gap:2cqw;padding:0 2.6cqw;min-width:0}
+h1{font-size:5.8cqw;letter-spacing:-.04em;line-height:1;margin:0;font-weight:700}
+#device{display:block;font-size:3.35cqw;margin-top:1.1cqw;line-height:1.18;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#b3bfcc}
+#title{min-width:0}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation;display:grid;place-items:center;flex-shrink:0;outline-offset:-2px}
+button:active{filter:brightness(1.45)}
+button:disabled{cursor:default}
+#next{border-radius:3cqw;min-width:20cqw;height:11.6cqw;background:#161f29;display:flex;justify-content:center;gap:1cqw;font-size:4.3cqw;font-weight:650}
+#next:disabled{visibility:hidden}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;width:6.2cqw}
+#channels{display:grid;grid-template-rows:repeat(4,1fr);padding:0 2.4cqw;position:relative}
+.row{--tone:#95b8ff;display:grid;grid-template-columns:12.3cqw 24cqw 1fr 13.2cqw;align-items:center;gap:1.5cqw;border-top:max(1px,.18cqw) solid #252b33}
+.row:first-child{--tone:#5de6b6}
+.row.muted{--tone:#ffac95}
+.mute{width:11.2cqw;aspect-ratio:1;color:var(--tone);border-radius:3.3cqw;background:color-mix(in srgb,var(--tone) 14%,black);padding:0}
+.mute svg{width:6.7cqw}
+.name{font-size:4.55cqw;font-weight:620;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;letter-spacing:-.025em}
+.row:first-child .name{font-size:5.1cqw}
+b{font-size:5.05cqw;text-align:right;line-height:1;font-weight:650}
+b:after{content:'%';font-size:3.15cqw;color:#adbdcc;margin-left:.3cqw}
+.muted b{color:var(--tone)}
+input[type=range]{appearance:none;-webkit-appearance:none;margin:0;padding:0;position:relative;width:100%;height:13.8cqw;min-width:0;background:transparent;cursor:pointer;touch-action:none}
+input::-webkit-slider-runnable-track{height:2cqw;background:linear-gradient(90deg,var(--tone) var(--fill),#2a3440 var(--fill));border-radius:2cqw}
+input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;border-radius:50%;width:4.8cqw;height:4.8cqw;background:var(--tone);margin-top:-1.4cqw;box-shadow:0 0 0 .45cqw #000}
+input:active::-webkit-slider-thumb{box-shadow:0 0 0 1.1cqw #fff3}
+input::-moz-range-track{height:2cqw;background:linear-gradient(90deg,var(--tone) var(--fill),#2a3440 var(--fill));border-radius:2cqw}
+input::-moz-range-thumb{background:var(--tone);width:4.8cqw;height:4.8cqw;border:0;border-radius:50%}
+#notice{position:absolute;left:0;right:0;top:38%;text-align:center;font-size:4.2cqw;color:#acbac8;line-height:1.45}
+#error{position:absolute;top:0;left:0;width:100%;display:none;background:#361f15;color:#ffc5a9;padding:3cqw;font-size:4.3cqw;text-align:center}
+#error:not(:empty){display:block}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><div id="title"><h1>오디오 믹서</h1><span id="device">출력 장치 확인 중</span></div><button id="next" disabled aria-label="다음 앱"><span></span><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></header>
+<section id="channels"><div id="notice">연결 중</div></section>
+<div id="error" role="status"></div>
+</main>
+<script>
+const $=s=>document.querySelector(s), rows=[], N=3;
+let audio=null,key='',page=0,busy=false,drag=null,loadId=0,order=[],hideError,lastSeen=0,pendingTimer;
+const icon=muted=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="'+(muted?'m16 9 6 6m0-6-6 6':'M16 8q4 4 0 8m3-11q7 7 0 14')+'"/></svg>';
+const headers={'X-Edge-Widget':'mixer'};
+function alertText(text){$('#error').textContent=text;clearTimeout(hideError);hideError=setTimeout(()=>$('#error').textContent='',2400)}
+function paint(row,value){row.slider.value=value;row.slider.style.setProperty('--fill',value+'%');row.count.textContent=value}
+for(let i=0;i<=N;i++){
+ const box=document.createElement('div');box.className='row';box.hidden=true;
+ box.innerHTML='<button class="mute"></button><span class="name"></span><input type="range" min="0" max="100" step="1"><b></b>';
+ const [mute,label,slider,count]=box.children,row={box,mute,label,slider,count,item:null};rows.push(row);
+ $('#channels').insertBefore(box,$('#notice'));
+ mute.onclick=()=>{if(!busy&&!drag&&row.item)send({id:row.item.id,muted:!row.item.muted})};
+ slider.addEventListener('pointerdown',()=>{if(!busy&&row.item){drag=row;clearTimeout(pendingTimer);pendingTimer=setTimeout(()=>{drag=null;draw()},12000)}});
+ slider.oninput=()=>paint(row,slider.value);
+ slider.onchange=()=>{if(!busy&&row.item){drag=null;send({id:row.item.id,level:Number(slider.value)})}};
+ slider.addEventListener('pointercancel',()=>{if(drag===row){drag=null;draw()}});
+ slider.addEventListener('pointerup',()=>setTimeout(()=>{if(drag===row&&!busy){drag=null;draw()}},40));
+}
+$('#next').onclick=()=>{if(!busy&&!drag&&audio){page=(page+1)%Math.max(1,Math.ceil(audio.apps.length/N));draw()}};
+function draw(){
+ if(drag||busy)return;
+ const total=audio?.apps.length??0,pages=Math.max(1,Math.ceil(total/N));
+ page=Math.min(page,pages-1);
+ $('#next').disabled=pages===1;$('#next span').textContent=(page+1)+' / '+pages;
+ $('#notice').hidden=total>0;
+ $('#notice').textContent=audio?'소리를 재생한 앱이 여기에 표시됩니다.':'출력 장치 연결 대기';
+ $('#device').textContent=audio?audio.device.replace(/^\d+\s*-\s*/,'').replace(/\s*\(.*\)$/,''):'Windows 오디오';
+ const strips=audio?[audio.master,...audio.apps.slice(page*N,page*N+N)]:[];
+ rows.forEach((row,i)=>{
+  const {box,label,mute,slider}=row, item=strips[i];
+  box.hidden=!item;row.item=item;if(!item)return;
+  label.textContent=item.name;label.title=item.name;
+  if(!mute.firstChild||box.classList.contains('muted')!==item.muted)mute.innerHTML=icon(item.muted);
+  box.classList.toggle('muted',item.muted);mute.setAttribute('aria-pressed',String(item.muted));
+  mute.setAttribute('aria-label',item.name+(item.muted?' 음소거 해제':' 음소거'));
+  slider.setAttribute('aria-label',item.name+' 볼륨');paint(row,item.level);
+ });
+}
+async function poll(){
+ if(drag||busy)return;
+ const id=++loadId, c=new AbortController(),tm=setTimeout(()=>c.abort(),2700);
+ try{
+  const r=await fetch('/mixer/data',{cache:'no-store',headers,signal:c.signal});if(!r.ok)throw Error();
+  const next=await r.json();if(id!==loadId||drag||busy)return;
+  key=next.key;audio=next.audio;lastSeen=Date.now();
+  if(audio){
+   const map=new Map(audio.apps.map(a=>[a.id,a]));
+   order=[...order.filter(x=>map.has(x)),...Array.from(map.keys()).filter(x=>!order.includes(x))];
+   audio.apps=order.map(x=>map.get(x));
+  }else order=[];
+  draw();
+ }catch{if(id===loadId&&Date.now()-lastSeen>4000){audio=null;draw()}}finally{clearTimeout(tm)}
+}
+async function send(change){
+ if(busy||!audio)return;
+ ++loadId;busy=true;clearTimeout(pendingTimer);
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),2600);
+ try{
+  const r=await fetch('/mixer/change',{method:'POST',headers:{...headers,'X-Panel-Key':key,'Content-Type':'application/json'},body:JSON.stringify(change),signal:c.signal});
+  if(!r.ok)throw Error();
+ }catch{alertText('음량 설정을 확인해 주세요.')}
+ finally{clearTimeout(tm);busy=false;await poll()}
+}
+poll();setInterval(poll,1500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
+</script></body></html>
