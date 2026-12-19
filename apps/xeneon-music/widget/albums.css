@@ -1,0 +1,131 @@
+#openAlbums {
+  width: auto; padding: 0 2.4rem; gap: 1rem; color: var(--accent);
+  font-size: 2.5rem; font-weight: 650; border: .15rem solid #ffffff25; background: #ffffff0e;
+}
+#openAlbums svg { width: 3.3rem; height: 3.3rem; }
+[data-size=s] #openAlbums { padding: 0 .9rem; font-size: 2.2rem; }
+#library {
+  position: absolute; inset: 0; z-index: 2; padding: 2.6rem 5rem 2rem; display: grid;
+  grid-template-rows: 8.4rem minmax(0, 1fr) 8.4rem; gap: 2.3rem;
+  background: radial-gradient(ellipse at 9% -12%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 58%), #0c111c;
+}
+#library .shelfHead, #library footer, #shelfTools, #pager, #findAlbum { display: flex; align-items: center; gap: 1.6rem; min-width: 0; }
+#library .shelfHead button, #pager button { background: #ffffff0e; border: .1rem solid #ffffff13; }
+#library button { flex-shrink: 0; }
+#library button:not(:disabled):active { background: #ffffff21; }
+#library .reverse svg { transform: rotate(180deg); }
+#library h2, #miniSong, .albumTile strong, .albumTile small, .trackLabel > *, .recordInfo strong, #toast {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#library h2 { font-size: 4.1rem; letter-spacing: -.15rem; line-height: 1.3; margin: 0; }
+#shelfCount { color: var(--accent); font-weight: 650; font-size: 2.6rem; flex: none; margin-right: auto; }
+#shelfHint { font-size: 2.15rem; color: var(--pale); flex: none; }
+#onlySaved { padding: 0 2.1rem; gap: .75rem; font-size: 2.4rem; }
+#onlySaved[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.savedTag { color: var(--accent); margin-right: 1.4rem; font-weight: 600; }
+#findAlbum, #sortAlbums { border-radius: 4rem; padding: 0 2.2rem; gap: 1.4rem; min-height: 7rem; font-size: 2.5rem; }
+#findAlbum { background: #ffffff0d; border: .12rem solid #ffffff1c; width: 42rem; }
+#findAlbum svg { color: var(--pale); }
+#findAlbum:focus-within { border-color: var(--accent); }
+#albumSearch { touch-action: manipulation; font: inherit; color: #fff; outline: none; border: 0; padding: 0; cursor: text; user-select: text; }
+#albumSearch::placeholder { color: #ffffff82; }
+#albumSearch::-webkit-search-cancel-button { width: 3.5rem; height: 3.5rem; }
+#shelfBody { min-height: 0; min-width: 0; }
+#shelfBody[aria-busy=true] .note::before {
+  content: ""; width: 4.6rem; height: 4.6rem; border-radius: 50%; border: .45rem solid #ffffff26;
+  border-top-color: var(--accent); animation: spin 1.2s linear infinite;
+}
+.albumGrid {
+  display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); gap: 3.2rem;
+}
+.albumTile {
+  min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) auto auto;
+  grid-template-columns: minmax(0,1fr); text-align: left; border-radius: 2rem;
+  container-type: size; justify-items: center; --side: min(100cqw, 100cqh - 10rem);
+}
+.albumImage {
+  width: 100%; height: 100%; min-height: 0; object-fit: cover; background: #ffffff09;
+  border-radius: 1.8rem; box-shadow: 0 .8rem 2rem #0003; aspect-ratio: 1;
+}
+.albumTile .albumImage { width: var(--side); height: var(--side); align-self: end; }
+.albumTile strong, .albumTile small { display: block; width: var(--side); }
+.albumTile strong { font-size: 3.15rem; letter-spacing: -.08rem; margin: 1.7rem 0 .4rem; }
+.albumTile small { font-size: 2.45rem; color: var(--pale); }
+.albumDetail { display: grid; grid-template-columns: 30% minmax(0, 1fr); gap: 6rem; }
+.recordInfo {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; justify-content: center; align-items: center;
+  gap: 1.8rem;
+}
+.recordInfo .albumImage { width: auto; height: auto; max-width: 100%; max-height: calc(100% - 15rem); }
+.recordInfo strong { max-width: 100%; font-size: 2.9rem; }
+#library .startAlbum { color: #09101a; background: var(--accent); padding: 0 3.5rem; font-size: 2.6rem; font-weight: 750; }
+.trackRows { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; padding-right: 1.8rem; }
+.trackRow {
+  display: flex; gap: 2.5rem; padding: 1.6rem .75rem; width: 100%; text-align: left;
+  border-bottom: .12rem solid #ffffff16; border-radius: .6rem;
+}
+.trackNumber, .trackTime, #albumPage { font-variant-numeric: tabular-nums; font-size: 2.6rem; }
+.trackNumber { color: var(--accent); font-weight: 600; min-width: 4rem; text-align: center; }
+.trackLabel { flex: 1; min-width: 0; }
+.trackLabel strong { display: block; font-size: 3rem; }
+.trackLabel small, .trackTime { color: var(--pale); }
+.trackLabel small { display: block; font-size: 2.25rem; }
+#library footer { border-top: .12rem solid #ffffff1c; padding-top: 1.5rem; }
+#miniToggle { background: var(--accent); color: #0c111c; }
+#miniToggle svg { fill: currentColor; stroke: none; }
+#library #miniSong { display: block; text-align: left; color: var(--pale); font-size: 2.55rem; flex: 0 1 auto;
+  padding: 0 1rem; min-width: 0; margin-right: auto; }
+#albumPage { min-width: 9.5rem; text-align: center; }
+#toast { max-width: 91%; }
+:is([data-size=m], .vertical) #library { padding: 2.4rem; gap: 1.8rem; }
+:is([data-size=m], .vertical) #library h2 { font-size: 3.55rem; }
+:is([data-size=m], .vertical) #library .shelfHead, :is([data-size=m], .vertical) #shelfTools { gap: 1rem; }
+:is([data-size=m], .vertical) #findAlbum { width: 25rem; padding: 0 1.4rem; gap: .7rem; }
+:is([data-size=m], .vertical) #sortAlbums { padding: 0; }
+:is([data-size=m], .vertical) #sortAlbums span { display: none; }
+:is([data-size=m], .vertical) .albumGrid { gap: 2rem; }
+:is([data-size=m], .vertical) .albumDetail { gap: 2rem; grid-template-columns: 38% minmax(0, 1fr); }
+:is([data-size=m], .vertical) .trackRow { gap: 1.25rem; padding: 1.35rem .15rem; }
+:is([data-size=m], .vertical) .trackRows { padding-right: .45rem; }
+:is([data-size=m], .vertical) .trackLabel strong { font-size: 2.6rem; }
+:is([data-size=m], .vertical) .trackTime { font-size: 2.1rem; }
+.vertical #library .shelfHead { flex-wrap: wrap; }
+.vertical #library:has(#shelfTools:not([hidden])) { grid-template-rows: 16rem minmax(0, 1fr) 8.4rem; }
+.vertical #shelfTools { order: 3; width: 100%; }
+.vertical #findAlbum { flex: 1; }
+.vertical #sortAlbums { padding: 0 2rem; }
+.vertical #sortAlbums span { display: inline; }
+.vertical:not([data-size=s]) .albumDetail { display: flex; flex-direction: column; }
+.vertical:not([data-size=s]) .recordInfo { flex-direction: row; justify-content: start; flex: none; }
+.vertical:not([data-size=s]) .recordInfo .albumImage { width: 11rem; }
+.vertical:not([data-size=s]) .recordInfo strong { margin-right: auto; }
+[data-size=s] #library { padding: .6rem 2rem; gap: .6rem; grid-template-rows: 6.2rem minmax(0,1fr) 5.9rem; }
+[data-size=s] #library :is(.shelfHead,footer,#shelfTools,#pager) { gap: .8rem; }
+[data-size=s] #library h2 { font-size: 2.85rem; }
+[data-size=s] #library :is(.shelfHead,footer) button, [data-size=s] #findAlbum, [data-size=s] #albumSearch {
+  min-height: 5.5rem; height: 5.5rem; min-width: 5.5rem; font-size: 2rem;
+}
+[data-size=s] #library footer { padding-top: .25rem; }
+[data-size=s] #library svg { height: 2.8rem; width: 2.8rem; }
+[data-size=s] #findAlbum { width: 22rem; padding: 0 1.15rem; gap: .6rem; }
+[data-size=s] #shelfCount, [data-size=s] #albumPage { font-size: 2.1rem; }
+[data-size=s] .albumGrid { gap: 1.5rem; }
+[data-size=s] .albumTile { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; --side: 100%; }
+[data-size=s] .albumTile .albumImage { align-self: center; }
+[data-size=s] .albumImage { height: auto; width: auto; max-width: 100%; max-height: calc(100% - 6.2rem); border-radius: 1rem; }
+[data-size=s] .albumTile strong { font-size: 2.15rem; margin: .5rem 0 0; }
+[data-size=s] .albumTile small { font-size: 1.8rem; }
+[data-size=s] .albumDetail { gap: 1.8rem; }
+[data-size=s] .recordInfo { gap: 1rem; }
+[data-size=s] .recordInfo strong { display: none; }
+[data-size=s] #library .startAlbum { min-height: 5.3rem; padding: 0 1.6rem; font-size: 2rem; }
+[data-size=s] .trackRow { padding: .9rem 0; gap: 1.15rem; }
+[data-size=s] .trackLabel strong { font-size: 2.4rem; }
+[data-size=s] .trackLabel small, [data-size=s] .trackTime { font-size: 1.9rem; }
+[data-size=s] #library .note { gap: 1rem; font-size: 2.2rem; }
+[data-size=s].vertical #library:has(#shelfTools:not([hidden])) { grid-template-rows: 12rem minmax(0,1fr) 5.9rem; }
+@media (prefers-reduced-motion: reduce) {
+  #shelfBody[aria-busy=true] .note::before { animation: none; }
+}
