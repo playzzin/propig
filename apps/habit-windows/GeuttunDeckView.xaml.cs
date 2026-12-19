@@ -290,6 +290,14 @@ internal sealed partial class GeuttunDeckView : UserControl
                 };
                 AddMenuItem(menu, "키 이동 준비 (Ctrl+X)", cutFromMenu, icon: "\uE8C6");
             }
+            if (!editing && Page?.Keys.GetValueOrDefault(slot) is { Action: GeuttunDeckActions.Shelf } shelfKey)
+            {
+                var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Edit);
+                var relink = AddMenuItem(menu, "보관함 다시 연결…",
+                    () => LinkShelf(ticket, shelfKey.Icon == "grid", existing: shelfKey), icon: "\uE71B");
+                relink.ToolTip = "이름과 모양은 그대로 두고 이미지나 고정 문구를 다시 선택합니다.";
+                AutomationProperties.SetAutomationId(relink, "DeckRelinkShelf");
+            }
             if (Page?.Keys.GetValueOrDefault(slot) is { } key && ProgramTransfer.CanBeButton(key))
             {
                 var ticket = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);

@@ -76,6 +76,24 @@ internal static class GeuttunDeckHistoryChecks
         var b = first with { Color = "#24555B" };
         Need(Full(page, 2) == a && Full(page, 3) == b && Full(page, 4) == hidden, "Batch styling keeps hidden actions.");
         keys = styled.Pages.Single(p => p.Id == page).Keys;
+        // A real pre-compact profile can contain gestures that the current UI cannot display.
+        var look = new DeckLook(2, 3, 1, 14);
+        var decorated = current.ApplySlotChanges(profile, page, [
+            new(2, keys[2], keys[2] with { Look = look }),
+            new(3, keys[3], keys[3] with { ButtonLocked = true })]);
+        Need(Full(page, 2) == (a with { Look = look }) && Full(page, 3) == (b with { ButtonLocked = true }),
+            "Decorating or locking a key must keep its hidden double/hold gesture on disk.");
+        current.ApplyHistory(false, decorated);
+        Need(Full(page, 2) == a && Full(page, 3) == b, "Undo restores both hidden gestures.");
+        var redone = current.ApplyHistory(true)!.Value.State;
+        Need(Full(page, 2) == (a with { Look = look }) && Full(page, 3) == (b with { ButtonLocked = true }),
+            "Redo preserves both hidden gestures.");
+        keys = redone.Pages.Single(p => p.Id == page).Keys;
+        current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[2] with { Look = null }),
+            new(3, keys[3], keys[3] with { ButtonLocked = false })]);
+        Need(Full(page, 2) == a && Full(page, 3) == b, "Reset and unlock leave hidden actions intact.");
+        keys = current.Read().Pages.Single(p => p.Id == page).Keys;
+        Console.WriteLine("PASS styled and locked keys keep retired gestures through edit, undo, redo and unlock.");
         var grouped = current.CreateGroup(profile, page, new Dictionary<int, GeuttunDeckKey?> { [2] = keys[2] });
         var group = grouped.Pages.Single(p => p.Id == page).Keys[2];
         var open = current.OpenGroup(profile, page, 2, group);
@@ -85,6 +103,14 @@ internal static class GeuttunDeckHistoryChecks
         current.ApplyHistory(false, moved);
         Need(Full(page, 3) == b && Full(group.Target, 1) == a && Full(page, 4) == hidden,
             "Folder undo restores both original bindings.");
+        var shelf = first with { Action = GeuttunDeckActions.Shelf, Target = Guid.NewGuid().ToString("N") };
+        old.SetKey(page, 7, shelf);
+        var visibleShelf = current.SelectPage(page).Pages.Single(p => p.Id == page).Keys[7];
+        var next = visibleShelf with { Target = Guid.NewGuid().ToString("N") };
+        var retargeted = current.ApplySlotChanges(profile, page, [new(7, visibleShelf, next)]);
+        Need(Full(page, 7) == (shelf with { Target = next.Target }), "Shelf relink keeps hidden secondary gestures.");
+        current.ApplyHistory(false, retargeted);
+        Need(Full(page, 7) == shelf, "Shelf relink undo restores the original target and gestures.");
         Console.WriteLine("PASS retired key isolation, gesture preservation on batch style, swaps, folders, undo and redo.");
     }
 
@@ -355,6 +381,22 @@ internal static class GeuttunDeckHistoryChecks
             linked.GroupChoices().Single().Target, "#223344", "globe"));
         Need(next.Version == 9 && File.ReadAllBytes(Path.Combine(folder, "xl.json.v8.bak")).SequenceEqual(prior),
             "Linking a group takes a v8 recovery copy.");
+        var timed = store.SetKey(grid.ActivePageId, 11, new("집중", "timer", "15", "#223344", "clock"));
+        var v11 = File.ReadAllBytes(store.FilePath);
+        var shelf = new GeuttunDeckKey("문구", GeuttunDeckActions.Shelf, Guid.NewGuid().ToString("N"), "#223344", "note");
+        var withShelf = store.SetKey(grid.ActivePageId, 12, shelf);
+        var backup11 = Path.Combine(folder, "xl.json.v11.bak");
+        Need(timed.Version == 11 && withShelf.Version == 12 && File.ReadAllBytes(backup11).SequenceEqual(v11),
+            "A shelf key must first preserve an exact v11 copy.");
+        var recovered = JsonSerializer.Deserialize<GeuttunDeckState>(File.ReadAllBytes(backup11))!;
+        Need(recovered.Version == 11 && recovered.Pages.Single(p => p.Id == grid.ActivePageId).Keys[11].Action == "timer",
+            "The previous layout stays readable without the new key.");
+        store.ApplyHistory(false, withShelf);
+        Need(store.Read().Version == 11, "Undo restores the earlier schema.");
+        store.ApplyHistory(true);
+        Need(store.Read().Version == 12 && File.ReadAllBytes(backup11).SequenceEqual(v11),
+            "Redo keeps the first v11 backup.");
+        Console.WriteLine("PASS shelf layout v11 to v12, pre-write copy, undo, redo and retained backup.");
         var blocked = Store(root, "blocked-promotion");
         var original = Seed(blocked);
         var bytes = File.ReadAllBytes(blocked.FilePath);

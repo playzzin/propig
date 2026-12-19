@@ -244,15 +244,15 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    private bool Vacant(RegisterAt at) => SameRegistration(at) && !editing && !ShelfOpen &&
+    private bool CanRegisterAt(RegisterAt at, GeuttunDeckKey? expected = null) => SameRegistration(at) && !editing && !ShelfOpen &&
         !launching && !RegistrationInProgress && !editorDialogOpen && !IsBackSlot(at.Slot) &&
-        at.Slot < buttons.Count && Page?.Keys.ContainsKey(at.Slot) == false;
+        at.Slot < buttons.Count && Page is { } page && !page.IsReserved(at.Slot) && page.Keys.GetValueOrDefault(at.Slot) == expected;
 
     private void ShowQuickAdd(int slot, string? droppedImage = null)
     {
         if (state == null || Page == null || Window.GetWindow(this) is not { } owner) return;
         var at = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
-        if (!Vacant(at)) return;
+        if (!CanRegisterAt(at)) return;
         if (QuickAdd != null) QuickAdd.IsOpen = false;
         var anchor = buttons[slot];
         var body = new StackPanel { Width = Math.Clamp(owner.ActualWidth - 36, 286, 332) };
@@ -273,7 +273,7 @@ internal sealed partial class GeuttunDeckView
             Child = surface, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 2 };
         KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetDirectionalNavigation(surface, KeyboardNavigationMode.Cycle);
-        bool Valid() => QuickAdd == popup && popup.IsOpen && Vacant(at);
+        bool Valid() => QuickAdd == popup && popup.IsOpen && CanRegisterAt(at);
         void Finish(Action run)
         {
             bool valid = Valid();
@@ -360,7 +360,7 @@ internal sealed partial class GeuttunDeckView
         }
         void FromFiles(string[] paths)
         {
-            if (!Vacant(at)) return;
+            if (!CanRegisterAt(at)) return;
             _ = RegisterFrom(slot, () => new DataObject(DataFormats.FileDrop, paths), GeuttunDeckBatchKind.Registration);
         }
         void Browse(string type)
@@ -426,17 +426,28 @@ internal sealed partial class GeuttunDeckView
         popup.IsOpen = true;
     }
 
-    private void LinkShelf(RegisterAt at, bool images, string? path = null)
+    private void LinkShelf(RegisterAt at, bool images, string? path = null, GeuttunDeckKey? existing = null)
     {
-        if (!Vacant(at) || ShelfHost.Content is not GeuttunShelfPanel panel) return;
+        if (!CanRegisterAt(at, existing) || ShelfHost.Content is not GeuttunShelfPanel panel) return;
         OpenShelf(images);
         if (!ShelfOpen) return;
         panel.SelectForKey(at.Slot, (id, isImage) =>
         {
             ReturnToKeys();
-            if (!Vacant(at))
+            if (!CanRegisterAt(at, existing))
             {
-                Say("! 배치가 바뀌어 키를 추가하지 않았어요. 빈칸을 다시 선택해 주세요.", true);
+                Say("! 배치가 바뀌어 연결하지 않았어요. 키를 다시 선택해 주세요.", true);
+                return;
+            }
+            if (existing != null)
+            {
+                var replacement = existing with { Target = id.ToString("N") };
+                if (replacement == existing) Say("이미 같은 항목에 연결되어 있어요.");
+                else if (CommitSlotChanges(at, [new(at.Slot, existing, replacement)], false, "보관함 다시 연결"))
+                {
+                    ShowLayoutNotice($"{at.Slot + 1}번 키를 다시 연결했어요");
+                    buttons[at.Slot].Focus();
+                }
                 return;
             }
             var title = (isImage ? "이미지 " : "문구 ") + (at.Slot + 1);
@@ -454,7 +465,7 @@ internal sealed partial class GeuttunDeckView
             Path.GetExtension(files[0]).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".bmp")) return false;
         var at = RegistrationAt(slot, GeuttunDeckBatchKind.Registration);
         var path = files[0];
-        Dispatcher.InvokeAsync(() => { if (Vacant(at)) ShowQuickAdd(slot, path); });
+        Dispatcher.InvokeAsync(() => { if (CanRegisterAt(at)) ShowQuickAdd(slot, path); });
         return true;
     }
 }

@@ -11,6 +11,7 @@ on:
       - 'scripts/mobile-widget-checks/**'
       - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
+      - 'scripts/*GeuttunPreview*.ps1'
       - 'src/app/propig/desktop/**'
       - 'src/components/desktop/**'
       - 'src/firebase/**'
@@ -35,6 +36,7 @@ on:
       - 'scripts/mobile-widget-checks/**'
       - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
+      - 'scripts/*GeuttunPreview*.ps1'
       - 'src/app/propig/desktop/**'
       - 'src/components/desktop/**'
       - 'src/firebase/**'
@@ -158,6 +160,15 @@ jobs:
             firebase emulators:exec --only auth,firestore --project demo-propig-windows-memo "node Verify-AccountMemoEmulator.mjs dotnet $($checks.FullName) demo-propig-windows-memo 19271 8271"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           } finally { Pop-Location }
+      - name: Verify desktop profiles, private shelves and preview recovery with fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($scenario in '--xl-history-store', '--xl-inspector', '--xl-shelves') {
+            dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- $scenario
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./scripts/Test-GeuttunPreviewUpdate.ps1
       - name: Verify native widgets on a fresh Windows runner
         shell: pwsh
         run: |

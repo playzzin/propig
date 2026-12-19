@@ -286,7 +286,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
                 if (names.Any(n => n.Length == 0 || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
                 { DialogError.Text = "경로 없이 앱 이름만 입력해 주세요."; return; }
                 var value = names.Length == 0 ? null : string.Join(",", names);
-                _ = Change(s => s with { ExcludedApps = value }, value == null ? "기록 제외 목록을 비웠어요." : $"앱 {names.Length}개를 기록에서 제외했어요.");
+                _ = SaveDialog(s => s with { ExcludedApps = value }, value == null ? "기록 제외 목록을 비웠어요." : $"앱 {names.Length}개를 기록에서 제외했어요.");
             }, content: state.ExcludedApps ?? "", allowEmpty: true);
     }
 
@@ -295,7 +295,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         if (!ready) { _ = Change(); return; }
         if (Recording) _ = SetRecording(false);
         else Ask("새로 복사하는 글을 기록할까요?",
-            "지금부터 그뚠뎃을 열어 두면 다른 앱에서 복사한 글도 이 PC에 암호화해 저장합니다. 최대 100개 · 30일 보관, 고정 문구는 직접 삭제할 때까지 유지합니다. 비밀번호 등 민감한 내용도 포함될 수 있어요. 언제든 기록을 끌 수 있습니다.",
+            "그뚠뎃을 열어 두면 다른 앱에서 복사한 글도 이 PC에 암호화해 저장합니다. 비밀번호도 포함될 수 있어요. 최근 글은 최대 100개 · 30일, 고정 문구는 직접 삭제할 때까지 보관합니다. 언제든 기록을 끌 수 있습니다. 삭제·만료 후에도 미리보기 업데이트 백업에는 사본이 남을 수 있어요.",
             "동의하고 켜기", () => _ = SetRecording(true));
     }
 
@@ -448,7 +448,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
             if (!Valid()) return "! 키가 바뀌었습니다.";
             var item = (object?)latest.Pictures.FirstOrDefault(p => p.Id == id)
                 ?? latest.Texts.FirstOrDefault(t => t.Id == id && t.Pinned);
-            return item == null ? "! 보관함 항목이 없어요. 고정 상태를 확인하거나 키를 다시 연결하세요."
+            return item == null ? "! 항목이 없어요. 문구를 다시 고정하거나 키를 우클릭해 ‘보관함 다시 연결’을 선택하세요."
                 : await SendItem(item, copyOnly || latest.CopyOnly, before, Valid);
         }
         catch (Exception error) when (Recoverable(error)) { return "! " + Warning(error); }
@@ -488,7 +488,7 @@ internal sealed partial class GeuttunShelfPanel : UserControl, IDisposable
         if (key == Key.Escape)
         {
             e.Handled = true;
-            if (e.IsRepeat) return;
+            if (e.IsRepeat || !Shade.IsEnabled) return;
             if (sorting) CancelSort();
             else if (Modal) CloseDialog();
             else if (selecting) StopSelecting();

@@ -5,8 +5,9 @@ Compare two unpackaged Windows previews. Apply only the exact pair previously re
 .DESCRIPTION
 Smoke-test the staged preview before using this script. Review the DLL hash and disk
 usage returned by the default inspection. Close the app using Exit before -Apply.
-The previous binaries and a verified settings snapshot stay in Backups. Failed starts
-roll back executables only, leaving the user's original settings in place.
+The snapshot includes encrypted shelves for every local profile. Backups survive
+in-app expiration and deletion. A failed start rolls back binaries only. If the
+snapshot or live settings changed, review both before restarting or restoring data.
 .EXAMPLE
 $options = @{ StageName = 'geuttun-stage-303-4'; BackupName = 'before-unified-20261218-303-4' }
 $review = & ./scripts/Update-GeuttunPreview.ps1 @options
@@ -119,6 +120,7 @@ if ((Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath $copy)) {
 $live = Read-PreviewTree $current
 $next = Read-PreviewTree $candidate
 $settings = Read-PreviewTree $config -Settings
+$shelfNotice = '이 Windows 사용자의 모든 프로필에 있는 암호화된 이미지·고정 문구·클립보드 기록도 백업합니다. 앱에서 지우거나 만료되어도 백업은 남습니다. 시작 실패 시 설정과 보관함은 자동 복원하지 않습니다.'
 if (!$settings.Files) { throw '백업할 설정 파일을 찾지 못했습니다.' }
 if (!$live.Files -or !$next.Files -or (Compare-Object $live.Names $next.Names -CaseSensitive)) {
     throw '실행 폴더의 파일 목록이 다릅니다. 새 빌드 구성을 먼저 확인하세요.'
@@ -149,6 +151,8 @@ if (!$Apply) {
         BuildFiles = $live.Files; ConfigFiles = $settings.Files; ConfigBytes = $settings.Bytes
         PriorBackupBytes = [long]$bytes; NewBackupBytes = $live.Bytes + $settings.Bytes
         BackupPath = $backup
+        ConfigSha256 = $settings.Sha
+        ShelfBackupNotice = $shelfNotice
     }
 }
 if ($live.Sha -ne $ExpectedCurrent -or $next.Sha -ne $ExpectedCandidate -or $live.Sha -eq $next.Sha) {
@@ -158,6 +162,7 @@ Assert-PreviewStopped
 if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($copy)).AvailableFreeSpace -lt $settings.Bytes) {
     throw '설정 백업을 저장할 공간이 부족합니다.'
 }
+Write-Warning $shelfNotice
 $null = New-Item -ItemType Directory -Path $copy
 Assert-PreviewDirectory $copy
 foreach ($key in $settings.Names) {
@@ -184,7 +189,20 @@ try {
     $reason = $_.Exception.Message
     if ($installed) { Move-PreviewBuild $current $candidate $next.Sha }
     Move-PreviewBuild $old $current $live.Sha
+    # A failed candidate may already have migrated or modified a profile.
+    try {
+        $intact = (Read-PreviewTree $config -Settings).Sha -eq $settings.Sha -and
+            (Read-PreviewTree $copy).Sha -eq $settings.Sha
+    } catch { $intact = $false }
+    if (!$intact) {
+        throw "이전 실행본을 복원했지만 설정·보관함 또는 백업을 확인할 수 없어 자동 재시작을 보류했습니다. 현재 자료를 보존하고 재실행 전 백업을 대조하세요. $copy (SHA256 $($settings.Sha)) $reason"
+    }
+    Assert-PreviewStopped
     $null = Start-PreviewHost
     throw "이전 실행본을 복원하고 다시 시작했습니다. $reason"
 }
-[pscustomobject]@{ ProcessId = $started; CurrentSha256 = $next.Sha; BackupPath = $backup; ConfigFiles = $settings.Files }
+[pscustomobject]@{
+    ProcessId = $started; CurrentSha256 = $next.Sha; BackupPath = $backup; ConfigFiles = $settings.Files
+    ConfigSha256 = $settings.Sha
+    ShelfBackupNotice = $shelfNotice
+}

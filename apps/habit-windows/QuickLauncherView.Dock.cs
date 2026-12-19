@@ -613,7 +613,7 @@ internal sealed partial class QuickLauncherView
     private void DockNotice(string message, bool warning, LauncherGroup? cleared = null, bool offerUndo = false,
         bool dialTurn = false)
     {
-        if (dockStatus == null || !IsVisible || dockFolded) return;
+        if (DuoPrivacy.Current.Active || dockStatus == null || !IsVisible || dockFolded) return;
         // A new status must not leave an old, now invisible selection armed.
         if (!dialTurn && knobGroup != null) ClearKnobSelection();
         AnnounceStatus(dockStatus, message);

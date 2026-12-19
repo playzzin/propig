@@ -355,7 +355,11 @@ internal static partial class GeuttunDeckEditor
         AutomationProperties.SetLabeledBy(twice.Choice, doubleLabel);
 
         GeuttunDeckKey Draft() => new(title.Text, main.KindId, main.Target, color.Text.Trim(), Selection(symbol), image,
-            hold.OptionalStep, twice.OptionalStep, main.KindId == "sequence" ? sequence.Steps : null);
+            hold.OptionalStep, twice.OptionalStep, main.KindId == "sequence" ? sequence.Steps : null)
+        {
+            Look = original?.Look,
+            ButtonLocked = original?.ButtonLocked ?? false
+        };
         var baseline = Draft();
         var savedColor = baseline.Color;
         var timer = new DispatcherTimer(DispatcherPriority.Background, body.Dispatcher) { Interval = TimeSpan.FromMilliseconds(400) };

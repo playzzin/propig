@@ -9,7 +9,9 @@ $originalLocal = $env:LOCALAPPDATA
 $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath.TrimEnd('\')
 $lab = Join-Path $temp ("geuttun-preview-test-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $lab
-$mock = @{ Running = $false; FailNext = $false; Starts = @() }
+$mock = @{ Running = $false; FailNext = $false; Starts = @(); Damage = '' }
+$guest = 'GeuttunDecks\guest\SHELVES-v1\library.bin'
+$profile = 'GeuttunDecks\account\xl.json'
 
 function Assert-Test([bool]$Condition, [string]$Label) {
     if (!$Condition) { throw "FAILED $Label" }
@@ -32,6 +34,9 @@ function script:Start-Process {
     Assert-Test ($WorkingDirectory -ceq (Split-Path -Parent $FilePath) -and $PassThru) 'working directory'
     $mock.Starts += "$(Get-Content -LiteralPath $FilePath -Raw) $WindowStyle"
     $stub = [pscustomobject]@{ Id = 12345; Crashed = $mock.FailNext }
+    if ($mock.FailNext -and $mock.Damage) {
+        Set-Content -LiteralPath "$fixture\$($mock.Damage)" -Value 'damaged' -NoNewline
+    }
     $mock.FailNext = $false
     $stub | Add-Member ScriptMethod WaitForExit { param($ms) $this.Crashed }
     $stub
@@ -52,6 +57,9 @@ function New-Fixture([string]$Case) {
         $null = New-Item -ItemType Directory -Path "$path\Habits\$folder"
         Set-Content -LiteralPath "$path\Habits\$folder\item[1]" -Value 'data' -NoNewline
     }
+    $null = New-Item -ItemType Directory -Path "$path\Habits\GeuttunDecks\guest\SHELVES-v1"
+    Set-Content -LiteralPath "$path\Habits\$guest" -Value 'fixture' -NoNewline
+    Set-Content -LiteralPath "$path\Habits\$profile" -Value 'profile' -NoNewline
     foreach ($name in 'widget.json','widget-state.json','mirabox-n4-qa.json','account-secret.json') {
         Set-Content -LiteralPath "$path\Habits\$name" -Value 'sample'
     }
@@ -65,7 +73,9 @@ try {
     $null = New-Item -ItemType Directory -Path "$backup\data-before"
     Set-Content -LiteralPath "$backup\data-before\keep" -Value 'keep' -NoNewline
     $info = & $updater @options
-    Assert-Test ($info.PriorBackupBytes -eq 4 -and $info.ConfigFiles -eq 7 -and $info.BuildFiles -eq 5) 'inspection counts'
+    Assert-Test ($info.PriorBackupBytes -eq 4 -and $info.ConfigFiles -eq 9 -and $info.BuildFiles -eq 5) 'inspection counts'
+    Assert-Test ($info.ShelfBackupNotice -match '모든 프로필' -and $info.ShelfBackupNotice -match '만료' -and
+        $info.ShelfBackupNotice -match '자동 복원하지') 'scope, retention and recovery notice before apply'
     Assert-Test ($info.ChangedFiles.Count -eq 4 -and $info.ChangedFiles -notcontains 'geuttun-core.exe') 'changed files'
     Assert-Test (!(Test-Path -LiteralPath "$backup\data-at-exit") -and !$mock.Starts.Count) 'no changes during inspection'
     $hashes = @{ ExpectedCurrent = $info.CurrentSha256; ExpectedCandidate = $info.CandidateSha256 }
@@ -87,6 +97,11 @@ try {
     Assert-Test ((Get-Content -LiteralPath "$backup\data-before\keep") -eq 'keep') 'earlier backup intact'
     Assert-Test (!(Test-Path -LiteralPath "$backup\data-at-exit\account-secret.json")) 'private files excluded'
     $item = 'GeuttunDecks\account\Shelves-v1\item[1]'
+    Assert-Test ($result.ShelfBackupNotice -eq $info.ShelfBackupNotice -and $result.ConfigSha256 -ceq $info.ConfigSha256) 'same snapshot and notice'
+    foreach ($entry in $item,$guest,$profile) {
+        Assert-Test ((Get-FileHash -LiteralPath "$fixture\Habits\$entry").Hash -ceq
+            (Get-FileHash -LiteralPath "$backup\data-at-exit\$entry").Hash) 'multiple profiles included by default'
+    }
     Assert-Test ((Get-Content -LiteralPath "$backup\data-at-exit\$item") -eq 'data') 'encrypted shelf bytes backed up'
     Assert-Test ((Get-Content -LiteralPath "$fixture\Habits\$item") -eq 'data') 'live settings remain'
     Assert-Rejection { & $updater @options @hashes -Apply } '덮어쓸'
@@ -96,7 +111,34 @@ try {
     $mock.FailNext = $true
     Assert-Rejection { & $updater @options @hashes -Apply } '이전 실행본을 복원'
     Assert-Test (($mock.Starts -join ',') -eq 'new Hidden,old Hidden') 'rollback startup sequence'
+    Assert-Test ((Get-Content -LiteralPath "$fixture\Backups\before-qa\data-at-exit\$guest") -eq 'fixture') 'rollback keeps shelf backup'
     Assert-Test ((& $updater -StageName $options.StageName -BackupName 'before-next').CurrentSha256 -eq $info.CurrentSha256) 'restored build'
+
+    foreach ($damage in "Habits\$guest","Habits\$profile","Backups\before-qa\data-at-exit\$item") {
+        $fixture = New-Fixture ([guid]::NewGuid().ToString('N'))
+        $mock.Starts = @()
+        $mock.FailNext = $true
+        $mock.Damage = $damage
+        $expected = @{}
+        foreach ($file in Get-ChildItem -LiteralPath "$fixture\Habits" -File -Recurse) {
+            if ($file.Name -eq 'account-secret.json') { continue }
+            $expected[[IO.Path]::GetRelativePath("$fixture\Habits", $file.FullName)] = (Get-FileHash -LiteralPath $file.FullName).Hash
+        }
+        Assert-Test ($expected.Count -eq $info.ConfigFiles) 'fixture snapshot before failure'
+        Assert-Rejection { & $updater @options @hashes -Apply } '자동 재시작을 보류.*data-at-exit'
+        Assert-Test (($mock.Starts -join ',') -eq 'new Hidden') 'no restart on changed data'
+        Assert-Test ((Get-Content -LiteralPath "$fixture\$damage") -eq 'damaged') 'no silent data replacement'
+        Assert-Test ((Get-Content -LiteralPath "$fixture\Preview\geuttun-launcher-current\ProPig.Habits.dll") -eq 'old') 'binary rollback'
+        if ($damage.StartsWith('Habits\')) {
+            # Rehearse recovery in an empty directory, never over the changed data.
+            $restored = "$fixture\restored"
+            Copy-Item -LiteralPath "$fixture\Backups\before-qa\data-at-exit" -Destination $restored -Recurse
+            foreach ($entry in $expected.Keys) {
+                Assert-Test ((Get-FileHash -LiteralPath "$restored\$entry").Hash -ceq $expected[$entry]) 'pre-update bytes restored'
+            }
+        }
+    }
+    $mock.Damage = ''
 
     $fixture = New-Fixture 'unexpected-file'
     Set-Content -LiteralPath "$fixture\Preview\geuttun-stage-qa\unexpected.dll" -Value 'extra'
@@ -113,7 +155,7 @@ try {
     } finally {
         if ((Get-Item -LiteralPath $junction).LinkType -eq 'Junction') { Remove-Item -LiteralPath $junction }
     }
-    'PASS Geuttun preview update inspection, guards, backup, launch and rollback'
+    'PASS Geuttun preview inspection, guards, mocked startup, shelf backups, rollback and recovery'
 } finally {
     $env:LOCALAPPDATA = $originalLocal
     $resolved = (Resolve-Path -LiteralPath $lab).ProviderPath

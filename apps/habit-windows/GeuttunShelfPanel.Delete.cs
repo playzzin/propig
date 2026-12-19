@@ -169,7 +169,7 @@ internal sealed partial class GeuttunShelfPanel
         var seen = state.Texts.Where(t => !t.Pinned).ToHashSet();
         if (seen.Count == 0) return;
         int links = seen.Sum(t => LinkCount(t.Id));
-        var detail = "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다.";
+        var detail = "고정 문구와 이 창을 연 뒤 복사한 글은 유지됩니다. 미리보기 업데이트 백업에 있는 사본은 지워지지 않습니다.";
         if (links > 0) detail = $"연결된 키 {links}개의 문구도 지워져요. 키 배치는 유지되며, 되돌린 뒤 별을 다시 누르면 같은 키로 쓸 수 있어요. " + detail;
         Ask("최근 기록을 모두 지울까요?", detail, "지우기", () => _ = Clear());
         async Task Clear()

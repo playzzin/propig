@@ -17,6 +17,7 @@ internal static partial class QuickLauncherChecks
         var a = new GeuttunDeckKey("자료", "web", FirstUrl, "#245544", "globe", art);
         var b = a with { Title = "업무", Target = SecondUrl };
         CheckDeckActions(root, a, b);
+        CheckLauncherPrivacy(root);
         DeckMatch Match(string page, string profile) => new()
         {
             PageId = page, PageName = page, ProfileId = profile, Title = a.Title,
@@ -187,6 +188,62 @@ internal static partial class QuickLauncherChecks
         finally { DuoPrivacy.Reveal.Execute(null); host.Close(); }
         CheckDeckGestures(deck,a,from,next);
         Console.WriteLine("PASS Session ranking, deck & launcher locks, cross-page drop, batch styles, window signals and privacy");
+    }
+
+    private static void CheckLauncherPrivacy(string root)
+    {
+        var store = new QuickLauncherStore(root, "duo-privacy");
+        var group = store.AddAt(0, 0, "검사용", [Web(FirstUrl)]).Groups.Single();
+        var before = File.ReadAllBytes(store.FilePath);
+        int launches = 0;
+        using var dock = new QuickLauncherView(store, () => true, _ => launches++,
+            readClipboard: () => null, writeClipboard: _ => { })
+        {
+            PreviewExternal = title => { launches++; return title; }
+        };
+        var host = new ProPigWindow("Launcher privacy", 310, 400, "그뚠 런처") { ShowInTaskbar = false };
+        host.UseLauncherDock();
+        host.UseWidgetFrame();
+        dock.ConfigureDock(dock.SetDockFolded, () => { }, () => { }, () => { }, () => { }, _ => { }, extent: host.SetLauncherExtent);
+        host.Content = dock;
+        try
+        {
+            host.Show();
+            Until(() => Locate<ButtonBase>(dock, "QuickLauncherEmpty-2")?.IsVisible == true);
+            Click(Find<ButtonBase>(dock, "QuickLauncherEmpty-2"));
+            var sheet = Manager(dock, "QuickLauncherInput");
+            var input = Find<TextBox>(sheet, "QuickLauncherInput");
+            input.Text = SecondUrl;
+            Pump();
+            var dockSize = host.RenderSize;
+            var sheetSize = sheet.RenderSize;
+            var run = Find<ButtonBase>(dock, "QuickLauncherRun-" + group.Id);
+            foreach (var revealFrom in new Window[] { sheet, host })
+            {
+                DuoPrivacy.Current.Hide();
+                Pump();
+                foreach (var window in new Window[] { host, sheet })
+                    Check(window.Template.FindName("LauncherContent", window) is FrameworkElement
+                            { Opacity: 0, IsEnabled: false, IsHitTestVisible: false } &&
+                        window.Template.FindName("PrivacyShade", window) is Border { IsVisible: true },
+                        "Privacy masks the dock and its independent sheet, blocking both keyboard and pointer input.");
+                Click(run); // Also exercise the command guard when a routed click bypasses hit testing.
+                Check(launches == 0 && !run.IsEnabled && !input.IsEnabled && !input.IsHitTestVisible &&
+                    dock.IsVisible && ReferenceEquals(dock.ManagerWindow, sheet) &&
+                    host.RenderSize == dockSize && sheet.RenderSize == sheetSize,
+                    "Privacy keeps the dock session, editor and window sizes intact without dispatching a shortcut.");
+                var reveal = Find<Button>(revealFrom, "LauncherPrivacyOff");
+                Check(reveal.IsVisible && reveal.IsEnabled, "Either launcher surface can reveal the app.");
+                reveal.Command.Execute(null);
+                Pump();
+                Check(!DuoPrivacy.Current.Active && run.IsEnabled && input.IsEnabled && input.IsHitTestVisible &&
+                    ReferenceEquals(input, Find<TextBox>(sheet, "QuickLauncherInput")) && input.Text == SecondUrl &&
+                    host.RenderSize == dockSize && sheet.RenderSize == sheetSize && before.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+                    "Revealing restores the same unsaved draft and never rewrites the profile.");
+            }
+        }
+        finally { DuoPrivacy.Reveal.Execute(null); dock.ManagerWindow?.Close(); host.Close(); }
+        Console.WriteLine("PASS Launcher dock and sheet privacy, input guards, draft and profile preservation");
     }
 
     private static void CheckDeckGestures(GeuttunDeckStore store,GeuttunDeckKey key,string target,string origin)

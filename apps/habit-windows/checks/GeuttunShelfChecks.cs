@@ -153,9 +153,39 @@ internal static class GeuttunShelfChecks
         catch (InvalidOperationException) { }
         File.Delete(pathIn);
         Assert(other.ReadPicture(batch[0].Info).SequenceEqual(imported.Data), "Independent of source file");
+        RecoveryChecks(root, batch[0]);
         other.Update(s => s with { Pictures = [] });
         try { other.ReadPicture(batch[0].Info); throw new Exception("Removed picture survived"); }
         catch (FileNotFoundException) { }
+    }
+
+    private static void RecoveryChecks(string root, ShelfImport image)
+    {
+        const string account = "recovery-fixture";
+        var source = new GeuttunDeckStore(root, account, GeuttunDeckKind.XL);
+        var library = new GeuttunShelfStore(source.FilePath);
+        var page = source.AddPage("백업 검증").ActivePageId;
+        var pin = new ShelfText(Guid.NewGuid(), "복원할 가상 문구", DateTimeOffset.UtcNow, true, "테스트");
+        library.Update(s => s with { Texts = [pin] }, [image]);
+        source.SetKey(page, 0, new("문구", GeuttunDeckActions.Shelf, pin.Id.ToString("N"), "#223344", "note"));
+        source.SetKey(page, 1, new("그림", GeuttunDeckActions.Shelf, image.Info.Id.ToString("N"), "#223344", "grid"));
+
+        // Keep the account directory name used by DPAPI. Restore only into a fresh lab.
+        var restored = new GeuttunDeckStore(Path.Combine(root, "restore"), account, GeuttunDeckKind.XL);
+        var folder = GeuttunShelfStore.FolderFor(restored.FilePath);
+        Directory.CreateDirectory(folder);
+        File.Copy(source.FilePath, restored.FilePath);
+        foreach (var item in Directory.EnumerateFiles(GeuttunShelfStore.FolderFor(source.FilePath)))
+            File.Copy(item, Path.Combine(folder, Path.GetFileName(item)));
+        library.Update(s => s with { Pictures = [], Texts = [] });
+
+        var reopened = new GeuttunShelfStore(restored.FilePath);
+        var state = reopened.Update();
+        var keys = restored.Read().Pages.Single(p => p.Id == page).Keys;
+        Assert(state.Texts.Single() == pin && keys[0].Target == pin.Id.ToString("N") &&
+            keys[1].Target == state.Pictures.Single().Id.ToString("N") &&
+            reopened.ReadPicture(state.Pictures.Single()).SequenceEqual(image.Data), "Restore profile and encrypted shelf together");
+        Console.WriteLine("PASS Reopened a separate encrypted shelf snapshot with the pinned text, PNG and both key links.");
     }
 
     private static void ViewChecks(string root)
@@ -203,6 +233,23 @@ internal static class GeuttunShelfChecks
             AutomationProperties.GetAutomationId(b) == "ShelfDelete" &&
             (b.Tag is ShelfText text && text.Id == id || b.Tag is ShelfPicture p && p.Id == id));
         ShelfState Snapshot() => new GeuttunShelfStore(store.FilePath).Update();
+        var index = Path.Combine(GeuttunShelfStore.FolderFor(store.FilePath), "library.bin");
+        void FailedSaveRetainsDraft()
+        {
+            var draft = Find<TextBox>("Editor").Text;
+            var category = Find<TextBox>("Category").Text;
+            var beforeSave = File.ReadAllBytes(index);
+            var confirm = Button("Confirm");
+            using (var held = new FileStream(index, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Press(confirm);
+                Until(() => confirm.IsEnabled && Find<TextBlock>("DialogError").Text.Length != 0,
+                    "Show a recoverable storage error");
+                Assert(confirm.IsVisible && Find<TextBox>("Editor").Text == draft && Find<TextBox>("Category").Text == category,
+                    "Failed save keeps the editor, draft and category open for retry");
+            }
+            Assert(beforeSave.SequenceEqual(File.ReadAllBytes(index)), "Failed save leaves the library untouched");
+        }
         Button undo = Button("UndoDelete");
         string Message() => Find<TextBlock>("Status").Text;
         Button Face(string group, int n) => Buttons(Group(group)).Where(b => b.Content is StackPanel or Image).ElementAt(n);
@@ -257,11 +304,17 @@ internal static class GeuttunShelfChecks
         Press(Button("Exclusions"));
         Find<TextBox>("Editor").Text = "notepad.exe, msedge.exe";
         Press(Button("Confirm"));
-        Until(() => Snapshot().ExcludedApps == "notepad,msedge", "Exclusions persisted independently of recording");
+        Until(() => !shelf.Busy && Snapshot().ExcludedApps == "notepad,msedge", "Exclusions persisted independently of recording");
+        Press(Button("Exclusions"));
+        Find<TextBox>("Editor").Text = "notepad.exe";
+        FailedSaveRetainsDraft();
+        Press(Button("Confirm"));
+        Until(() => !shelf.Busy && Snapshot().ExcludedApps == "notepad", "Exclusions saved on retry");
         Assert(reads == 0 && listeners == 0, "Saving an exclusion never starts recording");
         Capture(view, "first-use");
         Press(Button("Record"));
         Assert(listeners == 0, "Consent before listening");
+        Assert(Find<TextBlock>("DialogDetail").Text.Contains("업데이트 백업"), "Consent explains independent backups");
         Press(Button("Confirm"));
         Until(() => listeners == 1, "Listener attached");
         foreach (var text in new[] { "안녕하세요. 그뚠입니다.", "https://music.youtube.com/", "자료 확인했습니다.\r\n감사합니다.", "회의는 오후 세 시입니다." })
@@ -345,6 +398,7 @@ internal static class GeuttunShelfChecks
         Until(() => Group("Recents").Children.Count == 4 && !undo.IsVisible, "Undo both deletes");
         Assert(Snapshot().Texts.SequenceEqual(phrases), "Two rapid removals restore their original order");
         Press(Button("ClearHistory"));
+        Assert(Find<TextBlock>("DialogDetail").Text.Contains("업데이트 백업"), "Clearing history explains independent backups");
         offer!("정리 도중 복사한 문구");
         Until(() => Button("Pending").IsVisible, "New arrival does not move the dialog target");
         Press(Button("Confirm"));
@@ -393,8 +447,9 @@ internal static class GeuttunShelfChecks
         Press(Tool("Gallery", "전체 보기 · 편집 · 삭제"));
         Find<TextBox>("Editor").Text = "인사하는 그뚠이";
         Find<TextBox>("Category").Text = "#회사";
+        FailedSaveRetainsDraft();
         Press(Button("Confirm"));
-        Until(() => Buttons(Group("Gallery")).Any(b => b.Tag is ShelfPicture { Name: "인사하는 그뚠이" }), "Renamed");
+        Until(() => !shelf.Busy && Buttons(Group("Gallery")).Any(b => b.Tag is ShelfPicture { Name: "인사하는 그뚠이", Category: "회사" }), "Renamed");
         var images = Snapshot().Pictures;
         var pictureStore = new GeuttunShelfStore(store.FilePath);
         var duplicatePicture = GeuttunShelfImages.Import(pictureStore.ReadPicture(images[0]), "복사본");
@@ -514,18 +569,18 @@ internal static class GeuttunShelfChecks
         address.Text = "example.test/new";
         Press(Choice("Submit"));
         Until(() => Saved(1) is { Action: "web", Target: "https://example.test/new" }, "HTTPS without a scheme");
-        void ToLauncher(int n = 1, bool connect = false)
+        void OpenAction(int n, string command)
         {
             var context = Slot(n).ContextMenu!;
             context.PlacementTarget = Slot(n);
             context.IsOpen = true;
             Pump();
-            var item = context.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) ==
-                (connect ? "DeckLinkToLauncher" : "DeckAddToLauncher"));
+            var item = context.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) == command);
             context.IsOpen = false;
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
             Pump();
         }
+        void ToLauncher(int n = 1, bool connect = false) => OpenAction(n, connect ? "DeckLinkToLauncher" : "DeckAddToLauncher");
         ToLauncher();
         var linked = store.LinkedLauncher.Read();
         Assert(linked.Groups.Any(g => g.Items.Any(i => i.Target == Saved(1)!.Target)), "Linked launcher receives the button");
@@ -582,8 +637,12 @@ internal static class GeuttunShelfChecks
         Press(Button("NewPhrase"));
         const string privateText = "local-only-phrase-731";
         Find<TextBox>("Editor").Text = privateText;
+        Find<TextBox>("Category").Text = "#가상";
+        FailedSaveRetainsDraft();
+        Assert(Saved(2) == null && Find<TextBlock>("PickTarget").IsVisible, "Failed save cannot bind a missing phrase");
         Press(Button("Confirm"));
         Until(() => Saved(2)?.Action == GeuttunDeckActions.Shelf, "Pin a new phrase and link it directly");
+        Assert(Snapshot().Texts.Single(t => t.Text == privateText).Category == "가상", "Retry preserves the phrase category");
         Assert(!File.ReadAllText(store.FilePath).Contains(privateText) && Guid.TryParseExact(Saved(2)!.Target, "N", out _),
             "Deck stores only a local reference");
         Thread.Sleep(275);
@@ -699,7 +758,6 @@ internal static class GeuttunShelfChecks
             "Duplicate B does not block the earlier undo for A");
         Press(Trash("Recents", newer.Id));
         Until(() => !shelf.Busy && undo.IsVisible, "Delete B before a transient storage failure");
-        var index = Path.Combine(GeuttunShelfStore.FolderFor(store.FilePath), "library.bin");
         using (var held = new FileStream(index, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Press(undo);
@@ -716,7 +774,30 @@ internal static class GeuttunShelfChecks
         Until(() => !undo.IsVisible, "Undo expires after ten seconds without any further input", 12500);
         Assert(GeuttunDeckInspectorChecks.SendKey(view, Key.Z, ModifierKeys.Control) && !Snapshot().Texts.Contains(unlinked) &&
             File.ReadAllBytes(store.FilePath).SequenceEqual(deckBytes), "Expired undo cannot change the underlying deck");
-        Press(Button("ImagesTab"));
+        Press(Button("Back"));
+        var priorKey = Saved(4)!;
+        OpenAction(4, "DeckRelinkShelf");
+        Assert(Find<TextBlock>("PickTarget").IsVisible && Pictures() == 4, "Relink opens the picture picker");
+        Press(Button("Back"));
+        Assert(Saved(4) == priorKey, "Cancelled relink retains the entire key");
+        var otherId = Snapshot().Pictures.First(p => p.Id != keyPicture).Id;
+        Button OtherPicture() => Buttons(Group("Gallery")).First(b => b.Tag is ShelfPicture p && p.Id == otherId && b.Content is Image);
+        OpenAction(4, "DeckRelinkShelf");
+        Press(OtherPicture());
+        Assert(Saved(4) == (priorKey with { Target = otherId.ToString("N") }), "Relink changes only the target");
+        Press(Deck("UndoNotice"));
+        Assert(Saved(4) == priorKey, "Undo restores the complete shelf key");
+        OpenAction(4, "DeckRelinkShelf");
+        var missing = priorKey with { Title = "다른 변경", Target = Guid.NewGuid().ToString("N") };
+        store.SetKey(state.ActivePageId, 4, missing, priorKey);
+        Press(OtherPicture());
+        Assert(Saved(4) == missing, "A concurrent key edit wins over a stale selection");
+        OpenAction(4, "DeckRelinkShelf");
+        Press(OtherPicture());
+        Assert(Saved(4) == (missing with { Target = otherId.ToString("N") }) && writes == 7,
+            "Repair a dangling shelf key without copying or changing its appearance");
+        Press(Deck("ImagePage"));
+        Console.WriteLine("PASS Shelf editor retry, relink, cancellation, undo and concurrent key edits.");
         Console.WriteLine("PASS Direct image / phrase / recent deletion, search, keyboard, merged undo and linked-key protection.");
         Console.WriteLine("PASS Deck quick add, cancel, HTTPS, duplicate-safe launcher transfer and local phrase/image links.");
         active = false;

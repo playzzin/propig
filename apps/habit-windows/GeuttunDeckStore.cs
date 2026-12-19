@@ -155,9 +155,13 @@ internal sealed partial class GeuttunDeckStore
             string? profile = null;
             var reserved = historyKeys ?? [];
             Action? protect = null;
+            List<ProtectedKey>? locked = null;
             void Inspect(GeuttunDeckState state)
             {
                 ValidateProfiles(state);
+                // History restores complete keys, including gestures hidden by the current catalog.
+                // Compare like for like on both sides of the edit.
+                if (change != null) locked = LockedButtons(state);
                 ProjectInstalledKeys(state, change == null ? historyKeys : reserved);
             }
             void Update(GeuttunDeckState state)
@@ -182,9 +186,7 @@ internal sealed partial class GeuttunDeckStore
                 // including keys in pasted groups, must pass the same bounded checks as registration.
                 var prior = PageKeys(LayoutPages(state)).Select(key => key.StoredImage)
                     .OfType<GeuttunDeckStoredArtwork>().ToHashSet<GeuttunDeckStoredArtwork>(ReferenceEqualityComparer.Instance);
-                var locked = LockedButtons(state);
                 change!(state);
-                CheckLockedButtons(locked,state);
                 if (!replayingHistory)
                 {
                     HashSet<GeuttunDeckStoredArtwork>? byValue = null;
@@ -196,6 +198,7 @@ internal sealed partial class GeuttunDeckStore
                 // If the owner populated that slot, the new key takes its place.
                 foreach (var key in reserved)
                     if (key.Unchanged) key.Keys[key.Slot] = key.Original;
+                CheckLockedButtons(locked, state);
                 MarkExtensions(state);
                 ValidateProfiles(state);
                 bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||

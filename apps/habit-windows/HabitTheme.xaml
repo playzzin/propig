@@ -530,13 +530,61 @@
     <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
     <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
     <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
+    <!-- Visibility changes end the launcher's session and close the editor. Keep both
+         windows measured and loaded while masking their content, including adorners. -->
+    <Style x:Key="LauncherPrivacyContent" TargetType="AdornerDecorator">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Active, Source={x:Static local:DuoPrivacy.Current}}" Value="True">
+                <Setter Property="Opacity" Value="0"/>
+                <Setter Property="IsEnabled" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="LauncherPrivacyShade" TargetType="Border">
+        <Setter Property="Visibility" Value="Collapsed"/>
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushSurfaceSunken}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFrameBorder}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="9"/>
+        <Setter Property="AutomationProperties.Name" Value="개인정보 보호 중"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Active, Source={x:Static local:DuoPrivacy.Current}}" Value="True">
+                <Setter Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
     <!-- The launcher owns its small grip, buttons and fold handle. No second title bar or resize gutters. -->
     <ControlTemplate x:Key="QuickLauncherDockFrame" TargetType="{x:Type local:ProPigWindow}">
-        <AdornerDecorator>
-            <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top">
+        <Grid>
+            <AdornerDecorator x:Name="LauncherContent" Style="{StaticResource LauncherPrivacyContent}">
+                <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <ContentPresenter />
+                </Viewbox>
+            </AdornerDecorator>
+            <Border x:Name="PrivacyShade" Style="{StaticResource LauncherPrivacyShade}">
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Button Command="{x:Static local:DuoPrivacy.Reveal}" Style="{DynamicResource HabitButton}"
+                            Padding="6" MinHeight="0" AutomationProperties.AutomationId="LauncherPrivacyOff"
+                            AutomationProperties.Name="가림 해제" ToolTip="가림 해제 (Ctrl+Alt+Shift+P)">
+                        <Path Data="{StaticResource ProPigLockGlyph}" Stroke="{DynamicResource HabitText}"
+                              Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.5"/>
+                    </Button>
+                </Viewbox>
+            </Border>
+        </Grid>
+    </ControlTemplate>
+    <ControlTemplate x:Key="QuickLauncherSheetFrame" TargetType="Window">
+        <Grid>
+            <AdornerDecorator x:Name="LauncherContent" Style="{StaticResource LauncherPrivacyContent}">
                 <ContentPresenter />
-            </Viewbox>
-        </AdornerDecorator>
+            </AdornerDecorator>
+            <Border x:Name="PrivacyShade" Style="{StaticResource LauncherPrivacyShade}">
+                <Button Content="가림 해제" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Command="{x:Static local:DuoPrivacy.Reveal}" Style="{DynamicResource HabitButton}"
+                        AutomationProperties.AutomationId="LauncherPrivacyOff" ToolTip="이 앱의 모든 창을 다시 표시합니다."/>
+            </Border>
+        </Grid>
     </ControlTemplate>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />

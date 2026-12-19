@@ -34,7 +34,8 @@ internal sealed partial class QuickLauncherView
             Owner = owner, Title = "그뚠 런처 · 바로가기", WindowStyle = WindowStyle.None, AllowsTransparency = true,
             Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height,
             Width = 290, MinWidth = 140, ShowInTaskbar = false, ShowActivated = true, Top = owner.Top, Left = owner.Left,
-            WindowStartupLocation = WindowStartupLocation.Manual, SnapsToDevicePixels = true
+            WindowStartupLocation = WindowStartupLocation.Manual, SnapsToDevicePixels = true,
+            Template = (ControlTemplate)FindResource("QuickLauncherSheetFrame")
         };
         Identify(surface, "QuickLauncherManager", "그뚠 런처 옆창");
         ManagerWindow = surface;
