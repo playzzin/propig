@@ -484,8 +484,9 @@ function mountPlanner(app, picture, condition) {
         if(!on){
           const from=getStart();
           if(endDay===day){
-            const to=Math.min(1439,minutes(from)+length);
-            if(to<=minutes(from)){info('시작 시각을 23:58 이전으로 맞춰 주세요.');return;}
+            const to=minutes(from)+length;
+            // NAVER moves the end date as soon as an event runs past midnight, and the day cannot be set here.
+            if(to>1439){info('자정을 넘는 일정은 여기서 저장할 수 없어요. 시작 시각을 앞당겨 주세요.');return;}
             draft.until=pad(Math.floor(to/60))+':'+pad(to%60);
           }else draft.until=source.until||from;
           draft.time=from;

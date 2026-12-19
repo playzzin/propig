@@ -245,7 +245,12 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     await count('#h-edit input:not(.n-heading)',0);
     if(key==='calendar'){
       assert.equal(await label('#h-options .n-day'),'12월 14일 (월)');
-      await byName('시 늘리기','#h-options');
+      // 23:00 plus one hour runs past midnight. NAVER would move the end date, so nothing is sent.
+      for(let n=0;n<11;n++)await byName('시 줄이기','#h-options');
+      const before=await page.evaluate(()=>sent.length);
+      await tap('#h-save');await count('#h-edit:not([hidden]):not([inert])',1);
+      assert.equal(await page.evaluate(()=>sent.length),before);
+      for(let n=0;n<12;n++)await byName('시 늘리기','#h-options');
       await shot('naver-editor');
     }
     if(key==='tasks'){
