@@ -3,6 +3,10 @@
   --settle: cubic-bezier(.22, 1, .36, 1);
   --pull: cubic-bezier(.55, 0, .85, .35);
 }
+/* Focusing the pencil while the résumé unfolds must scroll the page only.
+   A hidden overflow box can retain a horizontal offset from the moving photo. */
+.scope :global(#ceo-document-panel) :global(#dashboard2-intro) { overflow: clip; }
+
 .scope:is([data-motion-paused], [data-motion-paused] *),
 .scope [data-motion-paused],
 .scope [data-motion-paused] *,
@@ -10,6 +14,9 @@
 .scope :is([data-motion-paused], [data-motion-paused] *)::before,
 .scope :is([data-motion-paused], [data-motion-paused] *)::after,
 .scope[data-motion-paused] *::before,
+.scope[data-tour-paused] *,
+.scope[data-tour-paused] *::before,
+.scope[data-tour-paused] *::after,
 .scope[data-motion-paused] *::after { animation-play-state: paused !important; }
 
 .accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -52,3 +59,5 @@
 @keyframes walk { 20% { translate: 0 -2px; rotate: -6deg; } 74% { translate: 0 1px; rotate: 6deg; } }
 @keyframes flop { from { scale: .6; rotate: -32deg; } 55% { translate: 0 4px; scale: 1.12 .84; rotate: 4deg; } }
 @keyframes arrow { 15% { translate: -1px 1px; } 48% { translate: 6px -6px; opacity: 0; } 49% { translate: -5px 5px; opacity: 0; } 100% { translate: 0; opacity: 1; } }
+
+.scope[data-motion-lite] { animation: none; }

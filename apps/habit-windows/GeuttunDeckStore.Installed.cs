@@ -9,6 +9,42 @@ internal readonly record struct ReservedDeckKey(Dictionary<int, GeuttunDeckKey> 
 
 internal sealed partial class GeuttunDeckStore
 {
+    private static InvalidOperationException ReservedSlot(int slot) =>
+        new($"{slot + 1}번에는 이전 버전의 키가 있어요. 다른 빈칸을 선택해 주세요.");
+
+    private static void SwapReservations(List<ReservedDeckKey> bindings, GeuttunDeckPage a, int from, GeuttunDeckPage b, int to)
+    {
+        for (int i = 0; i < bindings.Count; i++)
+        {
+            var binding = bindings[i];
+            if (binding.Visible == null && (binding.Keys == a.Keys && binding.Slot == from ||
+                                            binding.Keys == b.Keys && binding.Slot == to))
+                throw ReservedSlot(binding.Slot);
+            if (binding.Keys == a.Keys && binding.Slot == from)
+                bindings[i] = binding with { Keys = b.Keys, Slot = to };
+            else if (binding.Keys == b.Keys && binding.Slot == to)
+                bindings[i] = binding with { Keys = a.Keys, Slot = from };
+        }
+    }
+
+    // The editor sees only installed actions. A visual edit must also change
+    // the original, otherwise the old gestures vanish on the next write.
+    private static void PreserveAppearanceEdits(List<ReservedDeckKey> bindings)
+    {
+        for (int i = 0; i < bindings.Count; i++)
+        {
+            var entry = bindings[i];
+            if (entry.Unchanged || !entry.Keys.TryGetValue(entry.Slot, out var edited)) continue;
+            if (entry.Visible == null) throw ReservedSlot(entry.Slot);
+            GeuttunDeckKey WithAppearance(GeuttunDeckKey key) => key with
+            {
+                Title = edited.Title, Color = edited.Color, Icon = edited.Icon, StoredImage = edited.StoredImage
+            };
+            if (WithAppearance(entry.Visible) == edited)
+                bindings[i] = entry with { Visible = edited, Original = WithAppearance(entry.Original) };
+        }
+    }
+
     // An older XL file may contain widget actions in a folder, in another profile,
     // on a secondary gesture, or in a sequence. Preserve slot numbers and identities.
     private void ProjectInstalledKeys(GeuttunDeckState state, List<ReservedDeckKey>? reserved)
@@ -37,6 +73,7 @@ internal sealed partial class GeuttunDeckStore
             {
                 visible = null;
                 page.Keys.Remove(slot);
+                page.Unavailable |= 1UL << slot;
             }
             else page.Keys[slot] = visible;
             reserved?.Add(new(page.Keys, slot, key, visible));

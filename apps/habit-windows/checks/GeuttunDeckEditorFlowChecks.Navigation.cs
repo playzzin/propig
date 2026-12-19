@@ -26,9 +26,16 @@ internal static partial class GeuttunDeckEditorFlowChecks
         var placement = new DesktopWidgetPlacement();
         var host = new ProPigWindow("Private XL navigation", 962, 550, "그뚠뎃") { Content = view, ShowInTaskbar = false };
         host.UseWidgetFrame();
-        int settings = 0, writes = 0;
-        host.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), () => {}, _ => settings++,
-            () => {}, () => {}, _ => {}, () => [], () => {}, change =>
+        int settings = 0, writes = 0, launcher = 0, manager = 0;
+        Size resized = default;
+        host.AddWidgetAction("그뚠 런처 열기", () => launcher++, "\uE8FD");
+        void ToggleLock()
+        {
+            placement.Window = placement.Window with { LockPosition = !placement.Window.LockPosition };
+            host.ApplyPresentation(placement);
+        }
+        host.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), () => manager++, _ => settings++,
+            () => {}, ToggleLock, size => resized = size, () => [], () => {}, change =>
             {
                 writes++;
                 placement.Window = change(placement.Window);
@@ -38,7 +45,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
         host.ApplyPresentation(placement);
         Button Profile(string id) => Id<Button>(view, "GeuttunXLProfile-" + id);
         Button Screen(int number) => Id<Button>(view, "GeuttunXLMonitor-" + (number == 0 ? "auto" : displays[number - 1].Id));
-        var monitorChips = (UniformGrid)view.FindName("MonitorChips");
+        var monitorChips = (Panel)view.FindName("MonitorChips");
         void CheckDisplayButtons(bool compact)
         {
             Check(monitorChips.Children.Count == 7 && view.FindName("MonitorChoices") == null,
@@ -72,6 +79,8 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(store.ActiveProfile(store.Read()) == work &&
                 AutomationProperties.GetItemStatus(Profile(work)) == "선택됨", "A profile button switches and marks the selection.");
             Press(Profile(first)); Pump();
+            Check(!monitorChips.IsVisible, "A collapsed picker keeps monitor choices off the resting surface.");
+            Press((Button)view.FindName("ScreenToggle")); Pump();
             CheckDisplayButtons(compact: false);
             var monitor = Screen(2);
             Visible(monitor);
@@ -100,23 +109,73 @@ internal static partial class GeuttunDeckEditorFlowChecks
             {
                 if (!menu.IsOpen) menu.IsOpen = true;
                 Pump(); menu.UpdateLayout();
+                var style = ReferenceEquals(menu, host.ContextMenu) ? "DeckMenuKey" : "WidgetFlyoutItem";
                 Check(menu.IsVisible && menu.ActualHeight > 35 && menu.Template.FindName("Surface", menu) is Border &&
-                    menu.Items.OfType<MenuItem>().All(item => item.Style == host.FindResource("WidgetFlyoutItem")),
-                    "Window, profile and keyboard menus use the launcher's menu surface.");
+                    menu.Items.OfType<MenuItem>().All(item => item.Style == host.FindResource(style)),
+                    "Only the deck caption menu uses the settings key layout.");
                 Capture(menu, capture);
             }
             var windowMenu = host.ContextMenu!;
             windowMenu.PlacementTarget = host;
             InspectMenu(windowMenu, "xl-window-menu.png");
+            var keys = windowMenu.Items.OfType<MenuItem>().ToArray();
+            Check(keys.Select(item => item.Header).SequenceEqual(new[] {
+                "창 크기", "불투명도", "이동·크기 잠금", "그뚠 런처 열기", "위젯 관리", "전체 설정" }) &&
+                keys.All(item => item.IsVisible && item.ActualWidth >= 88 && item.ActualHeight >= 70 && item.Icon is TextBlock) &&
+                keys.Select(item => item.TranslatePoint(new Point(), windowMenu).Y).Distinct().Count() == 2,
+                "Six settings keys in two rows, without duplicating the title bar and key editor.");
+            Check(AutomationProperties.GetItemStatus(keys[0]).Contains('×') &&
+                AutomationProperties.GetItemStatus(keys[1]) == "100%" && AutomationProperties.GetItemStatus(keys[2]) == "꺼짐",
+                "Dimensions, transparency and lock state are readable before editing.");
             var transparency = windowMenu.Items.OfType<MenuItem>().Single(m => AutomationProperties.GetAutomationId(m) == "WidgetTransparencyMenu");
+            Check(transparency.Items.Cast<MenuItem>().Select(item => item.Header)
+                .SequenceEqual(ProPigWindow.OpacityStops.Select(level => $"{level}%")),
+                "The deck submenu only lists levels, matching the appearance tab.");
             transparency.Focus();
             transparency.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(transparency)!, 0, Key.Right)
                 { RoutedEvent = Keyboard.KeyDownEvent });
             Pump();
             Check(transparency.IsSubmenuOpen && transparency.Items.OfType<MenuItem>().Any(i => i.IsVisible && i.IsChecked),
                 "Right opens the transparency submenu and the saved selection stays visible.");
+            void InspectChoices(MenuItem key, string capture)
+            {
+                var panel = (FrameworkElement)((Popup)key.Template.FindName("PART_Popup", key)).Child;
+                var strip = new Rect(panel.PointToScreen(new()), panel.PointToScreen(new(panel.ActualWidth, panel.ActualHeight)));
+                var top = keys[2].PointToScreen(new(0, keys[2].ActualHeight));
+                var bottom = keys[3].PointToScreen(new());
+                Check(strip.Top >= top.Y - 2 && strip.Bottom <= bottom.Y + 2 &&
+                    strip.Left <= bottom.X + 2 && key.Items.OfType<MenuItem>().All(item =>
+                        item.ActualWidth >= 64 && item.ActualHeight >= 32 && strip.Contains(item.PointToScreen(new(item.ActualWidth / 2, item.ActualHeight / 2)))),
+                    "Choices open between the two rows without covering a neighbouring key.");
+                Capture(panel, capture);
+            }
+            InspectChoices(transparency, "xl-transparency.png");
             transparency.IsSubmenuOpen = false;
+            Pump();
+            keys[0].Focus();
+            keys[0].IsSubmenuOpen = true;
+            Pump();
+            InspectChoices(keys[0], "xl-sizes.png");
+            keys[0].IsSubmenuOpen = false;
             windowMenu.IsOpen = false; Pump();
+            void Choose(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+            Choose((MenuItem)keys[0].Items[0]);
+            Choose(keys[3]);
+            Choose(keys[4]);
+            Choose(keys[5]);
+            Check(resized == WidgetPresentation.Sizes(WidgetEntry.ById("geuttun-xl")!)[0].Size &&
+                launcher == 1 && manager == 1 && settings == 1, "The settings keys route to their original commands once.");
+            Choose((MenuItem)transparency.Items[2]);
+            Choose(keys[2]); Pump();
+            windowMenu.PlacementTarget = host;
+            InspectMenu(windowMenu, "xl-window-locked.png");
+            Check(!keys[0].IsEnabled && keys[2].IsChecked && AutomationProperties.GetItemStatus(keys[1]) == "70%" &&
+                AutomationProperties.GetItemStatus(keys[2]) == "켜짐", "Reopen refreshes the real lock and transparency.");
+            windowMenu.IsOpen = false;
+            Choose(keys[2]);
+            Choose((MenuItem)transparency.Items[0]); Pump();
+            Check(!host.IsLayoutLocked && placement.Window.OpacityPercent == 100 && writes == 2, "Both quick edits can be reverted.");
+            var beforePoses = writes;
             var profileMenu = (Button)view.FindName("ProfileMenu");
             Press(profileMenu); Pump();
             InspectMenu(profileMenu.ContextMenu!, "xl-profile-menu.png");
@@ -139,25 +198,27 @@ internal static partial class GeuttunDeckEditorFlowChecks
             }
             var menu = Open();
             Capture(menu, "xl-character.png");
-            Press(Id<Button>(menu, "DeckProfiles")); Pump();
-            Check(host.XlCharacterPicker == null && profileMenu.ContextMenu is { IsOpen: true, IsVisible: true } profiles &&
-                profiles.PlacementTarget == face, "The character opens the shared profile menu on the visible title button.");
-            profileMenu.ContextMenu!.IsOpen = false; Pump();
-            menu = Open();
+            Check(Visuals<Button>(menu).Count(b => AutomationProperties.GetAutomationId(b).StartsWith("XLCharacter-")) == 6 &&
+                !Visuals<DeckPreferences>(menu).Any() && !Visuals<Button>(menu).Any(b => AutomationProperties.GetAutomationId(b).StartsWith("Deck")),
+                "The character picker only changes the title character.");
             var stale = Id<Button>(menu, "XLCharacter-geuttun-rest");
             Press(Id<Button>(menu,"XLCharacter-geuttun-wave")); Pump();
             Check(placement.Window.XlCharacter == "geuttun-wave" && image.Source == QuickLauncherCompanion.Portrait("geuttun-wave"),
                 "A pose survives serialization and updates the caption.");
             Press(stale); Pump();
-            Check(writes == 1, "A detached picker must not rewrite a pose.");
+            Check(writes == beforePoses + 1, "A detached picker must not rewrite a pose.");
             Capture(host, "xl-navigation-wave.png");
             Press(Id<Button>(Open(), "XLCharacter-none")); Pump();
             Check(gear.IsVisible && !image.IsVisible, "A hidden character keeps an accessible gear.");
             Press(Id<Button>(Open(),"XLCharacter-geuttun-basic")); Pump();
             Check(!gear.IsVisible && image.IsVisible && placement.Window.XlCharacter == null,
                 "The gear restores the default artwork without saving a redundant value.");
-            Press(Id<Button>(Open(),"XLCharacterSettings")); Pump();
-            Check(settings == 1 && writes == 3 && host.Title == "Private XL navigation" &&
+            placement.SetVisible(WidgetPresentation.Toolbar, false);
+            host.ApplyPresentation(placement); Pump();
+            Press(Id<Button>(Open(), "XLCharacterSettings")); Pump();
+            placement.SetVisible(WidgetPresentation.Toolbar, true);
+            host.ApplyPresentation(placement); Pump();
+            Check(settings == 2 && writes == beforePoses + 3 && host.Title == "Private XL navigation" &&
                 unchanged.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Widget settings are still reachable and poses do not write xl.json.");
 
             host.Width = 364; host.Height = 349; Pump();
@@ -183,10 +244,17 @@ internal static partial class GeuttunDeckEditorFlowChecks
             list.IsDropDownOpen = false; Pump();
             themes.Apply(WidgetTheme.Paper); Pump();
             Capture(host, "xl-paper.png");
+            windowMenu.PlacementTarget = host;
+            InspectMenu(windowMenu, "xl-menu-paper.png");
+            Check(keys[0].IsEnabled && windowMenu.ActualWidth < host.ActualWidth, "Menu fits the compact window after unlocking.");
+            windowMenu.IsOpen = false; Pump();
             themes.UpdateSystemColors(new WidgetSystemColors(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black));
             Pump();
             Check(!Clear(frame.BorderBrush) && !Clear(Profile(meeting).BorderBrush) && !Clear(key.BorderBrush),
                 "High contrast restores visible controls without replacing the window.");
+            windowMenu.PlacementTarget = host;
+            InspectMenu(windowMenu, "xl-menu-contrast.png");
+            windowMenu.IsOpen = false; Pump();
             themes.Apply(WidgetTheme.NeonGlass); Pump();
             store.SelectProfile(first);
             store.RemoveProfile(work);
@@ -210,7 +278,8 @@ internal static partial class GeuttunDeckEditorFlowChecks
             store.AddProfile("추가");
             view.ReloadProfiles(); Pump();
             Check(rail.IsVisible, "Adding a second profile reveals the switcher.");
-            Console.WriteLine("PASS Six display buttons plus automatic, compact targets, character profile access, one/many profiles and monitor reconnection.");
+            Console.WriteLine("PASS Six display buttons plus automatic, compact targets, character poses, one/many profiles and monitor reconnection.");
+            Console.WriteLine("PASS Six caption settings keys, lock, opacity levels, keyboard, launcher, manager and full settings.");
             Console.WriteLine("PASS XL flat frame, editing and high contrast edges, launcher-style flyouts, keyboard submenu and compact list.");
             Console.WriteLine("PASS XL profile buttons and overflow, selected monitor, idle footer, title poses, hidden gear, settings and stale guard.");
         }

@@ -128,6 +128,32 @@ internal sealed class GeuttunDeckBrandFace : Image
 
     internal static bool MotionAllowed(bool highContrast, bool clientAreaAnimation) => !highContrast && clientAreaAnimation;
 
+    // Both surfaces use the same short press and release. Only the paint layer
+    // scales, so a press near an edge and a drag keep the original hit target.
+    internal static void PressSurface(FrameworkElement face, bool pressed, bool hover = false)
+    {
+        if (!MotionAllowed(SystemParameters.HighContrast, SystemParameters.ClientAreaAnimation))
+        {
+            face.RenderTransform = Transform.Identity;
+            return;
+        }
+        var transform = face.RenderTransform as ScaleTransform;
+        if (transform == null || transform.IsFrozen)
+        {
+            face.RenderTransformOrigin = new(.5, .5);
+            face.RenderTransform = transform = new ScaleTransform();
+        }
+        double amount = pressed ? .96 : hover ? 1.035 : 1;
+        var animation = new DoubleAnimation(transform.ScaleX, amount, TimeSpan.FromMilliseconds(pressed ? 65 : 110))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        transform.ScaleX = transform.ScaleY = amount;
+        transform.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
+        transform.BeginAnimation(ScaleTransform.ScaleYProperty, animation);
+    }
+
     private void CheckInteraction()
     {
         if (!IsLoaded || !IsVisible || !owner.IsEnabled || !(owner.IsMouseOver || owner.IsKeyboardFocused) ||

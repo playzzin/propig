@@ -263,6 +263,9 @@ internal static partial class QuickLauncherChecks
             Environment.TickCount, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.MouseUpEvent };
         button.RaiseEvent(right);
         Until(() => right.Handled && button.ContextMenu is { IsOpen: true });
+        Check(LogicalTreeHelper.GetParent(button.ContextMenu!) is Popup { PopupAnimation: PopupAnimation.None } &&
+            button.TryFindResource(SystemParameters.MenuPopupAnimationKey) is PopupAnimation.None,
+            "The launcher menu must open immediately, using only its own surface resources.");
         return button;
     }
 

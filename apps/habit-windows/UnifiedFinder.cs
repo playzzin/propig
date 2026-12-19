@@ -101,6 +101,8 @@ internal sealed partial class QuickLauncherView
             if (Position() is not {} next) return;
             RevealDockGroup(group.Id);
             if(match.Execute) _=Run(next,group.Id,match.Member);
+            else if (edit && match.RepairRequested && match.Member is int member && group.Workspace == null)
+                EditMember(next, group, member, repair: true);
             else if (edit) EditGroup(next,group);
             else FocusGroup(group.Id);
         }
@@ -112,6 +114,13 @@ internal sealed partial class GeuttunDeckView
 {
     internal void FromFinder(DeckMatch match,bool edit)
     {
+        if (match.ShelfEntry is { } item)
+        {
+            if (!CanVisitShelf || !CanLocate) { Say("편집을 마친 뒤 보관함을 열어 주세요."); return; }
+            OpenShelf(item.Image);
+            if (ShelfOpen && ShelfHost.Content is GeuttunShelfPanel panel) panel.RevealItem(item.Id);
+            return;
+        }
         if (!CanLocate || match.ProfileId==null || !FlushInspectorEdit() || match.Hidden) return;
         WithFeedback(()=>
         {
@@ -131,6 +140,7 @@ internal sealed partial class GeuttunDeckView
                 if (PressSourceAt(index) is {} source && !editing) Activate(source);
                 else Say("편집을 마치면 실행할 수 있습니다.");
             }
+            else if(edit && match is { RepairRequested: true, Key: { } missing }) _ = RepairPath(index, missing);
             else if(edit) EditSlot(index,focusName:true);
             else buttons[index].Focus();
         });

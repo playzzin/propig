@@ -141,10 +141,10 @@ internal static partial class LauncherWorkspaceSession
             if (!Valid()) return true;
             bool settled=!moved.Any(m=>m.Pending);
             bool deckMoved = false;
-            if (h.Group.Workspace!.Deck is {} d && h.DeckPlacement is {} placement)
+            if (h.Group.Workspace!.Deck is {} d && h.DeckPlacement is { Released: false } placement)
             {
                 deckMoved = Host?.ApplyWorkspaceDeck(store, placement, d, undo) == true;
-                if (!undo) settled &= deckMoved;
+                if (!undo) settled &= deckMoved && !placement.WaitingForDisplay;
             }
             last=undo ? null : h with { Result=h.Result with { Moves=moved } };
             if (undo) MessageBox.Show($"기존 창 {moved.Length + (deckMoved ? 1 : 0)}개를 되돌렸습니다. 새 앱과 직접 이동한 창은 그대로 유지합니다.","배치 되돌리기");

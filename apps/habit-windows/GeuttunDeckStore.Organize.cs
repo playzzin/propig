@@ -195,6 +195,103 @@ internal sealed partial class GeuttunDeckStore
             .Select(p => new MoveTarget(p.Id, p.Name, Vacancies(state, p, reserved))).ToArray();
     }
 
+    // Cut only publishes a ticket. Validate both ends against the same saved layout on paste,
+    // including a hidden legacy binding which may look like a vacancy in the grid.
+    internal GeuttunDeckState PlaceKeyInVacancy(string profile, string from, int slot, GeuttunDeckKey expected,
+        string to, int destination, bool copy = false)
+    {
+        List<ReservedDeckKey> reserved = [];
+        return EditLayout(state =>
+        {
+            if (state.ActivePageId != to || !SourceKeyMatches(state, profile, from, slot, expected))
+                throw new InvalidOperationException(Changed);
+            var source = Page(state, from);
+            var target = Page(state, to);
+            CheckWritableSlot(source, slot);
+            CheckWritableSlot(target, destination);
+            if (target.IsGroup && expected.Action == "group")
+                throw new InvalidOperationException("키 폴더 안에는 또 다른 키 폴더를 넣을 수 없어요.");
+            if (!Vacancies(state, target, reserved).Contains(destination))
+                throw new InvalidOperationException("다른 빈칸을 선택해 주세요. 원래 키는 그대로 있어요.");
+            if (copy)
+            {
+                if (expected.Action == "group") throw new InvalidOperationException("키 폴더는 Ctrl+C와 Ctrl+V로 복사해 주세요.");
+                WriteSlot(state, target.Keys, destination, null, expected, restoring: true);
+                return "키 복사";
+            }
+            RelocateKey(source, slot, target, destination, reserved);
+            return "키 이동";
+        }, protectedSlots: reserved);
+    }
+
+    internal (GeuttunDeckState State, int Slot) ArrangeRunKeys(string profile, string pageId, int from, int to, bool? insertAfter,
+        IReadOnlyDictionary<int, GeuttunDeckKey> expected)
+    {
+        List<ReservedDeckKey> reserved = [];
+        int destination = from;
+        var layout = EditLayout(state =>
+        {
+            if (state.ActivePageId != pageId || ActiveProfile(state) != profile) throw new InvalidOperationException(Changed);
+            var page = Page(state, pageId);
+            CheckSlot(state, from);
+            CheckSlot(state, to);
+            CheckWritableSlot(page, from);
+            CheckWritableSlot(page, to);
+            if (from == to || !expected.ContainsKey(from) || !expected.ContainsKey(to))
+                throw new InvalidOperationException(Changed);
+
+            // Rotate only the occupied positions. A visible gap, a hidden older key and any
+            // hardware slots outside the interval must stay exactly where they were.
+            var positions = new List<int>();
+            for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++)
+            {
+                if (insertAfter == null && i != from && i != to) continue; // Center swap touches just two keys.
+                if (page.Keys.GetValueOrDefault(i) != expected.GetValueOrDefault(i)) throw new InvalidOperationException(Changed);
+                if (page.Keys.ContainsKey(i)) positions.Add(i);
+            }
+            var order = new List<int>(positions);
+            if (insertAfter is bool after)
+            {
+                order.Remove(from);
+                order.Insert(order.IndexOf(to) + (after ? 1 : 0), from);
+            }
+            else order.Reverse();
+            var destinations = order.Zip(positions).ToDictionary(pair => pair.First, pair => pair.Second);
+            destination = destinations[from];
+            foreach (var (old, next) in destinations) page.Keys[next] = expected[old];
+            for (int i = 0; i < reserved.Count; i++)
+                if (reserved[i].Keys == page.Keys && destinations.TryGetValue(reserved[i].Slot, out var next))
+                    reserved[i] = reserved[i] with { Slot = next };
+            return insertAfter.HasValue ? "키 순서 변경" : "키 자리 바꾸기";
+        }, protectedSlots: reserved);
+        return (layout, destination);
+    }
+
+    internal GeuttunDeckState AppendKeyToFolder(string profile, string pageId, int from, GeuttunDeckKey source,
+        int to, GeuttunDeckKey folder)
+    {
+        List<ReservedDeckKey> reserved = [];
+        return EditLayout(state =>
+        {
+            if (state.ActivePageId != pageId || source.Action == "group" || folder.Action != "group" ||
+                !SourceKeyMatches(state, profile, pageId, from, source) || !SourceKeyMatches(state, profile, pageId, to, folder))
+                throw new InvalidOperationException(Changed);
+            var group = Page(state, folder.Target);
+            var next = Vacancies(state, group, reserved).FirstOrDefault(index => index != GroupBackSlot, -1);
+            if (next < 0) throw new InvalidOperationException("키 폴더가 가득 찼어요. 원래 키는 그대로 있어요.");
+            RelocateKey(Page(state, pageId), from, group, next, reserved);
+            return "키 폴더에 추가";
+        }, protectedSlots: reserved);
+    }
+
+    private static void RelocateKey(GeuttunDeckPage source, int slot, GeuttunDeckPage target, int next, List<ReservedDeckKey> reserved)
+    {
+        var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
+        if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
+        target.Keys.Add(next, source.Keys[slot]);
+        source.Keys.Remove(slot);
+    }
+
     internal GeuttunDeckState MoveKeys(string profile, string from, string to, IReadOnlyDictionary<int, GeuttunDeckKey> expected,
         MoveTarget? preview = null)
     {
@@ -213,14 +310,8 @@ internal sealed partial class GeuttunDeckStore
             if (free.Length < expected.Count)
                 throw new InvalidOperationException($"‘{target.Name}’ 빈칸 {free.Length}개 · {expected.Count}개가 필요해요. 이동하지 않았습니다.");
             int index = 0;
-            foreach (var (slot, key) in expected.OrderBy(pair => pair.Key))
-            {
-                int next = free[index++];
-                var found = reserved.FindIndex(r => r.Keys == source.Keys && r.Slot == slot);
-                if (found >= 0) reserved[found] = reserved[found] with { Keys = target.Keys, Slot = next };
-                source.Keys.Remove(slot);
-                target.Keys.Add(next, key);
-            }
+            foreach (var slot in expected.Keys.Order())
+                RelocateKey(source, slot, target, free[index++], reserved);
             state.ActivePageId = target.Id;
             return $"키 {expected.Count}개 페이지 이동";
         }, protectedSlots: reserved);

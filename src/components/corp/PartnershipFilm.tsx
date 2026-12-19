@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
+import { Pause, PawPrint, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
 import { useQuietMotion, useScene } from './motion/Motion';
 import { PartnershipLedger } from './PartnershipLedger';
+import { PartnerExtras } from './tour/PartnerExtras';
 import {
   buildFilm, money, spendingShares, sponsorshipTotal, type FilmShot, type PartnershipStoryChapter,
 } from './partnershipStory';
@@ -166,7 +167,7 @@ export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter 
     return () => cancelAnimationFrame(frame);
   }, [index, last, mode, running, shot, still, take]);
 
-  return (
+  const film = (
     <div className={styles.column} data-ledger={chapter.id}>
       <div id="partnership-ledger" role="group" ref={player} tabIndex={0} onKeyDown={keys}
         aria-label={`${chapter.label} 기대와 현실. 좌우 방향키로 장면 이동, Home과 End로 처음과 끝 이동`}
@@ -178,6 +179,10 @@ export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter 
           <span>현실 합계 <b data-loss={shot.actual < 0 || undefined}>{money(shot.actual)}</b></span>
         </div>
         <div className={styles.stage} ref={stage}>
+          {/* The slate is behind the photos, so a cached frame never waits for a loading effect. */}
+          <div className={styles.slate} aria-hidden="true">
+            <b>{chapter.number} · {chapter.label}<PawPrint /></b>
+          </div>
           {shots.map((item, i) => {
             const current = i === index;
             const next = visible && i === index + 1;
@@ -239,5 +244,12 @@ export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter 
         {chapter.id === 'investment' && ' 투자 권유나 수익 보장이 아닙니다.'}</p>
       <PartnershipLedger id={chapter.id} />
     </div>
+  );
+
+  return (
+    <>
+      {film}
+      <PartnerExtras id={chapter.id} kind={kind} take={take} paused={mode === 'pause'} />
+    </>
   );
 }

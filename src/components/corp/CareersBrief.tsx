@@ -4,7 +4,7 @@ import { GddooniReaction } from '@/components/corp/CorpGuide';
 import { GDDOONI_JOBS, JOB_TO_TRACK, type GddooniJob, type GddooniJobId } from './careersGddooni';
 import styles from './CareersBrief.module.css';
 
-const fields = {
+export const fields = {
   rookie: { label: '운영', work: '고객 문의와 일정을 정리하고 반복 업무를 자동화해요.', pose: 'phone', item: 'note' },
   career: { label: '콘텐츠', work: '글과 이미지, 영상, 이모티콘을 기획하고 다듬어요.', pose: 'dance', item: 'star' },
   tech: { label: '제품', work: '기능을 기획·디자인·개발하고 사용자가 겪는 불편을 해결해요.', pose: 'work', item: 'bulb' },

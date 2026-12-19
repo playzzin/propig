@@ -82,6 +82,7 @@
 .heroCopy { min-width: 0; display: grid; gap: clamp(12px, 1.7cqi, 22px); }
 .kicker {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   justify-self: start;
@@ -378,3 +379,9 @@
 }
 .inner > * { min-width: 0; }
 .page :focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
+
+[data-motion-lite] .glitch::before,
+[data-motion-lite] .glitch::after,
+[data-motion-lite] .scan::before { display: none; }
+[data-motion-lite] .heroFrame,
+[data-motion-lite] .notes li { animation: none; }

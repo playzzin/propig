@@ -1950,8 +1950,9 @@ internal static partial class WidgetSessionChecks
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
                 var frame = (FrameworkElement)deck.Template.FindName("TitleBar", deck);
-                Check(!deck.HasMiraSkinFrame && frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
-                    Equals(item.Header, "키 편집")), "The independent deck exposes the key editor from the normal caption.");
+                Check(!deck.HasMiraSkinFrame && frame.IsVisible && NamedButton(deck, "키 편집").IsEnabled &&
+                    !deck.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "키 편집")),
+                    "The independent deck exposes one edit action on the toolbar.");
                 deck.SetWidgetCollapsed(true);
                 deck.UpdateLayout();
                 var deckPin = (Button)deck.Template.FindName("PinButton", deck);

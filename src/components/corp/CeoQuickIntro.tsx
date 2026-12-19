@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { GddooniReaction } from './CorpGuide';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './CeoQuickIntro.module.css';
 
 const sides = [
@@ -18,7 +19,7 @@ export default function CeoQuickIntro() {
         <GddooniReaction pose={mood?.pose ?? 'hello'} item={mood?.item ?? 'star'} size={92} />
         <div>
           <p>SIMPLYPIG · 대표소개서</p>
-          <h1 id="ceo-document-title">그뚠 대표</h1>
+          <h1 id="ceo-document-title">{SITE_MODE_NAMES.corp} 대표</h1>
           <p>건설 현장에서 배운 일을 ERP와 앱으로 만듭니다. 개발도, 설치도, 전화 받는 일도 제 몫입니다.</p>
         </div>
       </div>

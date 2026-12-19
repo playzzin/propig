@@ -3,7 +3,6 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
@@ -203,7 +202,8 @@ internal static partial class WidgetSessionChecks
             ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
-        var screen = (UniformGrid)xl.FindName("MonitorChips");
+        var screen = (Panel)xl.FindName("MonitorChips");
+        ClickButton((Button)xl.FindName("ScreenToggle"));
         Check(screen.IsVisible && screen.Children.Count > 0 && xl.FindName("MonitorChoices") == null,
             "The launch destination is selectable directly from buttons.");
         if (screen.Children.Count > 1)

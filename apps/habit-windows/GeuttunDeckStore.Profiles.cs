@@ -58,7 +58,8 @@ internal sealed partial class GeuttunDeckStore
     internal const int ProfileAndMediaVersion = 10;
 
     internal const int TimeVersion = 11;
-    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion or TimeVersion;
+    internal const int ShelfVersion = 12;
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion or GroupVersion or GroupsAndAnimationVersion or NativeLauncherVersion or GridVersion or LinkedGroupVersion or ProfileAndMediaVersion or TimeVersion or ShelfVersion;
 
     private static bool HasNativeLauncherKey(GeuttunDeckKey key) =>
         (key.Action, key.Target) == ("widget", "quick-launcher") ||
@@ -76,7 +77,41 @@ internal sealed partial class GeuttunDeckStore
         .Select(step => GeuttunDeckActions.Find(step?.Action)?.FileVersion ?? 0).DefaultIfEmpty().Max();
 
     internal bool UsesLauncherGroup(string target) =>
-        PageKeys(LayoutPages(Read())).Any(key => key.Action == "launcher-group" && key.Target == target);
+        UsesAnyLauncherGroup(new HashSet<string>(StringComparer.Ordinal) { target });
+
+    internal bool UsesAnyLauncherGroup(IReadOnlySet<string> targets, IReadOnlySet<string>? profiles = null) =>
+        LauncherLinkNotice(targets, profiles) != null;
+
+    // Read inactive layouts and keep the originals of partially supported keys.
+    // Do not switch the active page or alter the editor's snapshot.
+    internal string? LauncherLinkNotice(IReadOnlySet<string>? targets = null,
+        IReadOnlySet<string>? profiles = null, string? removingProfile = null)
+    {
+        List<ReservedDeckKey> reserved = [];
+        var state = Load(historyKeys: reserved);
+        var prefix = removingProfile == null ? null : removingProfile + "/";
+        bool PointsToLauncher(GeuttunDeckKey key) => key.Actions().Any(action =>
+            action is { Action: "launcher-group", Target: { } target } &&
+            (targets?.Contains(target) == true || prefix != null && target.StartsWith(prefix, StringComparison.Ordinal)));
+        foreach (var (id, name) in Profiles(state))
+        {
+            var profile = state.Profiles?.FirstOrDefault(p => p.Id == id);
+            if (profile?.LauncherProfileId is { } partner && (partner == removingProfile || profiles?.Contains(partner) == true))
+                return $"그뚠뎃 ‘{name}’과 연결돼 있어요.\n같이 바꿀 런처 프로필 → 연결 안 함";
+            if (prefix == null && targets is not { Count: > 0 }) continue;
+            var pages = id == ActiveProfile(state) ? state.Pages : profile?.Pages ?? [];
+            foreach (var page in pages)
+            {
+                string Location(int slot) =>
+                    $"그뚠뎃 ‘{name}’의 ‘{page.Name}’ {slot + 1}번 키와 연결돼 있어요.\n키 편집에서 연결을 먼저 바꿔 주세요.";
+                foreach (var (slot, key) in page.Keys)
+                    if (PointsToLauncher(key)) return Location(slot);
+                foreach (var hidden in reserved)
+                    if (hidden.Keys == page.Keys && PointsToLauncher(hidden.Original)) return Location(hidden.Slot);
+            }
+        }
+        return null;
+    }
 
     internal static bool HasAnimatedIcons(IEnumerable<GeuttunDeckPage> pages) =>
         PageKeys(pages).Any(key => GeuttunDeckArtwork.IsAnimatedIcon(key.Image));
@@ -422,27 +457,5 @@ internal sealed partial class GeuttunDeckStore
         }
         if (!active) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
         ValidateGroupLinks(pages);
-    }
-
-    // A copied set of large artwork must never produce a file that the next launch refuses.
-    // JsonSerializer writes straight into a counter without allocating a second layout in memory.
-    private sealed class SizeCounter : Stream
-    {
-        private long bytes;
-        public override bool CanRead => false;
-        public override bool CanWrite => true;
-        public override bool CanSeek => false;
-        public override long Length => bytes;
-        public override long Position { get => bytes; set => throw new NotSupportedException(); }
-        public override void Write(byte[] buffer, int offset, int count) => Account(count);
-        public override void Write(ReadOnlySpan<byte> buffer) => Account(buffer.Length);
-        private void Account(int count)
-        {
-            if ((bytes += count) > MaxFileBytes) throw new InvalidDataException("덱 설정 파일이 너무 큽니다. 일부 키 이미지를 제거해 주세요.");
-        }
-        public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
     }
 }

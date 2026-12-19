@@ -30,7 +30,7 @@ internal sealed class ProgramLibrary(QuickLauncherStore owner)
         {
             case "app" or "folder" or "file":
                 if (!GeuttunDeckDropTargets.IsLocalShape(target)) return null;
-                target = Path.TrimEndingDirectorySeparator(target).ToUpperInvariant();
+                target = QuickLauncherStore.LocalTarget(target).ToUpperInvariant();
                 break;
             case "web":
                 if (!Uri.TryCreate(target, UriKind.Absolute, out var uri)) return null;

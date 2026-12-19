@@ -10,6 +10,7 @@ namespace ProPig.Habits;
 internal sealed partial class QuickLauncherView
 {
     internal Window? ManagerWindow { get; private set; }
+    internal Action? PreviewDeck { get; init; }
     internal Func<Task<IReadOnlyList<LauncherItem>>>? ReadOpenWindows { get; set; }
     private CancellationTokenSource? importing;
 
@@ -67,12 +68,15 @@ internal sealed partial class QuickLauncherView
 
         var settings = Entry("QuickLauncherConfigure", "런처 설정…", () => ShowLauncherConfiguration(), "\uE713");
         settings.ToolTip = "버튼 수와 모양, 그뚠이, 프로필";
+        settings.InputGestureText = "Ctrl+,";
         options.Items.Add(settings);
         options.Items.Add(Entry("QuickLauncherLayoutEdit", editingLayout ? "배치 편집 완료" : "배치 편집",
             () => SetLayoutEditing(!editingLayout), editingLayout ? "\uE73E" : "\uE70F"));
         options.Items.Add(Entry("QuickLauncherManage", "바로가기 관리…", ShowManager, "\uE8FD"));
         if (ticket is {} location) WorkspaceActions(options,location);
-        options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
+        if (PreviewDeck is { } deck)
+            options.Items.Add(Entry("QuickLauncherPreviewDeck", "그뚠뎃 열기", deck, "\uE80F"));
+        else options.Items.Add(Entry("QuickLauncherImportWindows", "열린 창 가져오기…", () =>
         {
             if (Position() is { } at) _ = ImportWindows(at);
         }, "\uE8B5"));
@@ -87,7 +91,8 @@ internal sealed partial class QuickLauncherView
             window.Items.Add(Entry("QuickLauncherCenter", "화면 가운데로", () => centerHost?.Invoke()));
             window.Items.Add(new Separator());
             window.Items.Add(Entry("QuickLauncherSettings", "창 동작 설정…", () => settingsHost?.Invoke()));
-            window.Items.Add(new MenuItem { Header = "위젯 관리…", Command = ProPigWindow.ManageWidgetsCommand, CommandTarget = host });
+            if (PreviewDeck == null)
+                window.Items.Add(new MenuItem { Header = "위젯 관리…", Command = ProPigWindow.ManageWidgetsCommand, CommandTarget = host });
         }
         var packaged = DesktopShortcut.CurrentApplicationId() != null;
         if (packaged)
@@ -110,12 +115,12 @@ internal sealed partial class QuickLauncherView
 
     private void SetAppearance(LauncherAppearance value, string? returnTo = null)
     {
+        if (state == null || Position() is not {} at) return;
         try
         {
-            if (state == null || Position() is not {} at) return;
             bool localPose = state.ActiveProfileId != QuickLauncherStore.DefaultProfileId;
             if (localPose && value.Mascot != appearance.Mascot)
-                state = store.SetProfileMascot(at.Revision,value.Mascot);
+                state = RememberEdit(at, () => store.SetProfileMascot(at.Revision, value.Mascot), "프로필 캐릭터를 바꿨어요.");
             else
                 accountAppearance = store.SaveAppearance(localPose ? value with { Mascot = accountAppearance.Mascot } : value);
             SetDockAppearance(accountAppearance);
@@ -123,6 +128,7 @@ internal sealed partial class QuickLauncherView
             if (ManagerWindow != null) ApplySheetPalette();
             if (showingConfiguration) DrawConfiguration(profileDraftField?.Text ?? "",null,returnTo ?? "QuickLauncherConfigMascot-"+appearance.Mascot);
         }
+        catch (QuickLauncherStore.HistoryConflict error) { Report(at, error); }
         catch (Exception error) when (Expected(error)) { Say(error.Message, true); }
     }
 
@@ -136,7 +142,7 @@ internal sealed partial class QuickLauncherView
         AddCancel(actions);
     }
 
-    private void EditMember(At at, LauncherGroup group, int index)
+    private void EditMember(At at, LauncherGroup group, int index, bool repair = false)
     {
         if (!Valid(at) || busy) return;
         var original = group.Items[index];
@@ -148,6 +154,23 @@ internal sealed partial class QuickLauncherView
         var target = Field("항목 대상", original.Target);
         target.MaxLength = 4096;
         Identify(target, "QuickLauncherItemTarget", "항목 대상");
+        if (original.Action is "app" or "file" or "folder")
+        {
+            void Browse()
+            {
+                if (!Valid(at) || !form.IsAncestorOf(target) || (ManagerWindow ?? Window.GetWindow(this)) is not { } owner) return;
+                try
+                {
+                    var path = GeuttunQuickAdd.BrowseReplacement(owner, original.Action);
+                    if (path == null || !Valid(at) || !form.IsAncestorOf(target)) return;
+                    target.Text = path;
+                    target.Focus();
+                }
+                catch (Exception error) when (Expected(error)) { Report(at, error); }
+            }
+            form.Children.Add(Command("새 경로 선택…", "QuickLauncherReconnect", "선택한 뒤 저장하면 경로를 바꿉니다.", Browse));
+            if (repair) Dispatcher.InvokeAsync(Browse, DispatcherPriority.ContextIdle);
+        }
         string? iconId = original.Icon;
         bool choseIcon = false;
         if (original.Action == "web")
@@ -163,6 +186,7 @@ internal sealed partial class QuickLauncherView
                 choseIcon = true;
                 preview.Content = ItemPicture(original with { Icon = id, DeckImage = null, Title = name.Text }, 24);
             }
+            row.Children.Add(Command("사이트 로고", "LauncherWebLogo", "저장하면 사이트 로고를 가져옵니다.", () => Preview("globe")));
             row.Children.Add(Command("첫 글자로 표시", "LauncherWebInitial", "기본 글자 타일 사용", () => Preview(null)));
             form.Children.Add(row);
             var gallery = GeuttunDeckEditor.IconGallery((Style)FindResource("WidgetManagerButton"), id => Preview(id));
@@ -183,13 +207,18 @@ internal sealed partial class QuickLauncherView
                 if (address != original.Target)
                     next = await Task.Run(() => QuickLauncherStore.FromEntry(new GeuttunDeckDropData.Entry(false, address)));
                 if (!Valid(at) || !form.IsAncestorOf(target)) return;
-                state = store.EditItem(at.Revision, group.Id, index, next with
+                var edited = next with
                 {
-                    Title = title, Icon = next.Action == "web" ? iconId : null, DeckImage = choseIcon ? null : next.DeckImage
-                });
+                    Title = title, Icon = next.Action == "web" ? (original.Action == "web" ? iconId : "globe") : null,
+                    DeckImage = choseIcon ? null : next.Action == original.Action && original.DeckImage != null ? original.DeckImage : next.DeckImage
+                };
+                state = RememberEdit(at, () => store.EditItem(at.Revision, group.Id, index, edited), "항목을 변경했어요.");
+                if (edited is { Action: "web", Icon: "globe", DeckImage: null } && WebLogos != null &&
+                    (choseIcon || original.Target != edited.Target))
+                    _ = WebLogos.Get(edited.Target, register: true);
                 CloseForm();
                 RenderGroups();
-                Say("항목을 변경했습니다.");
+                Say("항목을 변경했어요.", offerUndo: state.Revision != at.Revision);
                 FocusGroup(group.Id);
             }
             catch (Exception error) when (Expected(error)) { Report(at, error); }

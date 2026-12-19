@@ -18,7 +18,7 @@ internal sealed class GeuttunDeckLiveFace
     private readonly Border? readingPlate;
     private readonly UIElement? icon;
     private readonly double iconSize, textSize;
-    private readonly string name, help;
+    private string name, help;
     private readonly TextBlock text;
     private Reading? displayed;
 
@@ -124,8 +124,7 @@ internal sealed class GeuttunDeckLiveFace
                 box.MaxWidth = box.MaxHeight = textSize;
                 box.Child = text;
             }
-            AutomationProperties.SetName(button, $"{name}, {reading.Spoken}");
-            AutomationProperties.SetHelpText(button, $"{reading.Spoken}. {help}");
+            Announce(reading);
         }
         else
         {
@@ -138,6 +137,19 @@ internal sealed class GeuttunDeckLiveFace
             box.Child = icon;
             RestoreAutomation();
         }
+    }
+
+    private void Announce(Reading reading)
+    {
+        AutomationProperties.SetName(button, $"{name}, {reading.Spoken}");
+        AutomationProperties.SetHelpText(button, $"{reading.Spoken}. {help}");
+    }
+
+    internal void RefreshAutomation()
+    {
+        name = AutomationProperties.GetName(button);
+        help = AutomationProperties.GetHelpText(button);
+        if (displayed is { } value) Announce(value);
     }
 
     internal void RestoreAutomation()

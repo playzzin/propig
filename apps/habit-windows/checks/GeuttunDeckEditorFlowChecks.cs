@@ -12,15 +12,40 @@ using ProPig.Habits;
 
 internal static partial class GeuttunDeckEditorFlowChecks
 {
-    internal static void Run(bool child)
+    internal static void Run()
     {
-        if (!child) { DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child"); return; }
+        // A round trip on every physical monitor should have its own time budget,
+        // independent of the grid and editing scenarios. Keep the 45 s limit on each.
+        foreach (string part in new[] { "grid", "navigation", "editing" })
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child " + part);
+            Console.WriteLine($"INFO XL editor {part} completed in {elapsed.ElapsedMilliseconds} ms.");
+        }
+    }
+
+    internal static void RunPart(string part)
+    {
         Check(DesktopLayerChecks.OnFixtureDesktop(),"Private fixture desktop required.");
+        // Match both app entry points before WPF creates the first HWND. Otherwise a system-DPI
+        // fixture reports the primary scale even on a 100% touch display.
+        HabitApp.EnablePerMonitorDpi();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
         var themes = new WidgetThemeResources(app);
         var root=Directory.CreateTempSubdirectory("xl-editor-flow-");
+        if (part != "editing")
+        {
+            try
+            {
+                if (part == "grid") CheckGridPicker(root.FullName);
+                else if (part == "navigation") CheckNavigationAndCharacter(root.FullName, themes);
+                else throw new ArgumentOutOfRangeException(nameof(part));
+            }
+            finally { app.Shutdown(); root.Delete(true); }
+            return;
+        }
         var runs=0;
         var store=new GeuttunDeckStore(root.FullName,null,GeuttunDeckKind.XL){SendHotkey=(_,_)=>{runs++;return "✓";}};
         var page=store.AddPage("모아보기").ActivePageId;
@@ -55,9 +80,6 @@ internal static partial class GeuttunDeckEditorFlowChecks
             host.Show();
             host.Activate();
             Pump();
-            CheckGridPicker(root.FullName);
-            CheckNavigationAndCharacter(root.FullName, themes);
-            host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
             var tiles = Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions");
@@ -134,6 +156,26 @@ internal static partial class GeuttunDeckEditorFlowChecks
                     $"좁은 창에 이동 버튼이 들어갑니다. {caption}");
             }
             Capture(view, "xl-editor-art-compact.png");
+            var activeTitle = Name<TextBox>(panel, "키 이름");
+            void CheckFocusedField()
+            {
+                Check(activeTitle.IsKeyboardFocusWithin, "창 크기를 바꿔도 이름 입력을 계속합니다.");
+                var parents = Visuals<ScrollViewer>(panel).Where(v => v.IsAncestorOf(activeTitle)).ToArray();
+                Check(parents.Length >= 2, "키 편집창과 입력영역을 모두 확인합니다.");
+                foreach (var viewport in parents)
+                {
+                    var r = activeTitle.TransformToAncestor(viewport).TransformBounds(new Rect(activeTitle.RenderSize));
+                    Check(r.Top >= -.5 && r.Bottom <= viewport.ActualHeight + .5,
+                        $"작은 창에서 편집 중인 이름이 잘리지 않아야 합니다. {r} / {viewport.RenderSize}");
+                }
+            }
+            CheckFocusedField();
+            foreach (int height in new[] { 348, 435, 370, 395 })
+            {
+                host.Height = height;
+                Pump();
+                CheckFocusedField();
+            }
             Edit(31);
             Check(Key(8) == decorated with { Title = "새 제목", Target = "https://example.test/new" } &&
                 !Name<Button>(panel, "다음 키 ›").IsEnabled, "키 이동 시 입력을 저장하고 마지막 키에서는 다음 키가 비활성화됩니다.");

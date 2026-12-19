@@ -80,7 +80,8 @@ internal static partial class GeuttunDeckEditor
 
     private static ComboBox ActionChoices(string name, string selected, bool step)
     {
-        var values = GeuttunDeckActions.All.Where(kind => (kind.Id != "group" || selected == "group") &&
+        var values = GeuttunDeckActions.All.Where(kind => (kind.Id != GeuttunDeckActions.Shelf || selected == kind.Id) &&
+            (kind.Id != "group" || selected == "group") &&
             (!step || kind.Id == "none" || GeuttunDeckKeyLogic.StepAction(kind.Id)))
             .Select(kind => (kind.Id, kind.Name));
         var combo = Choices(name, values, selected);
@@ -108,7 +109,7 @@ internal static partial class GeuttunDeckEditor
     private static TextBox AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style chip,
         bool includeGroups, Func<string> currentAction, out Action refreshTiles)
     {
-        var actions = GeuttunDeckActions.All.Where(kind => kind.Id != "group" || includeGroups)
+        var actions = GeuttunDeckActions.All.Where(kind => kind.Id != GeuttunDeckActions.Shelf && (kind.Id != "group" || includeGroups))
             .Select(k => new Pick(k.Id, k.Id == "widget" ? WidgetEntry.QuickLauncher.Id : null,
                 k.Id == "widget" ? WidgetEntry.QuickLauncher.Label : k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var audio = AudioTargets.Select(target => new Pick("audio", target.Id, target.Name, "오디오",

@@ -10,6 +10,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
+    internal WebLinkLogos? WebLogos { get; init; }
     // A single footprint for hit testing and keyboard navigation. Only the cap moves when pressed.
     public static readonly DependencyProperty KeyFeedbackProperty = DependencyProperty.RegisterAttached(
         "KeyFeedback", typeof(string), typeof(GeuttunDeckView), new PropertyMetadata(null));
@@ -42,7 +43,7 @@ internal sealed partial class GeuttunDeckView
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
-    internal bool IsXLDropDownOpen => FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
+    internal bool IsXLDropDownOpen => QuickAdd?.IsOpen == true || ShelfOpen || FinderPopup.IsOpen || GridPicker.IsOpen || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -92,16 +93,25 @@ internal sealed partial class GeuttunDeckView
             RefreshBackgroundAspect();
             if (InWidgetSettings) return;
             var band = MeasureKeyBand();
-            if (band == keySize) return;
+            var wide = UseWideKeys();
+            if (band == keySize && wide == wideKeys) return;
             keySize = band;
+            wideKeys = wide;
+            // Initial measure can precede LoadState, in which case Page is
+            // still null and no further resize notification is guaranteed.
+            foreach (var button in buttons) button.Margin = KeyInset;
             if (Page is { } page)
+            {
+                PreparePageBackground();
                 for (int i = 0; i < buttons.Count; i++)
                 {
-                    buttons[i].Margin = new Thickness(keySize == 0 ? 1 : 2);
+                    ((SlotButton)buttons[i]).Painted = null;
                     var key = page.Keys.GetValueOrDefault(i);
                     liveFaces.GetValueOrDefault(i)?.RestoreAutomation();
                     buttons[i].Content = XLFace(i, key, key == null || SystemParameters.HighContrast ? null : buttons[i].Background as SolidColorBrush);
                 }
+                UpdateXLLiveActivity();
+            }
         };
         IsVisibleChanged += XLLiveVisibilityChanged;
         keyLight.Tick += (_, _) => ExtinguishKey();
@@ -124,6 +134,7 @@ internal sealed partial class GeuttunDeckView
 
     private void UnloadXL()
     {
+        powerSuspended = false;
         successTimer.Stop();
         RefreshPressContext(unloading: true);
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
@@ -133,20 +144,37 @@ internal sealed partial class GeuttunDeckView
         liveSampler = null;
         PaintXLLiveFaces();
         liveFaces.Clear();
+        foreach (SlotButton button in buttons) button.Painted = null;
         EndRegistrationSession();
         ClearKeyResult();
         wheelDelta = 0;
     }
 
-    private bool XLVisible => IsLoaded && IsVisible &&
+    private bool powerSuspended;
+    private bool XLVisible => !powerSuspended && IsLoaded && IsVisible &&
         liveWindow is { IsVisible: true, WindowState: not WindowState.Minimized };
+
+    internal void PowerTransition(bool suspended)
+    {
+        if (!IsLoaded) return;
+        powerSuspended = suspended;
+        ResetDeviceContacts();
+        if (suspended) { liveSampler?.Stop(); return; }
+        refreshScreensOnShow = true;
+        // Resolve monitors and refresh data after the native message returns.
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (IsLoaded && !powerSuspended && refreshScreensOnShow) UpdateXLLiveActivity();
+        }, DispatcherPriority.Loaded);
+    }
 
     private void XLLiveVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => UpdateXLLiveActivity();
     private void XLLiveWindowStateChanged(object? sender, EventArgs args) => UpdateXLLiveActivity();
 
     private void UpdateXLLiveActivity()
     {
-        var visible = XLVisible;
+        var visible = XLVisible && !ShelfOpen;
+        if (visible && refreshScreensOnShow && current()) RefreshLaunchScreens();
         if (!visible)
         {
             RefreshPressContext();
@@ -170,15 +198,23 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
+    private bool refreshScreensOnShow;
+
+    internal void RefreshLaunchScreens()
+    {
+        if (!IsLoaded || !XLVisible || !current()) { refreshScreensOnShow = true; return; }
+        refreshScreensOnShow = false;
+        ReadScreens();
+        if (state != null) PaintScreens();
+    }
+
     private void ScreensChanged(object? sender, EventArgs args)
     {
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (!IsLoaded) return;
-            if (!current()) return;
-            ReadScreens();
-            if (state != null) PaintScreens();
+            RefreshLaunchScreens();
         });
     }
 
@@ -248,14 +284,27 @@ internal sealed partial class GeuttunDeckView
         string Caption(string status, bool warning) => variant == null ? status :
             $"{(warning ? "!" : "✓")} {variant}: {ResultDetail(status, GeuttunDeckEditor.StepName(step!, state?.Pages ?? []))}";
         launching = true;
-        Light(source, "busy");
-        Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
         try
         {
             var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
-            var status = await store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step);
+            var observation = new GeuttunDeckStore.LaunchObservation();
+            // Only a direct deck press can use the private shelf, never a sequence or remote command.
+            var pending = step == null && action == GeuttunDeckActions.Shelf
+                ? ShelfHost.Content is GeuttunShelfPanel panel
+                    ? panel.UseKey(key.Target, store.WatchSourceKey(press.Profile, press.Page, press.Slot, key, SameView))
+                    : Task.FromResult("! 보관함이 준비되지 않았어요.")
+                : store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step,
+                    observation: observation);
+            // For synchronous actions an intermediate status cannot be painted,
+            // but it forces layout twice and screen readers announce both states.
+            if (!pending.IsCompleted && SameView())
+            {
+                Light(source, "busy");
+                Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
+            }
+            var status = await pending;
             if (!SameView()) return;
-            var latest = store.Read();
+            var latest = store.ReadAfterLaunch(observation);
             var warning = !status.StartsWith('✓');
             if (!warning && store.ActiveProfile(latest) != press.Profile && action == GeuttunDeckActions.Profile)
             {
@@ -415,7 +464,7 @@ internal sealed partial class GeuttunDeckView
         return key.Target switch
         {
             "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", "habit-daily" => "습관", _ => key.Title
+            "bookmarks" => "북마크", "market" => "증시", "habit-daily" => "습관", "quick-launcher" => "런처", _ => key.Title
         };
     }
 
@@ -450,19 +499,19 @@ internal sealed partial class GeuttunDeckView
         if (showLabels)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var caption = new TextBlock { Text = "키 추가", FontSize = (keySize == 0 ? 9 : small ? 10 : 12) * scale,
+            var caption = new TextBlock { Text = "키 추가", FontSize = (keySize == 0 ? 10 : small ? 11 : 13) * scale,
                 FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(1,0,1,small ? 0 : 2) };
             caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            Grid.SetRow(caption, 1);
-            grid.Children.Add(caption);
+            PlaceKeyCaption(grid, caption, plus);
         }
     }
 
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
+        ((SlotButton)buttons[slot]).Caption = null;
+        ((SlotButton)buttons[slot]).StillPicture = null;
         liveFaces.Remove(slot);
-        if (slot == 0) PreparePageBackground();
         var launcherFace = !editing && !appearance.Classic && backdropPicture == null && !SystemParameters.HighContrast;
         buttons[slot].SetValue(LauncherFaceProperty, launcherFace);
         buttons[slot].SetValue(EmptyLauncherFaceProperty, launcherFace && key == null && slot != addSlot && !IsBackSlot(slot));
@@ -481,7 +530,14 @@ internal sealed partial class GeuttunDeckView
         var showCaption = key != null && (showLabels || editing || disconnected);
         grid.RowDefinitions.Add(new RowDefinition());
         if (showCaption) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        if (key == null && slot == addSlot)
+        if (key == null && Page?.IsReserved(slot) == true)
+        {
+            var saved = new TextBlock { Text = "보관", FontSize = 11, FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            saved.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            grid.Children.Add(saved);
+        }
+        else if (key == null && slot == addSlot)
         {
             ShowAddTile(grid, small);
         }
@@ -491,7 +547,7 @@ internal sealed partial class GeuttunDeckView
                 FontSize = editing ? 20 : 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (editing && !small && slot == FirstFreeSlot())
             {
-                empty.Text = "＋\n파일·링크 놓기";
+                empty.Text = "＋\n여기 놓기";
                 empty.FontSize = 11;
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.TextAlignment = TextAlignment.Center;
@@ -510,6 +566,9 @@ internal sealed partial class GeuttunDeckView
                 (GeuttunDeckMedia.Face(key) is { } glyph ? GeuttunDeckEditor.Glyph(glyph, 36, ink) : null) ??
                 GeuttunDeckEditor.Graphic(linked?.Icon??key.Icon, 36, ink, key.Action == "previous-page");
             double size = (custom == null && brand == null ? 34 : 64) * scale;
+            if (custom is { Animation: null } && symbol is Image still &&
+                launcherFace && !GeuttunDeckLiveFace.Supports(key) && key.KeyWarning() == null)
+                ((SlotButton)buttons[slot]).StillPicture = still;
             if (launcherFace && custom == null && brand == null)
             {
                 symbol = new Border { Background = color, CornerRadius = new CornerRadius(15), Padding = new Thickness(10), Child = symbol };
@@ -527,6 +586,12 @@ internal sealed partial class GeuttunDeckView
                 grid.Children.Add(readingPlate);
                 box.Margin = new Thickness(4, box.Margin.Top, 4, 0);
             }
+            if (WebLinkLogos.Automatic(key))
+                WebLogos?.Bind(box, key.Target, 66, logo =>
+                {
+                    box.MaxHeight = box.MaxWidth = 64 * scale;
+                    box.Child = logo;
+                });
             grid.Children.Add(box);
             if (key.Action == "group")
             {
@@ -542,15 +607,22 @@ internal sealed partial class GeuttunDeckView
                     launcherFace ? null : ink, readingPlate);
             if (showCaption)
             {
-                var label = LinkedCaption(key, small || key.Title.EndsWith(" 전체 보기", StringComparison.Ordinal) ? CompactTitle(key) : key.Title);
-                if (launcherFace && key.Action == "launcher-group" && linkedChoices.GetValueOrDefault(key.Target) is { Count: 1 } single)
+                var label = FaceTitle(key);
+                if (key.Action == "launcher-group" && linkedChoices.GetValueOrDefault(key.Target) is { Count: 1 } single)
                     label = single.Name;
-                var caption = new TextBlock { Text = label, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : launcherFace ? 12 : 11.5) * scale,
+                var caption = new TextBlock { Text = label, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 10 : small ? 11 : launcherFace ? 13 : 12) * scale,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = small || launcherFace && Layout.LayoutTransform.Value.M11<=1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 15 : 34) * scale,
+                    TextWrapping = small || launcherFace && Layout.LayoutTransform.Value.M11<=1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxHeight = (small ? 16 : 36) * scale,
                     Margin = new Thickness(1, 0, 1, small ? 0 : 2) };
                 if (ink != null && !launcherFace) caption.Foreground = ink; else caption.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
-                Grid.SetRow(caption, 1); grid.Children.Add(caption);
+                PlaceKeyCaption(grid, caption, box, readingPlate);
+                if (key.Action == "web" && label.Contains('.') && !label.Contains(' '))
+                {
+                    // Avoid a single letter on the last line of a domain name.
+                    caption.TextWrapping = TextWrapping.NoWrap;
+                    if (editing && !small) caption.FontSize = 11 * scale;
+                }
+                ((SlotButton)buttons[slot]).Caption = caption;
             }
         }
         if (editing && keySize > 0)
@@ -588,8 +660,6 @@ internal sealed partial class GeuttunDeckView
         if(!editing && key is { Action:"app" or "launcher-group" })
             LauncherActivity.Badge(grid,buttons[slot],store.LinkedLauncher,key.Action=="app"?key.Target:null,
                 key.Action=="launcher-group"?key.Target.Split('/').Last():null,disconnected);
-        // Both Display and the size-band update build the slots in order.
-        if (slot == buttons.Count - 1) UpdateXLLiveActivity();
         return grid;
     }
 }

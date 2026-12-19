@@ -454,7 +454,7 @@ internal static class WidgetInteractionChecks
             system.WindowState == WindowState.Minimized && controller.ThemeResources.EffectiveAccent == "rose",
             $"Appearance must preserve folded and minimized windows (clock folded {clock.IsWidgetCollapsed}, bounds {storedBounds} to {clock.WidgetBounds}, pin {clock.Topmost}, pass-through {PassesClicks(clock)}, system {system.WindowState}, accent {controller.ThemeResources.EffectiveAccent}).");
         var foreground = GetFocus();
-        var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "ProPig Google 로그인"));
+        var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "Google로 로그인"));
         Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
             !controller.GroupVisibilityAction().Label.Contains("사용 중"), "The default shortcut must register and appear in the tray label.");
         SendMessage(receiver, 0x0312, 1, 0);

@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUpRight, BookOpen, ChevronLeft, ChevronRight, Film, Heart, LoaderCircle, MessageCircle, MoreHorizontal, Pause, Play, RotateCcw, Send, Volume2, VolumeX } from 'lucide-react';
 import styled, { css, keyframes } from 'styled-components';
 import ProductPortraitStage, { VideoControls } from './ProductPortraitStage';
@@ -204,6 +204,17 @@ function WebtoonPreview({ playing, reducedMotion, onSelect, automaticTour = fals
   const panel = followsTour ? Math.min(COMIC_CAPTIONS.length - 1, Math.floor(Math.max(0, sceneElapsedMs) / 4000)) : selectedPanel;
   const crop = COMIC_CROPS[panel];
   const aspectRatio = crop.width / crop.height;
+  const frame = useRef<HTMLDivElement>(null);
+
+  // All twelve panels share one sheet. Replay the entrance without replacing the image.
+  useLayoutEffect(() => {
+    if (!moving) return;
+    const entrance = frame.current?.animate(
+      [{ opacity: 0.55, transform: 'translateY(7px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 500, easing: 'ease' },
+    );
+    return () => entrance?.cancel();
+  }, [moving, panel]);
 
   useEffect(() => {
     if (!moving || followsTour) return;
@@ -221,8 +232,8 @@ function WebtoonPreview({ playing, reducedMotion, onSelect, automaticTour = fals
     <InstagramWindow>
       <InstagramMasthead><ContentBrandMark channel="instagram" /><span>Instagram</span><small>스토리 웹툰</small><MoreHorizontal size={19} aria-hidden="true" /></InstagramMasthead>
       <InstagramAuthor><span>그</span><div><b>그뚠스토리</b><small>그뚠이 스토리 · 1화 창업배경</small></div><span className="comic-original">시연</span></InstagramAuthor>
-      <ComicViewport><ComicFrame key={panel} role="img" aria-label={`웹툰 ${panel + 1}번째 컷. ${COMIC_CAPTIONS[panel]}`} data-comic-panel={panel + 1} data-comic-ratio={aspectRatio} $moving={moving} style={{ aspectRatio, width: `min(100%, ${aspectRatio * 100}cqh)` }}>
-        <Image src={SHOWREEL_MEDIA.webtoon} width={1024} height={1536} alt="" unoptimized aria-hidden="true" style={{ width: `${1024 / crop.width * 100}%`, height: `${1536 / crop.height * 100}%`, left: `${-crop.x / crop.width * 100}%`, top: `${-crop.y / crop.height * 100}%` }} />
+      <ComicViewport><ComicFrame ref={frame} role="img" aria-label={`웹툰 ${panel + 1}번째 컷. ${COMIC_CAPTIONS[panel]}`} data-comic-panel={panel + 1} data-comic-ratio={aspectRatio} style={{ aspectRatio, width: `min(100%, ${aspectRatio * 100}cqh)` }}>
+        <Image src={SHOWREEL_MEDIA.webtoon} width={1024} height={1536} alt="" loading="eager" unoptimized aria-hidden="true" style={{ width: `${1024 / crop.width * 100}%`, height: `${1536 / crop.height * 100}%`, left: `${-crop.x / crop.width * 100}%`, top: `${-crop.y / crop.height * 100}%` }} />
         <span aria-hidden="true">{String(panel + 1).padStart(2, '0')} / 12</span>
       </ComicFrame></ComicViewport>
       <ComicReactions aria-hidden="true"><Heart size={20} /><MessageCircle size={20} /><Send size={19} /><span>한 컷씩 이어지는 브랜드 이야기</span></ComicReactions>
@@ -433,11 +444,10 @@ const InstagramAuthor = styled.div`
   > div { display: grid; gap: 3px; } b { font-size: 9px; } small { font-size: 8px; color: #606d58; } .comic-original { margin-left: auto; font-size: 8px; color: #596d4b; }
 `;
 const ComicViewport = styled.div`container-type: size; display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; background: #eeeae0;`;
-const ComicFrame = styled.div<{ $moving: boolean }>`
+const ComicFrame = styled.div`
   position: relative; flex-shrink: 0; width: min(100%, 398px); aspect-ratio: 2 / 1; overflow: hidden; background: #d5d3c7;
   > img { position: absolute; width: 200%; max-width: none !important; height: 600%; }
   > span { position: absolute; right: 11px; top: 10px; color: white; font-size: 8px; padding: 4px 7px; border-radius: 12px; background: #142a23c9; font-variant-numeric: tabular-nums; }
-  ${({ $moving }) => $moving && css`animation: ${switchIn} 500ms ease both;`}
 `;
 const ComicReactions = styled.div`
   display: flex; align-items: center; gap: 12px; min-height: 35px; padding: 0 17px; flex-shrink: 0;

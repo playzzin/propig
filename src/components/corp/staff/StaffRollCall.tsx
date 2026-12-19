@@ -1,4 +1,5 @@
-import { Megaphone, RotateCcw } from 'lucide-react';
+import { Mail, Megaphone, RotateCcw } from 'lucide-react';
+import Image from 'next/image';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import { useQuietMotion, useScene } from '../motion/Motion';
 import { DIVISIONS, type Division, type Person } from '../staffDirectory';
@@ -73,7 +74,43 @@ function Hall({ hallRef, started, walkers, phase, play, arrived, name }: {
   );
 }
 
-export function StaffRollCall() {
+function DepartmentLetter({ division }: { division?: Division }) {
+  const Prop = division?.icon ?? Mail;
+  const pose = (name: string) => (
+    <Image src={`/images/corp/story/emoticons/thumb/${name}.webp`} width={192} height={192}
+      unoptimized alt="" draggable={false} />
+  );
+  return (
+    <div className={styles.delivery} data-tour-hero="04" data-motion-scene
+      data-routed={division ? '' : undefined} style={{ '--paper': division?.accent ?? '#ffda76' } as Style}>
+      <div className={styles.relay} aria-hidden="true">
+        <span>{pose('work')}</span>
+        <span>{pose('think')}</span>
+        <span className={styles.reader}>{pose('ok')}{division && pose('shock')}</span>
+        <div className={styles.envelope}>
+          <div className={styles.document}>
+            <Prop strokeWidth={2.7} />
+            <i /><i />
+          </div>
+          <svg viewBox="0 0 70 54" stroke="#17253c" fill="#ffdb74" strokeLinejoin="round" strokeWidth="3">
+            <path d="M2 21 34 2 68 21V52H2Z" fill="#e9a44b" />
+            <path d="M2 21 34 39 68 21V52H2Z" />
+            <path d="M4 52 27 36M66 52 44 36" />
+          </svg>
+        </div>
+      </div>
+      <div className={styles.task}>
+        <span className={styles.badge} aria-hidden="true"><Prop size={26} /></span>
+        <p>
+          <strong>{division ? `${division.label}에 도착한 업무` : '사내 우편'}</strong>
+          <span>{division?.head.responsibilities[0] ?? '부서를 고르면 그 팀의 업무가 담긴 봉투가 도착해요.'}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function StaffRollCall({ onDivisionColor }: { onDivisionColor: (color?: string) => void }) {
   const { ref, visible } = useScene<HTMLElement>();
   const { ref: hallRef, seen: started } = useScene<HTMLDivElement>(0.6);
   useStaffPreload(hallRef, 'commute', 'yes', 'bow', 'run');
@@ -124,6 +161,7 @@ export function StaffRollCall() {
     openerRef.current?.focus({ preventScroll: true });
   };
   const list = useMemo(() => TEAM_PEOPLE.filter((item) => filter === 'all' || item.division.id === filter), [filter]);
+  const department = DIVISIONS.find(division => division.id === filter);
   const mobile = useStaffMobile();
   const [{ phase, tick }, setStep] = useState<{ phase: Phase; tick: number }>({ phase: 'enter', tick: 0 });
   const move = (phase: Phase, tick = 0) => setStep({ phase, tick });
@@ -132,7 +170,8 @@ export function StaffRollCall() {
   const idle = phase === 'ready' || phase === 'done';
   const speed = count > 20 ? 84 : 150;
   const width = count > 20 ? 5 : 3;
-  const waves = Math.ceil(count / 5);
+  const perRow = department ? columns : 5;
+  const waves = Math.ceil(count / perRow);
   // Keep the same running time at both desktop widths. A ten-seat column spans two ticks.
   const byColumn = !mobile && count === TEAM_PEOPLE.length;
   const ticksPerColumn = byColumn ? waves / columns : 1;
@@ -151,6 +190,7 @@ export function StaffRollCall() {
   const arrived = phase === 'enter' ? Math.min(filledSteps * 5, TEAM_PEOPLE.length) : TEAM_PEOPLE.length;
   const selectDivision = (next: string) => {
     setFilter(next);
+    onDivisionColor(DIVISIONS.find(item => item.id === next)?.accent);
     setCursor(0);
     move('ready');
   };
@@ -202,15 +242,16 @@ export function StaffRollCall() {
           ))}
         </div>
         <p className={common.directoryCount}>
-          <strong role="status">{DIVISIONS.find(division => division.id === filter)?.label ?? '전체 부서'} · {count}명</strong>
+          <strong role="status">{department?.label ?? '전체 부서'} · {count}명</strong>
           <span>얼굴을 누르면 인사기록카드가 열립니다. 방향키로도 이동할 수 있어요.</span>
         </p>
+        <DepartmentLetter key={filter} division={department} />
       </div>
       <ul ref={grid} onLoadCapture={revealPortrait} className={`${styles.grid} ${common.profiles}`} data-phase={phase}
         aria-label="직원 명단" data-filtered={filter !== 'all' || undefined}>
         {list.map((item, i) => {
           const { person, division } = item;
-          const group = byColumn ? (i % columns) * ticksPerColumn : Math.floor(i / 5);
+          const group = byColumn ? (i % columns) * ticksPerColumn : Math.floor(i / perRow);
           const here = phase !== 'enter' || group < filledSteps;
           const answering = phase === 'call' && tick >= i && tick < i + width;
           const bowing = phase === 'bow' && tick >= group && tick < group + span;

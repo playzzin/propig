@@ -79,7 +79,7 @@ internal static class PcWidgetActions
         if (choose || !Directory.Exists(directory))
         {
             if (owner == null) return "Windows 위젯을 열고 작업 폴더를 선택해 주세요.";
-            var dialog = new OpenFolderDialog { Title = "ProPig에서 열 작업 폴더 선택", InitialDirectory = Directory.Exists(directory) ? directory : Folder(Environment.SpecialFolder.MyDocuments) };
+            var dialog = new OpenFolderDialog { Title = "그뚠뎃에서 열 작업 폴더 선택", InitialDirectory = Directory.Exists(directory) ? directory : Folder(Environment.SpecialFolder.MyDocuments) };
             if (dialog.ShowDialog(owner) != true) return "폴더 선택을 취소했습니다.";
             if (current?.Invoke() == false) return "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             directory = dialog.FolderName;

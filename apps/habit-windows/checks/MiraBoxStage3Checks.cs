@@ -725,6 +725,51 @@ internal static class MiraBoxStage3Checks
     [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
 
+    // Explicit local check only. Keep the vendor's current device selected.
+    // No preference store, real UI controls, key dispatch or account connection.
+    internal static async Task VerifyPairedReadOnly()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HotSpot", "StreamDock");
+        var controls = new Controls
+        {
+            Profile = _ => throw new InvalidOperationException("Unexpected profile switch."),
+            Page = (_, _) => throw new InvalidOperationException("Unexpected page switch.")
+        };
+        PcMiraBoxDevice.Reader Create(MiraBoxFamily family) => new(root,
+            _ => throw new InvalidOperationException("Unexpected application launch."), local: true,
+            controls: controls, family: family);
+        var xl = Create(MiraBoxFamily.XL);
+        var n4 = Create(MiraBoxFamily.N4);
+        var left = xl.ReadLocal();
+        var right = n4.ReadLocal();
+        static void Validate(PcLocalMiraBox snapshot, string model, int capacity)
+        {
+            Check(snapshot is { Online: true, HasPage: true, Following: true, DeviceActive: not null } &&
+                snapshot.DeviceActive == snapshot.Selected, "Both registered physical decks and their active layouts are required.");
+            Check(snapshot.Slots.All(k => k.Index >= 0 && k.Index < capacity) &&
+                snapshot.Slots.Select(k => k.Index).Distinct().Count() == snapshot.Slots.Length,
+                "Unexpected or duplicate key position.");
+            Console.WriteLine($"INFO {model} profiles={snapshot.Profiles.Length} pages={snapshot.Profiles.Sum(p => p.Pages.Length)} " +
+                $"keys={snapshot.Slots.Length} titled={snapshot.Slots.Count(k => k.Title != null)} art={snapshot.Slots.Count(k => k.Art != null)}");
+        }
+        Validate(left, "XL", 32);
+        Validate(right, "N4", PcMiraBoxModel.N4Keys + PcMiraBoxModel.N4Knobs);
+        Check((left.SyncRevision != null) != (right.SyncRevision != null), "Only the currently selected device may offer sync.");
+        bool xlSelected = left.SyncRevision != null;
+        var (current, other, active) = xlSelected ? (xl, n4, left) : (n4, xl, right);
+        var page = active.DeviceActive!;
+        string offer = active.SyncRevision!;
+        var rejected = await other.SyncLocalPage(offer, page.ProfileId, page.PageId, () => true);
+        Check(rejected == PcMiraBoxDevice.Reader.SyncChanged, "A sync offer crossed device families.");
+        var accepted = await current.SyncLocalPage(offer, page.ProfileId, page.PageId, () => true);
+        Check(accepted == PcMiraBoxDevice.Reader.SyncConfirmed, "The current device layout could not be confirmed unchanged.");
+        static bool Same(PcLocalMiraBox a, PcLocalMiraBox b) => a.DeviceActive == b.DeviceActive && a.Following && b.Following &&
+            b.Online == true && a.Slots.Select(k => k.Index).SequenceEqual(b.Slots.Select(k => k.Index));
+        Check(Same(left, xl.ReadLocal(false)) && Same(right, n4.ReadLocal(false)), "A layout changed during readback.");
+        Console.WriteLine($"PASS two connected MiraBoxes, active {(xlSelected ? "XL" : "N4")} verified, " +
+            "cross-device sync rejected, physical UI and key dispatch disabled, both layouts retained.");
+    }
+
     internal static async Task VerifyLiveDeviceReadBack()
     {
         var reader = PcMiraBoxDevice.CreateLocalReader();

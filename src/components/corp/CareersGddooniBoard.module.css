@@ -28,6 +28,7 @@
 .head { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 18px; align-items: center; }
 .headCopy { display: grid; gap: 6px; }
 .kicker {
+  position: relative;
   justify-self: start;
   margin: 0;
   padding: 3px 12px;
@@ -628,7 +629,9 @@
 .wheelRim { position: absolute; inset: -10px; border: 4px solid var(--black); border-radius: 50%; background-color: #c8a14a; box-shadow: 0 8px 0 #0006, inset 0 0 0 4px #f5d77a; }
 .wheelRim i { position: absolute; top: 50%; left: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: #fff7d6; box-shadow: 0 0 6px #fff1a8; transform: rotate(calc(var(--i) * 18deg)) translateY(-122px); animation: blink 2200ms var(--d, 0ms) ease-in-out infinite; }
 .stage[data-spinning] .wheelRim i { animation-duration: 2s; }
-.wheel { position: absolute; inset: 0; border-radius: 50%; transform: rotate(var(--rot)); transition: transform var(--spin-ms, 4600ms) cubic-bezier(0.12, 0.8, 0.08, 1); will-change: transform; }
+.wheel { position: absolute; inset: 0; border-radius: 50%; transform: rotate(var(--rot)); }
+.stage[data-spinning] .wheel { animation: spinWheel var(--spin-ms, 4600ms) cubic-bezier(0.12, 0.8, 0.08, 1) both; }
+@keyframes spinWheel { from { transform: rotate(var(--from-rot)); } to { transform: rotate(var(--rot)); } }
 .wheel svg { display: block; width: 100%; height: 100%; }
 .slice path { stroke: var(--black); stroke-width: 1.6; }
 .slice[data-hit] path { filter: brightness(1.25); animation: sliceFlash 1200ms ease-in-out; }
@@ -1224,3 +1227,7 @@ button.realLink:disabled { text-decoration: none; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .board *, .board *::before, .board *::after { animation-delay: 0s !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-delay: 0s !important; transition-duration: 1ms !important; }
 }
+
+[data-motion-lite] .stats [data-hot] dd,
+[data-motion-lite] .poster .posterMore { animation: none; }
+[data-motion-lite] .poster[data-special] .stamp { animation-name: stampThump, none; }

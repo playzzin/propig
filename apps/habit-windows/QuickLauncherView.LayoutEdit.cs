@@ -25,8 +25,8 @@ internal sealed partial class QuickLauncherView
         if (CharacterButton is not { } handle) return;
         string title = QuickLauncherCompanion.Supports(appearance.Mascot) ? "그뚠이" : "런처 설정";
         string prefix = stripActive ? (state?.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId)?.Name ?? "기본") + " · " : "";
-        string action = editingLayout ? "배치 편집 중 · 메뉴에서 완료 (Esc)" : "클릭하면 바로가기 추가와 런처 관리";
-        string help = "끌어서 이동 · 우클릭으로 메뉴" + (showDropHint ? " · 파일이나 링크를 놓아 등록" : "");
+        string action = editingLayout ? "배치 편집 중 · Esc로 완료" : "눌러서 런처 설정 열기";
+        string help = "끌어서 이동 · 우클릭으로 메뉴 · F1 사용법" + (showDropHint ? "\n파일이나 링크를 놓아 등록" : "");
         handle.ToolTip = $"{prefix}{title} · {action}\n{help}";
         handle.Background = editingLayout ? Colors.Hover : Brushes.Transparent;
         handle.ClearValue(BorderBrushProperty);
@@ -53,12 +53,24 @@ internal sealed partial class QuickLauncherView
         Save(at,()=>store.MoveTo(at.Revision,source,slot),$"{slot+1}번 칸으로 옮겼습니다.",source);
         return true;
     }
-    private void AddMoveMark(Grid surface,bool selected)
+    private Border? cutMark;
+
+    private void PaintCutMark()
+    {
+        if (cutMark?.Parent is Grid previous) previous.Children.Remove(cutMark);
+        cutMark = null;
+        if (editingLayout || clip?.Button is not { Move: true } cut || cut.Profile != state?.ActiveProfileId ||
+            !dockButtons.TryGetValue(cut.Group.Id, out var button) || button.Content is not Grid art) return;
+        cutMark = Identify(AddMoveMark(art, true), "QuickLauncherCutSource", "이동할 바로가기");
+    }
+
+    private Border AddMoveMark(Grid surface,bool selected)
     {
         var icon=GlyphLabel("\uE72A",7.5);icon.Foreground=selected?Colors.SheetInk:Colors.Dim;
         var grip=new Border { Width=13,Height=9,Child=icon,IsHitTestVisible=false,CornerRadius=new(3),Margin=new(0,0,0,1),
             HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,
             Background=selected?Accent:Colors.Sheet,BorderBrush=Colors.Edge,BorderThickness=new(.65) };
         surface.Children.Add(grip);
+        return grip;
     }
 }

@@ -356,8 +356,10 @@ internal static partial class WidgetSessionChecks
 
     private static void ClickCalendar(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
 
-    private static void KeyCalendar(FrameworkElement source, Key key) => source.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
-        PresentationSource.FromVisual(source), 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+    // The calendar ignores modified navigation keys. Keep the regular gesture
+    // local to the fixture even while someone is typing in another window.
+    private static void KeyCalendar(FrameworkElement source, Key key) =>
+        Check(GeuttunDeckInspectorChecks.SendKey(source, key), $"Calendar did not handle {key}.");
 
     [DllImport("user32.dll", EntryPoint = "SetFocus")]
     private static extern nint SetCalendarFocus(nint handle);
