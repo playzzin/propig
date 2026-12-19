@@ -3,6 +3,9 @@
 #home #hub-content{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a0ddeb88 transparent;min-height:0;touch-action:pan-y}
 #home .hub-line{min-height:13.1vh;flex:0 0 auto}
 #home .hub-read small{display:block;color:var(--mut);font-size:.8em;margin-top:.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The source line sits under the title, outside its line clamp, so a long title cannot push it out. */
+#home .hub-read .hub-text{min-width:0}
+#home .hub-read .hub-text>span{display:block}
 #home .hub-info[data-view="notes"] .hub-line{flex:0 0 auto;min-height:13vh;margin:.26em 0}
 #home .hub-info[data-view="notes"] .hub-read span{white-space:pre-wrap;-webkit-line-clamp:3}
 #home .hub-top{min-height:10.7vh}
@@ -32,15 +35,13 @@
 #home #h-dialog[data-naver=rule] button{min-width:10vh;min-height:9vh;font-size:3.65vh}
 #home .repeat-step{display:flex;gap:1vh}
 #home #h-dialog[data-naver=rule] input{width:13vh;min-height:9vh;font:inherit;text-align:center;background:#081e39;color:var(--ink);color-scheme:dark;border:1px solid #99c3df6e;border-radius:1.5vh}
-#home #h-dialog[data-naver=rule] input[type=date]{width:36vh;padding-inline:1.1vh}
 #home #h-dialog[data-naver=rule] .rule-caption{color:var(--mut);font-size:3.25vh}
 #home #h-dialog[data-naver=rule] button:disabled{opacity:.69}
 #home #h-dialog[data-naver=rule] input::-webkit-inner-spin-button{display:none}
 #home .naver-caption{display:flex;justify-content:space-between;align-items:center;min-height:8.4vh;font-size:.75em;flex:none;color:var(--mut)}
 #home .naver-caption button{min-height:7.8vh;padding:0 .7em;background:var(--inset);color:var(--ink)}
-#home .naver-caption:has(input){position:sticky;top:0;z-index:1;background:#102840;border-radius:1.8vh;padding:.7vh;gap:1vh}
-#home .naver-caption input{font:inherit;color:var(--ink);background:#1c4258;border:1px solid #74f3b471;border-radius:1.4vh;color-scheme:dark;height:8vh;padding-inline:1.8vh;min-width:0}
-#home .naver-caption input::-webkit-calendar-picker-indicator{padding:1vh}
+#home .month-strip{position:sticky;top:0;z-index:1;background:#102840;border-radius:1.8vh;padding:.7vh;gap:1vh}
+#home .month-strip b{color:var(--ink);min-width:7.4em;text-align:center;font-variant-numeric:tabular-nums}
 #home .naver-caption button[aria-pressed=true]{background:var(--mint);color:#102743}
 #home .hub-month .naver-day:before{content:"";width:1vh;height:1vh;background:#63ffac;border-radius:50%;position:absolute;top:12%;right:15%}
 #home .wk-sky{min-height:9vh}
@@ -101,7 +102,7 @@
 #home #h-setup{inset:4vh 48vh;border-radius:4vh;font-size:4vh;box-shadow:0 3vh 12vh #0007}
 #home .sheet{position:absolute;inset:2.7vh 4vh;display:flex;flex-direction:column;justify-content:center;gap:3vh;z-index:5;padding:4vh 6vh;border-radius:4vh;background:linear-gradient(130deg,#102b49,#101f37 80%);border:1px solid #aedbff5c;box-shadow:0 1vh 6vh #00112655}
 #home #h-dialog{inset:14vh 83vh;z-index:7;box-shadow:0 0 0 170vh #041022aa;text-align:center;gap:3vh;align-items:center}
-#home #h-dialog p{max-height:29vh;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:4.4vh}
+#home #h-dialog p{max-height:29vh;margin:0;padding:.12em 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:4.4vh;line-height:1.5;scrollbar-width:thin}
 #home .sheet button{min-height:10vh;padding:.37em .8em;font-size:4.2vh;font-weight:640;background:var(--inset);border-radius:2vh}
 #home .sheet button[aria-pressed=true],#home #h-save,#home .sheet .go,#home .sheet .primary{color:#092c37;background:var(--mint)}
 #home .sheet button.danger{background:#732d3d;color:#ffe7e5}
@@ -128,18 +129,13 @@
 #home .sheet .al-week button{padding:.3em;font-size:4vh}
 #home .sheet .edit-row{font-size:3.5vh;flex-wrap:wrap}
 #home #h-edit[data-naver] #h-origin{color:var(--mint)}
-#home #h-edit[data-naver] .n-date,#home #h-edit[data-naver] .n-time{flex-wrap:nowrap;gap:1.4vh}
+#home #h-edit[data-naver] .n-date{flex-wrap:nowrap;gap:1.4vh;min-height:10vh}
+#home #h-edit[data-naver] .n-day{flex:1;min-width:0;color:var(--ink);font-size:3.9vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #home #h-edit[data-naver] input{color-scheme:dark;color:var(--ink);border:1px solid #a5d4f565;background:#112d4b;border-radius:1.6vh;font:inherit;min-height:10vh;min-width:0;padding:0 1.6vh;flex:1;user-select:text}
-#home #h-edit[data-naver] input:disabled{opacity:.45}
-#home #h-edit[data-naver] input::-webkit-calendar-picker-indicator{padding:1.5vh}
 #home #h-edit[data-naver] .n-date button{min-width:23vh}
-#home #h-edit[data-naver=calendar] .n-date{align-items:flex-end}
-#home #h-edit[data-naver=calendar] .n-date label{display:flex;flex-direction:column;gap:1vh;flex:1;min-width:0;color:var(--mut);font-size:3.1vh}
-#home #h-edit[data-naver=calendar] .n-date input{width:100%}
 #home #h-edit[data-naver=calendar] .n-date button{min-width:17vh;height:10vh}
 #home #h-edit[data-naver=memo] .n-heading{flex:none;min-height:12vh;font-size:4.4vh;font-weight:700;padding-inline:3vh}
 #home #h-edit[data-naver] :is(input,#h-text):focus{outline:2px solid var(--mint)}
-#home #h-edit[data-naver] .n-time input{font-size:3.25vh}
 #home #h-edit[data-naver] #h-text{min-height:14vh}
 #home #h-edit[inert] :is(.edit-body,button){opacity:.55}
 #home .edit-row select{height:10vh;background:#214566;color:var(--ink);font:inherit;border:1px solid var(--line);border-radius:1.5vh;padding-inline:2vh}

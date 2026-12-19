@@ -299,8 +299,6 @@ function mountPlanner(app, picture, condition) {
     };
     const interval=number('반복 간격',rule.interval,99),count=number('반복 횟수',rule.count||10,999);
     count.min=initial?.count===1?'1':'2';
-    const end=make('input');end.type='date';end.min=day;end.value=rule.through||shift(day,30);
-    end.setAttribute('aria-label','반복 종료일');
     const stepper=n=>{
       const group=make('div','repeat-step');
       const label=n.getAttribute('aria-label');
@@ -329,19 +327,20 @@ function mountPlanner(app, picture, condition) {
           toggle((Math.floor((date.getDate()-1)/7)+1)+'번째 '+weekdays[date.getDay()]+'요일',rule.ordinal,()=>rule.ordinal=true));
       }
       ends.replaceChildren(make('span','','종료'));
-      for(const [k,v] of [['none','없음'],['count','횟수'],['date','날짜']])ends.append(toggle(v,endMode===k,()=>endMode=k));
+      // The panel has no date entry. An end date set on NAVER stays selectable so a series keeps it.
+      const kinds=[['none','없음'],['count','횟수']];
+      if(rule.through)kinds.push(['date',rule.through+'까지']);
+      for(const [k,v] of kinds)ends.append(toggle(v,endMode===k,()=>endMode=k));
       if(endMode==='count')ends.append(stepper(count),make('span','','회'));
-      if(endMode==='date')ends.append(end);
       note.textContent=day+' 시작'+(f==='week'?' · 시작 요일은 자동으로 포함됩니다.':'');
     }
     function apply(){
       const f=rule.frequency;
       const r={frequency:f,interval:every.hidden?1:Number(interval.value),weekdays:f==='week'?[...selected].sort().join(''):'',
-        ordinal:['month','year'].includes(f)&&rule.ordinal,count:endMode==='count'?Number(count.value):null,through:endMode==='date'?end.value:null};
+        ordinal:['month','year'].includes(f)&&rule.ordinal,count:endMode==='count'?Number(count.value):null,through:endMode==='date'?rule.through:null};
       if(!r.interval||!every.hidden&&!interval.validity.valid){note.textContent='간격은 1~99 사이로 입력하세요.';return;}
-      if(f==='weekday'&&'06'.includes(first)){note.textContent='평일 반복은 시작일을 월~금으로 선택하세요.';return;}
+      if(f==='weekday'&&'06'.includes(first)){note.textContent='평일 반복은 월~금에 시작하는 일정에만 쓸 수 있어요.';return;}
       if(endMode==='count'&&(!r.count||!count.validity.valid)){note.textContent='횟수는 '+count.min+'~999 사이로 입력하세요.';return;}
-      if(endMode==='date'&&(!r.through||!end.validity.valid)){note.textContent='반복 종료일을 확인하세요.';return;}
       close();accept(r);
     }
     if(!required)actions.append(btn('','반복 안 함',()=>{close();accept(null);},'반복 안 함'));
@@ -394,7 +393,7 @@ function mountPlanner(app, picture, condition) {
       changed:'다른 곳에서 변경되었거나 같은 항목이 여러 개예요. 새로고침 후 다시 선택하세요.',
       duplicate:'같은 내용의 항목이 이미 있어요. 목록을 확인하세요.',
       login:'네이버에 다시 로그인해 주세요.',busy:'동기화 중입니다. 잠시 후 다시 시도하세요.',
-      invalid:'내용과 날짜, 시작·종료 시각을 확인하세요.',
+      invalid:'내용과 시작 시각을 확인하세요.',
       unsupported:'여기서 안전하게 편집할 수 없는 형식입니다. 네이버에서 확인하세요.',
       unavailable:'네이버 원본을 확인할 수 없어요. 잠시 후 새로고침하세요.',
       uncertain:'반영 여부를 확인하지 못했어요. 다시 저장하기 전에 새로고침하세요.'
@@ -422,55 +421,36 @@ function mountPlanner(app, picture, condition) {
     }
     input.value=source.text||'';
     options.replaceChildren();
+    // The native date and time pickers open past the edge of this 720px panel, so there is no date
+    // entry. A new event lands on the day chosen in the calendar, a new due date on today, and an
+    // existing item keeps its own days.
+    const day=source.day||(calendar?state.day:today),endDay=calendar?source.endDay||day:day;
     const fields=make('div','edit-row n-date');
-    const date=make('input');
-    date.type='date';date.setAttribute('aria-label',calendar?'네이버 일정 시작일':'네이버 할 일 마감일');
-    const last=make('input');last.type='date';last.setAttribute('aria-label','네이버 일정 종료일');
+    const when=make('span','n-day',noteDate(day)+(endDay===day?'':' ~ '+noteDate(endDay)));
     const flag=btn('','날짜 설정',()=>{toggle(!on);});
     let on=false;
-    const times=make('div','edit-row n-time');
+    const times=make('div','al-time');
     const toggle=selected=>{
       on=selected;
       flag.setAttribute('aria-pressed',String(on));
       if(calendar)times.hidden=on;
-      else date.disabled=!on;
+      else when.textContent=on?noteDate(day)+' 마감':'마감일 없음';
     };
-    const timeInput=(label,value)=>{
-      const n=make('input');n.type='time';n.value=value;n.setAttribute('aria-label',label);
-      times.append(make('span','',label),n);return n;
-    };
-    let start,end,repeat=source.repeat;
+    const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+    let getStart,length=60,repeat=source.repeat;
     const repeatButton=btn('repeat-open','반복 설정',()=>{
-      if(!date.value){info('시작일을 먼저 선택하세요.');return;}
-      recurrencePicker(date.value,repeat,!!source.repeat,r=>{repeat=r;showRule();});
+      recurrencePicker(day,repeat,!!source.repeat,r=>{repeat=r;showRule();});
     });
     function showRule(){repeatButton.textContent=repeat?'반복  ·  '+describeRule(repeat):'반복 안 함';}
     if(!memo){
       flag.textContent=calendar?'종일':'마감일';flag.setAttribute('aria-label',flag.textContent);
-      date.value=source.day||(calendar?state.day:today);
       if(calendar){
-        last.value=source.endDay||date.value;
-        let previous=date.value;
-        date.onchange=()=>{
-          if(!date.value)return;
-          if(!last.value||last.value===previous||last.value<date.value)last.value=date.value;
-          if(repeat?.frequency==='week'&&!repeat.weekdays.includes(dayIndex(date.value))){
-            const set=new Set(repeat.weekdays);
-            if(set.size===1)set.clear();
-            set.add(dayIndex(date.value));
-            repeat={...repeat,weekdays:[...set].sort().join('')};showRule();
-          }
-          previous=date.value;
-        };
-        for(const [field,label] of [[date,'시작일'],[last,'종료일']]){
-          const group=make('label','',label);group.append(field);fields.append(group);
-        }
-        const hour=Math.min(22,screenNow.getHours()+1);
-        start=timeInput('시작',source.time||pad(hour)+':00');
-        end=timeInput('종료',source.until||pad(hour+1)+':00');
+        const begin=source.time||pad(Math.min(22,screenNow.getHours()+1))+':00';
+        // Only the start is set here. The end keeps the event's length, one hour when new.
+        if(source.until&&endDay===day&&minutes(source.until)>minutes(begin))length=minutes(source.until)-minutes(begin);
+        getStart=chooseTime(times,begin);
       }
-      if(!calendar)fields.append(date);
-      fields.append(flag);options.append(fields);
+      fields.append(when,flag);options.append(fields);
       if(calendar){
         options.append(times);
         if(scope!=='this'){showRule();options.append(repeatButton);}
@@ -498,22 +478,23 @@ function mountPlanner(app, picture, condition) {
         if(markers(text))draft.text=text.split(/(⟦첨부 \d+⟧)/g).map(s=>s.trim()).filter(Boolean).join('\n');
       }
       if(!text&&!draft.heading){info(memo?'제목이나 본문을 입력하세요.':'내용을 입력하세요.');return;}
-      if(calendar||(!memo&&on)){
-        if(!date.value||!date.validity.valid){info(calendar?'시작일을 선택하세요.':'마감일을 선택하세요.');return;}
-        draft.day=date.value;
-      }
+      if(calendar||(!memo&&on))draft.day=day;
       if(calendar){
-        if(!last.value||!last.validity.valid||last.value<date.value){info('종료일은 시작일과 같거나 더 늦어야 해요.');return;}
-        draft.endDay=last.value;draft.allDay=on;
+        draft.endDay=endDay;draft.allDay=on;
         if(!on){
-          if(!start.value||!end.value||(draft.day===draft.endDay&&end.value<=start.value)){info('종료 시각은 시작 시각보다 늦어야 해요.');return;}
-          draft.time=start.value;draft.until=end.value;
+          const from=getStart();
+          if(endDay===day){
+            const to=Math.min(1439,minutes(from)+length);
+            if(to<=minutes(from)){info('시작 시각을 23:58 이전으로 맞춰 주세요.');return;}
+            draft.until=pad(Math.floor(to/60))+':'+pad(to%60);
+          }else draft.until=source.until||from;
+          draft.time=from;
         }
       }
       if(calendar&&repeat){
-        const gap=(Date.parse(last.value)-Date.parse(date.value))/86400000;
-        if(gap>7&&gap!==14){info('반복 일정은 당일, 1~7일 뒤 또는 14일 뒤에 끝나도록 지정하세요.');return;}
-        if(repeat.frequency==='weekday'&&'06'.includes(dayIndex(date.value))){info('시작일을 평일로 선택하세요.');return;}
+        const gap=(Date.parse(endDay)-Date.parse(day))/86400000;
+        if(gap>7&&gap!==14){info('이 기간의 일정은 여기서 반복으로 바꿀 수 없어요. 네이버에서 설정하세요.');return;}
+        if(repeat.frequency==='weekday'&&'06'.includes(dayIndex(day))){info('평일 반복은 월~금에 시작하는 일정에만 쓸 수 있어요.');return;}
         if(repeat.through&&repeat.through<draft.day){info('반복 종료일을 확인하세요.');return;}
         draft.repeat=repeat;
       }
@@ -545,20 +526,24 @@ function mountPlanner(app, picture, condition) {
     const link=btn('hub-read',item.title,read);
     link.append(sourceBadge('네이버'));
     if(key==='calendar')link.append(make('time','',naverTime(item,state.view==='agenda'?item.day:state.day)));
-    const label=make('span','',item.title);
     const sub=key==='calendar'?naverDates(item):item.detail;
-    label.append(make('small','',sub?'네이버 · '+sub:'네이버'));
-    link.append(label,icon('pencil'));row.append(link);body.append(row);
+    link.append(caption(item.title,sub?'네이버 · '+sub:'네이버'),icon('pencil'));row.append(link);body.append(row);
+  }
+  // A title above its source line. The title clamps alone, so a long one cannot push the source out of the row.
+  function caption(title,sub){
+    const text=make('span','',title);
+    if(!sub)return text;
+    const box=make('div','hub-text');
+    box.append(text,make('small','',sub));return box;
   }
   function monthAgenda(){
     const card=monthCard(state.month);
     heading.textContent='월별 일정';
     tools.append(btn('hub-arrow','달력으로 돌아가기',()=>change({view:'calendar'}),icon('calendar-days')));
     newButton('event');
-    const strip=make('div','naver-caption');
-    const month=make('input');
-    month.type='month';month.value=state.month.slice(0,7);month.setAttribute('aria-label','일정 월 선택');
-    month.onchange=()=>{if(/^\d{4}-\d{2}$/.test(month.value))chooseDate(month.value+'-01','agenda');};
+    const strip=make('div','naver-caption month-strip');
+    const shown=dateOf(state.month);
+    const month=make('b','',shown.getFullYear()+'년 '+(shown.getMonth()+1)+'월');
     function move(step){
       const d=dateOf(state.month);
       d.setMonth(d.getMonth()+step);chooseDate(keyOf(d),'agenda');
@@ -817,30 +802,16 @@ function mountPlanner(app, picture, condition) {
     refresh();
     options.append(presets,days);
   }
-  function remindMinutes(a){
-    const list=make('select');
-    list.setAttribute('aria-label','일정 알림');
-    for(const n of [-1,0,5,10,15,30,60])list.append(new Option(n<0?'알림 없음':n===0?'시작할 때':n+'분 전',String(n)));
-    list.value=String(a.lead??-1);
-    list.onchange=()=>{a.lead=Number(list.value);};
-    return list;
-  }
+  // Event reminders are no longer set here: the choice list opened below the bottom edge of the panel.
+  // One saved earlier still rings, shows in the list, and can be turned off from the event.
   function reminderOf(e){return data.board.items.find(x=>x.kind==='reminder'&&x.link===e.key);}
+  const leadText=lead=>lead?lead+'분 전 알림':'시작할 때 알림';
   function remoteDetail(e){
     const rem=reminderOf(e);
-    const a=rem?{...rem}:{kind:'reminder',title:'일정',lead:-1,link:e.key};
-    const canRing=!e.full&&e.start>screenNow&&/^[0-9a-f]{24}$/i.test(e.key);
     const actions=[['닫기']];
-    if(canRing||rem)actions.push(['알림 저장',()=>{
-      if(a.lead>=0)putItem(a);
-      else if(rem)submit({op:'remove',id:rem.id});
-    },'primary']);
+    if(rem)actions.push([leadText(rem.lead)+' 끄기',()=>submit({op:'remove',id:rem.id})]);
     const date=e.full?noteDate(state.day):noteDate(keyOf(new Date(e.start)));
     dialog(e.holiday?'공휴일':'Google 캘린더 · 읽기 전용',date+'  '+(e.full?e.time:hm(new Date(e.start))+' – '+hm(new Date(e.end)))+'\n'+e.title,actions);
-    if(canRing||rem){
-      const box=make('label','edit-row','이 PC에서 알림');
-      box.append(remindMinutes(a));modal.insertBefore(box,modal.lastChild);
-    }
   }
   function edit(kind,src){
     if(!ready())return;
@@ -877,7 +848,12 @@ function mountPlanner(app, picture, condition) {
       }
       options.append(picker);
       if(kind==='event'){
-        const row=make('label','edit-row','알림');row.append(remindMinutes(item));options.append(row);
+        if(item.lead>=0){
+          const kept=item.lead,name=leadText(kept);
+          const flag=btn('',name,()=>{item.lead=item.lead<0?kept:-1;flag.setAttribute('aria-pressed',String(item.lead>=0));},name);
+          flag.setAttribute('aria-pressed','true');
+          const row=make('div','edit-row');row.append(flag);options.append(row);
+        }
       }else repeatDays(item);
     }
     if(kind==='note'){
@@ -904,7 +880,7 @@ function mountPlanner(app, picture, condition) {
       item.title=text||'알람';
       if(getTime)item.time=getTime();
       if(item.kind==='event'&&item.lead>=0&&+new Date(item.day+'T'+item.time)-item.lead*60000<=Date.now()){
-        info('알림 시각이 지났어요. 시간을 바꾸거나 알림 없음을 선택하세요.');return;
+        info('알림 시각이 지났어요. 시간을 바꾸거나 알림을 끄세요.');return;
       }
       if(src?.gcal){eventChange({action:'put',key:src.gcal,title:item.title,time:item.time,lead:item.lead},finishEdit);return;}
       const kept=src&&data.board.items.find(x=>x.id===src.id);
@@ -986,9 +962,7 @@ function mountPlanner(app, picture, condition) {
       }
       if(kind==='task')subtitle=(!item.day?'날짜 없음 · ':'')+(item.dirty&&(data.todo.signed||item.external)?'Google 전송 대기':item.provider||'이 PC');
       if(kind==='note')read.append(icon(item.pin?'pin':'sticky-note'));
-      const label=make('span','',item.title);
-      if(subtitle)label.append(make('small','',subtitle));
-      read.append(label,icon(item.remote&&!(item.edit&&data.todo.signed)||item.attempt?'chevron-right':'pencil'));line.append(read);body.append(line);
+      read.append(caption(item.title,subtitle),icon(item.remote&&!(item.edit&&data.todo.signed)||item.attempt?'chevron-right':'pencil'));line.append(read);body.append(line);
     }
   }
   function repeatText(a){

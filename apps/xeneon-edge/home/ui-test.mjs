@@ -224,6 +224,15 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await count('#h-edit:not([data-naver]):not([hidden])',1);await tap('#h-cancel');
   await byName('할 일 추가','#hub-tools');await byName('Google','#h-dialog');
   await count('#h-edit:not([data-naver]):not([hidden])',1);await tap('#h-cancel');
+  // A long memo keeps its source line inside the row, under the clamped title.
+  const tall=structuredClone(navFeed);
+  Object.assign(tall.cards.memo.items[0],{title:'첫째 줄\n둘째 줄\n셋째 줄\n넷째 줄',detail:'수정일 12.14'});
+  await send({type:'naver',feed:tall});await openJoint('memo');
+  assert.equal(await page.locator('#hub-content .hub-read small').evaluateAll(notes=>notes.filter(s=>{
+    const line=s.getBoundingClientRect(),row=s.closest('.hub-read').getBoundingClientRect(),title=s.previousElementSibling.getBoundingClientRect();
+    return line.height<20||line.bottom>row.bottom||line.top<title.bottom-1;
+  }).length),0);
+  await shot('naver-long-memo');
   await send({type:'naver',feed:navFeed});
   await openJoint('calendar');await shot('combined-linked');
   console.log('PASS shared lists with same-title Google and NAVER edits routed to their source');
@@ -232,12 +241,19 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     await addNaver(name);
     await count('#h-edit[data-naver='+key+']:not([hidden])',1);
     await page.fill('#h-text','동기화 확인');
+    // No native date or time entry: those pickers open past the edge of the 720px panel.
+    await count('#h-edit input:not(.n-heading)',0);
     if(key==='calendar'){
-      await page.fill('[aria-label="시작"]','10:20');
-      await page.fill('[aria-label="종료"]','11:10');
+      assert.equal(await label('#h-options .n-day'),'12월 14일 (월)');
+      await byName('시 늘리기','#h-options');
       await shot('naver-editor');
     }
-    if(key==='tasks')await byName('마감일','#h-options');
+    if(key==='tasks'){
+      assert.equal(await label('#h-options .n-day'),'마감일 없음');
+      await byName('마감일','#h-options');
+      assert.equal(await label('#h-options .n-day'),'12월 14일 (월) 마감');
+      await shot('naver-task-editor');
+    }
     if(key==='memo'){
       await tap('.n-heading');
       for(const letter of 'ㅈㅔㅁㅗㄱ')await byName(letter,'#h-keypad');
@@ -250,7 +266,7 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     await tap('#h-save');const create=await navCommand('add');
     assert.equal(create.tab,key);assert.equal(create.draft.text,'동기화 확인');
     if(key!=='memo')assert.equal(create.draft.day,today);
-    if(key==='calendar'){assert.equal(create.draft.until,'11:10');assert.equal(create.draft.endDay,today);}
+    if(key==='calendar')assert.deepEqual(create.draft,{text:'동기화 확인',day:today,endDay:today,allDay:false,time:'11:00',until:'12:00'});
     if(key==='memo')assert.equal(create.draft.heading,'제목');
     await count('#h-edit[inert]',1);
     await navReceipt(create);await count('#h-edit[hidden]',1);
@@ -282,15 +298,17 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     assert.equal(remove.key,target.key);assert.equal(remove.draft,null);
     await navReceipt(remove);await count('#h-edit[hidden]',1);
   }
-  await openJoint('calendar');await addNaver('일정');
+  await tap('#wk-days [data-day="2026-12-15"]');await addNaver('일정');
   await page.fill('#h-text','화요일 · 목요일 회의');
-  await page.fill('[aria-label="네이버 일정 시작일"]','2026-12-15');
+  assert.equal(await label('#h-options .n-day'),'12월 15일 (화)');
   await byName('반복 설정','#h-options');
+  await count('#h-dialog input[type=date]',0);await count('#h-dialog button[aria-label$="까지"]',0);
   await byName('목','#h-dialog');await byName('횟수','#h-dialog');
   await page.fill('[aria-label="반복 횟수"]','6');await shot('naver-repeat');
   await byName('반복 적용','#h-dialog');await tap('#h-save');
   const recurring=await navCommand('add');
   assert.deepEqual(recurring.draft.repeat,{frequency:'week',interval:1,weekdays:'24',ordinal:false,count:6,through:null});
+  assert.equal(recurring.draft.day,'2026-12-15');
   await navReceipt(recurring);
   const openSeries=async(scope,label)=>{
     await openJoint('calendar');
@@ -301,12 +319,16 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
     await byName(label,'#h-dialog');const second=await navCommand('inspect');
     assert.equal(second.scope,scope);
     await navReceipt(second,'draft',{token:'bound',draft:{text:'시장 장보기',day:today,endDay:today,time:'14:30',until:'16:00',
-      repeat:scope==='this'?null:{frequency:'day',interval:1,weekdays:'',ordinal:false,through:null,count:3}}});
+      repeat:scope==='this'?null:scope==='all'?{frequency:'day',interval:1,weekdays:'',ordinal:false,through:'2027-05-12',count:null}:
+        {frequency:'day',interval:1,weekdays:'',ordinal:false,through:null,count:3}}});
   };
   await openSeries('this','이 일정만');await count('#h-options .repeat-open',0);await tap('#h-cancel');
   await openSeries('all','전체 반복 일정');
-  await byName('반복 설정','#h-options');await byName('매월','#h-dialog');await byName('날짜','#h-dialog');
-  await page.fill('[aria-label="반복 종료일"]','2027-05-12');await byName('반복 적용','#h-dialog');
+  // An end date set on NAVER is kept. It cannot be typed here.
+  await byName('반복 설정','#h-options');await byName('매월','#h-dialog');
+  await count('#h-dialog input[type=date]',0);
+  await count('#h-dialog button[aria-pressed=true][aria-label="2027-05-12까지"]',1);
+  await byName('반복 적용','#h-dialog');
   await tap('#h-save');await byName('수정','#h-dialog');
   const seriesEdit=await navCommand('edit');assert.equal(seriesEdit.scope,'all');
   assert.equal(seriesEdit.draft.repeat.frequency,'month');assert.equal(seriesEdit.draft.repeat.through,'2027-05-12');
@@ -332,29 +354,27 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await navReceipt(source,'draft',{token:'cross',draft:{
     text:'새해 여행',day:'2026-12-31',endDay:'2027-01-05',time:'16:20',until:'10:30',allDay:false
   }});
-  const startDay='[aria-label="네이버 일정 시작일"]',endDay='[aria-label="네이버 일정 종료일"]';
-  assert.equal(await page.inputValue(startDay),'2026-12-31');
-  assert.equal(await page.inputValue(endDay),'2027-01-05');
-  await page.fill(startDay,'2027-02-26');
-  await page.fill(endDay,'2027-03-03');
+  // A period made on NAVER keeps its days. Only its start time and title change here.
+  await count('#h-edit input',0);
+  assert.equal(await label('#h-options .n-day'),'12월 31일 (목) ~ 1월 5일 (화)');
+  await byName('분 늘리기','#h-options');
   await shot('naver-period');
   await tap('#h-save');
   const period=await navCommand('edit');
-  assert.deepEqual(period.draft,{text:'새해 여행',day:'2027-02-26',endDay:'2027-03-03',time:'16:20',until:'10:30',allDay:false});
+  assert.deepEqual(period.draft,{text:'새해 여행',day:'2026-12-31',endDay:'2027-01-05',time:'16:21',until:'10:30',allDay:false});
   await navReceipt(period);
-  assert.equal(await page.inputValue('.naver-caption input'),'2027-02');
-  await byName('이전 달','#hub-content');
+  await count('.month-strip input',0);
+  assert.equal(await label('.month-strip b'),'2026년 12월');
+  await byName('다음 달','#hub-content');
+  assert.equal(await label('.month-strip b'),'2027년 1월');
   await send({type:'naver',feed:january});
   await addNaver('일정');
-  assert.equal(await page.inputValue(startDay),'2027-01-01');
+  assert.equal(await label('#h-options .n-day'),'1월 1일 (금)');
   await page.fill('#h-text','종일 여행');
-  await byName('종일','#h-options');
-  await page.fill(endDay,'2026-12-30');
-  await tap('#h-save');await count('#h-edit:not([hidden]):not([inert])',1);
-  await page.fill(endDay,'2027-02-02');
+  await byName('종일','#h-options');await count('#h-options .al-time:not([hidden])',0);
   await tap('#h-save');
   const whole=await navCommand('add');
-  assert.deepEqual(whole.draft,{text:'종일 여행',day:'2027-01-01',endDay:'2027-02-02',allDay:true});
+  assert.deepEqual(whole.draft,{text:'종일 여행',day:'2027-01-01',endDay:'2027-01-01',allDay:true});
   await navReceipt(whole);
   await tap('[data-open=calendar]');
   await count('.hub-month .naver-day[data-date^="2027-01"]',9);
@@ -398,12 +418,20 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await tap('[data-open=weather]');await count('.hub-hour',6);await shot('hour');
   await byName('다음 6시간');assert.match(await label('.hub-timeline'),/15:00/);
   await byName('주간','#hub-tools');await count('.hub-weekday',7);await shot('forecast');
+  // No reminder choice list: it opened below the bottom edge of the panel. One saved earlier can be turned off.
   await tap('[data-open=events]');await byName('오전 회의');
-  await page.selectOption('#h-dialog select','10');await byName('알림 저장');
-  assert.equal((await receipt('put','reminder')).item.link,'c'.repeat(24));
+  await count('#h-dialog select',0);await count('#h-dialog button',1);
+  // A short message must not show a scroll bar beside it.
+  assert.equal(await page.evaluate(()=>{const p=document.querySelector('#h-dialog p');return p.scrollHeight-p.clientHeight;}),0);
+  await byName('닫기','#h-dialog');
+  brief.board.items.push({kind:'reminder',id:'r1',title:'일정',lead:10,link:'c'.repeat(24)});await send(brief);
+  assert.match(await label('#hub-content'),/10분 전 알림/);
+  await byName('오전 회의');await byName('10분 전 알림 끄기','#h-dialog');
+  assert.equal((await receipt('remove')).id,'r1');
+  brief.board.items=brief.board.items.filter(i=>i.id!=='r1');await send(brief);
   await byName('일정 추가'); await page.fill('#h-text','영화 보기');
-  await page.selectOption('[aria-label="일정 알림"]','5');
-  await tap('#h-save');assert.equal((await receipt('put','event')).item.lead,5);
+  await count('#h-options select:not([aria-label="시"],[aria-label="분"])',0);await count('#h-options .edit-row',0);
+  await tap('#h-save');assert.equal((await receipt('put','event')).item.lead,-1);
   await tap('[data-open=tasks]');await tap('.hub-tick');await receipt('check');
   await byName('할 일 추가');await page.fill('#h-text','1111');await page.keyboard.type('15');await count('#home',1);
   await tap('#h-save');assert.equal((await receipt('add')).title,'111115');
@@ -469,7 +497,7 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   Object.assign(linked.todo.items[0],{external:true,provider:'내 할 일'});
   Object.assign(linked.calendar.events[0],{id:'own',edit:true});
   linked.calendar.events.push({start:today+'T15:00:00+09:00',end:today+'T16:00:00+09:00',key:'e'.repeat(24),title:'초대받은 모임'});
-  linked.board.items=[{kind:'note',id:'n1',title:'주말 산책 코스 찾아보기',pin:true},{kind:'habit',id:'h1',title:'물 마시기',day:today,days:'1111111',on:true},
+  linked.board.items=[{kind:'reminder',id:'r1',title:'일정',lead:10,link:'c'.repeat(24)},{kind:'note',id:'n1',title:'주말 산책 코스 찾아보기',pin:true},{kind:'habit',id:'h1',title:'물 마시기',day:today,days:'1111111',on:true},
     {kind:'event',id:'e1',title:'방금 추가한 일정',day:today,time:'18:00',lead:-1}];
   const answer=async(channel,action)=>{
     const last=await page.evaluate(c=>sent.filter(m=>m.startsWith(c+':')).at(-1),channel);
@@ -485,8 +513,12 @@ const brief={type:'brief',weather:{hourly,daily,current:{time,is_day:1,weather_c
   await tap('[data-open=events]');await shot('linked');
   assert.match(await label('#hub-content'),/Google 전송 대기/);
   await byName('오전 회의');assert.match(await label('#h-origin'),/Google 캘린더에 저장/);await byName('시 늘리기');
-  await page.selectOption('[aria-label="일정 알림"]','10');await tap('#h-save');
+  const kept='#h-options button[aria-label="10분 전 알림"]';
+  await count(kept+'[aria-pressed=true]',1);await tap(kept);await count(kept+'[aria-pressed=false]',1);
+  await tap(kept);await tap('#h-save');
   assert.deepEqual((({time,lead,key})=>({time,lead,key}))(await answer('gcal','put')),{time:'12:00',lead:10,key:'c'.repeat(24)});
+  await byName('오전 회의');await tap(kept);await tap('#h-save');
+  assert.equal((await answer('gcal','put')).lead,-1);
   await byName('오전 회의');await byName('삭제','#h-edit');await byName('삭제','#h-dialog');await answer('gcal','remove');
   await count('#h-edit[hidden]',1);
   await byName('초대받은 모임');assert.match(await label('#h-dialog'),/읽기 전용/);await byName('닫기','#h-dialog');
