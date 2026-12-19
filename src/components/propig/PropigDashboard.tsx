@@ -899,6 +899,7 @@ export default function PropigDashboard({ onOpenRoute }: DashboardProps) {
 
 const subscribeToHost = () => () => {};
 const getServerPlatform = () => 'web' as const;
+const getInitialDateLabel = () => '오늘';
 
 function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const { currentUser, loading: authLoading, isConfigured, loginWithGoogle } = useAuth();
@@ -945,7 +946,9 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
       document.removeEventListener('visibilitychange', updateDay);
     };
   }, [todayKey]);
-  const dateLabel = useMemo(() => formatDashboardDate(todayKey), [todayKey]);
+  // The exported HTML and the first render must agree even if the PC is on another day.
+  const localDateLabel = useMemo(() => formatDashboardDate(todayKey), [todayKey]);
+  const dateLabel = useSyncExternalStore(subscribeToHost, () => localDateLabel, getInitialDateLabel);
   const uid = currentUser?.uid;
   const {
     order: widgetOrder, hidden: hiddenWidgetIds, move, setHidden, reset: resetWidgetLayout,

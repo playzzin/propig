@@ -245,7 +245,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo, localW
     })}</div>;
   }
   if (connection.status === 'browser') {
-    return <WorkspaceStatus title="Windows 앱에서 열어 주세요" detail="이 화면은 ProPig Windows 앱에서 연결할 수 있습니다." />;
+    return <WorkspaceStatus title="Windows 앱에서 열어 주세요" detail="이 화면은 그뚠뎃에서 열 수 있습니다." />;
   }
   if (connection.status === 'failed') {
     return <WorkspaceStatus title="계정을 연결하지 못했습니다" detail="Windows 앱에서 다시 연결해 주세요." />;
@@ -261,7 +261,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo, localW
       {canShowWorkspace ? (
         children({ notifyHabitWrite: notifyWorkspaceWrite, openTarget, requestId: connection.requestId })
       ) : (
-        <WorkspaceStatus title="ProPig 계정을 확인하는 중" detail="Windows 앱에 연결된 계정의 기록을 준비합니다." pending />
+        <WorkspaceStatus title="그뚠뎃 계정을 확인하는 중" detail="Windows 앱에 연결된 계정의 기록을 준비합니다." pending />
       )}
     </div>
   );
