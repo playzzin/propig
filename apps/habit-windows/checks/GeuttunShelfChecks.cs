@@ -491,18 +491,32 @@ internal static class GeuttunShelfChecks
         Until(() => Snapshot().Pictures.Count(p => p.Favorite) == 1 && !shelf.Busy, "Unstar picture");
         Assert(writes == 2 && sent == 1, "Image organize actions never use clipboard");
         Capture(view, "images");
-        window.Width = 2560;
+        // Windows clamps the top-level HWND on small runner displays. Exercise the
+        // full panel layout in DIPs without unloading the live shelf and its listeners.
+        view.Width = 2560;
+        view.Height = 720;
         window.Height = 720;
-        Pump();
-        Assert(Find<Grid>("Surface").LayoutTransform.Value.M11 > 1, "Wide touch screen uses larger controls");
+        foreach (var hostWidth in new[] { 2560, 976 })
+        {
+            window.Width = hostWidth;
+            Pump();
+            view.UpdateLayout();
+            Assert(shelf.RenderSize == new Size(2560, 720), $"Wide shelf measured {shelf.RenderSize}");
+            var scale = Find<Grid>("Surface").LayoutTransform.Value.M11;
+            Assert(scale > 1, "Wide touch screen uses larger controls");
+            Console.WriteLine($"PASS Wide shelf {shelf.RenderSize} in host {window.ActualWidth}, scale {scale}.");
+        }
         Capture(view, "wide");
         Press(Tool("Gallery", "복사만 하기"));
         Until(() => writes == 3, "Copy image");
         Assert(clip.GetDataPresent("PNG", false) && clip.GetDataPresent(DataFormats.Bitmap) &&
             ((BitmapSource)clip.GetData(DataFormats.Bitmap)).PixelWidth > 96 && sent == 1, "Full resolution plus interoperable bitmap");
+        view.Width = view.Height = double.NaN;
         window.Width = 402;
         window.Height = 430;
         Pump();
+        Assert(shelf.ActualWidth < 490 && Find<Grid>("Surface").LayoutTransform.Value.M11 == 1,
+            "Compact shelf restores its normal layout and scale");
         Assert(Button("Mode").IsVisible, "Mode accessible on compact display");
         Capture(view, "compact-images");
         Batch("Gallery", 0, 2, "select-images");

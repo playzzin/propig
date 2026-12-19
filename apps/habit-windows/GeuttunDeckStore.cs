@@ -170,13 +170,10 @@ internal sealed partial class GeuttunDeckStore
                 var oldVersion = state.Version;
                 var oldGrid = GeuttunDeckGrid.For(state);
                 var oldPin = GeuttunDeckGrid.Pinned(state);
-                // Use the file ID and Windows change time to reuse the last verified fingerprint.
-                // Fall back to hashing when the file system cannot report a change time.
+                // Do not attach new edits to a journal for different bytes, even on a coarse clock.
                 // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
                 if (history.Profile != null && ((!keepProfileHistory && history.Profile != profile) || beforeRead == null ||
-                    beforeRead != history.Revision || !HistoryFileMatches() || history.Fingerprint == null ||
-                    (!replayingHistory && beforeRead.Value.Identity is not { Changed: not 0 } &&
-                        history.Fingerprint != ReadFileFingerprint())))
+                    beforeRead != history.Revision || !HistoryFileMatches()))
                 {
                     if (replayingHistory) throw StaleHistory();
                     history.Clear();
@@ -208,7 +205,7 @@ internal sealed partial class GeuttunDeckStore
                     snapshots.ProtectUpgrade(oldVersion, state.Version, ValidatedVersion);
                     snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
                     // A replay must still match the original bytes after validation and backup.
-                    if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
+                    if (replayingHistory && !HistoryFileMatches())
                         throw StaleHistory();
                 };
             }

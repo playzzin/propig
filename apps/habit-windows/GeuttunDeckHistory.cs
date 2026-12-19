@@ -148,8 +148,12 @@ internal sealed partial class GeuttunDeckStore
         return info.Exists ? new(WindowsLaunchTarget.ReadFileIdentity(FilePath), info.Length, info.LastWriteTimeUtc) : null;
     }
 
+    // In-place writes can preserve length, last-write time and even the Windows
+    // change time. A matching revision is a fast rejection filter, not proof.
     private bool HistoryFileMatches() =>
-        history.Revision is { } expected && ReadHistoryRevision() == expected;
+        history.Revision is { } expected && history.Fingerprint is { } fingerprint &&
+        ReadHistoryRevision() == expected && ReadFileFingerprint() == fingerprint &&
+        ReadHistoryRevision() == expected;
 
     private string? ReadFileFingerprint()
     {

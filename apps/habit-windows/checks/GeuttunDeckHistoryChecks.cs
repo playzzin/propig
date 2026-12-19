@@ -23,6 +23,7 @@ internal static class GeuttunDeckHistoryChecks
             CheckRoundTrip(root.FullName);
             CheckProfileEdits(root.FullName);
             CheckExternalChange(root.FullName);
+            CheckMatchingMetadata(root.FullName);
             CheckStalePageDialog(root.FullName);
             CheckRetiredBindings(root.FullName);
             CheckIsolation(root.FullName);
@@ -263,14 +264,61 @@ internal static class GeuttunDeckHistoryChecks
         Need(replacement != text && replacement.Length == text.Length, "Prepare an edit without changing the file length.");
         File.WriteAllText(store.FilePath, replacement);
         File.SetLastWriteTimeUtc(store.FilePath, writeTime);
+        modified = File.ReadAllBytes(store.FilePath);
         Need(store.HistoryLabel(edited) == null, "The file identity detects an edit that preserves length and write time.");
         ExpectStale(() => store.ApplyHistory(redo: false));
+        SameFile(store, modified, "Undo preserves an external edit with unchanged length and write time.");
 
         store.SetKey("home", 13, Web("추가 편집"));
         File.WriteAllText(store.FilePath, "{");
         ExpectStale(() => store.ApplyHistory(redo: false));
         Need(File.ReadAllText(store.FilePath) == "{" && store.ApplyHistory(redo: false) == null, "An unreadable external change is preserved.");
         Console.WriteLine("PASS XL history refuses external writes and drops stale undo and redo.");
+    }
+
+    private static void CheckMatchingMetadata(string root)
+    {
+        foreach (var action in new[] { "undo", "redo", "edit" })
+        {
+            var store = Store(root, "metadata-" + action);
+            Seed(store);
+            store.SetKey("home", 12, Web("가"));
+            store.SetKey("home", 13, Web("later"));
+            var state = store.ApplyHistory(redo: false)!.Value.State;
+            Need(store.HistoryLabel(state) != null && store.HistoryLabel(state, redo: true) != null,
+                "Fixture has both undo and redo before the external change.");
+
+            // Change only the encoding of a JSON escape. Even the parsed layout still matches.
+            var path = store.FilePath;
+            var original = File.ReadAllText(path);
+            var modified = original.Replace(@"\uAC00", @"\uac00", StringComparison.Ordinal);
+            Need(original != modified, "Fixture requires an escaped title.");
+            var written = File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path, modified);
+            File.SetLastWriteTimeUtc(path, written);
+            var bytes = File.ReadAllBytes(path);
+            // Simulate a coarse filesystem clock deterministically, retaining the original fingerprint.
+            var history = GeuttunDeckHistory.For(path);
+            var revision = history.Revision!.Value;
+            Need(revision.WriteTime == File.GetLastWriteTimeUtc(path) && revision.Length == bytes.Length,
+                "External write keeps length and time.");
+            history.Revision = revision with { Identity = WindowsLaunchTarget.ReadFileIdentity(path) };
+
+            if (action == "edit")
+            {
+                store.SetKey("home", 14, Web("new branch"));
+                Need(store.ApplyHistory(redo: false) != null && store.ApplyHistory(redo: false) == null,
+                    "An ordinary edit cannot inherit history from different bytes.");
+                continue;
+            }
+            Need(store.HistoryLabel(state) == null && store.HistoryLabel(state, redo: true) == null,
+                "Byte changes hide undo and redo even when all metadata matches.");
+            ExpectStale(() => store.ApplyHistory(redo: action == "redo"));
+            SameFile(store, bytes, "A stale replay preserves the exact external bytes.");
+            Need(store.ApplyHistory(redo: false) == null && store.ApplyHistory(redo: true) == null,
+                "A stale replay clears both directions.");
+        }
+        Console.WriteLine("PASS XL rejects matching-metadata changes before undo, redo and new edits.");
     }
 
     private static void CheckIsolation(string root)
