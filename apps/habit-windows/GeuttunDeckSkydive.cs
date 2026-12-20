@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,31 +25,6 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     internal static bool Official(GeuttunDeckKey key) => Supports(key) &&
         WindowsLaunchTarget.ResolveDeckPath(key.Hold!.Target) is { Packaged:true, AppId: AppId };
 
-    // Only Windows' registered app execution alias invokes the taskbar entry
-    // directly. The Start menu application ID opens the typing window instead.
-    internal static string? TaskbarAlias()
-    {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "WindowsApps", "openai-skydive-taskbar.exe");
-        return WindowsLaunchTarget.ResolveDeckPath(path) is { Packaged: true, AppId: AppId, Alias: { } alias } &&
-            string.Equals(alias, path, StringComparison.OrdinalIgnoreCase) ? path : null;
-    }
-
-    internal static bool Activate(SkydiveWindow expected)
-    {
-        if (expected is not { Taskbar: not 0, ProcessId: not 0, State: not SkydiveState.Unknown } ||
-            TaskbarAlias() is not { } path || WindowsLaunchMonitor.ReadSkydive() != expected) return false;
-        try
-        {
-            using var launched = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            return true;
-        }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or UnauthorizedAccessException or IOException)
-        {
-            return false;
-        }
-    }
-
     internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 28)
     {
         if (Interlocked.Exchange(ref pending, 1) != 0) return "! Skydive 상태를 확인하고 있어요.";
@@ -61,18 +34,14 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             if (!current() || read() != before) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
             bool stopping = before.State == SkydiveState.Task;
-            // Only the taskbar control works from both the typing bar and a running
-            // voice task. Never send a second toggle if delivery is uncertain.
-            if (before.Taskbar != 0)
-            {
-                if (!activate(before)) return stopping ? CheckStop : CheckStart;
-            }
-            else if (before.State == SkydiveState.Closed)
+            // The global shortcut opens a closed bar but switches focus to the
+            // text field if it is already open. Never send a second toggle.
+            if (before.State == SkydiveState.Closed)
             {
                 var result = coldStart();
                 if (!result.StartsWith('✓')) return result;
             }
-            else return stopping ? CheckStop : CheckStart;
+            else if (before.Taskbar == 0 || !activate(before)) return stopping ? CheckStop : CheckStart;
 
             // Never report a text-only bar as a started voice task, or a transient
             // disappearance of the task host as a stop.
@@ -121,6 +90,15 @@ internal partial class WindowsLaunchMonitor
             return value.ToString().EndsWith(@"\app\resources\skydive\Skydive.exe", StringComparison.OrdinalIgnoreCase);
         }
         finally { CloseHandle(process); }
+    }
+
+    internal static bool ActivateSkydive(SkydiveWindow expected)
+    {
+        if (expected is not { Taskbar: not 0, ProcessId: not 0, State: SkydiveState.Open or SkydiveState.Task } ||
+            ReadSkydive() != expected || !IsIconic(expected.Taskbar)) return false;
+        // A single taskbar activation. Do not launch a separate process or
+        // send synthetic Escape presses into the user's foreground window.
+        return FocusWorkspace(expected.Taskbar);
     }
 
     internal static SkydiveWindow ReadSkydive()

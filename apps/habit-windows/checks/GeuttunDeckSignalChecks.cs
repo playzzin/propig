@@ -16,7 +16,7 @@ internal static class GeuttunDeckSignalChecks
         }
         if (args is not ["--xl-skydive-status"]) return false;
         var current = WindowsLaunchMonitor.ReadSkydive();
-        Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}; registered alias: {GeuttunDeckSkydive.TaskbarAlias() != null}");
+        Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}");
         return true;
     }
 
@@ -50,7 +50,7 @@ internal static class GeuttunDeckSignalChecks
         var controller = new GeuttunDeckSkydive(() => observed, Activate);
         var first = controller.Toggle(() => true, Open);
         Check((await controller.Toggle(() => true, Open)).StartsWith('!'), "Ignore simultaneous taps.");
-        Check((await first).StartsWith('✓') && opened == 0 && activated == 1, "Single taskbar activation.");
+        Check((await first).StartsWith('✓') && opened == 1 && activated == 0, "Single launch from a hidden bar.");
         Check((await controller.Toggle(() => true, Open)).Contains("대기") && observed == bar, "Stop leaves idle bar");
         Check((await controller.Toggle(() => true, Open)).StartsWith('✓') && observed == task, "Start voice from idle bar");
         Check((await controller.Toggle(() => false, Open)).StartsWith('!'), "Changed profile");
@@ -59,10 +59,10 @@ internal static class GeuttunDeckSignalChecks
         observed = task with { Taskbar = 0 };
         Check((await controller.Toggle(() => true, Open)).StartsWith('!'), "Missing control must not send a shortcut.");
         observed = closed;
-        Check((await controller.Toggle(() => true, Open)).StartsWith('✓') && opened == 1, "Cold start only.");
+        Check((await controller.Toggle(() => true, Open)).StartsWith('✓') && opened == 2, "Cold start.");
         int sent = 0;
         var textOnly = new GeuttunDeckSkydive(() => observed, _ => { sent++; observed = bar; return true; });
-        observed = idle;
+        observed = bar;
         Check(await textOnly.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart && sent == 1,
             "A visible bar is not confirmation of a voice task. Do not retry.");
         foreach (var accepted in new[] { true, false })
@@ -70,7 +70,7 @@ internal static class GeuttunDeckSignalChecks
             var denied = new GeuttunDeckSkydive(() => task, _ => accepted);
             Check((await denied.Toggle(() => true, Open, 1)).StartsWith('!'), "Do not report an unconfirmed stop.");
         }
-        Check(opened == 1 && activated == 3, "No fallback hotkey on failed stop, no duplicate close.");
+        Check(opened == 2 && activated == 2, "No fallback hotkey on failed stop, no duplicate close.");
         observed = task;
         var readCount = 0;
         var change = new GeuttunDeckSkydive(() => ++readCount == 1 ? task : bar, _ => throw new Exception("Wrong task"));
@@ -83,7 +83,7 @@ internal static class GeuttunDeckSignalChecks
         int changed = 0;
         var replaced = new GeuttunDeckSkydive(() => ++changed <= 2 ? idle : task with { ProcessId = 77 }, _ => true);
         Check(await replaced.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart, "A different process cannot confirm launch.");
-        Check(!GeuttunDeckSkydive.Activate(default), "Never activate an unverified host.");
+        Check(!WindowsLaunchMonitor.ActivateSkydive(default), "Never activate an unverified host.");
         Console.WriteLine("PASS Skydive taskbar tap, idle, cold start, duplicate, stale key, text-only bar, denied and unconfirmed stop. No real input.");
     }
 
