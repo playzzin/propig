@@ -52,11 +52,13 @@ dotnet build apps/xeneon-edge/dashboard -c Release -p:UseLocalProfile=true -o ou
 
 ## 10번 우리 집
 
-이 PC의 Chrome에서 Home Assistant에 로그인한 뒤 `home-sensors` 대시보드에 `ten` 하위 보기를 추가합니다. 기존 보기의 경로와 순서는 유지합니다. 도우미에서 토글 한 개를 만들고, 아래 명령에 실제 엔티티 ID와 움직임 센서 위치를 넣으면 보기 한 개와 별도 자동화 한 개의 설정을 각각 출력합니다. 출력은 JSON 형식이며 Home Assistant의 YAML 편집기에 사용할 수 있습니다. 구성 파일 전체를 교체하지 마세요.
+이 PC의 Chrome에서 Home Assistant에 로그인한 뒤 `home-sensors` 대시보드에 `ten` 하위 보기를 추가합니다. 기존 보기의 경로와 순서는 유지합니다. 도우미에서 토글 한 개를 만들고 아래 명령에 실제 엔티티 ID와 움직임 센서 위치를 넣습니다. `view`는 기록, `console`은 센서 전용, `integrated`는 센서와 커튼을 합친 보기입니다. `console`과 `integrated` 중 하나만 사용합니다. `automation`은 외출 알림 자동화, `search`는 TV 자동화에 추가할 선택 항목입니다. 출력은 JSON 형식이며 Home Assistant의 YAML 편집기에 사용할 수 있습니다. 구성 파일 전체를 교체하지 마세요.
 
 ```powershell
 node apps/xeneon-edge/dashboard/smart-home-config.mjs view sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
 node apps/xeneon-edge/dashboard/smart-home-config.mjs console sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
+node apps/xeneon-edge/dashboard/smart-home-config.mjs integrated sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치' cover.left cover.right
+node apps/xeneon-edge/dashboard/smart-home-config.mjs search remote.living_room_tv
 node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
 ```
 
@@ -67,12 +69,16 @@ node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_tem
 - `console` 출력을 같은 대시보드의 별도 하위 보기로 추가한 후 PC 설정에 `"Console":true`를 넣습니다. 실제 수치는 Home Assistant가 표시합니다. **센서 기록**은 기존 `ten`을 넓게 열며, **우리 집으로**를 누르면 직전에 보던 탭이 돌아옵니다. 기본 배율에서 전용 센서 창만 패널에 맞춥니다. 로그인이나 오류 창은 원래 형태로 보입니다.
 - **시청용 TV**는 기존 GeuttunTV 리모컨 설치와 연결이 끝난 PC에서만 `EnableTV`를 켭니다. 휴대폰용 QR은 그 PC의 기존 그림만 사용합니다. 15초 이상 된 음량은 숨기고, 음량 전용 연결에서는 음량 세 키만 사용합니다. 이동과 미디어 명령은 재시도하지 않습니다.
 - 기본 빌드는 기존 리모컨의 `--key`로 16개 키를 보내고 전원은 기존 리모컨으로 처리합니다. 독립 실행과 확인 후 전원 전환은 개인 빌드에서만 지원합니다. `UseLocalProfile=true`인 경우에만 기존 리모컨의 `Home.cs`, `Audio.cs`, `controls.json`을 `dashboard/.local/TV`에 준비합니다. 개인 드라이버의 `Home.Dir`은 원래 페어링된 리모컨 폴더를 가리켜야 합니다. 장치 주소, 연결 파일이나 사용자 키를 복사하거나 공개 빌드에 포함하지 않습니다.
-- **커튼 · 정수기**에서 [Tuya 연결](https://www.home-assistant.io/integrations/tuya/)을 열어 Smart Life 계정을 직접 승인합니다. BLE 커튼은 게이트웨이 하위 기기로 등록해야 합니다. Home Assistant에서 두 기기의 좌우와 정지 기능을 확인한 뒤 `node apps/xeneon-edge/dashboard/smart-home-config.mjs curtains cover.left cover.right`의 두 예시 ID를 실제 값으로 바꾸고 결과를 `curtains` 하위 보기로 추가합니다. 그 뒤에만 `"Curtains":true`로 설정합니다. 열기와 닫기는 기기별로 확인하고 정지는 즉시 실행합니다.
+- **검색**은 시청용 TV의 기존 로컬 전용 자동화에서 명령 허용 목록에 `media_search`를 추가하고, 위 `search` 출력 한 개를 기존 `choose` 마지막에 넣습니다. 시청용 리모컨 엔티티를 미리 대조합니다. 기존 트리거, Windows 사용자별 보호 파일 및 추적 저장 0건 설정을 유지합니다. 개인 PC의 `smart-home.json`에만 `SearchAdapter`를 Home Assistant LAN 인터페이스 이름으로 지정합니다. PC용 모니터, 전원 켜기, 자동 재생은 검색 대상에서 제외합니다.
+  - TV 검색은 선택한 앱에 검색 링크를 보냅니다. 앱에서 검색 결과를 열지 않으면 해당 앱 검색창을 선택하고 **TV 검색창 입력**을 누르거나 **PC 검색**을 사용합니다. 입력은 현재 활성 앱을 확인하며, 해당 앱의 포커스 위치는 사용자가 확인합니다. [Android TV Remote](https://www.home-assistant.io/integrations/androidtv_remote/)에는 넷플릭스에서 일부 명령이 동작하지 않는다는 제한이 있습니다. 전송 성공 메시지는 검색 결과 표시를 보증하지 않습니다.
+- **기기 관리**에서 [Tuya 연결](https://www.home-assistant.io/integrations/tuya/)을 열어 Smart Life 계정을 직접 승인합니다. BLE 커튼은 게이트웨이에 연결합니다. 좌우와 정지 기능을 확인한 뒤 위 `integrated`의 예시 ID를 실제 값으로 바꿔 기존 `console` 보기에 적용합니다. `node apps/xeneon-edge/dashboard/smart-home-config.mjs curtains cover.left cover.right`의 두 ID도 동일하게 바꾸고 `curtains` 하위 보기로 추가합니다. 그 뒤 `"Curtains":true`로 설정합니다. 양쪽·왼쪽·오른쪽의 열기·정지·닫기는 탭 즉시 실행합니다. 양쪽은 해당 두 모터만 대상으로 한 번 호출하며, 한쪽이 끊기면 연결된 쪽의 개별 버튼을 사용합니다. 열림 수치는 Home Assistant의 `current_position` 보고 시점에 갱신합니다.
   - 두 커튼의 연결 상태를 따로 표시합니다. 한쪽이 사용 불가 또는 알 수 없음이면 그쪽에 회색 버튼과 **연결 대기**가 표시됩니다. 이때 조작 대상은 생성되지 않습니다. 연결을 회복하면 해당 커튼의 버튼만 활성화되며 대기 중 터치를 재생하지 않습니다.
   - 2560×720, Windows 100%, Chrome 기본 확대와 기본 사이드바에서 **좌우 커튼 제어**를 열면 두 조작 패널을 나란히 맞춥니다. **최근 6시간 기록**은 전체 보기를 열고 **패널 맞춤**은 조작 화면으로 돌아갑니다. **Tuya 연결 상태**는 주 모니터에서 기기 목록을 엽니다. **화면 새로고침**은 이 화면만 다시 엽니다.
   - 창 캡처에서 마스크 바깥이 흰색으로 보일 수 있습니다. 실제 장치에서 메뉴와 기록을 전환해 보고 로컬 상태의 `smartHome.panel`도 확인합니다. `aligned`는 표시 위치, `header`와 `footer`는 상하단 터치 대상, `content`는 좌우 패널 중앙이 브라우저 창에 속하는지 나타냅니다. 하단 버튼이 없는 보기에서 `footer`는 `null`입니다. 이 값들은 모터 응답을 나타내지 않습니다.
   - 허브에는 온라인으로 보이지만 Home Assistant에서 계속 사용할 수 없다면 [Tuya 블루투스 기기 연결 안내](https://www.home-assistant.io/integrations/tuya/#bluetooth-device-is-unavailable)에 따라 허브와 하위 기기의 상태를 비교합니다. 최근 기록만으로 현재 위치를 추정하지 않습니다.
-  - 정수기는 휴대폰과 연결 또는 [SK인텔릭스 공식 앱](https://play.google.com/store/apps/details?id=com.magic.cs) QR을 통해 확인합니다. Home Assistant에서 출수·온수 명령을 보내지 않습니다.
+- **정수기**는 USB로 연결된 갤럭시의 [SK인텔릭스 서비스 앱](https://play.google.com/store/apps/details?id=com.magic.cs) 상태표시 화면에서 냉수·온수·얼음·코크 UV·아이스룸 UV를 읽습니다. 갤럭시에서 직접 로그인해 **IoT → 직수 얼음정수기 → 상태표시**를 열어 둡니다. 제품작동과 사용통계는 열린 정수기의 해당 탭으로 이동합니다. 출수, 온수 변경, 살균 시작은 자동으로 실행하지 않습니다.
+  - 로컬에서 연결을 선택한 경우에만 대시보드 데이터 폴더에 `purifier.json`을 둡니다. `Adb`는 승인된 adb.exe의 로컬 절대 경로, `Sha256`은 실행 파일의 SHA-256, `Device`는 승인된 갤럭시의 ADB 일련번호를 UTF-8로 인코딩한 SHA-256입니다. 두 해시 모두 대문자 16진수입니다. 이 파일과 `purifier-last.json`은 저장소에 넣지 않습니다. 계정 비밀번호, 세션, 화면 원본은 저장하지 않습니다.
+  - 10번 홈이 보일 때 약 30초마다 갤럭시에서 확인합니다. 잠금·케이블 분리·다른 앱 전환·로그인 만료 시 최근 확인 시각과 중단 사유를 표시하고 24시간이 지나면 수치를 숨깁니다. 기기 자체의 클라우드 갱신 주기와 차이가 있을 수 있습니다. 앱에 표시된 온도가 없으면 작동 상태만 표시합니다.
 - **Skydive** 탭의 집 상태와 TV 리모컨은 주 모니터에서 직접 확인할 수 있는 Home Assistant 화면입니다. Skydive 열기는 설치된 사용자의 바탕화면 바로가기를 실행합니다. 사용자가 공유를 직접 시작합니다. 화면 공유나 녹음을 자동으로 시작하지 않습니다.
 - 화면 확인 시 PC의 주소와 계정, 센서 식별자, 연결 파일과 개인 이미지를 공유하지 않습니다. 센서 창 연결 여부와 실제 측정값 갱신은 별도로 확인합니다.
 

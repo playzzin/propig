@@ -56,6 +56,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
             bool HostAt(int x,int y)=>DisplayLayer.ReceivesInput(owner.Handle,host.X+x,host.Y+y);
             bool PanelAt(int x)=>DisplayLayer.ReceivesInput(window,visible.Left+x,visible.Top+visible.Height/2);
             return new {p.X,p.Y,visible.Width,visible.Height,aligned=visible==b,
+                chromeInset=clipped?.Top,renderTop=ContentTop(),
                 header=HostAt(155,55)&&HostAt(795,55)&&HostAt(2020,55)&&HostAt(2440,55),
                 content=PanelAt(visible.Width/4)&&PanelAt(3*visible.Width/4),
                 footer=curtains&&CompactApplied?(bool?)(HostAt(720,612)&&HostAt(1930,612)):null};
@@ -90,6 +91,23 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         if(clipped.HasValue&&Bound)SetWindowRgn(window,0,true);
         clipped=null;
     }
+    // Chromium app windows can gain or lose a notification strip without a
+    // DPI change. Measure only the visible renderer owned by this panel.
+    int? ContentTop(){
+        if(!Bound||!GetWindowRect(window,out var outer))return null;
+        int? result=null;
+        EnumChildWindows(window,(h,_)=>{
+            var cls=new StringBuilder(96);
+            if(!IsWindowVisible(h)||GetClassName(h,cls,cls.Capacity)==0||
+               cls.ToString()!="Chrome_RenderWidgetHostHWND"||!GetWindowRect(h,out var inner))return true;
+            int offset=inner.Top-outer.Top;
+            if(offset is <20 or >180||inner.Right-inner.Left<outer.Right-outer.Left-40||
+               inner.Bottom-inner.Top<350)return true;
+            result=offset;
+            return false;
+        },0);
+        return result;
+    }
     public void Fit()
     {
         if(!wanted||!Bound||!owner.Visible||owner.WindowState!=FormWindowState.Normal)return;
@@ -101,8 +119,10 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         }
         // On the wide curtain view HA also draws its 256px navigation rail.
         // Resize first: Chromium can reset a previous region when its frame changes.
-        var area=new Rectangle(8+(curtains?256:0),87,b.Width,curtains?CurtainHeight(b):b.Height);
-        // Retain the full viewport for the history chart and confirmation dialogs.
+        // HA's subview toolbar is 56px on a narrow display, 64px on the wide view.
+        var top=(ContentTop()??(curtains?23:31))+(curtains?64:56);
+        var area=new Rectangle(8+(curtains?256:0),top,b.Width,curtains?CurtainHeight(b):b.Height);
+        // Keep the full viewport for live values, the bottom row and the history chart.
         var outer=new Rectangle(b.Left-area.X,b.Top-area.Y,area.Right+8,area.Top+b.Height+8);
         if(Position(outer)&&ApplyClip(area))return;
         // An unmasked window must never overlap a navigation target.
@@ -212,6 +232,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     delegate bool Visit(nint h,nint p);
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
     [DllImport("user32")] static extern bool EnumWindows(Visit visit,nint p);
+    [DllImport("user32")] static extern bool EnumChildWindows(nint parent,Visit visit,nint p);
     [DllImport("user32")] static extern nint GetWindow(nint h,int cmd);
     [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rect rect);
     [DllImport("user32")] static extern int SetWindowRgn(nint h,nint region,bool redraw);

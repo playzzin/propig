@@ -18,7 +18,14 @@ sealed class SmartHome : IDisposable
     string TvExe=>Path.Combine(tvDir,"Run","GeuttunTV.exe");
     static readonly string Skydive=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Skydive (Freefall).lnk");
     long lastLaunch;
-    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false);
+    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null);
+    readonly Purifier water=new(Program.DataFolder);
+    readonly string? searchAdapter;
+    readonly CancellationTokenSource lifetime=new();
+    CancellationTokenSource? waterRead;
+    string waterState="waiting";
+    long nextWater,lastSearch;
+    bool searching=false;
     record TvInfo(bool open,bool ready,string? status,string? volume,bool? muted,DateTimeOffset updated);
     TvInfo? latest;
 #if LOCAL_TV
@@ -29,7 +36,8 @@ sealed class SmartHome : IDisposable
     const bool CanPower=false;
 #endif
     public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
-        panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower };
+        panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
+        purifier=water.Enabled?waterState:null,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
     public SmartHome(Form owner,Action<string> send)
     {
         this.send=send;
@@ -42,6 +50,7 @@ sealed class SmartHome : IDisposable
             curtains=config.Curtains;
             sensors=new HomeSurface(owner,origin!,Refresh,console);
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
+            if(tvEnabled&&CanPower&&!string.IsNullOrWhiteSpace(config.SearchAdapter))searchAdapter=config.SearchAdapter;
             art=Artwork(Path.Combine(Program.DataFolder,"smart-home.png"));
             if(tvEnabled)qr=Artwork(Path.Combine(tvDir,"Galaxy-TV.png"));
         } catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException) { }
@@ -58,7 +67,7 @@ sealed class SmartHome : IDisposable
     {
         if(disposed)return;
         if(!enabled){
-            active=false;powerRequested=0;sensors?.Hide();
+            active=false;powerRequested=0;sensors?.Hide();waterRead?.Cancel();
 #if LOCAL_TV
             if(!busy)ReleaseDriver();
 #endif
@@ -84,10 +93,13 @@ sealed class SmartHome : IDisposable
             if(!Fresh(latest))latest=null;
 #if LOCAL_TV
             // Reuse the companion's readings. Poll only while the remote is visible and standalone.
-            if(!Fresh(reported)&&!busy&&Environment.TickCount64>=nextPoll)_=Operate(null);
+            if(!Fresh(reported)&&!busy&&!searching&&Environment.TickCount64>=nextPoll)_=Operate(null);
 #endif
         }
+        if(!clock&&!history&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
+            water=water.Enabled?new {state=waterState,sample=water.Last,reading=waterRead!=null}:null,
+            search=searchAdapter!=null,searching,
             curtainView=sensors?.Curtains??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
         sendArt=false;
@@ -95,7 +107,7 @@ sealed class SmartHome : IDisposable
     public void Message(string command)
     {
         if(!active||disposed)return;
-        if(command=="iot:clock"){powerRequested=0;clock=true;sensors?.Hide();Refresh();return;}
+        if(command=="iot:clock"){powerRequested=0;clock=true;sensors?.Hide();waterRead?.Cancel();Refresh();return;}
         if(command=="iot:panel"){clock=false;sensors?.Show();Refresh();return;}
         if(clock)return;
         if(command=="iot:frame"||command=="iot:records"){
@@ -113,6 +125,26 @@ sealed class SmartHome : IDisposable
         if(history&&!(command=="iot:curtain-status"&&sensors is {Curtains:true,CompactApplied:true}))return;
         if(!command.StartsWith("iot:",StringComparison.Ordinal))return;
         string key=command[4..];
+        if(key is "water-open" or "water-controls" or "water-stats" or "water-poll"){
+            if(water.Enabled&&waterRead==null){_=CheckWater(key[6..]);Refresh();}
+            return;
+        }
+        if(key.StartsWith("find:",StringComparison.Ordinal)){
+            var search=MediaSearch.Parse(key);
+            if(search==null){Notice("검색어를 100자 안으로 입력하세요.");return;}
+            if(searching||Environment.TickCount64-lastSearch<850)return;
+            lastSearch=Environment.TickCount64;
+            if(search.Destination=="web"){
+                try{search.OpenWeb();}
+                catch(Exception){Notice("기본 브라우저를 확인해 주세요.");}
+                return;
+            }
+#if LOCAL_TV
+            if(searchAdapter!=null&&Fresh(latest)&&latest?.status=="on"&&!busy)_=SearchTv(search);
+            else Notice("TV 연결을 확인하거나 PC 검색을 사용하세요.");
+#endif
+            return;
+        }
         if(key=="curtain-status"){
             if(!history)return;
             key="covers";
@@ -146,7 +178,7 @@ sealed class SmartHome : IDisposable
             key="power";
         }else if(latest!.status!="on"&&!(volume&&latest.status=="cast"))return;
         powerRequested=0;
-        if(busy){Notice("TV 응답을 기다리고 있어요.");return;}
+        if(busy||searching){Notice("TV 응답을 기다리고 있어요.");return;}
         if(key==lastKey&&now-lastCommand<(key is "mute" or "play" or "power" or "youtube" or "ytmusic" or "netflix"?850:145))return;
         lastKey=key;lastCommand=now;
 #if LOCAL_TV
@@ -155,7 +187,36 @@ sealed class SmartHome : IDisposable
         OpenCompanion(key);
 #endif
     }
+    async Task CheckWater(string mode)
+    {
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        waterRead=request;
+        try{
+            var result=await water.Update(mode,request.Token);
+            if(request.IsCancellationRequested)return;
+            waterState=result;
+            if(mode!="poll")Notice(result switch{
+                "live"=>"정수기 상태를 확인했어요.","locked"=>"갤럭시 잠금을 풀어 주세요.",
+                "open"=>"SK인텔릭스 서비스에서 IoT → 정수기 → 상태표시를 열어 주세요.",
+                "detail"=>"갤럭시에서 정수기 화면을 확인하세요.","loading"=>"정수기 상태를 불러와요.",
+                _=>"갤럭시 연결을 확인해 주세요."});
+        }finally{
+            waterRead=null;
+            nextWater=Environment.TickCount64+(request.IsCancellationRequested?0:waterState=="loading"?1500:25000);
+            if(active&&!disposed&&!clock&&!history)Refresh();
+        }
+    }
 #if LOCAL_TV
+    async Task SearchTv(MediaSearch search)
+    {
+        searching=true;Refresh();
+        try{
+            bool accepted=await search.Send(searchAdapter!,lifetime.Token);
+            if(!disposed)Notice(accepted?search.Destination=="tv"?"TV에 검색을 요청했어요. 결과가 없으면 PC 검색을 이용하세요.":
+                "열린 TV 검색창에 입력을 요청했어요.":"TV 연결을 확인해 주세요.");
+        }catch(Exception){if(!disposed)Notice("TV 검색 연결을 확인하거나 PC 검색을 이용하세요.");}
+        finally{searching=false;Refresh();}
+    }
     void ReleaseDriver(){driver?.Dispose();driver=null;}
     async Task Operate(string? key)
     {
@@ -189,5 +250,5 @@ sealed class SmartHome : IDisposable
     }
     void Notice(string notice){if(active&&!clock&&!history)send(JsonSerializer.Serialize(new{type="notice",notice}));}
     public void Leave(){clock=false;Activate(false);}
-    public void Dispose(){if(disposed)return;Activate(false);disposed=true;sensors?.Dispose();}
+    public void Dispose(){if(disposed)return;Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();sensors?.Dispose();}
 }

@@ -2,7 +2,22 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { curtainView, smartHomeConfig } from '../apps/xeneon-edge/dashboard/smart-home-config.mjs';
+import { curtainView, smartHomeConfig, integratedConsole, mediaSearchOption } from '../apps/xeneon-edge/dashboard/smart-home-config.mjs';
+assert.throws(()=>mediaSearchOption('remote.tv\nremote.pc'));
+assert.throws(()=>mediaSearchOption('switch.tv'));
+const searchOption=mediaSearchOption('remote.tv');
+assert.equal(searchOption.conditions[1].state,'on');
+assert.match(searchOption.conditions[0].value_template,/media_search/);
+const [branch]=searchOption.sequence;
+const [wake,launch]=branch.then;
+assert.equal(wake.then[0].data.command,'HOME');
+assert.equal(wake.then[1].continue_on_timeout,false);
+assert.deepEqual([wake.then[0],launch,branch.else[1]].map(s=>s.target.entity_id),Array(3).fill('remote.tv'));
+assert.match(launch.data.activity,/urlencode/);
+assert.match(launch.data.activity,/netflix:\/\/search/);
+assert.match(branch.else[0].value_template,/current_activity/);
+assert.match(branch.else[1].data.command,/text:/);
+assert.doesNotMatch(JSON.stringify(searchOption),/webhook|toggle|turn_off/);
 assert.throws(()=>curtainView('cover.left','cover.left'));
 assert.throws(()=>curtainView('cover.left','switch.right'));
 const covers=['cover.left','cover.right'];
@@ -22,7 +37,9 @@ for(const [index,side] of curtains.entries()){
   assert.doesNotMatch(base,/href=|<script|on(click|load)=/);
   assert.equal(conditional.type,'conditional');
   assert.deepEqual(conditional.conditions,[{condition:'state',entity:covers[index],state:['open','closed','opening','closing']}]);
-  assert.equal(conditional.elements.length,4);
+  assert.equal(conditional.elements.length,5);
+  assert.equal(conditional.elements[4].attribute,'current_position');
+  assert.equal(conditional.elements[4].suffix,'%');
   assert.equal(conditional.elements[3].tap_action.action,'none');
   assert.ok(decodeArt(conditional.elements[3].image).includes('>연결됨</text>'));
   for(const [i,b] of conditional.elements.slice(0,3).entries()){
@@ -30,7 +47,7 @@ for(const [index,side] of curtains.entries()){
     assert.equal(b.tap_action.action,'perform-action');
     assert.deepEqual(b.tap_action.target,{entity_id:covers[index]});
     assert.equal(b.tap_action.perform_action,'cover.'+['open','stop','close'][i]+'_cover');
-    assert.equal(Boolean(b.tap_action.confirmation),i!==1);
+    assert.equal(b.tap_action.confirmation,undefined);
     assert.equal(b.hold_action.action,'none');assert.equal(b.double_tap_action.action,'none');
   }
 }
@@ -45,8 +62,29 @@ for(const left of states)for(const right of states){
   const live=covers.filter(id=>['open','closed','opening','closing'].includes(current[id]));
   assert.deepEqual(actions.map(e=>e.tap_action.target.entity_id),live.flatMap(id=>[id,id,id]));
 }
-console.log('PASS curtain targets, visible inactive controls, confirmations and 49 independent state combinations');
 const sample=['sensor.temp','sensor.rh','binary_sensor.pir','input_boolean.away','방'];
+assert.throws(()=>integratedConsole(...sample,'cover.left','cover.left'));
+const compact=integratedConsole(...sample,...covers).cards[0];
+const groups=compact.elements.filter(e=>e.elements?.some(k=>k.tap_action?.perform_action?.startsWith('cover.')));
+assert.equal(groups.length,3);
+for(const left of states)for(const right of states){
+  const current={'cover.left':left,'cover.right':right};
+  const enabled=groups.filter(g=>g.conditions.every(c=>c.state.includes(current[c.entity])));
+  const ids=covers.filter(id=>['open','closed','opening','closing'].includes(current[id]));
+  const targets=ids.length===2?[ids,...ids]:ids;
+  assert.deepEqual(enabled.map(g=>g.elements[0].tap_action.target.entity_id),targets);
+  for(const [i,g] of enabled.entries()){
+    for(const [j,action] of ['open','stop','close'].entries()){
+      const key=g.elements[j];
+      assert.deepEqual(key.tap_action,{action:'perform-action',perform_action:'cover.'+action+'_cover',
+        target:{entity_id:targets[i]}});
+      assert.equal(key.hold_action.action,'none');assert.equal(key.double_tap_action.action,'none');
+    }
+  }
+  assert.deepEqual(enabled.flatMap(g=>g.elements).filter(e=>e.attribute==='current_position'&&e.suffix==='%').map(e=>e.entity),ids);
+}
+assert.ok(compact.elements.some(e=>e.elements?.some(b=>b.tap_action?.confirmation)));
+console.log('PASS dual and individual covers, direct dispatch, position, away protection, 49 availability combinations');
 const {view,automation,console:panel}=smartHomeConfig(...sample);
 assert.throws(()=>smartHomeConfig(...sample.slice(0,4),'{{ now() }}'));
 assert.throws(()=>smartHomeConfig('media_player.tv',...sample.slice(1)));
@@ -105,7 +143,9 @@ try{
     qr:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
     tv:{status:'on',muted:false,volume:'0.16',updated:'2026-01-01T12:00:00Z'}};
   const key=k=>page.locator('[data-act="'+k+'"]');
-  const tab=name=>page.locator('#smart [data-page="'+name+'"]');
+  const tab=name=>page.locator('#smart .pageTabs [data-page="'+name+'"]');
+  const sampleWater={cold:'정상',hot:'정상',ice:'보통 · 생성 중',nozzle:'01시간 30분',chamber:'02시간 53분',observed:new Date().toISOString()};
+  const withWater={...live,water:{state:'live',sample:sampleWater},search:true};
   await select(10);
   await page.waitForFunction(()=>window.calls.includes('shown:1:10'));
   await send({type:'iot',configured:false,tvEnabled:false});
@@ -129,6 +169,11 @@ try{
       return [rect('.controls').width/rect('.tv').width,rect('.pad button').height/innerHeight];
     });
     assert.ok(fill[0]>.99&&fill[1]>.16,'the direction pad must fill its column at '+size[0]);
+    await tab('water').tap();await send(withWater);
+    assert.equal(await page.locator('[data-water="nozzle"]').innerText(),sampleWater.nozzle);
+    const cropped=await page.locator('#smart .water, #smart .water :is(div,span,strong,button,p)').evaluateAll(nodes=>
+        nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight+1).map(e=>e.className||e.tagName));
+    assert.deepEqual(cropped,[],'water '+size[0]);
     for(const name of ['devices','assistant']){
       await tab(name).tap();
       const overflow=await page.locator('#smart .tools:not([hidden]) :is(article,button)').evaluateAll(nodes=>
@@ -174,6 +219,32 @@ try{
     await key(k).tap();assert.equal(await current(),'iot:'+k);
   }
   assert.deepEqual(await calls(),keys.map(k=>'iot:'+k));
+  await send(withWater);
+  const search=page.locator('.find input');
+  for(const service of ['netflix','ytmusic','youtube']){
+    await page.locator('.find select').selectOption(service);
+    await search.fill('   서울 & Busan: 봄   ');
+    for(const dest of ['tv','type','web']){
+      await page.locator('[data-find='+dest+']').tap();
+      assert.equal(await current(),'iot:find:'+dest+':'+service+':서울 & Busan: 봄');
+    }
+  }
+  const before=(await calls()).length;
+  await search.fill('   ');await page.locator('[data-find=tv]').tap();assert.equal((await calls()).length,before);
+  await send({...withWater,tv:null});
+  assert.ok(await page.locator('[data-find=tv]').isDisabled());
+  assert.ok(await page.locator('[data-find=web]').isEnabled());
+  await tab('water').tap();
+  for(const k of ['water-open','water-controls','water-stats','water-poll']){
+    await key(k).tap();assert.equal(await current(),'iot:'+k);
+  }
+  await send({...live,water:{state:'locked',sample:sampleWater}});
+  assert.match(await page.locator('.water p').innerText(),/잠금/);
+  assert.match(await page.locator('.water time').innerText(),/최근 확인/);
+  assert.equal(await page.locator('.water .live').count(),0);
+  await send({...live,water:{state:'live',sample:{...sampleWater,observed:'2020-01-01T00:00:00Z'}}});
+  assert.equal(await page.locator('[data-water="cold"]').innerText(),'—');
+  console.log('PASS TV search ×3, web fallback, SK status, offline and stale checks');
   for(const [name,actions] of [['assistant',['house','television','skydive']],['devices',['tuya','covers','phone']]]){
     await tab(name).tap();await send(live);
     for(const k of actions){await key(k).tap();assert.equal(await current(),'iot:'+k)}

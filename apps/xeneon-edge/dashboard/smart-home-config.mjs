@@ -130,16 +130,88 @@ function makeConsole(temp,humidity,motion,away,room,modeButton){
 
 // Bind only individually verified curtain entities. Never expand a group or
 // another cover (garage, shutter, blind) based on discovery order.
-export function curtainView(left,right){
+function curtainPair(left,right){
   if(left===right||![left,right].every(id=>typeof id==='string'&&/^cover\.[a-z0-9_]+$/.test(id)))
     throw Error('서로 다른 왼쪽·오른쪽 커튼 ID를 확인해 주세요.');
-  const {svg,rect,text,icon,pos}=artwork();
-  const keys=[
+  return [left,right];
+}
+const keys=[
     {verb:'open',title:'열기',path:'M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5'},
     {verb:'stop',title:'정지',path:'M6 6h12v12H6z'},
     {verb:'close',title:'닫기',path:'M1 12h9M5 7l5 5-5 5M23 12h-9M19 7l-5 5 5 5'}
-  ];
-  const bg='#0d1926',noGesture={hold_action:{action:'none'},double_tap_action:{action:'none'}};
+];
+const noGesture={hold_action:{action:'none'},double_tap_action:{action:'none'}};
+const ready=entity=>({condition:'state',entity,state:['open','closed','opening','closing']});
+const command=(verb,entity_id)=>({action:'perform-action',perform_action:'cover.'+verb+'_cover',target:{entity_id}});
+const percent=(entity,title,style)=>({type:'state-label',entity,title,attribute:'current_position',suffix:'%',
+  style:{...style,color:'#90f2dc','font-weight':'700','white-space':'nowrap','text-align':'right'},
+  tap_action:{action:'more-info'},...noGesture});
+
+// The 836 × 584 panel is shown beside the remote. HA owns subscriptions, tap
+// dispatch and permissions. No timers, travel-time estimates or global targets.
+export function integratedConsole(temp,humidity,motion,away,room,left,right){
+  const pair=curtainPair(left,right);
+  const view=smartHomeConfig(temp,humidity,motion,away,room).console;
+  const {svg,rect,text,icon,pos}=artwork();
+  const sensors=view.cards[0].elements;
+  const elements=[];
+  const paint=(x,y,w)=>pos(x/8.36,y/5.84,w/8.36);
+  const format=(x,y,w,sz,color)=>({...paint(x,y,w),color,'font-size':sz+'vw','font-weight':'650',
+    'white-space':'nowrap','text-align':'center','letter-spacing':'-.08vw'});
+  let body='<rect width="836" height="584" fill="#0d1926"/>';
+  for(const [i,title] of ['실내 온도','습도',Array.from(room).slice(0,5).join('')+' 움직임','외출 모드'].entries()){
+    const x=[0,207,388,616][i],w=[197,171,218,220][i];
+    body+=rect(x+1,1,w-2,137,i===3?'#153837':'#192e42')+
+      text(x+w/2,40,title.length>7?21:23,title,'#bed4e8','middle');
+    if(i<2)for(const j of [0,1]){
+      const sensor=sensors[i*2+j];
+      sensor.elements[0].style=format(x+w/2,90,w,j?2.25:4.4,i?'#98d5ff':'#ffbc97');
+      elements.push(sensor);
+    }
+    if(i===2)elements.push({...sensors[4],style:format(x+w/2,90,w,3.05,'#cdd7ff')});
+    if(i===3){
+      elements.push({...sensors[5],style:format(x+w/2,91,w,2.8,'#b8ddd7')});
+      for(const [j,label] of ['외출 켜기','귀가 · 끄기'].entries()){
+        const button=sensors[6+j],image=svg(196,69,rect(1,1,194,67,j?'#ffddab':'#74ead5')+
+          text(98,45,26,label,'#0a2b31','middle'));
+        button.elements[0]={...button.elements[0],image,style:{...paint(x+w/2,91,196),cursor:'pointer'}};
+        elements.push(button);
+      }
+    }
+  }
+  body+=icon(9,155,'#94c4ff','M2 3h20M4 3v18h5l-2-8q5-3 5-10M20 3v18h-5l2-8q-5-3-5-10')+
+    text(67,187,30,'커튼')+text(821,185,22,'열림 비율  ·  터치 즉시 실행','#acc6de','end');
+  const face=({verb,title,path},on)=>{
+    const stop=verb==='stop',ink=!on?'#76899e':stop?'#092f36':'#edf5ff';
+    return rect(1,1,182,101,!on?'#152436':stop?'#74ead5':'#234160',!on?'#304157':stop?'#aaffef':'#487398')+
+      icon(25,30,ink,path)+text(84,63,31,title,ink);
+  };
+  for(const [i,name] of ['양쪽','왼쪽','오른쪽'].entries()){
+    const y=265+124*i,target=i===0?pair:pair[i-1];
+    const ids=i===0?pair:[target],conditions=ids.map(ready);
+    body+=rect(1,y-57,834,114,i?'#162538':'#17323e')+text(22,y+10,28,name)+
+      keys.map((key,j)=>'<g transform="translate('+(249+j*198)+' '+(y-51.5)+')">'+face(key,false)+'</g>').join('');
+    const controls=keys.map((key,j)=>({
+      type:'image',title:name+' 커튼 '+key.title,image:svg(184,103,face(key,true)),
+      style:{...paint(341+j*198,y,184),cursor:'pointer'},...noGesture,tap_action:command(key.verb,target)
+    }));
+    if(i===0)body+=text(221,y+8,21,'동시 제어','#a5c9db','end');
+    else{
+      controls.push(percent(target,name+' 커튼 열림',format(163,y,129,3.7,'#90f2dc')));
+      elements.push({type:'conditional',conditions:[{condition:'state',entity:target,state_not:ready(target).state}],
+        elements:[{type:'image',title:name+' 연결 대기',image:svg(134,56,text(67,37,22,'연결 대기','#ffcb89','middle')),
+          style:paint(167,y,134),tap_action:{action:'none'},...noGesture}]});
+    }
+    elements.push({type:'conditional',conditions,elements:controls});
+  }
+  view.cards=[{type:'picture-elements',image:svg(836,584,body),elements}];
+  return view;
+}
+
+export function curtainView(left,right){
+  curtainPair(left,right);
+  const {svg,rect,text,icon,pos}=artwork();
+  const bg='#0d1926';
   // Each key occupies 360 x 180 in the same 1200 x 400 coordinate space.
   const keyFace=({verb,title,path},live)=>{
     const stop=verb==='stop',ink=!live?'#96a9bf':stop?'#083137':'#e2f2ff';
@@ -151,7 +223,7 @@ export function curtainView(left,right){
   const footer=live=>'<rect width="1200" height="100" fill="'+bg+'"/>'+
     '<circle cx="50" cy="48" r="9" fill="'+(live?'#74ead5':'#ffca88')+'"/>'+
     text(78,59,32,live?'연결됨':'연결 대기',live?'#74ead5':'#ffca88')+
-    text(1164,59,30,live?'열기와 닫기는 확인 후 실행해요. 정지는 즉시 실행해요.':'연결되면 이 커튼의 버튼이 켜져요.','#b5c9df','end');
+    text(1164,59,30,live?'누르면 바로 실행됩니다.':'연결되면 이 커튼의 버튼이 켜져요.','#b5c9df','end');
   const side=(entity,name)=>{
     // The muted row is just artwork. Only a known, available state adds action targets.
     const base=svg(1200,400,'<rect width="1200" height="400" fill="'+bg+'"/>'+
@@ -162,17 +234,17 @@ export function curtainView(left,right){
     const commands=keys.map((key,i)=>({
       type:'image',title:name+' '+key.title,image:svg(360,180,keyFace(key,true)),
       style:{...pos(18+32*i,52.5,30),cursor:'pointer'},...noGesture,
-      tap_action:{action:'perform-action',perform_action:'cover.'+key.verb+'_cover',target:{entity_id:entity},
-        ...(key.verb==='stop'?{}:{confirmation:{text:name+'을 '+(key.verb==='open'?'열까요?':'닫을까요?')}})}
+      tap_action:command(key.verb,entity)
     }));
     return {type:'vertical-stack',cards:[
       {type:'picture-elements',image:base,elements:[
         {type:'state-label',entity,title:name+' 상태',style:{...pos(78,14,40),'text-align':'right',
           'font-size':'1.5vw','font-weight':'600',color:'#c8ddf1','white-space':'nowrap'},
           tap_action:{action:'more-info'},...noGesture},
-        {type:'conditional',conditions:[{condition:'state',entity,state:['open','closed','opening','closing']}],
+        {type:'conditional',conditions:[ready(entity)],
           elements:[...commands,{type:'image',image:svg(1200,100,footer(true)),title:name+' 연결됨',
-            style:pos(50,87.5,100),tap_action:{action:'none'},...noGesture}]}
+            style:pos(50,87.5,100),tap_action:{action:'none'},...noGesture},
+            percent(entity,name+' 열림',{...pos(45,14,23),'font-size':'1.85vw'})]}
       ]},
       {type:'history-graph',hours_to_show:6,entities:[{entity,name}]}
     ]};
@@ -182,9 +254,45 @@ export function curtainView(left,right){
       cards:[side(left,'왼쪽 커튼'),side(right,'오른쪽 커튼')]}]};
 }
 
+// One additional choice inside the existing, local-only TV automation.
+// Never serialize its trigger, secret, query, debug trace or account data.
+export function mediaSearchOption(remote){
+  if(typeof remote!=='string'||!/^remote\.[a-z0-9_]+$/.test(remote))throw Error('시청용 TV 리모컨 ID를 확인해 주세요.');
+  const target={entity_id:remote};
+  const activity="state_attr('"+remote+"','current_activity')";
+  const condition=value_template=>({condition:'template',value_template});
+  const send=command=>({action:'remote.send_command',target,data:{command}});
+  const links={youtube:'https://www.youtube.com/results?search_query=',ytmusic:'https://music.youtube.com/search?q=',netflix:'netflix://search?q='};
+  return {
+    alias:'앱별 검색과 검색창 입력',
+    conditions:[
+      condition("{{ trigger.json.key == 'media_search' and trigger.json.app in ['youtube','ytmusic','netflix'] "+
+        "and trigger.json.mode in ['tv','type'] and trigger.json.query is string "+
+        "and 0 < (trigger.json.query | trim | length) <= 100 and (trigger.json.query | length) <= 100 "+
+        "and not (trigger.json.query | regex_search('[\\x00-\\x1f\\x7f]')) }}"),
+      {condition:'state',entity_id:remote,state:'on'}
+    ],
+    sequence:[{
+      if:[condition("{{ trigger.json.mode == 'tv' }}")],
+      then:[
+        {if:[condition("{{ "+activity+" == 'com.google.android.backdrop' }}")],
+          then:[send('HOME'),{wait_template:"{{ "+activity+" != 'com.google.android.backdrop' }}",timeout:'00:00:03',continue_on_timeout:false}]},
+        {action:'remote.turn_on',target,data:{activity:'{{ '+JSON.stringify(links)+'[trigger.json.app] ~ (trigger.json.query | trim | urlencode) }}'}}
+      ],
+      else:[
+        condition('{% set pkg = '+activity+" %} {{ (trigger.json.app == 'netflix' and pkg == 'com.netflix.ninja') or "+
+          "(trigger.json.app in ['youtube','ytmusic'] and pkg in ['com.google.android.youtube.tv','com.google.android.youtube.tvmusic']) }}"),
+        send("{{ 'text:' ~ (trigger.json.query | trim) }}")
+      ]
+    }]
+  };
+}
+
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const [part,...args]=process.argv.slice(2);
   if(part==='curtains'&&args.length===2)console.log(JSON.stringify(curtainView(...args),null,2));
+  else if(part==='integrated'&&args.length===7)console.log(JSON.stringify(integratedConsole(...args),null,2));
+  else if(part==='search'&&args.length===1)console.log(JSON.stringify(mediaSearchOption(...args),null,2));
   else if(['view','automation','console'].includes(part)&&args.length===5)console.log(JSON.stringify(smartHomeConfig(...args)[part],null,2));
-  else throw Error('view|console|automation <온도> <습도> <움직임> <토글> <위치> 또는 curtains <왼쪽 커튼> <오른쪽 커튼>');
+  else throw Error('view|console|automation|integrated <온도> <습도> <움직임> <토글> <위치> [왼쪽 커튼 오른쪽 커튼] 또는 curtains <왼쪽 커튼> <오른쪽 커튼> 또는 search <시청용 리모컨>');
 }

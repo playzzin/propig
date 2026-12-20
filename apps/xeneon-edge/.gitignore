@@ -18,6 +18,9 @@ units.json
 selected.json
 smart-home.json
 smart-home.png
+purifier.json
+purifier-last.json*
+*.dpapi
 *-state.json
 check-layout.json
 calendar.json

@@ -36,7 +36,21 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart .curtain-tools small{color:#bbcee4;font-size:2.9vh;font-weight:500}
 #smart .curtain-tools button:after{content:"";width:1.7vh;height:1.7vh;border:solid var(--blue);border-width:0 .42vh .42vh 0;transform:rotate(-45deg);margin-left:auto}
 #smart:has(.curtain-tools:not([hidden])) .space.wide{grid-area:2/1/3/-1;align-self:start;height:56.15vh}
-#smart .tv{display:grid;grid-template-rows:18.5vh minmax(0,1fr);gap:2.2vh}
+#smart .tv{display:grid;grid-template-rows:13.9vh 10.5vh minmax(0,1fr);gap:1.85vh}
+#smart .tv .line{padding:1.3vh 2vh;gap:1.7vh}
+#smart .tv .mark{width:10vh;height:10vh}
+#smart .tv .device b{font-size:4.05vh}
+#smart .tv .meter strong{font-size:4.3vh}
+#smart .tv .meter i{margin-top:.75vh}
+#smart .find{display:flex;align-items:stretch;gap:1.1vh}
+#smart .find input,#smart .find select{font:600 3vh "Segoe UI","Malgun Gothic",sans-serif;color:#f2f7ff;border:1px solid #39516d;border-radius:2.2vh;background:#112032;padding:0 2.2vh}
+#smart .find input{flex:1;user-select:text}
+#smart .find input::placeholder{color:#a5bbd6;font-size:2.75vh}
+#smart .find select{width:33vh;background:#1b3047}
+#smart .find :is(input,select):focus{outline:.36vh solid var(--mint)}
+#smart .find button{font-size:3.05vh;padding:0 2.12vh;border-radius:2.15vh}
+#smart .find [data-find=tv]{color:#82ead9;background:#173c41;border-color:#396968}
+#smart .find button svg{width:3.7vh}
 #smart .line{gap:2.1vh;border:1px solid #30485e;border-radius:3vh;background:linear-gradient(112deg,#142f3d,#111e30 75%);padding:2.75vh 3vh}
 #smart .mark{display:grid;place-items:center;width:11.6vh;height:11.6vh;border-radius:3vh;color:var(--mint);background:#1c494e}
 #smart .mark svg,#smart .portrait svg{width:6.6vh;height:6.6vh}
@@ -79,8 +93,8 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart dialog img{image-rendering:pixelated;max-width:42vh;width:42vh;border-radius:1.4vh}
 #smart dialog footer{display:flex;gap:2vh;margin-top:3vh;height:11vh}
 #smart dialog button{flex:1}
-#smart .pageTabs{display:flex;margin-left:5vh;gap:.6vh;background:#0a1523;border:1px solid #304559;border-radius:2.4vh;padding:.6vh;height:100%}
-#smart .pageTabs button{font-size:3.2vh;gap:1.2vh;background:transparent;color:#b4c7dd;border:1px solid transparent;border-radius:1.8vh}
+#smart .pageTabs{display:flex;margin-left:2vh;gap:.55vh;background:#0a1523;border:1px solid #304559;border-radius:2.4vh;padding:.6vh;height:100%}
+#smart .pageTabs button{font-size:3.1vh;gap:1.15vh;background:transparent;color:#b4c7dd;border:1px solid transparent;border-radius:1.8vh;padding:0 2.05vh}
 #smart .pageTabs button[aria-pressed=true]{background:#203d4d;color:#9bf6e2;border-color:#356375}
 #smart .pageTabs button[aria-pressed=true] svg{color:var(--mint)}
 #smart .tools{display:grid;grid-template-columns:repeat(2,1fr);gap:2.2vh}
@@ -96,6 +110,25 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart .tools .device-note{margin:auto 0 0;padding:2.2vh 2.5vh;font-size:2.9vh;line-height:1.48;border:1px solid #395065;border-radius:2vh;background:#102335;color:#bbd4e7}
 #smart .tools .device-note b{color:#ffce94;margin-right:1vh}
 #smart .tools .device-note:not([hidden])+footer{margin-top:0}
+#smart .water{display:grid;grid-template-rows:13vh minmax(0,1fr) auto 11vh;gap:2vh}
+#smart .water .line{padding:1.75vh 3vh;gap:2vh}
+#smart .water .line svg{color:#89cfef;width:6vh;height:6vh}
+#smart .water .line b{font-size:4vh}
+#smart .water .line span{color:#ffc887;font-size:3vh}
+#smart .water .line .live{color:var(--mint)}
+#smart .water time{font-size:2.8vh;color:#afc8dc}
+#smart .water .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:1.7vh}
+#smart .water .tiles div{display:grid;align-content:center;gap:1.2vh;grid-column:span 2;padding:0 3.4vh;border-radius:2.8vh;background:linear-gradient(125deg,#1d334a,#152437);border:1px solid #314862}
+#smart .water .tiles div:nth-child(n+4){grid-column:span 3}
+#smart .tiles span{color:#bcd1e8;font-size:3.2vh}
+#smart .tiles strong{font-size:4.25vh;font-weight:650;letter-spacing:-.09vh;color:#eff8ff}
+#smart .water .tiles div:first-child strong{color:#95d7ff}
+#smart .water .tiles div:nth-child(2) strong{color:#ffb89d}
+#smart .water .tiles div:nth-child(3) strong{color:var(--mint)}
+#smart .water p{margin:0 1vh;color:#c0d1e7;font-size:2.92vh;line-height:1.5;font-weight:500;word-break:keep-all}
+#smart .water footer{display:flex;gap:1.65vh}
+#smart .water footer button{flex:1;font-size:3.14vh}
+#smart .water footer .primary{background:#75ead6;color:#0a3037}
 @media (prefers-reduced-motion:reduce){#smart button,#smart .meter i:after{transition:none}}
 </style>
 <template id="iot-template">
@@ -106,7 +139,8 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   <div class="stamp"><b></b><span></span></div>
   <div class="pageTabs" role="group" aria-label="우리 집 메뉴">
    <button data-page="tv" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8"/></svg>TV 리모컨</button>
-   <button data-page="devices" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>커튼 · 정수기</button>
+   <button data-page="water" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>정수기</button>
+   <button data-page="devices" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>기기 관리</button>
    <button data-page="assistant" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>Skydive</button>
   </div>
   <div class="viewtitle" hidden><svg viewBox="0 0 24 24"><path d="M2 3h20M4 3v18h4l-1-8q4-2 4-10m9 0v18h-4l1-8q-4-2-4-10M4 13h3m10 0h3"/></svg>좌우 커튼</div>
@@ -132,11 +166,34 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <button data-act="remote" hidden>PC 리모컨 열기</button>
    <button data-act="power" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10 M6 5a9 9 0 1 0 12 0"/></svg>TV 전원</button>
   </div>
+  <form class="find" autocomplete="off" role="search" aria-label="영상과 음악 검색">
+   <select aria-label="검색 서비스"><option value="youtube">YouTube</option><option value="ytmusic">YouTube Music</option><option value="netflix">넷플릭스</option></select>
+   <input type="search" maxlength="100" enterkeyhint="search" aria-label="검색어" placeholder="제목, 가수, 음악 검색" spellcheck="false">
+   <button type="submit" data-find="tv"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 6 6"/></svg>TV 검색</button>
+   <button type="button" data-find="type" title="선택한 TV 앱에서 검색창을 먼저 연 뒤 누르세요.">TV 검색창 입력</button>
+   <button type="button" data-find="web">PC 검색</button>
+  </form>
   <div class="controls"><div class="pad"></div><div class="playback"><div class="sound"></div><div class="media"></div></div></div>
   <dialog aria-labelledby="confirm-title">
    <b id="confirm-title"></b><p></p><img hidden alt="갤럭시 TV 리모컨 연결용 QR">
    <footer><button data-act="cancel" autofocus>취소</button><button data-act="confirm-power">전원 전환</button></footer>
   </dialog>
+ </section>
+ <section hidden class="water" data-pane="water" aria-label="정수기 상태">
+  <div class="line"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>
+   <b>SK매직 직수 얼음정수기</b><span class="rest" role="status"></span><time></time>
+  </div>
+  <div class="tiles">
+   <div><span>냉수</span><strong data-water="cold">—</strong></div>
+   <div><span>온수</span><strong data-water="hot">—</strong></div>
+   <div><span>얼음</span><strong data-water="ice">—</strong></div>
+   <div><span>코크 UV 관리까지</span><strong data-water="nozzle">—</strong></div>
+   <div><span>아이스룸 UV 관리까지</span><strong data-water="chamber">—</strong></div>
+  </div>
+  <p></p>
+  <footer><button class="primary" data-act="water-open">상태 불러오기</button><button data-act="water-controls">갤럭시 제품작동</button>
+   <button data-act="water-stats">사용통계 열기</button><button data-act="water-poll">새로고침</button>
+   <button data-page="devices" aria-label="정수기 연결 방법">연결 방법</button></footer>
  </section>
  <section hidden class="tools" data-pane="devices" aria-label="기기 연결">
   <article>
@@ -144,15 +201,15 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <h2>커튼</h2>
    <p class="pairing">처음 한 번은 휴대폰 앱의 ‘나 → 설정 → 계정 및 보안’에서 사용자 코드를 찾아 PC에 입력하고 QR을 스캔하세요.</p>
    <p class="pairing">등록 후에는 ‘연결된 기기’에서 좌우 커튼을 따로 확인하세요. 블루투스 전용 커튼에는 게이트웨이가 필요해요.</p>
-   <p hidden class="paired">왼쪽과 오른쪽을 따로 조절할 수 있어요. 열기와 닫기는 확인 후 실행하고, 정지는 바로 실행해요.</p>
+   <p hidden class="paired">TV 옆에서 양쪽을 함께 또는 따로 조절하세요. 열기·정지·닫기는 누르면 바로 실행돼요.</p>
    <p hidden class="paired device-note"><b>연결 대기</b> 회색 버튼은 연결되면 켜져요. 계속 회색이면 ‘연결된 기기’에서 상태를 확인하세요.</p>
    <footer><button class="primary" data-act="tuya">Tuya 연결</button><button class="primary" data-act="curtains" hidden>좌우 커튼 제어</button><button data-act="covers">연결된 기기</button></footer>
   </article>
   <article>
    <div class="lead"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>SK인텔릭스 서비스</div>
    <h2>SK 정수기</h2>
-   <p>갤럭시와 연결한 PC에서 ‘SK인텔릭스 서비스 → IoT’로 들어가면 휴대폰에 등록한 정수기를 확인할 수 있어요.</p>
-   <p>보호된 화면은 갤럭시에서 직접 확인하세요. 출수와 온수 설정은 자동으로 변경하지 않아요.</p>
+   <p>갤럭시의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 열어 두세요.</p>
+   <p>연결된 갤럭시에서 확인한 값은 상단 ‘정수기’에 표시돼요. 잠기면 갱신이 멈춰요.</p>
    <footer><button data-act="phone" class="primary">휴대폰과 연결</button><button data-act="purifier">갤럭시 QR</button></footer>
   </article>
  </section>
@@ -187,7 +244,7 @@ function mountSmartHome(container,send){
  function selectPane(name,history=false){
    pane=name;
    $('.pageTabs').hidden=history;
-   for(const b of root.querySelectorAll('[data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===name));
+   for(const b of root.querySelectorAll('.pageTabs [data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===name));
    for(const el of root.querySelectorAll('[data-pane]'))el.hidden=history||el.dataset.pane!==name;
  }
  const date=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long'});
@@ -204,6 +261,29 @@ function mountSmartHome(container,send){
    netflix:'M5 2h4.4l5.3 11.3V2H19v20l-4.5-.55L9.3 10.2v11.25L5 22Z',
    youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z'};
  const $=s=>root.querySelector(s),act=k=>$('[data-act="'+k+'"]');
+ function waterStatus(data){
+   const w=data.water,s=w?.sample;
+   const stamp=s&&new Date(s.observed),age=stamp?Date.now()-stamp.getTime():Infinity;
+   const live=w?.state==='live'&&age>=-2000&&age<45000;
+   const showSample=age>=-2000&&age<86400000;
+   const hints={
+     locked:'갤럭시 잠금을 풀고 정수기 상태표시를 열어 주세요.',
+     usb:'설정한 갤럭시를 이 PC에 다시 연결하세요.',
+     binding:'갤럭시 연결 도구가 변경됐어요. 이 PC의 연결 설정을 확인하세요.',
+     detail:'갤럭시에서 정수기 화면을 확인하세요. 상태를 다시 보려면 ‘상태 불러오기’를 누르세요.',
+     open:'갤럭시의 SK인텔릭스 서비스에서 로그인 후 IoT → 정수기 → 상태표시를 열어 주세요.',
+     retry:'갤럭시에서 SK 앱이 열려 있는지 확인하고 다시 시도하세요.'
+   };
+   const status=$('.water .line span');
+   status.classList.toggle('live',live);
+   status.textContent=live?'갤럭시 연결됨':w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':'연결 대기';
+   $('.water time').textContent=showSample?'최근 확인 '+stamp.toLocaleTimeString('ko-KR',{hour12:false}):'';
+   for(const el of root.querySelectorAll('[data-water]'))el.textContent=showSample?s[el.dataset.water]||'—':'—';
+   $('.water p').textContent=live?'갤럭시의 상태표시를 약 30초마다 읽어요. 온도는 앱이 제공할 때만 표시돼요.':
+     !w?'이 PC에서 갤럭시 연결을 설정하세요. 정수기는 SK인텔릭스 서비스 앱에서 관리할 수 있어요.':
+     (hints[w.state]||'연결된 갤럭시에서 정수기 상태를 확인하고 있어요.')+(showSample?' 표시된 값은 마지막 확인 기준입니다.':'');
+   for(const button of root.querySelectorAll('.water [data-act]'))button.disabled=!w||w.reading;
+ }
  function showClock(){
    clearTimeout(timeout);root=null;container.replaceChildren();clock=mountExtra(container,10);
    const back=document.createElement('button');back.className='iot-back';back.textContent='← 우리 집';
@@ -223,6 +303,18 @@ function mountSmartHome(container,send){
      }
    }
    const dialog=$('dialog');
+   const form=$('.find'),input=$('.find input'),service=$('.find select');
+   function find(target){
+     if(!input.value.trim()){input.focus();return}
+     if(!form.querySelector('[data-find="'+target+'"]').disabled)
+       send('iot:find:'+target+':'+service.value+':'+input.value.trim());
+   }
+   form.onsubmit=e=>{e.preventDefault();if(e.isTrusted)find('tv')};
+   form.onclick=e=>{
+     const dest=e.target.closest('[data-find]')?.dataset.find;
+     if(dest&&dest!=='tv'&&e.isTrusted)find(dest);
+   };
+   service.onchange=()=>{input.placeholder=service.value==='netflix'?'영화, 시리즈 검색':'제목, 가수, 음악 검색';input.focus()};
    const purifier=$('dialog.purifier');
    purifier.onclose=()=>clearTimeout(timeout);
    function dismiss(){clearTimeout(timeout);dialog.close();if(!act('confirm-power').hidden)send('iot:cancel')}
@@ -282,12 +374,14 @@ function mountSmartHome(container,send){
    act('skydive').disabled=!data.skydive;
    $('[data-assist]').textContent=data.skydive?'공유할 화면을 확인한 다음 Skydive에서 직접 연결을 시작하세요.':'바탕화면의 Skydive (Freefall) 바로가기를 확인해 주세요.';
    const t=data.tv,v=parseFloat(t?.volume),on=t?.status==='on',sound=on||t?.status==='cast';
+   waterStatus(data);
+   for(const b of root.querySelectorAll('.find [data-find]:not([data-find=web])'))b.disabled=!data.search||!on||!!data.searching;
    const volume=sound&&Number.isFinite(v)&&v>=0&&v<=1?Math.round(v*100)+'%':null;
    $('.status').classList.toggle('on',sound);
    $('.status').textContent=!data.tvEnabled?'연결 전':on?'켜짐':sound?'음량 연결됨':t?.status==='off'?'꺼짐':'상태 확인 필요';
    $('.meter span').textContent=sound&&t.muted?'음소거':'음량';
    $('.meter strong').textContent=volume??'—';$('.meter i').style.setProperty('--level',volume??'0%');
-   $('time').textContent=sound&&t.updated?new Date(t.updated).toTimeString().slice(0,8):'';
+   $('.meter time').textContent=sound&&t.updated?new Date(t.updated).toTimeString().slice(0,8):'';
    act('mute').setAttribute('aria-pressed',String(!!(sound&&t.muted)));
    for(const b of root.querySelectorAll('.controls button'))b.disabled=!data.tvEnabled||!(b.closest('.sound')?sound:on);
    act('power').hidden=!data.canPower;act('power').disabled=!data.tvEnabled||!['on','off','unknown'].includes(t?.status);
