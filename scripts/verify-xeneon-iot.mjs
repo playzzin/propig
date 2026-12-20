@@ -201,6 +201,35 @@ try{
         nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight).map(e=>e.tagName));
       assert.deepEqual(overflow,[],name+' '+size[0]);
     }
+    const google={...withWater,googleHome:true,water:{...withWater.water,pc:true}};
+    await send(google);
+    assert.equal(await key('google-routines').isVisible(),true);
+    assert.deepEqual(await page.locator('#smart [data-pane=robot] :is(article,button):visible').evaluateAll(nodes=>
+      nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight)
+        .map(e=>e.tagName)),[],'Google Home '+size[0]);
+    for(const googleDevices of [true,false]){
+      await send({...google,history:true,vacuumView:true,googleView:true,googleDevices});
+      await checkHeader();
+      assert.equal(await key('google-switch').innerText(),googleDevices?'X1 조작':'기기 상태');
+      assert.equal(await key('x1-start').isVisible(),!googleDevices);
+      if(!googleDevices){
+        assert.ok(await key('x1-start').isDisabled());
+        const bounds=await page.locator('#smart .vacuum-tools :is(button,output)').evaluateAll(nodes=>nodes.map(n=>{
+          const box=n.getBoundingClientRect();
+          return box.top>=.16*innerHeight-1&&box.bottom<=.34*innerHeight&&box.left>=0&&box.right<=innerWidth&&
+            n.scrollWidth<=n.clientWidth+1&&n.scrollHeight<=n.clientHeight+1;
+        }));
+        assert.deepEqual(bounds,[true,true,true,true],'direct controls '+size[0]);
+        assert.ok(Math.abs((await page.locator('#smart .space').boundingBox()).y-size[1]*.34)<1);
+        await send({...google,history:true,vacuumView:true,googleView:true,vacuumPhone:true,robot:{state:'ready',ready:true}});
+        await checkHeader();
+        assert.equal(await key('x1-phone').innerText(),'앱 원위치');
+        assert.ok((await page.locator('#smart .space').boundingBox()).width<size[0]-.63*size[1]);
+        assert.deepEqual(await page.locator('.vacuum-tools :is(button,output)').evaluateAll(nodes=>nodes
+          .filter(n=>n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1).map(n=>n.tagName)),[]);
+      }
+    }
+    await send(google);
     await tab('devices').tap();
     assert.equal(await key('water-client').isVisible(),true);
     assert.equal(await key('phone').isVisible(),false);
@@ -291,7 +320,55 @@ try{
   console.log('PASS TV search ×3, web fallback, SK status, offline and stale checks');
   await tab('robot').tap();await send({...live,configured:false});
   assert.ok(await key('vacuum').isDisabled()&&await key('ecovacs').isDisabled());
+  assert.equal(await key('google-routines').isVisible(),false);
+  const linked={...live,googleHome:true};
+  const googleView={...linked,history:true,vacuumView:true,googleView:true};
+  const beforeGoogle=await calls();
+  await send({...linked,state:'opening'});
+  assert.ok(await key('google-devices').isDisabled()&&await key('google-routines').isDisabled());
+  await send(linked);
+  assert.ok(await key('vacuum').isVisible()&&await key('ecovacs').isVisible());
+  assert.deepEqual(await calls(),beforeGoogle,'selecting the pane cannot activate a routine');
+  await key('google-routines').tap();await send(googleView);
+  await key('google-switch').tap();await send({...googleView,googleDevices:true});
+  assert.match(await page.locator('#smart .viewtitle').innerText(),/타일을 누르면 작동/);
+  await key('google-switch').tap();await send(googleView);
+  await key('history').tap();await send(linked);
+  await key('google-devices').tap();await send({...googleView,googleDevices:true});
+  await key('history').tap();await send(live);
+  assert.deepEqual((await calls()).slice(beforeGoogle.length),['iot:google-routines','iot:google-devices','iot:google-routines',
+    'iot:history','iot:google-devices','iot:history']);
+  assert.equal(await key('google-devices').isVisible(),false);
+  await send(linked);
+  await tab('robot').tap();assert.equal(await current(),'iot:google-routines');
+  const quick={...googleView,robot:{state:'ready',ready:true}};
+  await send(quick);
+  await key('x1-phone').tap();assert.equal(await current(),'iot:x1-phone');
+  await send({...quick,phoneCheck:'open'});
+  assert.match(await page.locator('.vacuum-tools output small').innerText(),/ECOVACS HOME/);
+  for(const command of ['x1-start','x1-pause','x1-dock']){
+    await send(quick);
+    const count=(await calls()).length;
+    await key(command).evaluate(e=>e.click());
+    assert.equal((await calls()).length,count,'scripted input ignored');
+    await key(command).tap();
+    assert.equal(await current(),'iot:'+command);
+    assert.ok(await key(command).isDisabled());
+    await send({...googleView,robot:{state:'sending',busy:true,ready:true}});
+    assert.ok(await key('x1-start').isDisabled());
+    await send({...googleView,robot:{state:'sent',ready:true,action:'iot:'+command}});
+    assert.match(await page.locator('#smart .vacuum-tools output b').innerText(),/요청을 보냈어요/);
+    assert.equal((await calls()).length,count+1);
+  }
+  await send({...googleView,robot:{state:'names'}});
+  assert.ok(await key('x1-start').isDisabled());
+  await send({...quick,state:'closed'});
+  assert.ok(await key('x1-dock').isDisabled());
+  assert.match(await page.locator('.vacuum-tools output b').innerText(),/닫혔어요/);
+  await send(live);
+  console.log('PASS Google Home touch, untrusted input, duplicate guards, 4 scales and HA fallback');
   await send({...live,history:true,vacuumView:true});
+  assert.equal(await key('google-switch').isVisible(),false);
   assert.equal(await page.locator('#smart .viewtitle').innerText(),'로봇청소기');
   assert.ok(!await key('curtain-status').isVisible()&&!await key('frame').isVisible());
   await key('history').tap();assert.equal(await current(),'iot:history');

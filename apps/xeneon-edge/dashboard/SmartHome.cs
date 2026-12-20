@@ -13,13 +13,14 @@ sealed class SmartHome : IDisposable
     readonly string tvDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HomeAssistant-9950X","GeuttunTV");
     readonly string? art,qr;
     readonly bool tvEnabled,console,curtains;
-    bool active,clock,disposed,sendArt,history,busy=false;
+    bool active,clock,disposed,sendArt,busy=false;
+    bool history=>sensors?.Expanded??false;
     string? lastKey;
     long lastCommand,powerRequested;
     string TvExe=>Path.Combine(tvDir,"Run","GeuttunTV.exe");
     static readonly string Skydive=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Skydive (Freefall).lnk");
     long lastLaunch;
-    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null);
+    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,string? GoogleHomeId=null);
     readonly Purifier water=new(Program.DataFolder);
     readonly string? searchAdapter;
     readonly CancellationTokenSource lifetime=new();
@@ -40,7 +41,9 @@ sealed class SmartHome : IDisposable
     const bool CanPower=false;
 #endif
     public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
-        panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
+        panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,googleView=sensors?.GoogleView??false,
+        googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
+        vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,phoneTouch=sensors?.Phone.ReceivesTouch??false,
         purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
     public SmartHome(Form owner,Action<string> send)
     {
@@ -52,7 +55,7 @@ sealed class SmartHome : IDisposable
             if(config==null||!ValidOrigin(config.Origin,out var origin))return;
             console=config.Console;
             curtains=config.Curtains;
-            sensors=new HomeSurface(owner,origin!,Refresh,console,config.VacuumDevice);
+            sensors=new HomeSurface(owner,origin!,Refresh,console,config.VacuumDevice,config.GoogleHomeId);
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
             if(tvEnabled&&CanPower&&!string.IsNullOrWhiteSpace(config.SearchAdapter))searchAdapter=config.SearchAdapter;
             art=Artwork(Path.Combine(Program.DataFolder,"smart-home.png"));
@@ -108,6 +111,8 @@ sealed class SmartHome : IDisposable
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
             water=water.Enabled?new {state=waterState,pc=water.IsDesktop,sample=water.Last,reading=waterRead!=null}:null,
             search=searchAdapter!=null,searching=Transmitting,watch=tvEnabled&&CanPower,
+            googleHome=sensors?.HasGoogleHome??false,googleView=sensors?.GoogleView??false,googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,
+            vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
         sendArt=false;
@@ -125,9 +130,27 @@ sealed class SmartHome : IDisposable
             return;
         }
         if(command=="iot:refresh"){sensors?.Retry();Refresh();return;}
-        if((command=="iot:history"||!history&&(command=="iot:curtains"&&curtains||command=="iot:vacuum"))&&sensors!=null){
+        if(command=="iot:x1-phone"){
+            if(sensors is {GoogleRoutines:true}&&dashboard.Visible&&dashboard.WindowState==FormWindowState.Normal)
+                _=ToggleVacuumPhone(sensors);
+            return;
+        }
+        if(command is "iot:x1-start" or "iot:x1-pause" or "iot:x1-dock"){
+            if(sensors is {GoogleRoutines:true,State:"attached"}&&dashboard.Visible&&dashboard.WindowState==FormWindowState.Normal)
+                sensors.Robot.Press(command);
+            return;
+        }
+        HomePage? destination=command switch{
+            "iot:history"=>history?HomePage.Overview:HomePage.History,
+            "iot:curtains" when !history&&curtains=>HomePage.Curtains,
+            "iot:vacuum" when !history=>HomePage.Vacuum,
+            "iot:google-routines" when !history||sensors is {GoogleView:true}=>HomePage.GoogleRoutines,
+            "iot:google-devices" when !history||sensors is {GoogleView:true}=>HomePage.GoogleDevices,
+            _=>null
+        };
+        if(destination.HasValue&&sensors!=null){
             powerRequested=0;
-            if(sensors.SetHistory(!history,command=="iot:curtains",command=="iot:vacuum"))history=!history;
+            sensors.Navigate(destination.Value);
             Refresh();return;
         }
         if(history&&!(command=="iot:curtain-status"&&sensors is {Curtains:true,CompactApplied:true}))return;
@@ -175,6 +198,10 @@ sealed class SmartHome : IDisposable
             return;
         }
         TvCommand(key);
+    }
+    async Task ToggleVacuumPhone(HomeSurface surface){
+        await surface.Phone.Toggle(dashboard.RectangleToScreen(dashboard.ClientRectangle));
+        if(!disposed&&active)Refresh();
     }
     void RoomCommand(string key){
         if(room==null||disposed)return;

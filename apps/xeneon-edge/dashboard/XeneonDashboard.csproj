@@ -25,6 +25,8 @@
     <EmbeddedResource Include=".local/TV/controls.json" LogicalName="keys" />
   </ItemGroup>
   <ItemGroup>
+    <!-- UI Automation for the dashboard-owned Google Home window. Uses the installed Windows desktop runtime. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Compile Include="../ConversationLinks.cs" Link="ConversationLinks.cs" />
     <Compile Include="../home/HomeBoard.cs;../home/PlannerSync.cs;../home/Reminders.cs" Link="Home/%(Filename)%(Extension)" />
     <Compile Include="$(SurfaceDir)/DisplayProfile.g.cs" />

@@ -4,15 +4,20 @@ using System.Text;
 
 namespace XeneonDashboard;
 
-// The signed-in browser owns the HA session. No cookie access, debugger connection
+enum HomePage { Overview,History,Curtains,Vacuum,GoogleRoutines,GoogleDevices }
+
+// The signed-in browser owns both sessions. No cookie access, debugger connection
 // or password prompt inside the dashboard. Claim ONLY the window we just created.
-sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,string? vacuumDevice) : IDisposable
+sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,string? vacuumDevice,string? googleHomeId) : IDisposable
 {
     static readonly string Browser=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         "Google","Chrome","Application","chrome.exe");
     readonly string mark="XeneonSensors-"+Guid.NewGuid().ToString("N");
     nint window;
-    bool wanted,opening,disposed,history,curtains,fullFrame;
+    bool wanted,opening,disposed,fullFrame;
+    HomePage page;
+    public bool Expanded=>page!=HomePage.Overview;
+    bool curtains=>page==HomePage.Curtains;
     Rectangle? clipped;
     Panel? viewport;
     nint originalStyle;
@@ -20,11 +25,21 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     bool Docked=>viewport is {IsDisposed:false,IsHandleCreated:true}&&GetParent(window)==viewport.Handle;
     public bool Curtains=>curtains;
     public bool FullFrame=>fullFrame;
-    public bool Vacuum {get;private set;}
+    public bool GoogleView=>page is HomePage.GoogleRoutines or HomePage.GoogleDevices;
+    public bool GoogleDevices=>page==HomePage.GoogleDevices;
+    public bool GoogleRoutines=>page==HomePage.GoogleRoutines;
+    public VacuumControls Robot {get;}=new(changed);
+    public VacuumPhone Phone {get;}=new();
+    public bool Vacuum=>page==HomePage.Vacuum||GoogleView;
+    // An optional local household identifier, never a URL, command or credential.
+    public bool HasGoogleHome {get;}=googleHomeId is {Length:66}&&googleHomeId.StartsWith("1-",StringComparison.Ordinal)
+        &&googleHomeId.AsSpan(2).IndexOfAnyExcept("0123456789abcdef")<0;
     // Chrome already owns the HA session. Only accept an HA registry ID, never a URL from a profile.
     readonly string vacuumPath=vacuumDevice is {Length:32}&&vacuumDevice.All(char.IsAsciiHexDigit)
         ?"/config/devices/device/"+vacuumDevice:"/config/integrations/integration/ecovacs";
-    Uri Target=>new(origin,Vacuum?vacuumPath:curtains?"/home-sensors/curtains":console&&!history?"/home-sensors/console":"/home-sensors/ten");
+    Uri Target=>GoogleView
+        ?new Uri($"https://home.google.com/home/{googleHomeId}/{(GoogleDevices?"devices":"automations")}")
+        :new Uri(origin,Vacuum?vacuumPath:curtains?"/home-sensors/curtains":console&&!Expanded?"/home-sensors/console":"/home-sensors/ten");
     // Skydive can see the primary monitor only. These are ordinary user-facing
     // pages, separate from the owned sensor panel and its lifecycle.
     public bool OpenOnPrimary(string page){
@@ -67,7 +82,8 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
             bool PanelAt(int x)=>DisplayLayer.Within(window,visible.Left+x,visible.Top+visible.Height/2);
             return new {p.X,p.Y,visible.Width,visible.Height,aligned=visible==b,
                 chromeInset=clipped?.Top,renderTop=ContentInsets()?.Top,docked=Docked,
-                header=HostAt(155,55)&&HostAt(795,55)&&HostAt(920,55)&&HostAt(2020,55)&&HostAt(2440,55),
+                header=HostAt(155,55)&&HostAt(795,55)&&HostAt(920,55)&&HostAt(2020,55)&&HostAt(Phone.Visible?1950:2440,55),
+                vacuumBar=GoogleRoutines?(bool?)(HostAt(435,165)&&HostAt(1020,165)&&HostAt(1580,165)):null,
                 content=PanelAt(visible.Width/4)&&PanelAt(3*visible.Width/4),
                 bottom=DisplayLayer.Within(window,visible.Right-60,visible.Bottom-52),
                 footer=curtains&&CompactApplied?(bool?)(HostAt(720,612)&&HostAt(1930,612)):null};
@@ -78,12 +94,13 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
         var b=owner.RectangleToScreen(owner.ClientRectangle);
         int X(double f)=>b.Left+(int)Math.Round(b.Height*f/100);
         int Y(double f)=>b.Top+(int)Math.Round(b.Height*f/100);
-        return Rectangle.FromLTRB(X(16),Y(16),history?b.Right-(int)Math.Round(b.Height*.034):X(132),Y(97));
+        int right=b.Right-(int)Math.Round(b.Height*.034)-(Phone.Visible?454:0);
+        return Rectangle.FromLTRB(X(16),Y(GoogleRoutines?34:16),Expanded?right:X(132),Y(97));
     }
     // Only our signed-in panel has known insets. Login, errors and the history
     // editor retain the normal browser frame. The user can also reveal it directly.
     bool Compact(Rectangle b){
-        if(fullFrame||!console||history&&!curtains||owner.DeviceDpi!=96)return false;
+        if(fullFrame||!console||Expanded&&!curtains||owner.DeviceDpi!=96)return false;
         if(curtains?b.Width is <2400 or >2440:b.Width is <815 or >851)return false;
         var title=new StringBuilder(256);
         return GetWindowText(window,title,title.Capacity)>0&&
@@ -183,6 +200,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     }
     public void Fit()
     {
+        if(owner.IsHandleCreated)Phone.Check(owner.Handle);
         if(!Bound){RestoreFrame();return;}
         if(!wanted||!owner.Visible||owner.WindowState!=FormWindowState.Normal)return;
         var b=Surface();
@@ -211,10 +229,18 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     public void Show(){
         if(disposed)return;
         wanted=true;
-        if(Bound){ShowWindowAsync(window,4);Fit();return;}
+        if(Bound){ShowWindowAsync(window,4);Fit();BindRobot();return;}
         if(!opening)Open();
     }
+    void BindRobot(){
+        if(!GoogleRoutines||!wanted||!Bound)return;
+        var h=window;
+        var parent=owner.Handle;
+        Robot.Attach(h,Target.AbsoluteUri,()=>GetProp(h,mark)==parent&&GetWindow(h,4)==parent&&IsWindowVisible(h));
+    }
     public void Hide(){
+        Phone.Restore();
+        Robot.Detach();
         wanted=false;
         viewport?.Hide();
         if(Bound)ShowWindowAsync(window,0);
@@ -224,18 +250,19 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
         CloseWindow();
         Show();
     }
-    public bool SetHistory(bool enabled,bool showCurtains=false,bool showVacuum=false){
-        if(opening||disposed||showCurtains&&showVacuum)return false;
-        bool navigate=console||curtains||showCurtains||Vacuum||showVacuum;
-        history=enabled;
-        Vacuum=enabled&&showVacuum;
-        curtains=enabled&&showCurtains;
+    public void Navigate(HomePage next){
+        if(opening||disposed||page==next)return;
+        if(!HasGoogleHome&&next is HomePage.GoogleRoutines or HomePage.GoogleDevices)return;
+        // Overview and sensor history can share a document on a non-console setup.
+        bool navigate=console||curtains||Vacuum||next is not (HomePage.Overview or HomePage.History);
+        page=next;
         fullFrame=false;
         if(navigate){CloseWindow();Show();}
         else Fit();
-        return true;
     }
     void CloseWindow(){
+        Phone.Restore();
+        Robot.Detach();
         RestoreFrame();
         if(Bound){
             RemoveProp(window,mark);
@@ -266,7 +293,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
                 <!doctype html><html lang="ko"><meta charset="utf-8"><title>{tag}</title>
                 <meta name="referrer" content="no-referrer">
                 <meta http-equiv="refresh" content="2;url={Target.AbsoluteUri}">
-                <body style="background:#101c26;color:#a5ebda;display:grid;place-content:center;height:90vh;font:600 24px Malgun Gothic">우리 집 센서를 연결하고 있어요.</body>
+                <body style="background:#101c26;color:#a5ebda;display:grid;place-content:center;height:90vh;font:600 24px Malgun Gothic">{(GoogleView?"Google Home을 열고 있어요.":"우리 집 센서를 연결하고 있어요.")}</body>
                 """);
             var box=Surface();
             var launch=new ProcessStartInfo(Browser){UseShellExecute=false};
@@ -285,7 +312,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
                 dockFailed=false;
                 clipped=null;
                 SetWindowLongPtr(window,-8,owner.Handle);
-                if(!wanted)Hide();else Fit();
+                if(!wanted)Hide();else {Fit();BindRobot();}
                 return;
             }
             error="window";

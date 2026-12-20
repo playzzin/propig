@@ -31,6 +31,20 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart .space.wide{grid-column:1/-1}
 #smart .space[aria-hidden=true]>*{visibility:hidden}
 #smart .space[aria-hidden=true]{background:none;box-shadow:none}
+#smart:has(.vacuum-tools:not([hidden])){grid-template-rows:10vh 15vh minmax(0,1fr)}
+#smart.phone-side{padding-right:66.456vh}
+#smart.phone-side .stamp{display:none}
+#smart.phone-side .viewtitle{font-size:3.1vh}
+#smart.phone-side header button{font-size:3.05vh;padding-inline:2vh}
+#smart button[data-act=x1-phone]{color:#b5ffef;border-color:#32766e}
+#smart .vacuum-tools{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr) 1.28fr;gap:1.8vh}
+#smart .vacuum-tools button{gap:2.3vh;background:linear-gradient(130deg,#203650,#162638);border-radius:2.5vh;font-size:4.1vh}
+#smart .vacuum-tools svg{width:5.8vh;height:5.8vh;color:#a9caff}
+#smart .vacuum-tools [data-act=x1-start]{background:linear-gradient(120deg,#83f4dc,#53d4ce);border-color:#85f7df;color:#072d32}
+#smart .vacuum-tools [data-act=x1-start] svg{color:inherit;fill:currentColor;stroke:none}
+#smart .vacuum-tools [data-act=x1-pause] svg{color:#ffcf89}
+#smart .vacuum-tools output{display:flex;flex-direction:column;justify-content:center;gap:.85vh;font-size:3.3vh;padding-left:2.2vh}
+#smart .vacuum-tools output small{color:#b5c9df;font-size:2.85vh;font-weight:500;word-break:keep-all}
 #smart .curtain-tools{grid-area:2/1/3/-1;align-self:end;display:grid;grid-template-columns:1fr 1fr;gap:1.4vh;height:22vh}
 #smart .curtain-tools button{padding:0 4vh;gap:3vh;justify-content:flex-start;text-align:left;background:linear-gradient(115deg,#1b3046,#132236);border-radius:2.8vh}
 #smart .curtain-tools svg{color:var(--mint);width:6vh;height:6vh}
@@ -148,10 +162,18 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   </div>
   <div class="viewtitle" hidden><svg viewBox="0 0 24 24"><path d="M2 3h20M4 3v18h4l-1-8q4-2 4-10m9 0v18h-4l1-8q-4-2-4-10M4 13h3m10 0h3"/></svg>좌우 커튼</div>
   <button class="rest" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 2 6-8"/></svg><span>센서 기록</span></button>
+  <button hidden data-act="x1-phone"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><span>에코백스 앱</span></button>
+  <button hidden data-act="google-switch"><svg viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg><span>기기 상태</span></button>
   <button hidden data-act="frame"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg><span>전체 보기</span></button>
   <button data-act="refresh"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20.5 10A9 9 0 0 0 4 7M3.5 14A9 9 0 0 0 20 17"/></svg><span>센서 다시 연결</span></button>
   <button data-act="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>세계 시계</button>
  </header>
+ <div class="vacuum-tools" hidden role="group" aria-label="X1 바로 조작">
+  <button data-act="x1-start" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg>청소 시작</button>
+  <button data-act="x1-pause" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>일시정지</button>
+  <button data-act="x1-dock" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v10H3zM13 9l-3 5h4l-2 3"/></svg>충전 복귀</button>
+  <output aria-live="polite"><b></b><small></small></output>
+ </div>
  <div class="curtain-tools" hidden>
   <button data-act="records"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 2 6-8"/></svg><strong>최근 6시간 기록<small>왼쪽과 오른쪽 커튼의 상태 변화를 확인해요.</small></strong></button>
   <button data-act="curtain-status"><svg viewBox="0 0 24 24"><path d="M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg><strong>Tuya 연결 상태<small>주 모니터에서 연결된 기기를 확인해요.</small></strong></button>
@@ -199,7 +221,14 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <button data-page="devices" aria-label="정수기 연결 방법">연결 방법</button></footer>
  </section>
  <section hidden class="tools" data-pane="robot" aria-label="로봇청소기">
-  <article>
+  <article data-google-home hidden>
+   <div class="lead"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="8" r="2"/><path d="M3 14h18M10 18h4"/></svg>Google Home</div>
+   <h2>에코백스 X1</h2>
+   <p>‘X1 조작’에서 청소 시작, 일시정지, 충전 복귀를 바로 누르세요. 일시정지는 가족실 Nest를 통해 요청해요.</p>
+   <p class="device-note"><b>기기 상태</b>청소기 타일을 누르면 바로 작동해요. 상태만 볼 때는 글자만 확인하세요.</p>
+   <footer><button class="primary" data-act="google-routines">X1 조작</button><button data-act="google-devices">기기 상태</button></footer>
+  </article>
+  <article data-vacuum-local>
    <div class="lead"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="8" r="2"/><path d="M3 14h18M10 18h4"/></svg>ECOVACS HOME</div>
    <h2>디봇 X1</h2>
    <p>연결된 청소기를 열어 배터리와 충전 상태를 확인하세요. 사용할 수 있는 기능은 기기에 따라 달라요.</p>
@@ -207,11 +236,12 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <footer><button class="primary" data-act="vacuum">내 청소기 보기</button></footer>
   </article>
   <article>
-   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>주 모니터에서 연결</div>
-   <h2>처음 연결할 때</h2>
-   <p>휴대폰에서 X1이 보이는 계정의 이메일과 에코백스 비밀번호를 사용하세요. 처음 가입한 국가를 선택하세요.</p>
-   <p>설치 방식은 ‘클라우드’예요. ‘허브 · 항목 없음’이 보이면 계정 연결을 마쳐 주세요.</p>
-   <footer><button data-act="ecovacs">에코백스 연결</button></footer>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>Home Assistant<span data-google-home hidden>선택 사항</span></div>
+   <h2 data-vacuum-local>처음 연결할 때</h2>
+   <h2 data-google-home hidden>에코백스 직접 연결</h2>
+   <p data-google-home hidden>Google Home으로 조작할 때는 추가 연결이 필요 없어요.</p>
+   <p>주 모니터에서 ‘클라우드’를 선택하고 ECOVACS HOME 계정과 가입 국가로 연결하세요.</p>
+   <footer data-vacuum-setup><button data-act="ecovacs">에코백스 연결</button></footer>
   </article>
  </section>
  <section hidden class="tools" data-pane="devices" aria-label="기기 연결">
@@ -359,10 +389,21 @@ function mountSmartHome(container,send){
    dialog.oncancel=e=>{e.preventDefault();dismiss()};
    root.onclick=e=>{
      const tab=e.target.closest('button[data-page]');
-     if(tab&&e.isTrusted){selectPane(tab.dataset.page);return}
+     if(tab&&e.isTrusted){
+       selectPane(tab.dataset.page);
+       if(pane==='robot'&&!$('[data-google-home]').hidden&&!act('google-routines').disabled)send('iot:google-routines');
+       return;
+     }
      const b=e.target.closest('button[data-act]');
      if(!e.isTrusted||!b||b.disabled||b.hidden)return;
      const k=b.dataset.act;
+     if(k==='x1-phone'){send('iot:x1-phone');return}
+     if(k.startsWith('x1-')){
+       if($('.vacuum-tools').hidden)return;
+       for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=true;
+       send('iot:'+k);return;
+     }
+     if(k==='google-switch'){send(b.dataset.destination==='devices'?'iot:google-devices':'iot:google-routines');return}
      if(k==='purifier'){purifier.showModal();timeout=setTimeout(()=>purifier.close(),60000);return}
      if(k==='dismiss'){purifier.close();return}
      if(k==='cancel'){dismiss();return}
@@ -390,19 +431,54 @@ function mountSmartHome(container,send){
    if(art&&$('.portrait img').hidden){$('.portrait img').src=art;$('.portrait img').hidden=false;$('.portrait svg').setAttribute('hidden','')}
    const curtainView=!!(data.history&&data.curtainView);
    const vacuumView=!!(data.history&&data.vacuumView);
+   const google=!!(data.configured&&data.googleHome);
+   const googleView=google&&vacuumView&&data.googleView;
+   const controls=googleView&&!data.googleDevices;
+   const alongside=!!(controls&&data.vacuumPhone);
+   root.classList.toggle('phone-side',alongside);
+   act('x1-phone').hidden=!controls;
+   $('[data-act=x1-phone] span').textContent=alongside?'앱 원위치':'에코백스 앱';
+   const robot=data.robot,blocked=!controls||data.state!=='attached'||!robot?.ready||robot.busy;
+   $('.vacuum-tools').hidden=!controls;
+   for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=blocked;
+   const action={'iot:x1-start':'청소 시작','iot:x1-pause':'일시정지','iot:x1-dock':'충전 복귀'}[robot?.action];
+   const waiting=!robot||robot.state==='loading';
+   const phoneHelp={open:'휴대폰과 연결에서 ECOVACS HOME을 열고 다시 누르세요.',restore:'휴대폰 앱 창을 보통 크기로 열어 주세요.',
+     size:'휴대폰 앱 창 크기를 확인하세요.',multiple:'에코백스 앱 창을 하나만 열어 주세요.',unavailable:'휴대폰과 연결을 확인하세요.'};
+   const hint=data.state==='closed'?'조작 창이 닫혔어요':robot?.busy?'요청을 보내고 있어요':robot?.state==='sent'?action+' 요청을 보냈어요':
+     robot?.state==='button'?'실행 버튼을 확인하세요':
+     robot?.state==='unknown'?'실행 결과를 확인해 주세요':robot?.ready?'바로 조작할 수 있어요':
+     waiting?'버튼을 연결하고 있어요':'루틴을 확인해 주세요';
+   const details=data.phoneCheck==='covered'?'오른쪽 앱을 가린 창을 확인하세요.':phoneHelp[data.phoneCheck]||(data.state!=='attached'?'연결을 확인하세요.':
+     alongside?'실제 상태는 오른쪽 앱에서 확인하세요.':
+     robot?.ready||robot?.busy?robot?.state==='sent'?'실제 상태는 에코백스 앱에서 확인하세요.':'일시정지는 Nest로 요청해요.':
+     waiting?'Google Home 연결 중':'아래 루틴 또는 화면 새로고침을 이용하세요.');
+   for(const [tag,text] of [['b',hint],['small',details]]){
+     const node=$('.vacuum-tools output '+tag);
+     if(node.textContent!==text)node.textContent=text;
+   }
+   for(const el of root.querySelectorAll('[data-google-home]'))el.hidden=!google;
+   for(const el of root.querySelectorAll('[data-vacuum-local]'))el.hidden=google;
+   const footer=google?$('[data-vacuum-setup]'):$('article[data-vacuum-local] footer');
+   if(act('vacuum').parentElement!==footer)footer.prepend(act('vacuum'));
+   act('vacuum').classList.toggle('primary',!google);
+   act('google-switch').hidden=!googleView;
+   act('google-switch').dataset.destination=data.googleDevices?'routines':'devices';
+   $('[data-act=google-switch] span').textContent=data.googleDevices?'X1 조작':'기기 상태';
+   act('google-switch').disabled=act('google-devices').disabled=act('google-routines').disabled=!google||data.state==='opening';
    $('.viewtitle').hidden=!curtainView&&!vacuumView;
    $('.viewtitle svg').style.display=vacuumView?'none':'';
-   $('.viewtitle').lastChild.textContent=vacuumView?'로봇청소기':'좌우 커튼';
+   $('.viewtitle').lastChild.textContent=googleView?(data.googleDevices?'Google Home · 기기 상태  /  타일을 누르면 작동해요':'에코백스 X1 · Google Home'):vacuumView?'로봇청소기':'좌우 커튼';
    $('.curtain-tools').hidden=!(curtainView&&data.compact&&!data.fullFrame&&data.state==='attached');
    act('frame').hidden=!(curtainView&&data.fullFrame);
    act('frame').disabled=data.state!=='attached';
    $('[data-act=frame] span').textContent='패널 맞춤';
    $('[data-act=refresh] span').textContent=curtainView||vacuumView?'화면 새로고침':'센서 다시 연결';
    $('.space b').textContent=!data.configured?'Home Assistant 연결이 필요해요.':
-     data.state==='browser'?'Chrome을 열 수 없어요.':data.state==='window'?'센서 창의 위치를 확인해 주세요.':
-     data.state==='closed'?'연결 창이 닫혔어요.':vacuumView?'에코백스 기기를 확인하고 있어요.':curtainView?'좌우 커튼을 확인하고 있어요.':'우리 집 센서를 연결하고 있어요.';
+     data.state==='browser'?'Chrome을 열 수 없어요.':data.state==='window'?'연결 창의 위치를 확인해 주세요.':
+     data.state==='closed'?'연결 창이 닫혔어요.':googleView?'Google Home을 열고 있어요.':vacuumView?'에코백스 기기를 확인하고 있어요.':curtainView?'좌우 커튼을 확인하고 있어요.':'우리 집 센서를 연결하고 있어요.';
    $('.space span').textContent=!data.configured?'이 PC에서 센서 연결 설정을 확인해 주세요.':
-     curtainView?'화면이 멈추면 ‘화면 새로고침’을 누르세요.':'화면이 멈추면 ‘센서 다시 연결’을 누르세요.';
+     curtainView||vacuumView?'화면이 멈추면 ‘화면 새로고침’을 누르세요.':'화면이 멈추면 ‘센서 다시 연결’을 누르세요.';
    act('history').disabled=act('refresh').disabled=!data.configured||data.state==='opening';
    $('[data-act=history] span').textContent=curtainView?'기기 목록':vacuumView?'청소기 메뉴':data.history?'우리 집으로':'센서 기록';
    $('.space').classList.toggle('wide',!!data.history);selectPane(pane,!!data.history);
