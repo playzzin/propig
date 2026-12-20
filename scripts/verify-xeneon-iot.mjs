@@ -6,17 +6,46 @@ import { curtainView, smartHomeConfig } from '../apps/xeneon-edge/dashboard/smar
 assert.throws(()=>curtainView('cover.left','cover.left'));
 assert.throws(()=>curtainView('cover.left','switch.right'));
 const covers=['cover.left','cover.right'];
-for(const [index,side] of curtainView(...covers).cards[0].cards.entries()){
-  const conditional=side.cards[1];
-  assert.equal(conditional.conditions[0].entity,covers[index]);
-  assert.deepEqual(conditional.conditions[0].state,['open','closed','opening','closing']);
-  for(const [i,b] of conditional.card.cards.entries()){
+const curtains=curtainView(...covers).cards[0].cards;
+const decodeArt=image=>Buffer.from(image.split(',')[1],'base64').toString('utf8');
+assert.equal(curtains.length,2);
+for(const [index,side] of curtains.entries()){
+  const [surface,history]=side.cards,[label,conditional]=surface.elements;
+  const name=index===0?'왼쪽 커튼':'오른쪽 커튼';
+  assert.equal(surface.type,'picture-elements');
+  assert.equal(label.entity,covers[index]);
+  assert.equal(history.hours_to_show,6);
+  assert.deepEqual(history.entities,[{entity:covers[index],name}]);
+  assert.ok(!JSON.stringify(side).includes(covers[1-index]));
+  const base=decodeArt(surface.image);
+  for(const word of [name,'연결 대기','열기','정지','닫기'])assert.ok(base.includes('>'+word+'</text>'));
+  assert.doesNotMatch(base,/href=|<script|on(click|load)=/);
+  assert.equal(conditional.type,'conditional');
+  assert.deepEqual(conditional.conditions,[{condition:'state',entity:covers[index],state:['open','closed','opening','closing']}]);
+  assert.equal(conditional.elements.length,4);
+  assert.equal(conditional.elements[3].tap_action.action,'none');
+  assert.ok(decodeArt(conditional.elements[3].image).includes('>연결됨</text>'));
+  for(const [i,b] of conditional.elements.slice(0,3).entries()){
+    assert.equal(b.title,name+' '+['열기','정지','닫기'][i]);
+    assert.equal(b.tap_action.action,'perform-action');
     assert.deepEqual(b.tap_action.target,{entity_id:covers[index]});
     assert.equal(b.tap_action.perform_action,'cover.'+['open','stop','close'][i]+'_cover');
     assert.equal(Boolean(b.tap_action.confirmation),i!==1);
     assert.equal(b.hold_action.action,'none');assert.equal(b.double_tap_action.action,'none');
   }
 }
+// Exercise the generated state gates with the sides changing independently.
+const states=['closed','open','closing','opening','unknown','unavailable',undefined];
+for(const left of states)for(const right of states){
+  const current={'cover.left':left,'cover.right':right};
+  const actions=curtains.flatMap(({cards})=>cards[0].elements.flatMap(element=>{
+    if(element.type!=='conditional')return [element];
+    return element.conditions.every(c=>c.state.includes(current[c.entity]))?element.elements:[];
+  })).filter(e=>e.tap_action.action==='perform-action');
+  const live=covers.filter(id=>['open','closed','opening','closing'].includes(current[id]));
+  assert.deepEqual(actions.map(e=>e.tap_action.target.entity_id),live.flatMap(id=>[id,id,id]));
+}
+console.log('PASS curtain targets, visible inactive controls, confirmations and 49 independent state combinations');
 const sample=['sensor.temp','sensor.rh','binary_sensor.pir','input_boolean.away','방'];
 const {view,automation,console:panel}=smartHomeConfig(...sample);
 assert.throws(()=>smartHomeConfig(...sample.slice(0,4),'{{ now() }}'));

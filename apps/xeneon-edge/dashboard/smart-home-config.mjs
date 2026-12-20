@@ -75,7 +75,7 @@ ${room} 움직임 센서가 돌아올 때까지 외출 알림을 쉴게요.
 
 // A self-contained HA panel. The SVG contains labels and outlines only, never readings.
 // HA supplies the live values, availability, entity history, authorization and confirmation.
-function makeConsole(temp,humidity,motion,away,room,modeButton){
+function artwork(){
   const svg=(w,h,body)=>'data:image/svg+xml;base64,'+Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">'+
     '<g font-family="Segoe UI, Malgun Gothic, sans-serif" font-weight="600" fill="#f3f8ff">'+body+'</g></svg>').toString('base64');
@@ -84,6 +84,12 @@ function makeConsole(temp,humidity,motion,away,room,modeButton){
   const text=(x,y,size,value,fill='#f3f8ff',anchor='start')=>
     '<text x="'+x+'" y="'+y+'" fill="'+fill+'" text-anchor="'+anchor+'" font-size="'+size+'" letter-spacing="-0.65">'+value+'</text>';
   const icon=(x,y,c,d)=>'<g transform="translate('+x+' '+y+') scale(1.8)" fill="none" stroke="'+c+'" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></g>';
+  const pos=(x,y,w)=>({left:x+'%',top:y+'%',width:w+'%',transform:'translate(-50%, -50%)'});
+  return {svg,rect,text,icon,pos};
+}
+
+function makeConsole(temp,humidity,motion,away,room,modeButton){
+  const {svg,rect,text,icon,pos}=artwork();
   const short=Array.from(room).slice(0,10).join('')+(Array.from(room).length>10?'…':'');
   const base=svg(836,584,
     '<rect width="836" height="584" fill="#0d1926"/>'+
@@ -96,7 +102,6 @@ function makeConsole(temp,humidity,motion,away,room,modeButton){
     rect(1,381,834,202,'#122e34','#275054')+
     icon(25,409,'#74ead5','M3 10l9-8 9 8v10h-7M3 10v10h4m2-6h10m-4-4 4 4-4 4')+text(83,442,28,'외출 모드')+
     text(33,505,23,'60초 뒤 감지 시작','#c1d7df')+text(33,545,23,'알림 후 5분간 중복 방지','#c1d7df'));
-  const pos=(x,y,w)=>({left:x+'%',top:y+'%',width:w+'%',transform:'translate(-50%, -50%)'});
   const label=(entity,title,x,y,w,size,color)=>({type:'state-label',entity,title,
     style:{...pos(x,y,w),'text-align':'center','font-family':'Segoe UI, Malgun Gothic, sans-serif',
       'font-size':size+'vw','font-weight':'650','letter-spacing':'-.13vw',color,'white-space':'nowrap'},
@@ -128,20 +133,47 @@ function makeConsole(temp,humidity,motion,away,room,modeButton){
 export function curtainView(left,right){
   if(left===right||![left,right].every(id=>typeof id==='string'&&/^cover\.[a-z0-9_]+$/.test(id)))
     throw Error('서로 다른 왼쪽·오른쪽 커튼 ID를 확인해 주세요.');
+  const {svg,rect,text,icon,pos}=artwork();
+  const keys=[
+    {verb:'open',title:'열기',path:'M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5'},
+    {verb:'stop',title:'정지',path:'M6 6h12v12H6z'},
+    {verb:'close',title:'닫기',path:'M1 12h9M5 7l5 5-5 5M23 12h-9M19 7l-5 5 5 5'}
+  ];
+  const bg='#0d1926',noGesture={hold_action:{action:'none'},double_tap_action:{action:'none'}};
+  // Each key occupies 360 x 180 in the same 1200 x 400 coordinate space.
+  const keyFace=({verb,title,path},live)=>{
+    const stop=verb==='stop',ink=!live?'#96a9bf':stop?'#083137':'#e2f2ff';
+    return rect(1,1,358,178,!live?'#192737':stop?'#74ead5':'#213f5e',
+      !live?'#334659':stop?'#aaffef':'#5483ac')+
+      '<g transform="translate(145 18) scale(1.6)">'+icon(0,0,ink,path)+'</g>'+
+      text(180,146,43,title,ink,'middle');
+  };
+  const footer=live=>'<rect width="1200" height="100" fill="'+bg+'"/>'+
+    '<circle cx="50" cy="48" r="9" fill="'+(live?'#74ead5':'#ffca88')+'"/>'+
+    text(78,59,32,live?'연결됨':'연결 대기',live?'#74ead5':'#ffca88')+
+    text(1164,59,30,live?'열기와 닫기는 확인 후 실행해요. 정지는 즉시 실행해요.':'연결되면 이 커튼의 버튼이 켜져요.','#b5c9df','end');
   const side=(entity,name)=>{
-    const command=(verb,title,icon)=>({
-      type:'button',name:title,icon:'mdi:'+icon,icon_height:'48px',
-      tap_action:{action:'perform-action',perform_action:'cover.'+verb+'_cover',target:{entity_id:entity},
-        ...(verb==='stop'?{}:{confirmation:{text:name+'을 '+(verb==='open'?'열까요?':'닫을까요?')}})},
-      hold_action:{action:'none'},double_tap_action:{action:'none'}
-    });
+    // The muted row is just artwork. Only a known, available state adds action targets.
+    const base=svg(1200,400,'<rect width="1200" height="400" fill="'+bg+'"/>'+
+      icon(39,36,'#9fcaff','M2 3h20M4 3v18h5l-2-8q5-3 5-10M20 3v18h-5l2-8q-5-3-5-10')+
+      text(110,74,46,name)+keys.map((key,i)=>
+        '<g transform="translate('+(36+384*i)+' 120)">'+keyFace(key,false)+'</g>').join('')+
+      '<g transform="translate(0 300)">'+footer(false)+'</g>');
+    const commands=keys.map((key,i)=>({
+      type:'image',title:name+' '+key.title,image:svg(360,180,keyFace(key,true)),
+      style:{...pos(18+32*i,52.5,30),cursor:'pointer'},...noGesture,
+      tap_action:{action:'perform-action',perform_action:'cover.'+key.verb+'_cover',target:{entity_id:entity},
+        ...(key.verb==='stop'?{}:{confirmation:{text:name+'을 '+(key.verb==='open'?'열까요?':'닫을까요?')}})}
+    }));
     return {type:'vertical-stack',cards:[
-      {type:'entity',entity,name,icon:'mdi:curtains',tap_action:{action:'more-info'}},
-      {type:'conditional',conditions:[{condition:'state',entity,state:['open','closed','opening','closing']}],
-        card:{type:'horizontal-stack',cards:[
-          command('open','열기','arrow-expand-horizontal'),command('stop','정지','stop-circle-outline'),
-          command('close','닫기','arrow-collapse-horizontal')
-        ]}},
+      {type:'picture-elements',image:base,elements:[
+        {type:'state-label',entity,title:name+' 상태',style:{...pos(78,14,40),'text-align':'right',
+          'font-size':'1.5vw','font-weight':'600',color:'#c8ddf1','white-space':'nowrap'},
+          tap_action:{action:'more-info'},...noGesture},
+        {type:'conditional',conditions:[{condition:'state',entity,state:['open','closed','opening','closing']}],
+          elements:[...commands,{type:'image',image:svg(1200,100,footer(true)),title:name+' 연결됨',
+            style:pos(50,87.5,100),tap_action:{action:'none'},...noGesture}]}
+      ]},
       {type:'history-graph',hours_to_show:6,entities:[{entity,name}]}
     ]};
   };
