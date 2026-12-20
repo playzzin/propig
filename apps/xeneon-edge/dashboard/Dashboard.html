@@ -49,12 +49,13 @@ section.empty .note{background:#101823f2;box-shadow:none;font-size:2.5vh;opacity
 <button data-num="7" title="사진 앨범" aria-label="7페이지 사진 앨범">7</button>
 <button data-num="8" title="{{siteLabel}}" aria-label="8페이지 {{siteLabel}}">8</button>
 <button data-num="9" title="손글씨 메모" aria-label="9페이지 손글씨 메모">9</button>
-<button data-num="10" title="세계 시계" aria-label="10페이지 세계 시계">10</button>
+<button data-num="10" title="우리 집 · 세계 시계" aria-label="10페이지 우리 집 · 세계 시계">10</button>
 <button id="close" title="대시보드 닫기" aria-label="대시보드 닫기"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg></button>
 </nav><main></main><output id="msg"></output>
 <!-- HOME -->
 <!-- ALBUM -->
 <!-- EXTRAS -->
+<!-- SMART HOME -->
 <!-- CY -->
 <script>
 const a='http://127.0.0.1:17835/',b='http://127.0.0.1:17856/',pc=a+'?view=compact';
@@ -75,7 +76,8 @@ function show(num){
  if(num===1){homeView=mountBriefing(main);return}
  if(num===7){albumView=mountAlbum(main);return}
  if(num===8){cyView=mountCy(main);return}
- if(num>=9&&num<=10){extraView=mountExtra(main,num);return}
+ if(num===10&&typeof mountSmartHome==='function'){extraView=mountSmartHome(main,notify);return}
+ if(num===9||num===10){extraView=mountExtra(main,num);return}
  if(pages[num]){
    for(const src of pages[num]){const f=document.createElement('iframe');f.src=src;f.title=src.split('/').pop();main.append(f)}
  }else if(num===chatPage){
@@ -114,6 +116,7 @@ function update(d){
  }
 }
 host.addEventListener('message',e=>{
+ if(e.data.type==='iot'){if(active===10)extraView?.receive?.(e.data);return}
  let d=e.data;if(d.type==='cy'){cyView?.receive(d);return}if(d.type==='album'){albumView?.receive(d);return}if(d.type==='brief'||d.type==='spectrum'||d.type==='naver'){homeView?.receive(d);return}if(d.type==='notice'){info(d.notice);return}if(d.type==='page'){show(d.page);confirmPage(d.id)}
  if(d.type==='icons'&&active===webAppsPage&&d.page===active)for(const i of d.list)update(i);
 });

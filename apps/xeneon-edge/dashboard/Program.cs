@@ -28,6 +28,7 @@ static class Program
     public const int ActivityPage=3;
     public const int ChatPage=6;
     public static bool StartInAlbum {get;private set;}
+    public static bool StartInHome {get;private set;}
     public static int Knob(int page,string text)
     {
         if(text.Length==0||!char.IsDigit(text[^1]))return page;
@@ -49,6 +50,7 @@ static class Program
             File.WriteAllText(Path.Combine(DataFolder,"check-layout.json"),JsonSerializer.Serialize(new{forward,back,panels=check.Summary()}));return;
         }
         StartInAlbum=args is ["--album"];
+        StartInHome=args is ["--iot"];
         using var single=new Mutex(true,@"Local\XeneonEdgeDashboard6",out bool first);
         if(!first)return;
         ApplicationConfiguration.Initialize();
@@ -68,6 +70,7 @@ sealed class DashboardWindow:Form
     NaverPane? naver;
     PhotoAlbum? photos;
     CyPanel? cy;
+    SmartHome? smartHome;
     DeckHub? hub;
     WebView2? player;
     string playerFile="";
@@ -135,6 +138,7 @@ sealed class DashboardWindow:Form
         }
         if(id==changeId && shown==page){
             shownPage=shown;
+            if(page==10&&!parked)smartHome?.Activate(true);
             // Let Edge Chat attach only after the new surface has been painted.
             Report();
         }
@@ -161,6 +165,7 @@ sealed class DashboardWindow:Form
         if(n<1||n>Program.PageCount||!ready)return;
         if(page==n){if(n==1&&naver?.Open==true)naver.Close();return;}
         naver?.Close(false);
+        if(page==10)smartHome?.Leave();
         if(history.Count>=64)history.Dequeue();
         history.Enqueue(new(++changeId,page,n,stamp==0?"select":lastWay,stamp));
         page=n;shownPage=0;versions.Clear();live.Clear();
@@ -207,6 +212,7 @@ sealed class DashboardWindow:Form
         Shown+=Open;
         FormClosed+=(_,e)=>{ready=false;naver?.Dispose();cy?.Dispose();photos?.Dispose();home?.Dispose();turns?.Dispose();sync.Stop();sync.Dispose();report.Stop();report.Dispose();Program.Report(new {status="closed",reason=e.CloseReason.ToString(),updated=DateTimeOffset.Now});};
         report.Tick+=(_,_)=>{
+            if(ready && !parked && page==10 && shownPage==10)smartHome?.Refresh();
             if(ready && !parked && page==1 && shownPage==1 && Visible && !IsDisposed)naver?.Poll();
             Report();
         };
@@ -219,7 +225,7 @@ sealed class DashboardWindow:Form
         bool railVisible=ready&&!parked&&!Disposing&&fullScreen&&WindowState==FormWindowState.Normal&&
             DisplayLayer.Check(Handle,area);
         Program.Report(new {status="running",monitor="XENEON EDGE",reconnects,page,b.X,b.Y,b.Width,b.Height,
-            fullScreen,railVisible,WindowState=WindowState.ToString(),live,naver=naver?.Status,
+            fullScreen,railVisible,WindowState=WindowState.ToString(),live,naver=naver?.Status,smartHome=smartHome?.Status,
             turnCount,lastWay,shownPage,history,chatPage=Program.ChatPage,pageCount=Program.PageCount,musicStatus,cy=page==8?cy?.Status:null,album=page==7?photos?.Status:null,briefing=page==1?home?.Status:null,decks=hub?.Summary(),updated=DateTimeOffset.Now});
     }
     readonly Action displayChanged;
@@ -231,6 +237,7 @@ sealed class DashboardWindow:Form
     {
         if(parked||IsDisposed||Disposing)return;
         parked=true;
+        smartHome?.Activate(false);
         naver?.Close();
         Hide();
         sync.Stop();
@@ -257,6 +264,7 @@ sealed class DashboardWindow:Form
             if(page==4)Music();
             if(page==7)photos?.Message("album:open");
             if(page==8)cy?.Activate(true);
+            if(page==10&&shownPage==10)smartHome?.Activate(true);
         }
         Report();
     }
@@ -309,17 +317,23 @@ sealed class DashboardWindow:Form
             cy=new CyPanel(Program.DataFolder,json=>{
                 if(ready&&page==8&&!IsDisposed)core.PostWebMessageAsJson(json);
             });
+            smartHome=new SmartHome(this,json=>{
+                if(ready&&!parked&&page==10&&!IsDisposed)core.PostWebMessageAsJson(json);
+            });
+            FormClosing+=(_,_)=>smartHome.Dispose();
             core.WebMessageReceived+=(_,e)=>{
                 if(!e.Source.StartsWith("data:text/html",StringComparison.OrdinalIgnoreCase)&&e.Source!="about:blank")return;
                 var text=e.TryGetWebMessageAsString();
                 if(text=="close")BeginInvoke((Action)Close);
                 else if(text=="ready"){
                     ready=true;Watch();
-                    if(Program.StartInAlbum&&!parked)Go(7);
+                    if(Program.StartInHome&&!parked)Go(10);
+                    else if(Program.StartInAlbum&&!parked)Go(7);
                     else{home.Activate(!parked);Report();}
                 }
                 else if(text.StartsWith("shown:"))Acknowledge(text);
                 else if(int.TryParse(text,out var n))Go(n);
+                else if(page==10&&shownPage==10&&!parked&&text.StartsWith("iot:",StringComparison.Ordinal))smartHome.Message(text);
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
                 else if(page==1&&text=="home-layout-ok"){home.LayoutReady=true;naver.HomeReady();}
@@ -350,8 +364,9 @@ sealed class DashboardWindow:Form
             using var homeReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.Home.html")!);
             using var albumReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.Album.html")!);
             using var extras=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.Extras.html")!);
+            using var smartReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.SmartHome.html")!);
             using var cyReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.CyBoard.html")!);
-            web.NavigateToString(reader.ReadToEnd().Replace("<!-- CY -->",cyReader.ReadToEnd()).Replace("<!-- EXTRAS -->",extras.ReadToEnd()).Replace("<!-- HOME -->",homeReader.ReadToEnd()).Replace("<!-- ALBUM -->",albumReader.ReadToEnd()));
+            web.NavigateToString(reader.ReadToEnd().Replace("<!-- CY -->",cyReader.ReadToEnd()).Replace("<!-- EXTRAS -->",extras.ReadToEnd()).Replace("<!-- HOME -->",homeReader.ReadToEnd()).Replace("<!-- ALBUM -->",albumReader.ReadToEnd()).Replace("<!-- SMART HOME -->",smartReader.ReadToEnd()));
             report.Start();
             Report();
         }

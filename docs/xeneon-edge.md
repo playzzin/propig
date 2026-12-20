@@ -50,11 +50,27 @@ dotnet build apps/xeneon-edge/dashboard -c Release -p:UseLocalProfile=true -o ou
 & ./apps/xeneon-edge/dashboard/layer-test.ps1 -AssemblyPath ./output/xeneon/dashboard/XeneonDashboard.dll
 ```
 
+## 10번 우리 집
+
+이 PC의 Chrome에서 Home Assistant에 로그인한 뒤 `home-sensors` 대시보드에 `ten` 하위 보기를 추가합니다. 기존 보기의 경로와 순서는 유지합니다. 도우미에서 토글 한 개를 만들고, 아래 명령에 실제 엔티티 ID와 움직임 센서 위치를 넣으면 보기 한 개와 별도 자동화 한 개의 설정을 각각 출력합니다. 출력은 JSON 형식이며 Home Assistant의 YAML 편집기에 사용할 수 있습니다. 구성 파일 전체를 교체하지 마세요.
+
+```powershell
+node apps/xeneon-edge/dashboard/smart-home-config.mjs view sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
+node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
+```
+
+설치본의 `Run` 바로 위에 `smart-home.json`을 두고 `{"Origin":"http://192.168.1.20","EnableTV":false}`의 예시 주소를 집 안의 Home Assistant 주소로 바꿉니다. 경로와 인증 정보는 넣지 않습니다. 같은 위치에 선택적으로 `smart-home.png`를 둡니다. 개인 설정이 없는 설치본은 10번에서 세계 시계를 먼저 엽니다.
+
+- `--iot`로 새로 시작하면 10번으로 진입합니다. 오른쪽 위 **세계 시계**와 **우리 집**으로 전환합니다. **센서 다시 연결**은 전용 센서 창만 다시 엽니다. Chrome 세션이 만료됐다면 해당 창에서 로그인합니다.
+- **외출 모드 켜기**를 확인하면 60초 동안 기다립니다. 센서 해제 후 새로 감지될 때 Home Assistant에서 같은 알림 한 개를 갱신하고 5분간 중복을 막습니다. **귀가**를 누르거나 센서가 사용 불가로 바뀌거나 서버가 다시 시작되면 꺼집니다. 화면을 닫아도 Home Assistant 자동화는 계속 실행됩니다.
+- **시청용 TV**는 기존 GeuttunTV 리모컨 설치와 연결이 끝난 PC에서만 `EnableTV`를 켭니다. 전원·입력 전환은 이 화면에 포함되지 않습니다. 리모컨의 상태 기록이 15초 이상 지나면 이전 음량을 숨깁니다.
+- 화면 확인 시 PC의 주소와 계정, 센서 식별자, 연결 파일과 개인 이미지를 공유하지 않습니다. 센서 창 연결 여부와 실제 측정값 갱신은 별도로 확인합니다.
+
 ## 확인 순서
 
 1. Chromium 실행 파일을 `EDGE_TEST_CHROMIUM`으로 지정하고 `playwright-core`가 설치된 환경에서 아래의 화면 테스트를 실행합니다. 로컬 빌드 확인 시 마지막 경로 요소를 `local`로 바꿉니다.
 2. 실제 기기에서 `Test-Live.ps1`을 실행해 표시 해상도, 왼쪽 페이지 버튼 영역의 가림 여부, 화면과 채팅 창의 일치, PC 샘플, 네트워크, 패널 6개, 음악 응답 갱신을 확인합니다. 온도 센서가 값을 주지 않으면 해당 값은 비어 있습니다. 이 명령은 현재 화면만 검사합니다.
-3. 1~10번 각 화면을 눌러 실제 콘텐츠를 확인합니다. 2번에서 PC·네트워크·오디오, 3번에서 AI 작업·사용량·승인 대기, 4번에서 음악 컨트롤, 5번에서 웹앱 세 패널, 6번에서 채팅과 알림, 7번에서 앨범, 8번에서 로컬 연결, 9·10번에서 메모와 세계 시계가 보이는지 확인합니다. 시작한 화면으로 복귀합니다.
+3. 1~10번 각 화면을 눌러 실제 콘텐츠를 확인합니다. 2번에서 PC·네트워크·오디오, 3번에서 AI 작업·사용량·승인 대기, 4번에서 음악 컨트롤, 5번에서 웹앱 세 패널, 6번에서 채팅과 알림, 7번에서 앨범, 8번에서 로컬 연결, 9번에서 메모, 10번에서 우리 집과 세계 시계를 확인합니다. 시작한 화면으로 복귀합니다.
    - 6번은 Edge Chat 1.2.0과 함께 사용합니다. 6번을 벗어나면 채팅이 사라지고 예전 키패드는 어느 화면에도 나타나지 않아야 합니다.
    - 기존 `units.json`의 3번 웹앱 행은 읽을 때만 5번으로 연결합니다. 2번 키패드는 불러오지 않습니다. 원본 프로필과 `selected.json`은 그대로 둡니다.
 4. 미라박스의 실제 키를 확인할 때는 다른 앱의 단축키에 영향을 줄 수 있으므로 기존 키 매핑을 먼저 확인합니다. 대시보드의 `--check-layout`은 실제 키 입력 없이 장면 순환과 프로필을 검사합니다. 이 명령은 실행 파일의 상위 폴더에 `units.json`과 `selected.json`이 필요하며 결과를 같은 폴더의 `check-layout.json`에 저장하므로 별도 검증 폴더를 사용합니다.
@@ -62,6 +78,7 @@ dotnet build apps/xeneon-edge/dashboard -c Release -p:UseLocalProfile=true -o ou
 ```powershell
 node apps/xeneon-edge/home/ui-test.mjs apps/xeneon-edge/dashboard/obj/surface/Release/portable
 node apps/xeneon-edge/dashboard/pages-test.mjs
+node scripts/verify-xeneon-iot.mjs
 node apps/xeneon-edge/chat/ui-test.mjs
 ./apps/xeneon-edge/Test-Live.ps1 -MusicCommit (git rev-parse HEAD)
 ```

@@ -16,6 +16,8 @@ options.json
 preferences.json
 units.json
 selected.json
+smart-home.json
+smart-home.png
 *-state.json
 check-layout.json
 calendar.json
