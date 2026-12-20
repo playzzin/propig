@@ -141,7 +141,7 @@ internal sealed partial class GeuttunDeckStore
                     if (step == null && launcher != null && observation != null &&
                         GeuttunDeckSkydive.Official(key))
                     {
-                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, WindowsLaunchMonitor.ActivateSkydive);
+                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, GeuttunDeckSkydive.Activate);
                         return await skydive.Toggle(Current, () => SendHotkey(
                             shortcut with { Target = GeuttunDeckHotkey.Destination.Windows }, Current));
                     }

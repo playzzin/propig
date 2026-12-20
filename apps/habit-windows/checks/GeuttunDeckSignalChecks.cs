@@ -16,7 +16,7 @@ internal static class GeuttunDeckSignalChecks
         }
         if (args is not ["--xl-skydive-status"]) return false;
         var current = WindowsLaunchMonitor.ReadSkydive();
-        Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}");
+        Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}; registered alias: {GeuttunDeckSkydive.TaskbarAlias() != null}");
         return true;
     }
 
@@ -83,7 +83,7 @@ internal static class GeuttunDeckSignalChecks
         int changed = 0;
         var replaced = new GeuttunDeckSkydive(() => ++changed <= 2 ? idle : task with { ProcessId = 77 }, _ => true);
         Check(await replaced.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart, "A different process cannot confirm launch.");
-        Check(!WindowsLaunchMonitor.ActivateSkydive(default), "Never activate an unverified host.");
+        Check(!GeuttunDeckSkydive.Activate(default), "Never activate an unverified host.");
         Console.WriteLine("PASS Skydive taskbar tap, idle, cold start, duplicate, stale key, text-only bar, denied and unconfirmed stop. No real input.");
     }
 

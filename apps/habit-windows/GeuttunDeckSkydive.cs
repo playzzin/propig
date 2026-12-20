@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -24,6 +26,31 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
     internal static bool Official(GeuttunDeckKey key) => Supports(key) &&
         WindowsLaunchTarget.ResolveDeckPath(key.Hold!.Target) is { Packaged:true, AppId: AppId };
+
+    // Only Windows' registered app execution alias invokes the taskbar entry
+    // directly. The Start menu application ID opens the typing window instead.
+    internal static string? TaskbarAlias()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WindowsApps", "openai-skydive-taskbar.exe");
+        return WindowsLaunchTarget.ResolveDeckPath(path) is { Packaged: true, AppId: AppId, Alias: { } alias } &&
+            string.Equals(alias, path, StringComparison.OrdinalIgnoreCase) ? path : null;
+    }
+
+    internal static bool Activate(SkydiveWindow expected)
+    {
+        if (expected is not { Taskbar: not 0, ProcessId: not 0, State: not SkydiveState.Unknown } ||
+            TaskbarAlias() is not { } path || WindowsLaunchMonitor.ReadSkydive() != expected) return false;
+        try
+        {
+            using var launched = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
 
     internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 28)
     {
@@ -94,13 +121,6 @@ internal partial class WindowsLaunchMonitor
             return value.ToString().EndsWith(@"\app\resources\skydive\Skydive.exe", StringComparison.OrdinalIgnoreCase);
         }
         finally { CloseHandle(process); }
-    }
-
-    internal static bool ActivateSkydive(SkydiveWindow expected)
-    {
-        const int restore = 9; // SW_RESTORE, the same single activation as the taskbar
-        return expected is { Taskbar: not 0, ProcessId: not 0, State: not SkydiveState.Unknown } &&
-            ReadSkydive() == expected && IsIconic(expected.Taskbar) && ShowWindowAsync(expected.Taskbar, restore);
     }
 
     internal static SkydiveWindow ReadSkydive()
