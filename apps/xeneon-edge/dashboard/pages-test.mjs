@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
-const html = readFileSync(new URL('./Dashboard.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('./Dashboard.html', import.meta.url), 'utf8')
+  .replace('<!-- ALBUM -->',()=>readFileSync(new URL('./Album.html',import.meta.url),'utf8'));
 const browser = await chromium.launch({executablePath:process.env.EDGE_TEST_CHROMIUM,headless:true});
 try {
   const view = await browser.newPage({viewport:{width:2560,height:720},hasTouch:true});
@@ -59,6 +60,35 @@ try {
     assert.equal(await view.locator('main.chat').count(),1);
     assert.equal(await view.locator('main button, main iframe, main .pad').count(),0);
   }
+  await select(7,'사진 앨범');
+  assert.ok(await view.evaluate(()=>window.sent.includes('album:open')));
+  const sources={type:'album',action:'sources',labels:['Wallpapers','카메라 전체'],googleIndex:0,index:0,total:9};
+  const image=await view.evaluate(()=>document.createElement('canvas').toDataURL());
+  const frame={type:'album',action:'frame',serial:1,pictures:[image,image]};
+  await send(sources);await send(frame);
+  await view.waitForFunction(()=>window.sent.includes('album:shown:1:2'));
+  assert.equal(await view.locator('.ph-label b').innerText(),'Google 드라이브');
+  assert.equal(await view.locator('.ph-label small').innerText(),'Wallpapers · 9장');
+  assert.equal(await view.locator('.ph-mode').innerText(),'30초 간격');
+  await view.locator('.ph-source').tap();
+  await view.getByRole('button',{name:'OneDrive · 카메라 전체'}).tap();
+  assert.equal(await view.evaluate(()=>window.sent.at(-1)),'album:pick:1');
+  assert.equal(await view.locator('.ph-scene').count(),0);
+  await send({...sources,index:1,total:0});
+  assert.equal(await view.locator('.ph-label b').innerText(),'OneDrive 사진');
+  await view.locator('.ph-source').tap();
+  await view.getByRole('button',{name:'Google 드라이브 · Wallpapers'}).tap();
+  assert.equal(await view.evaluate(()=>window.sent.at(-1)),'album:pick:0');
+  await send({...sources,total:0});
+  await send({...frame,serial:2,pictures:[],error:'folder'});
+  assert.match(await view.locator('.ph-info').innerText(),/Google 드라이브/);
+  await view.locator('.ph-retry').tap();
+  assert.equal(await view.evaluate(()=>window.sent.at(-1)),'album:retry');
+  await send(sources);await send({...frame,serial:3});
+  await view.waitForFunction(()=>window.sent.includes('album:shown:3:2'));
+  await select(2,'PC');
+  assert.equal(await view.locator('#photos').count(),0);
+  console.log('PASS page 7 Google Drive, slideshow, album selection, reconnect and cleanup');
   assert.deepEqual(errors,[]);
   console.log('PASS PC 2, AI 3, web app taps 5, chat 6, no legacy keys or stale panels');
 } finally {

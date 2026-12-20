@@ -5,6 +5,10 @@ namespace XeneonDashboard;
 
 internal sealed class PhotoAlbum:IDisposable
 {
+    // Keep the configured path local. WebView2 receives labels and can only
+    // select an index from the list supplied by this host.
+    sealed record AlbumSettings(string selected,string wallpapers);
+    readonly string? wallpapers;
     readonly string settings;
     readonly Action<string> send;
     readonly PhotoRoll roll;
@@ -15,15 +19,28 @@ internal sealed class PhotoAlbum:IDisposable
     bool paused;
     PhotoSource[] sources=[];
     static readonly JsonSerializerOptions messageOptions=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
-    public object Status=>new {state,total,skipped,shape,shown,paused,frames};
+    public object Status=>new {state,total,skipped,shape,shown,paused,frames,
+        provider=key==PhotoRoll.GoogleKey?"google-drive":"onedrive"};
     public PhotoAlbum(string folder,Action<string> post)
     {
         send=post;
         settings=Path.Combine(folder,"album-source.json");
         var root=Environment.GetEnvironmentVariable("OneDriveConsumer")??Environment.GetEnvironmentVariable("OneDrive")
             ??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"OneDrive");
-        roll=new PhotoRoll(Path.Combine(root,"Pictures"));
-        try{if(File.Exists(settings))key=JsonSerializer.Deserialize<string>(File.ReadAllText(settings))??"*";}catch{}
+        try{
+            if(File.Exists(settings)){
+                var value=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(settings));
+                if(value.ValueKind==JsonValueKind.String)key=value.GetString()??"*";
+                else if(value.ValueKind==JsonValueKind.Object&&value.Deserialize<AlbumSettings>() is {} saved){
+                    key=saved.selected??PhotoRoll.GoogleKey;
+                    var path=Path.TrimEndingDirectorySeparator(saved.wallpapers??"");
+                    // Keep the option present even while Drive is starting up.
+                    wallpapers=Path.IsPathFullyQualified(path)&&char.IsAsciiLetter(path[0])&&path[1]==':'&&
+                        string.Equals(Path.GetFileName(path),"Wallpapers",StringComparison.OrdinalIgnoreCase)?path:"";
+                }
+            }
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
+        roll=new PhotoRoll(Path.Combine(root,"Pictures"),wallpapers);
     }
     public void Activate(bool active)
     {
@@ -49,7 +66,8 @@ internal sealed class PhotoAlbum:IDisposable
         }
         if(cmd.StartsWith("pick:")&&int.TryParse(cmd.AsSpan(5),out int pick)&&pick>=0&&pick<sources.Length){
             key=sources[pick].Key;
-            try{File.WriteAllText(settings,JsonSerializer.Serialize(key));}catch{}
+            var json=wallpapers==null?JsonSerializer.Serialize(key):JsonSerializer.Serialize(new AlbumSettings(key,wallpapers));
+            try{File.WriteAllText(settings,json);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
             cmd="open";
         }
         if(cmd is "open" or "next" or "prev" or "check" or "warm" or "retry")
@@ -76,6 +94,7 @@ internal sealed class PhotoAlbum:IDisposable
                     if(key!=requested)return;
                     total=roll.Total;
                     send(JsonSerializer.Serialize(new{type="album",action="sources",index,total,
+                        googleIndex=Array.FindIndex(sources,s=>s.Key==PhotoRoll.GoogleKey),
                         labels=sources.Select(s=>s.Label).ToArray()}));
                     if(cmd=="check"&&!changed)return;
                 }

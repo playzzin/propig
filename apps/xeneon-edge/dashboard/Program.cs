@@ -27,6 +27,7 @@ static class Program
     public const int PageCount=10;
     public const int ActivityPage=3;
     public const int ChatPage=6;
+    public static bool StartInAlbum {get;private set;}
     public static int Knob(int page,string text)
     {
         if(text.Length==0||!char.IsDigit(text[^1]))return page;
@@ -47,6 +48,7 @@ static class Program
                 throw new InvalidOperationException("Knob routing");
             File.WriteAllText(Path.Combine(DataFolder,"check-layout.json"),JsonSerializer.Serialize(new{forward,back,panels=check.Summary()}));return;
         }
+        StartInAlbum=args is ["--album"];
         using var single=new Mutex(true,@"Local\XeneonEdgeDashboard6",out bool first);
         if(!first)return;
         ApplicationConfiguration.Initialize();
@@ -311,7 +313,11 @@ sealed class DashboardWindow:Form
                 if(!e.Source.StartsWith("data:text/html",StringComparison.OrdinalIgnoreCase)&&e.Source!="about:blank")return;
                 var text=e.TryGetWebMessageAsString();
                 if(text=="close")BeginInvoke((Action)Close);
-                else if(text=="ready"){ready=true;Watch();home.Activate(!parked);Report();}
+                else if(text=="ready"){
+                    ready=true;Watch();
+                    if(Program.StartInAlbum&&!parked)Go(7);
+                    else{home.Activate(!parked);Report();}
+                }
                 else if(text.StartsWith("shown:"))Acknowledge(text);
                 else if(int.TryParse(text,out var n))Go(n);
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);

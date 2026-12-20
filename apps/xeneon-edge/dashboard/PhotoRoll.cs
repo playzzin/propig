@@ -1,17 +1,16 @@
-using System.Text.Json;
-using System.Text.Encodings.Web;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 namespace XeneonDashboard;
 
-// Keep synchronization inside the local OneDrive client. Only read actual pixels
+// Leave synchronization to the desktop clients. Only read actual pixels
 // of a small batch, on a worker, as the album advances.
 internal sealed record PhotoFile(string Path, long Modified, long Bytes);
 internal sealed record PhotoSource(string Key, string Label, string[] Folders, bool Recursive=false);
 internal sealed record AlbumFrame(string Shape,string[] Pictures);
 
-internal sealed class PhotoRoll(string pictures)
+internal sealed class PhotoRoll(string pictures,string? wallpapers=null)
 {
+    public const string GoogleKey="google-wallpapers";
     static readonly HashSet<string> formats=new(StringComparer.OrdinalIgnoreCase)
         {".jpg",".jpeg",".png",".webp",".heic",".heif",".avif",".bmp",".tif",".tiff"};
     static bool Ordinary(FileSystemInfo f) =>
@@ -25,14 +24,18 @@ internal sealed class PhotoRoll(string pictures)
             new("*","카메라 전체",[galaxy,camera],true),
             new("sg","삼성 갤러리",[galaxy],true),new("cr","카메라 롤",[camera],true),
             new("dir","사진 폴더 바로 아래",[pictures])];
-        if(Directory.Exists(pictures)){
+        if(wallpapers!=null)
+            sources.Insert(0,new(GoogleKey,"Wallpapers",wallpapers.Length==0?[]:[wallpapers]));
+        try{
             var reserved=new HashSet<string>(StringComparer.OrdinalIgnoreCase){
                 "Camera Roll","Samsung Gallery","Screenshots","스크린샷","Saved Pictures","화면 캡처"};
-            foreach(var d in new DirectoryInfo(pictures).EnumerateDirectories().OrderBy(d=>d.Name)){
-                if(Ordinary(d)&&!reserved.Contains(d.Name))
-                    sources.Add(new("sub/"+d.Name,d.Name,[d.FullName],true));
+            if(Directory.Exists(pictures)){
+                foreach(var d in new DirectoryInfo(pictures).EnumerateDirectories().OrderBy(d=>d.Name)){
+                    if(Ordinary(d)&&!reserved.Contains(d.Name))
+                        sources.Add(new("sub/"+d.Name,d.Name,[d.FullName],true));
+                }
             }
-        }
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
         return sources.ToArray();
     }
 
