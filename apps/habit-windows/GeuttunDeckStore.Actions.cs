@@ -7,6 +7,7 @@ internal sealed partial class GeuttunDeckStore
 {
     private GeuttunTimeKeys? timeKeys;
     private GeuttunDeckSkydive? skydive;
+    internal Func<bool>? SkydiveEscape { get; init; }
     internal GeuttunTimeKeys TimeKeys=>timeKeys??=new(FilePath);
 
     // Optional local rehearsal host. Navigation and time keys are real, but
@@ -141,7 +142,7 @@ internal sealed partial class GeuttunDeckStore
                     if (step == null && launcher != null && observation != null &&
                         GeuttunDeckSkydive.Official(key))
                     {
-                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, WindowsLaunchMonitor.ActivateSkydive);
+                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, WindowsLaunchMonitor.ActivateSkydive, SkydiveEscape);
                         return await skydive.Toggle(Current, () => SendHotkey(
                             shortcut with { Target = GeuttunDeckHotkey.Destination.Windows }, Current));
                     }

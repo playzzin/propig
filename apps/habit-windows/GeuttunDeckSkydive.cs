@@ -28,7 +28,8 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
 
 // The local key is a single hotkey with the official app shortcut on long press.
 // Do not reinterpret unrelated Ctrl+Shift+Space keys, sequences or other apps.
-internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveWindow, bool> activate)
+internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveWindow, bool> activate,
+    Func<bool>? deckEscape = null)
 {
     internal const string Target = "skydive";
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
@@ -62,8 +63,9 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             else
             {
                 long expires = Environment.TickCount64 + 500;
-                if (before.Taskbar == 0 || !await Task.Run(() =>
-                        Environment.TickCount64 <= expires && activate(before)).WaitAsync(TimeSpan.FromSeconds(1)))
+                bool delivered = before.Taskbar != 0 && await Task.Run(() =>
+                    Environment.TickCount64 <= expires && activate(before)).WaitAsync(TimeSpan.FromSeconds(1));
+                if (!delivered && (!stopping || deckEscape == null))
                     return stopping ? CheckStop : CheckStart;
             }
 
@@ -75,6 +77,18 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 await Task.Delay(125);
                 var now = await Observe();
                 if (!current()) return "! 키가 바뀌어 확인을 중단했어요.";
+                // If the taskbar command left the very same session running,
+                // use the documented stop-only gesture outside the input bar.
+                // Never issue a second activation; it could reopen a closed mic.
+                if (i == 5 && stopping && now == before && previous == now && deckEscape?.Invoke() == true)
+                {
+                    long first = Environment.TickCount64;
+                    await Task.Delay(160);
+                    var same = await Observe();
+                    if (same == before && current() && Environment.TickCount64 - first < 900) deckEscape();
+                    previous = default;
+                    continue;
+                }
                 if (now != previous) { previous = now; continue; }
                 if (stopping && now.State is SkydiveState.Open or SkydiveState.Closed)
                     return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
@@ -125,21 +139,22 @@ internal partial class WindowsLaunchMonitor
         return host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId));
     }
 
-    [DllImport("user32.dll", EntryPoint = "ShowWindow")]
-    private static extern bool RestoreSkydive(nint window, int command);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint SkydiveSystemCommand(nint window, uint message, nuint command, nint data,
+        uint flags, uint milliseconds, out nuint result);
 
     internal static bool ActivateSkydive(SkydiveWindow expected)
     {
         if (expected is not { Taskbar: not 0, ProcessId: not 0, Bar: not 0 } || !IsIconic(expected.Taskbar)) return false;
-        // Let SW_RESTORE do the activation. Setting foreground while the
-        // restoration is still queued can just focus the minimized host.
+        // Invoke the system menu's Restore command once. Do not set foreground
+        // on the minimized host or launch a second process.
         var host = ReadSkydive();
         if (host != expected) return false;
         if (!IsWindowVisible(host.Bar) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;
-        const int restore = 9;
-        return RestoreSkydive(host.Taskbar, restore);
+        const uint wmSysCommand = 0x0112, scRestore = 0xf120, abortIfHung = 2;
+        return SkydiveSystemCommand(host.Taskbar, wmSysCommand, scRestore, 0, abortIfHung, 350, out _) != 0;
     }
 
     private static SkydiveWindow SkydiveHost()

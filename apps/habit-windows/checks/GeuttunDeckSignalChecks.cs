@@ -115,6 +115,26 @@ internal static class GeuttunDeckSignalChecks
         var replaced = new GeuttunDeckSkydive(() => ++changed <= 2 ? idle : task with { ProcessId = 77 }, _ => true);
         Check(await replaced.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart, "A different process cannot confirm launch.");
         Check(!WindowsLaunchMonitor.ActivateSkydive(default), "Never activate an unverified host.");
+        observed = task;
+        var presses = new List<long>();
+        var gesture = new GeuttunDeckSkydive(() => observed, _ => false, () =>
+        {
+            presses.Add(Environment.TickCount64);
+            if (presses.Count == 2) observed = idle;
+            return true;
+        });
+        Check((await gesture.Toggle(() => true, Open, 10)).StartsWith('✓') && presses.Count == 2 &&
+            presses[1] - presses[0] is >= 130 and < 1000, "Two separate local Escape presses, one confirmed stop.");
+        observed = task;
+        presses.Clear();
+        Check((await gesture.Toggle(() => presses.Count == 0, Open, 10)).StartsWith('!') && presses.Count == 1,
+            "Losing the active key between presses cancels the second Escape.");
+        observed = task;
+        int extra = 0;
+        var stoppedEarly = new GeuttunDeckSkydive(() => observed, _ => { observed = idle; return true; },
+            () => { extra++; return true; });
+        Check((await stoppedEarly.Toggle(() => true, Open)).StartsWith('✓') && extra == 0,
+            "No Escape gesture if the first request already stopped the mic.");
         Console.WriteLine("PASS Skydive taskbar tap, idle, cold start, duplicate, stale key, text-only bar, denied and unconfirmed stop. No real input.");
     }
 

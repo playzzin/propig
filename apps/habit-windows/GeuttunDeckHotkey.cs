@@ -153,6 +153,13 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
 
     private nint WindowMessage(nint window, int message, nint request, nint otherWindow, ref bool handled)
     {
+        // The deck owns the stop gesture. Keep its Escape presses out of
+        // full-screen navigation and editors. Physical key presses pass through.
+        if (message is 0x100 or 0x101 && request == 0x1B && GetMessageExtraInfo() == StopTag)
+        {
+            handled = true;
+            return 0;
+        }
         const int activate = 0x0006;
         if (message == activate && (request.ToInt64() & 0xffff) != 0)
         {
@@ -262,6 +269,25 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
         source = null;
     }
 
+    private const int StopTag = 0x4754534B;
+
+    // https://learn.chatgpt.com/docs/features/skydive
+    // Re-check foreground ownership on each press. Never switch to another app.
+    internal bool SkydiveEscape()
+    {
+        const ushort esc = 0x1B;
+        if (source is not { IsDisposed: false } window || !owner.IsActive ||
+            new[] { 0x5b, 0x5c, 0x10, 0x11, 0x12, esc }.Any(vk => GetAsyncKeyState(vk) < 0)) return false;
+        var down = Keyboard(esc, false);
+        var up = Keyboard(esc, true);
+        down.Value.Keyboard.Extra = up.Value.Keyboard.Extra = StopTag;
+        var size = Marshal.SizeOf<Input>();
+        if (window.Handle == 0 || GetForegroundWindow() != window.Handle) return false;
+        var sent = SendInput(2, [down, up], size);
+        if (sent == 1) SendInput(1, [up], size);
+        return sent == 2;
+    }
+
     private static bool Send(GeuttunDeckHotkey key)
     {
         if (new[] { 0x5b, 0x5c, 0x10, 0x11, 0x12, (int)key.Key }.Any(vk => GetAsyncKeyState(vk) < 0)) return false;
@@ -303,6 +329,7 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
 
     [DllImport("user32.dll")] private static extern bool LockWorkStation();
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint GetMessageExtraInfo();
     [DllImport("user32.dll")] private static extern nint GetShellWindow();
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
