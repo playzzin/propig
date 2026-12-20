@@ -146,6 +146,20 @@ try{
   const tab=name=>page.locator('#smart .pageTabs [data-page="'+name+'"]');
   const sampleWater={cold:'정상',hot:'정상',ice:'보통 · 생성 중',nozzle:'01시간 30분',chamber:'02시간 53분',observed:new Date().toISOString()};
   const withWater={...live,water:{state:'live',sample:sampleWater},search:true};
+  const checkHeader=async()=>{
+    const covered=await page.evaluate(()=>{
+      const top=document.querySelector('#smart .space').getBoundingClientRect().top;
+      const items=document.querySelectorAll('#smart header :is(.portrait,strong,button)');
+      return [...items].filter(e=>{
+        const b=e.getBoundingClientRect();
+        if(!b.width||!b.height)return false;
+        return b.top<0||b.bottom>top||b.left<0||b.right>innerWidth||
+          (e.matches('button')&&!e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)));
+      }).map(e=>e.textContent||e.className);
+    });
+    assert.deepEqual(covered,[],'header clipped or touch intercepted');
+    assert.equal(await page.locator('#smart .space > :visible').count(),0,'loading text behind sensors');
+  };
   await select(10);
   await page.waitForFunction(()=>window.calls.includes('shown:1:10'));
   await send({type:'iot',configured:false,tvEnabled:false});
@@ -164,6 +178,7 @@ try{
     });
     assert.deepEqual(layout.bounds,[16,16,132,97]);
     assert.deepEqual(layout.overflow,[]);
+    await checkHeader();
     const fill=await page.evaluate(()=>{
       const rect=s=>document.querySelector('#smart '+s).getBoundingClientRect();
       return [rect('.controls').width/rect('.tv').width,rect('.pad button').height/innerHeight];
@@ -203,11 +218,16 @@ try{
       const b=get('.space'),l=get('[data-act=records]'),r=get('[data-act=curtain-status]');
       return [b.bottom<l.top,l.left===b.left,r.right===b.right,Math.abs(l.width-r.width)<1,
         l.bottom<=innerHeight,l.right<r.left,l.height>.2*innerHeight,
-        Math.abs(b.height-(b.width-8)/6-2)<3];
+        Math.abs(b.height-(b.width-8)/6+2)<3];
     });
     assert.ok(positions.every(Boolean),'curtain panel overlap at '+size[0]+': '+positions);
     await send({...curtainState,fullFrame:true});
     assert.equal(await key('frame').innerText(),'패널 맞춤');
+    await checkHeader();
+    await send({...curtainState,compact:true});
+    await checkHeader();
+    assert.equal(await key('records').isVisible(),true);
+    assert.equal(await key('frame').isVisible(),false);
     await send(live);
     assert.equal(await key('frame').isVisible(),false);
     await tab('tv').tap();

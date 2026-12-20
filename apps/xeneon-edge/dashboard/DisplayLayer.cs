@@ -11,6 +11,7 @@ namespace XeneonDashboard;
 static class DisplayLayer
 {
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern bool IsChild(nint parent,nint child);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int pid);
@@ -21,6 +22,10 @@ static class DisplayLayer
 
     static nint At(int x, int y) => GetAncestor(WindowFromPoint(new Point(x, y)), 2); // GA_ROOT
     public static bool ReceivesInput(nint window,int x,int y)=>window!=0&&At(x,y)==window;
+    public static bool Within(nint parent,int x,int y){
+        nint target=WindowFromPoint(new Point(x,y));
+        return parent!=0&&(parent==target||IsChild(parent,target));
+    }
 
     static bool IsWidget(nint window)
     {

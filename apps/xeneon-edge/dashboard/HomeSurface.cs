@@ -14,6 +14,10 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     nint window;
     bool wanted,opening,disposed,history,curtains,fullFrame;
     Rectangle? clipped;
+    Panel? viewport;
+    nint originalStyle;
+    bool dockFailed;
+    bool Docked=>viewport is {IsDisposed:false,IsHandleCreated:true}&&GetParent(window)==viewport.Handle;
     public bool Curtains=>curtains;
     public bool FullFrame=>fullFrame;
     Uri Target=>new(origin,curtains?"/home-sensors/curtains":console&&!history?"/home-sensors/console":"/home-sensors/ten");
@@ -53,12 +57,14 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
             // A region can be reported as a solid rectangle by a window capture.
             // Check who actually owns the header, content and lower touch targets.
             var host=owner.RectangleToScreen(owner.ClientRectangle);
-            bool HostAt(int x,int y)=>DisplayLayer.ReceivesInput(owner.Handle,host.X+x,host.Y+y);
-            bool PanelAt(int x)=>DisplayLayer.ReceivesInput(window,visible.Left+x,visible.Top+visible.Height/2);
+            bool HostAt(int x,int y)=>DisplayLayer.ReceivesInput(owner.Handle,host.X+x,host.Y+y)&&
+                !DisplayLayer.Within(window,host.X+x,host.Y+y);
+            bool PanelAt(int x)=>DisplayLayer.Within(window,visible.Left+x,visible.Top+visible.Height/2);
             return new {p.X,p.Y,visible.Width,visible.Height,aligned=visible==b,
-                chromeInset=clipped?.Top,renderTop=ContentTop(),
-                header=HostAt(155,55)&&HostAt(795,55)&&HostAt(2020,55)&&HostAt(2440,55),
+                chromeInset=clipped?.Top,renderTop=ContentInsets()?.Top,docked=Docked,
+                header=HostAt(155,55)&&HostAt(795,55)&&HostAt(920,55)&&HostAt(2020,55)&&HostAt(2440,55),
                 content=PanelAt(visible.Width/4)&&PanelAt(3*visible.Width/4),
+                bottom=DisplayLayer.Within(window,visible.Right-60,visible.Bottom-52),
                 footer=curtains&&CompactApplied?(bool?)(HostAt(720,612)&&HostAt(1930,612)):null};
         }
     }
@@ -78,24 +84,84 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         return GetWindowText(window,title,title.Capacity)>0&&
                title.ToString().StartsWith("우리 집 센서",StringComparison.Ordinal)&&title.ToString().Contains("Home Assistant");
     }
-    bool MatchesClip(Rectangle area)=>GetWindowRgnBox(window,out var box)>1&&
-        box.Left==area.Left&&box.Top==area.Top&&box.Right==area.Right&&box.Bottom==area.Bottom;
-    // Two 1200 x 400 cards, separated by HA's 8px grid gap and a 1px card border.
-    static int CurtainHeight(Rectangle b)=>(int)Math.Ceiling((b.Width-8)/6d)+2;
+    bool MatchesClip(Rectangle area)=>Docked&&viewport!.Visible&&viewport.ClientSize==area.Size;
+    // Keep HA's 1px outer border and 8px grid gap outside the two dark cards.
+    static int CurtainHeight(Rectangle b)=>(b.Width-8)/6-2;
     public void ToggleFrame(){
         if(!curtains||opening||!Bound)return;
         fullFrame=!fullFrame;
         Fit();
     }
     void RestoreFrame(){
-        if(clipped.HasValue&&Bound)SetWindowRgn(window,0,true);
+        if(viewport!=null){
+            if(Bound&&Docked){
+                ShowWindowAsync(window,0);
+                SetParent(window,0);
+                SetWindowLongPtr(window,-16,originalStyle);
+                SetWindowLongPtr(window,-8,owner.Handle);
+                SetWindowPos(window,0,0,0,0,0,0x1|0x2|0x10|0x20|0x200|0x4000);
+            }
+            viewport.Dispose();
+            viewport=null;
+        }
         clipped=null;
+    }
+    // A top-level Chrome app can repaint outside a custom region. Use a real
+    // parent with the exact card bounds, so its title bar can never cover the
+    // dashboard's header. Only the tagged window created by Open is eligible.
+    bool PlaceInside(Rectangle bounds,Rectangle area,Size fullSize){
+        if(dockFailed||!Bound)return false;
+        if(viewport==null){
+            if(!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(window),GetWindowDpiAwarenessContext(owner.Handle))){
+                dockFailed=true;return false;
+            }
+            viewport=new Panel{Visible=false,TabStop=false,BackColor=Color.FromArgb(13,25,38)};
+            owner.Controls.Add(viewport);
+            var parent=viewport.Handle;
+            originalStyle=GetWindowLongPtr(window,-16);
+            const long popup=0x80000000L,child=0x40000000L;
+            if(originalStyle==0||(originalStyle.ToInt64()&child)!=0){
+                dockFailed=true;RestoreFrame();return false;
+            }
+            SetWindowLongPtr(window,-8,0);
+            SetWindowLongPtr(window,-16,(nint)((originalStyle.ToInt64()&~popup)|child));
+            SetParent(window,parent);
+            if(!Docked){
+                SetWindowLongPtr(window,-16,originalStyle);
+                SetWindowLongPtr(window,-8,owner.Handle);
+                dockFailed=true;RestoreFrame();return false;
+            }
+        }
+        var place=new Rectangle(owner.PointToClient(bounds.Location),area.Size);
+        if(viewport.Bounds!=place){
+            viewport.Bounds=place;
+            using var path=new System.Drawing.Drawing2D.GraphicsPath();
+            void Card(int left,int end){
+                const int size=40;
+                int right=end-size,bottom=place.Height-size;
+                path.StartFigure();
+                path.AddArc(left,0,size,size,180,90);path.AddArc(right,0,size,size,270,90);
+                path.AddArc(right,bottom,size,size,0,90);path.AddArc(left,bottom,size,size,90,90);
+                path.CloseFigure();
+            }
+            if(curtains){
+                Card(0,place.Width/2-7);
+                Card((place.Width+1)/2+7,place.Width);
+            }else Card(0,place.Width);
+            viewport.Region=new Region(path);
+        }
+        if(!viewport.Visible){viewport.BringToFront();viewport.Show();}
+        var expected=new Rectangle(bounds.Left-area.Left,bounds.Top-area.Top,fullSize.Width,fullSize.Height);
+        if(clipped==area&&GetWindowRect(window,out var r)&&Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom)==expected&&IsWindowVisible(window))return true;
+        if(!SetWindowPos(window,0,-area.Left,-area.Top,fullSize.Width,fullSize.Height,0x10|0x20|0x40|0x200|0x4000))return false;
+        clipped=area;
+        return true;
     }
     // Chromium app windows can gain or lose a notification strip without a
     // DPI change. Measure only the visible renderer owned by this panel.
-    int? ContentTop(){
+    Padding? ContentInsets(){
         if(!Bound||!GetWindowRect(window,out var outer))return null;
-        int? result=null;
+        Padding? result=null;
         EnumChildWindows(window,(h,_)=>{
             var cls=new StringBuilder(96);
             if(!IsWindowVisible(h)||GetClassName(h,cls,cls.Capacity)==0||
@@ -103,28 +169,32 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
             int offset=inner.Top-outer.Top;
             if(offset is <20 or >180||inner.Right-inner.Left<outer.Right-outer.Left-40||
                inner.Bottom-inner.Top<350)return true;
-            result=offset;
+            var insets=new Padding(inner.Left-outer.Left,offset,outer.Right-inner.Right,outer.Bottom-inner.Bottom);
+            if(insets.Left is <0 or >20||insets.Right is <0 or >20||insets.Bottom is <0 or >20)return true;
+            result=insets;
             return false;
         },0);
         return result;
     }
     public void Fit()
     {
-        if(!wanted||!Bound||!owner.Visible||owner.WindowState!=FormWindowState.Normal)return;
+        if(!Bound){RestoreFrame();return;}
+        if(!wanted||!owner.Visible||owner.WindowState!=FormWindowState.Normal)return;
         var b=Surface();
         if(!Compact(b)){
             RestoreFrame();
             Position(b);
             return;
         }
-        // On the wide curtain view HA also draws its 256px navigation rail.
-        // Resize first: Chromium can reset a previous region when its frame changes.
-        // HA's subview toolbar is 56px on a narrow display, 64px on the wide view.
-        var top=(ContentTop()??(curtains?23:31))+(curtains?64:56);
-        var area=new Rectangle(8+(curtains?256:0),top,b.Width,curtains?CurtainHeight(b):b.Height);
-        // Keep the full viewport for live values, the bottom row and the history chart.
-        var outer=new Rectangle(b.Left-area.X,b.Top-area.Y,area.Right+8,area.Top+b.Height+8);
-        if(Position(outer)&&ApplyClip(area))return;
+        // Measure all four frame edges again after docking. The child frame can
+        // be several pixels wider than the app frame. Both HA toolbars are 56px.
+        var insets=ContentInsets()??new Padding(11,31,11,11);
+        int side=curtains?6:3,rail=curtains?256:0;
+        int top=insets.Top+56+(curtains?3:2);
+        var area=new Rectangle(insets.Left+rail+side,top,b.Width,curtains?CurtainHeight(b):b.Height);
+        // A few extra pixels leave room for the card border and subpixel rounding
+        // without requesting a scrollbar or moving any of the nine touch targets.
+        if(PlaceInside(b,area,new Size(area.Right+insets.Right+side,area.Top+b.Height+insets.Bottom+8)))return;
         // An unmasked window must never overlap a navigation target.
         RestoreFrame();
         Position(b);
@@ -132,14 +202,6 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     bool Position(Rectangle b){
         if(GetWindowRect(window,out var r)&&Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom)==b&&IsWindowVisible(window))return true;
         return SetWindowPos(window,0,b.X,b.Y,b.Width,b.Height,0x10|0x40|0x200|0x4000);
-    }
-    bool ApplyClip(Rectangle area){
-        if(clipped==area&&MatchesClip(area))return true;
-        var region=CreateRoundRectRgn(area.Left,area.Top,area.Right+1,area.Bottom+1,40,40);
-        if(region==0)return false;
-        if(SetWindowRgn(window,region,true)==0){DeleteObject(region);return false;}
-        clipped=area;
-        return MatchesClip(area);
     }
     public void Show(){
         if(disposed)return;
@@ -149,6 +211,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     }
     public void Hide(){
         wanted=false;
+        viewport?.Hide();
         if(Bound)ShowWindowAsync(window,0);
     }
     public void Retry(){
@@ -167,8 +230,8 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         return true;
     }
     void CloseWindow(){
+        RestoreFrame();
         if(Bound){
-            RestoreFrame();
             RemoveProp(window,mark);
             SetWindowLongPtr(window,-8,0);
             PostMessage(window,0x0010,0,0);
@@ -213,6 +276,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
                 if(found==0)continue;
                 if(!SetProp(found,mark,owner.Handle)){error="window";return;}
                 window=found;
+                dockFailed=false;
                 clipped=null;
                 SetWindowLongPtr(window,-8,owner.Handle);
                 if(!wanted)Hide();else Fit();
@@ -235,10 +299,11 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     [DllImport("user32")] static extern bool EnumChildWindows(nint parent,Visit visit,nint p);
     [DllImport("user32")] static extern nint GetWindow(nint h,int cmd);
     [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rect rect);
-    [DllImport("user32")] static extern int SetWindowRgn(nint h,nint region,bool redraw);
-    [DllImport("user32")] static extern int GetWindowRgnBox(nint h,out Rect bounds);
-    [DllImport("gdi32")] static extern nint CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
-    [DllImport("gdi32")] static extern bool DeleteObject(nint handle);
+    [DllImport("user32")] static extern nint SetParent(nint child,nint parent);
+    [DllImport("user32")] static extern nint GetParent(nint window);
+    [DllImport("user32")] static extern nint GetWindowLongPtr(nint window,int index);
+    [DllImport("user32")] static extern nint GetWindowDpiAwarenessContext(nint window);
+    [DllImport("user32")] static extern bool AreDpiAwarenessContextsEqual(nint first,nint second);
     [DllImport("user32")] static extern bool IsWindowVisible(nint h);
     [DllImport("user32")] static extern bool ShowWindowAsync(nint h,int cmd);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(nint h,out int pid);
