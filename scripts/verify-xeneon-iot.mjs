@@ -184,6 +184,22 @@ try{
       return [rect('.controls').width/rect('.tv').width,rect('.pad button').height/innerHeight];
     });
     assert.ok(fill[0]>.99&&fill[1]>.16,'the direction pad must fill its column at '+size[0]);
+    const stamp=new Date().toISOString();
+    await send({...withWater,googleHome:true,vacuum:{enabled:true,state:'live',activity:'스테이션 복귀 중',
+      battery:100,replace:true,observed:stamp,source:'ha'}});
+    await checkHeader();
+    assert.ok(await key('quick-pause').isVisible());
+    assert.equal(await page.locator('[data-x1=battery]').innerText(),'100%');
+    assert.equal(await page.locator('[data-x1=filter]').innerText(),'교체 필요');
+    const overlap=await page.locator('#smart .tv :is(.x1,.line,button,label,output,.x1-info,.controls):visible').evaluateAll(nodes=>
+      nodes.filter(e=>{
+        const r=e.getBoundingClientRect();
+        return e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||r.bottom>innerHeight+1||
+          r.left<innerHeight*1.32||r.right>innerWidth||e.matches('button')&&(
+          r.height<innerHeight*.075||!e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)));
+      }).map(e=>e.dataset.act||e.className||e.tagName));
+    assert.deepEqual(overlap,[],'X1 + TV '+size[0]);
+    await send(withWater);
     await tab('water').tap();await send(withWater);
     assert.equal(await page.locator('[data-water="nozzle"]').innerText(),sampleWater.nozzle);
     const cropped=await page.locator('#smart .water, #smart .water :is(div,span,strong,button,p)').evaluateAll(nodes=>
@@ -214,7 +230,7 @@ try{
       assert.equal(await key('x1-start').isVisible(),!googleDevices);
       if(!googleDevices){
         assert.ok(await key('x1-start').isDisabled());
-        const bounds=await page.locator('#smart .vacuum-tools :is(button,output)').evaluateAll(nodes=>nodes.map(n=>{
+        const bounds=await page.locator('#smart .vacuum-tools :is(button,output):visible').evaluateAll(nodes=>nodes.map(n=>{
           const box=n.getBoundingClientRect();
           return box.top>=.16*innerHeight-1&&box.bottom<=.34*innerHeight&&box.left>=0&&box.right<=innerWidth&&
             n.scrollWidth<=n.clientWidth+1&&n.scrollHeight<=n.clientHeight+1;
@@ -323,6 +339,45 @@ try{
   assert.equal(await key('google-routines').isVisible(),false);
   const linked={...live,googleHome:true};
   const googleView={...linked,history:true,vacuumView:true,googleView:true};
+  await tab('tv').tap();
+  assert.ok(!await key('quick-start').isVisible());
+  const stamp=new Date().toISOString();
+  const reading={enabled:true,state:'live',source:'ha',activity:'충전 중',battery:0,filter:0,observed:stamp};
+  await send({...linked,vacuum:reading});
+  for(const metric of ['battery','filter'])assert.equal(await page.locator('[data-x1='+metric+']').innerText(),'0%');
+  const countBeforeInfo=(await calls()).length;
+  await key('vacuum-pc').tap();
+  assert.ok(!await key('vacuum-link').isVisible());
+  await key('vacuum-dismiss').tap();
+  const cache={...reading,state:'link',source:'app',filter:null,hours:19,used:81,replace:true};
+  await send({...linked,vacuum:cache});
+  assert.equal(await page.locator('[data-x1=filter]').innerText(),'19시간');
+  assert.match(await page.locator('.x1-info').innerText(),/마지막 기록/);
+  await key('vacuum-pc').tap();
+  assert.match(await page.locator('.robot-info .care').innerText(),/약 19%/);
+  await key('vacuum-dismiss').tap();
+  assert.equal((await calls()).length,countBeforeInfo);
+  await key('vacuum-pc').tap();await key('vacuum-link').tap();assert.equal(await current(),'iot:vacuum-link');
+  await send({...linked,vacuum:{...reading,state:'offline'}});
+  assert.match(await page.locator('.x1-info').innerText(),/마지막 기록/);
+  for(const update of [{source:null},{observed:'2000-01-01T01:01:00Z'},{battery:123,filter:-1}]){
+    await send({...linked,vacuum:{...reading,...update}});
+    for(const metric of ['battery','filter'])assert.equal(await page.locator('[data-x1='+metric+']').innerText(),'—');
+  }
+  for(const keyName of ['quick-start','quick-pause','quick-dock']){
+    await send(linked);
+    const before=(await calls()).length;
+    await key(keyName).evaluate(b=>b.click());assert.equal((await calls()).length,before);
+    await key(keyName).tap();assert.equal(await current(),'iot:'+keyName);
+    assert.ok(await key('quick-start').isDisabled()&&await key('quick-dock').isDisabled());
+    await send({...googleView,state:'opening',pending:'iot:x1-'+keyName.slice(6)});
+    assert.ok(await key('x1-pause').isDisabled());
+    await key('quick-cancel').tap();assert.equal(await current(),'iot:quick-cancel');
+    assert.equal((await calls()).length,before+2,'one gesture and one cancellation only');
+  }
+  await send(live);
+  await tab('robot').tap();
+  console.log('PASS X1 main card + TV at 4 sizes, trusted input, cancellation, stale and zero readings');
   const beforeGoogle=await calls();
   await send({...linked,state:'opening'});
   assert.ok(await key('google-devices').isDisabled()&&await key('google-routines').isDisabled());

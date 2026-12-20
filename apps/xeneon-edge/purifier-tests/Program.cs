@@ -55,3 +55,22 @@ Check(sample!=null&&sample.GetType().GetProperties().Length==6&&!sample.ToString
 Check(Purifier.ReadStatus(detail.Replace("얼음양 가득","얼음량 보통").Replace("생성 대기","생성"))?.ice=="보통 · 생성 중","ice generation");
 Check(Purifier.ReadStatus(detail.Replace("개인 별명","오프라인"))==null,"offline");
 Console.WriteLine("PASS SK purifier screen values, offline, menu order, safe list selection and rejection cases");
+
+var now=DateTimeOffset.UtcNow;
+foreach(var mode in new[]{"idle","paused","returning","docked","cleaning","error","charging"}){
+    var reading=VacuumMonitor.Parse($$"""{"count":1,"mode":"{{mode}}","battery":"0","filter":100}""",now);
+    Check(reading is ("live",{battery:0,filter:100,source:"ha"})&&reading.Sample.mode==mode,"parse "+mode);
+    var value=reading.Sample!;
+    Check(VacuumMonitor.Current(value,"live",now.AddSeconds(21)),"fresh");
+    Check(!VacuumMonitor.Current(value,"live",now.AddSeconds(22)),"deadline");
+    Check(!VacuumMonitor.Current(value,"live",now.AddSeconds(-15)),"future sample");
+    Check(!VacuumMonitor.Current(value,"network",now),"network loss");
+    Check(!VacuumMonitor.Current(value with {source="app"},"live",now),"app cache never live");
+}
+foreach(var bad in new[]{"", "{}", "null","[]","{\"count\":0}","{\"count\":2,\"battery\":80}",
+    "{\"count\":1,\"mode\":\"unavailable\",\"battery\":72}", "{\"count\":1,\"mode\":\"arbitrary text\"}"})
+    Check(VacuumMonitor.Parse(bad,now).Sample==null,"reject malformed and ambiguous data");
+Check(VacuumMonitor.Parse("""{"count":1,"mode":"docked","battery":103,"filter":"-1"}""",now).Sample is {battery:null,filter:null},"invalid bounds");
+Check(VacuumMonitor.Parse("""{"count":1,"mode":"cleaning","battery":91,"filter":"unknown"}""",now).Sample is {battery:91,filter:null},"independent sensors");
+Check(VacuumMonitor.Parse("""{"count":1,"mode":"cleaning","filter":10.6}""",now).Sample is {battery:null,filter:11},"rounded percentage");
+Console.WriteLine("PASS X1 PC readings, freshness, invalid/duplicate devices, stale app snapshots and partial responses");

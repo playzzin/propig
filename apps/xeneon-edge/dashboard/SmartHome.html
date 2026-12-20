@@ -53,6 +53,48 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart .curtain-tools button:after{content:"";width:1.7vh;height:1.7vh;border:solid var(--blue);border-width:0 .42vh .42vh 0;transform:rotate(-45deg);margin-left:auto}
 #smart:has(.curtain-tools:not([hidden])) .space.wide{grid-area:2/1/3/-1;align-self:start;height:55.55vh}
 #smart .tv{display:grid;grid-template-rows:13.9vh 10.5vh minmax(0,1fr);gap:1.85vh}
+#smart .tv.with-robot{grid-template-rows:16vh 11.8vh 9vh minmax(0,1fr);gap:1.4vh}
+#smart .with-robot .line button{height:8.7vh;font-size:3vh}
+#smart .with-robot .line .mark{width:8vh;height:8vh;border-radius:2.2vh}
+#smart .with-robot .mark svg{width:5.4vh;height:5.4vh}
+#smart .with-robot .line .device b{font-size:3.6vh}
+#smart .with-robot .line .meter strong{font-size:3.8vh}
+#smart .with-robot .line .status{margin-top:.2vh}
+#smart .with-robot :is(.pad,.playback,.sound,.media){gap:1.25vh}
+#smart .with-robot .sound button{flex-direction:row;font-size:3.1vh}
+#smart .with-robot .sound svg{width:4.7vh;height:4.7vh}
+#smart .x1{display:grid;grid-template-columns:1.7fr .9fr 1.1fr repeat(3,1fr);gap:1.35vh;align-items:center;border:1px solid #365970;border-radius:3vh;padding:1.65vh 2vh;background:linear-gradient(108deg,#1a384e,#162538 60%,#111e30)}
+#smart .x1 button{height:100%;padding:0 1.3vh;gap:1.2vh;font-size:3.2vh;border-radius:2.25vh;min-height:0}
+#smart .x1 [data-act=quick-start]{background:#83ead9;border-color:#98f8e8;color:#082f36}
+#smart .x1 [data-act=quick-start] svg{fill:currentColor;stroke:none}
+#smart .x1 [data-act=quick-pause] svg{color:#ffd28d}
+#smart .x1 [data-act=quick-dock] svg{color:var(--blue)}
+#smart .x1 [data-act=vacuum-pc]{justify-content:flex-start;gap:2vh;padding:0 1vh 0 .5vh;background:transparent;border:1px solid transparent;text-align:left}
+#smart .x1 [data-act=vacuum-pc]:enabled:hover{border-color:#6ab2cc;background:#25445b}
+#smart .x1 [data-act=vacuum-pc]:disabled{opacity:1;filter:none}
+#smart .x1 [data-act=vacuum-pc] svg{width:8vh;height:8vh;stroke-width:1.5;color:#abceff}
+#smart .x1 label,#smart .x1 .x1-info{display:grid;gap:.7vh}
+#smart .x1 label{border-left:1px solid #38556e;padding-left:2.7vh;font-size:2.8vh;color:#c0d5e9}
+#smart .x1 .x1-info b{font-size:3.6vh}
+#smart .x1 .x1-info small{color:#c2dcf4;font-size:2.65vh}
+#smart .x1 output{font-size:3.9vh;color:#f4f8ff;white-space:nowrap}
+#smart .x1 .good{color:var(--mint)}
+#smart .x1 .warn{color:#ffcd8c}
+#smart .x1 .x1-info small.warn{color:#ffcd8c}
+#smart .x1 .x1-info small.good{color:var(--mint)}
+#smart .x1 .x1-info em{font:600 2.2vh/1.2 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:0}
+#smart .x1 .x1-info{gap:.3vh}
+#smart .x1 .x1-info b:after{content:' ›';color:#a5d8ef}
+#smart .x1 label output{display:block}
+#smart .x1 .x1-info em.warn{color:#ffd596}
+#smart .x1.stored label output{color:#c5d5e7}
+#smart .x1.stored label output.warn{color:#ffcd8c}
+#smart dialog.robot-info{width:135vh;margin-right:35vh;text-align:left}
+#smart .robot-info p{word-break:keep-all;line-height:1.5}
+#smart .robot-info .summary{font-size:3.65vh;color:var(--mint)}
+#smart .robot-info button{font-size:3.15vh}
+#smart .robot-info [data-act=vacuum-link]{background:var(--mint);color:#0a2b31}
+#smart .vacuum-tools [data-act=quick-cancel]{color:#ffdda7;border-color:#a07b52;background:#3d3433}
 #smart .tv .line{padding:1.3vh 2vh;gap:1.7vh}
 #smart .tv .mark{width:10vh;height:10vh}
 #smart .tv .device b{font-size:4.05vh}
@@ -172,6 +214,7 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   <button data-act="x1-start" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg>청소 시작</button>
   <button data-act="x1-pause" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>일시정지</button>
   <button data-act="x1-dock" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v10H3zM13 9l-3 5h4l-2 3"/></svg>충전 복귀</button>
+  <button data-act="quick-cancel" hidden>요청 취소</button>
   <output aria-live="polite"><b></b><small></small></output>
  </div>
  <div class="curtain-tools" hidden>
@@ -183,6 +226,14 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   <b>우리 집 센서를 연결하고 있어요.</b><span>Home Assistant</span>
  </section>
  <section class="tv" data-pane="tv" aria-label="그뚠뎃 시청용 TV 리모컨">
+  <div class="x1" role="group" aria-label="에코백스 X1" hidden>
+   <button data-act="vacuum-pc" title="청소기 상태와 연결 정보" aria-haspopup="dialog">
+    <svg aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="11" r="3.4"/><path d="M3 20q13 3 26 0M14 25h4M7 9l2-2m14 0 2 2"/></svg>
+    <span class="x1-info"><b>에코백스 X1</b><small>상태 확인 중</small><em></em></span>
+   </button>
+   <label>배터리<output data-x1="battery">—</output></label>
+   <label>필터 수명<output data-x1="filter">—</output></label>
+  </div>
   <div class="line">
    <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2m4 17h8M10 8l5 3-5 3z"/></svg></div>
    <div class="device"><b>시청용 TV</b><div class="status" role="status"></div></div>
@@ -204,6 +255,15 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <footer><button data-act="cancel" autofocus>취소</button><button data-act="confirm-power">전원 전환</button></footer>
   </dialog>
  </section>
+  <dialog class="robot-info" aria-labelledby="x1-title">
+   <b id="x1-title">에코백스 X1</b>
+   <p class="summary"></p><p class="care"></p><p class="source"></p><p class="connection"></p>
+   <footer>
+    <button data-act="vacuum-dismiss" autofocus>닫기</button>
+    <button data-act="vacuum-setup">에코백스 연결</button>
+    <button data-act="vacuum-link">상태 연결</button>
+   </footer>
+  </dialog>
  <section hidden class="water" data-pane="water" aria-label="정수기 상태">
   <div class="line"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>
    <b>SK매직 직수 얼음정수기</b><span class="rest" role="status"></span><time></time>
@@ -239,7 +299,7 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>Home Assistant<span data-google-home hidden>선택 사항</span></div>
    <h2 data-vacuum-local>처음 연결할 때</h2>
    <h2 data-google-home hidden>에코백스 직접 연결</h2>
-   <p data-google-home hidden>Google Home으로 조작할 때는 추가 연결이 필요 없어요.</p>
+   <p data-google-home hidden>조작은 Google Home에서, 배터리와 필터는 Home Assistant에서 받아요.</p>
    <p>주 모니터에서 ‘클라우드’를 선택하고 ECOVACS HOME 계정과 가입 국가로 연결하세요.</p>
    <footer data-vacuum-setup><button data-act="ecovacs">에코백스 연결</button></footer>
   </article>
@@ -310,6 +370,53 @@ function mountSmartHome(container,send){
    netflix:'M5 2h4.4l5.3 11.3V2H19v20l-4.5-.55L9.3 10.2v11.25L5 22Z',
    youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z'};
  const $=s=>root.querySelector(s),act=k=>$('[data-act="'+k+'"]');
+ const x1Actions={'iot:x1-start':'청소 시작','iot:x1-pause':'일시정지','iot:x1-dock':'충전 복귀'};
+ function x1Status(data,linked){
+   $('.x1').hidden=!linked;
+   $('.tv').classList.toggle('with-robot',linked);
+   if(!linked)return;
+   const v=data.vacuum||{},now=Date.now();
+   const fresh=(stamp,seconds)=>{const age=now-Date.parse(stamp);return age>=-2000&&age<seconds*1000};
+   const value=(n)=>Number.isInteger(n)&&n>=0&&n<=100?n+'%':'—';
+   const live=v.state==='live'&&v.source==='ha'&&fresh(v.observed,22);
+   const cached=!live&&['app','ha'].includes(v.source)&&fresh(v.observed,86400);
+   const show=live||cached;
+   const message={link:'상태 연결 필요',offline:'기기 오프라인',login:'PC 인증 필요',missing:'기기 등록 필요',
+     connecting:'승인 대기 중',waiting:'연결 확인 중',multiple:'X1 여러 대 감지',network:'연결 확인 필요'};
+   const when=show?new Date(v.observed):null;
+   const dateLabel=show?(when.toDateString()!==new Date().toDateString()?'어제 ':'')+when.toTimeString().slice(0,5):'';
+   $('.x1').classList.toggle('stored',cached);
+   const info=$('.x1-info small');
+   info.textContent=show?v.activity||'상태 확인 중':message[v.state]||'상태 확인 필요';
+   info.className=live?'good':show?'':'warn';
+   const stamp=$('.x1-info em');
+   stamp.textContent=live?'수신 '+dateLabel:cached?'마지막 기록 · '+dateLabel:'연결 정보 보기';
+   stamp.className=live?'good':'warn';
+   const battery=$('[data-x1=battery]'),filter=$('[data-x1=filter]');
+   battery.textContent=show?value(v.battery):'—';
+   battery.className=live&&v.battery!=null?(v.battery<=15?'warn':'good'):'';
+   const hours=Number.isInteger(v.hours)&&v.hours>=0&&v.hours<=10000?v.hours:null;
+   filter.textContent=show?(hours!=null?hours+'시간':v.filter!=null?value(v.filter):v.replace?'교체 필요':'—'):'—';
+   filter.className=show&&(v.replace||v.filter!=null&&v.filter<=10)?'warn':'';
+   const summary=$('.robot-info .summary');
+   summary.textContent=show?info.textContent+'  ·  배터리 '+battery.textContent+'  ·  필터 '+filter.textContent:'청소기에서 받은 값이 없습니다.';
+   const care=$('.robot-info .care');
+   care.hidden=!show||(!v.replace&&hours==null);
+   const total=hours+v.used;
+   care.textContent=(hours!=null&&v.used!=null&&total>0?'필터 '+v.used+'시간 사용, '+hours+'시간 남음 (약 '+Math.round(100*hours/total)+'%). ':'')+(v.replace?'앱에서 교체를 권장합니다.':'');
+   $('.robot-info .source').textContent=live?'Home Assistant에서 '+when.toTimeString().slice(0,8)+' 수신. 약 5초 간격으로 확인합니다.':
+      cached?(v.source==='app'?'ECOVACS HOME':'Home Assistant')+' · '+dateLabel+' 마지막 기록입니다. 현재 값과 다를 수 있어요.':'Google Home으로 청소기 조작은 가능합니다.';
+   const help={link:'에코백스를 Home Assistant에 등록한 뒤 상태 연결을 누르세요. PC 브라우저에서 승인하면 이 Windows 계정에 연결이 저장돼요.',
+     missing:'Home Assistant에서 X1을 찾지 못했어요. 에코백스 연결에서 등록을 확인하세요.',
+     login:'브라우저에서 Home Assistant 연결을 승인하세요.',multiple:'X1이 여러 대라서 상태를 구분할 수 없어요.',
+     offline:'청소기와 충전대의 네트워크를 확인하세요.',connecting:'PC 브라우저에서 Home Assistant 승인을 기다리고 있어요.'};
+   $('.robot-info .connection').textContent=live?'값이 없는 항목은 해당 센서의 연결을 확인하세요.':help[v.state]||'연결을 확인하고 있어요. 최근 수신한 상태는 최대 24시간만 표시합니다.';
+   act('vacuum-link').hidden=live||!v.enabled||!['link','login','connecting'].includes(v.state);
+   act('vacuum-link').disabled=v.state==='connecting';
+   act('vacuum-setup').hidden=live||v.state==='connecting';
+   for(const btn of root.querySelectorAll('.x1 [data-act^=quick-]'))
+     btn.disabled=!!data.history||!!data.pending||data.state==='opening'||!!data.robot?.busy;
+ }
  function waterStatus(data){
    const w=data.water,s=w?.sample,pc=!!w?.pc;
    $('[data-water-setup]').textContent=pc?'PC의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 여세요.':'갤럭시의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 열어 두세요.';
@@ -361,6 +468,11 @@ function mountSmartHome(container,send){
    clock?.dispose();clock=null;
    root=document.querySelector('#iot-template').content.firstElementChild.cloneNode(true);
    container.replaceChildren(root);
+   for(const cmd of ['start','pause','dock']){
+     const button=act('x1-'+cmd).cloneNode(true);
+     button.dataset.act='quick-'+cmd;
+     $('.x1').append(button);
+   }
    for(const [group,keys] of Object.entries({pad:'back up home left ok right prev down next',sound:'quieter mute louder',media:'play youtube ytmusic netflix'})){
      for(const k of keys.split(' ')){
        const b=document.createElement('button');b.dataset.act=k;b.disabled=true;b.setAttribute('aria-label',labels[k]);
@@ -397,6 +509,19 @@ function mountSmartHome(container,send){
      const b=e.target.closest('button[data-act]');
      if(!e.isTrusted||!b||b.disabled||b.hidden)return;
      const k=b.dataset.act;
+     if(k==='vacuum-pc'){$('.robot-info').showModal();return}
+     if(['vacuum-dismiss','vacuum-setup','vacuum-link'].includes(k)){
+       if(!$('.robot-info').open)return;
+       $('.robot-info').close();
+       if(k!=='vacuum-dismiss')send(k==='vacuum-link'?'iot:vacuum-link':'iot:ecovacs');
+       return;
+     }
+     if(k==='quick-cancel'){b.disabled=true;send('iot:quick-cancel');return}
+     if(k.startsWith('quick-')){
+       if(pane!=='tv'||$('.tv').hidden||$('.x1').hidden||!b.closest('.x1'))return;
+       for(const btn of root.querySelectorAll('.x1 [data-act^=quick-]'))btn.disabled=true;
+       send('iot:'+k);return;
+     }
      if(k==='x1-phone'){send('iot:x1-phone');return}
      if(k.startsWith('x1-')){
        if($('.vacuum-tools').hidden)return;
@@ -432,6 +557,7 @@ function mountSmartHome(container,send){
    const curtainView=!!(data.history&&data.curtainView);
    const vacuumView=!!(data.history&&data.vacuumView);
    const google=!!(data.configured&&data.googleHome);
+   x1Status(data,google);
    const googleView=google&&vacuumView&&data.googleView;
    const controls=googleView&&!data.googleDevices;
    const alongside=!!(controls&&data.vacuumPhone);
@@ -440,16 +566,18 @@ function mountSmartHome(container,send){
    $('[data-act=x1-phone] span').textContent=alongside?'앱 원위치':'에코백스 앱';
    const robot=data.robot,blocked=!controls||data.state!=='attached'||!robot?.ready||robot.busy;
    $('.vacuum-tools').hidden=!controls;
-   for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=blocked;
-   const action={'iot:x1-start':'청소 시작','iot:x1-pause':'일시정지','iot:x1-dock':'충전 복귀'}[robot?.action];
+   for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=blocked||!!data.pending;
+   act('quick-cancel').hidden=act('quick-cancel').disabled=!data.pending;
+   act('x1-dock').hidden=!!data.pending;
+   const action=x1Actions[robot?.action];
    const waiting=!robot||robot.state==='loading';
    const phoneHelp={open:'휴대폰과 연결에서 ECOVACS HOME을 열고 다시 누르세요.',restore:'휴대폰 앱 창을 보통 크기로 열어 주세요.',
      size:'휴대폰 앱 창 크기를 확인하세요.',multiple:'에코백스 앱 창을 하나만 열어 주세요.',unavailable:'휴대폰과 연결을 확인하세요.'};
-   const hint=data.state==='closed'?'조작 창이 닫혔어요':robot?.busy?'요청을 보내고 있어요':robot?.state==='sent'?action+' 요청을 보냈어요':
+   const hint=data.pending?x1Actions[data.pending]+' 연결 중':data.state==='closed'?'조작 창이 닫혔어요':robot?.busy?'요청을 보내고 있어요':robot?.state==='sent'?action+' 요청을 보냈어요':
      robot?.state==='button'?'실행 버튼을 확인하세요':
      robot?.state==='unknown'?'실행 결과를 확인해 주세요':robot?.ready?'바로 조작할 수 있어요':
      waiting?'버튼을 연결하고 있어요':'루틴을 확인해 주세요';
-   const details=data.phoneCheck==='covered'?'오른쪽 앱을 가린 창을 확인하세요.':phoneHelp[data.phoneCheck]||(data.state!=='attached'?'연결을 확인하세요.':
+   const details=data.pending?'연결되면 한 번 실행해요.':data.phoneCheck==='covered'?'오른쪽 앱을 가린 창을 확인하세요.':phoneHelp[data.phoneCheck]||(data.state!=='attached'?'연결을 확인하세요.':
      alongside?'실제 상태는 오른쪽 앱에서 확인하세요.':
      robot?.ready||robot?.busy?robot?.state==='sent'?'실제 상태는 에코백스 앱에서 확인하세요.':'일시정지는 Nest로 요청해요.':
      waiting?'Google Home 연결 중':'아래 루틴 또는 화면 새로고침을 이용하세요.');
@@ -480,7 +608,7 @@ function mountSmartHome(container,send){
    $('.space span').textContent=!data.configured?'이 PC에서 센서 연결 설정을 확인해 주세요.':
      curtainView||vacuumView?'화면이 멈추면 ‘화면 새로고침’을 누르세요.':'화면이 멈추면 ‘센서 다시 연결’을 누르세요.';
    act('history').disabled=act('refresh').disabled=!data.configured||data.state==='opening';
-   $('[data-act=history] span').textContent=curtainView?'기기 목록':vacuumView?'청소기 메뉴':data.history?'우리 집으로':'센서 기록';
+   $('[data-act=history] span').textContent=curtainView?'기기 목록':vacuumView&&pane==='robot'?'청소기 메뉴':data.history?'우리 집으로':'센서 기록';
    $('.space').classList.toggle('wide',!!data.history);selectPane(pane,!!data.history);
    act('house').disabled=act('tuya').disabled=act('covers').disabled=act('phone').disabled=!data.configured;
    act('tuya').hidden=!!data.curtains;act('curtains').hidden=!data.curtains;

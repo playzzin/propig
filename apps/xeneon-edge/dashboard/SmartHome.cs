@@ -22,6 +22,11 @@ sealed class SmartHome : IDisposable
     long lastLaunch;
     record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,string? GoogleHomeId=null);
     readonly Purifier water=new(Program.DataFolder);
+    readonly VacuumMonitor vacuum=new(Program.DataFolder,null,null);
+    CancellationTokenSource? vacuumRead,quick;
+    long nextVacuum;
+    string? pending;
+    bool VisibleHome=>active&&!disposed&&!clock&&dashboard.Visible&&dashboard.WindowState==FormWindowState.Normal;
     readonly string? searchAdapter;
     readonly CancellationTokenSource lifetime=new();
     CancellationTokenSource? waterRead;
@@ -42,7 +47,7 @@ sealed class SmartHome : IDisposable
 #endif
     public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
         panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,googleView=sensors?.GoogleView??false,
-        googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
+        googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,vacuum=vacuum.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
         vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,phoneTouch=sensors?.Phone.ReceivesTouch??false,
         purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
     public SmartHome(Form owner,Action<string> send)
@@ -56,6 +61,7 @@ sealed class SmartHome : IDisposable
             console=config.Console;
             curtains=config.Curtains;
             sensors=new HomeSurface(owner,origin!,Refresh,console,config.VacuumDevice,config.GoogleHomeId);
+            if(sensors.HasGoogleHome)vacuum=new(Program.DataFolder,origin,config.GoogleHomeId);
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
             if(tvEnabled&&CanPower&&!string.IsNullOrWhiteSpace(config.SearchAdapter))searchAdapter=config.SearchAdapter;
             art=Artwork(Path.Combine(Program.DataFolder,"smart-home.png"));
@@ -74,6 +80,7 @@ sealed class SmartHome : IDisposable
     {
         if(disposed)return;
         if(!enabled){
+            StopVacuum();
             active=false;powerRequested=0;sensors?.Hide();waterRead?.Cancel();
 #if LOCAL_TV
             if(!busy&&!RemoteVisible)ReleaseDriver();
@@ -108,10 +115,13 @@ sealed class SmartHome : IDisposable
             Transmitting||busy,searchAdapter!=null);
         if(!active)return;
         if(!clock&&!history&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
+        if(VisibleHome&&sensors is {HasGoogleHome:true}&&(!history||sensors.GoogleRoutines)&&
+           vacuum.Enabled&&vacuumRead==null&&Environment.TickCount64>=nextVacuum)_=CheckVacuum(false);
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
             water=water.Enabled?new {state=waterState,pc=water.IsDesktop,sample=water.Last,reading=waterRead!=null}:null,
             search=searchAdapter!=null,searching=Transmitting,watch=tvEnabled&&CanPower,
             googleHome=sensors?.HasGoogleHome??false,googleView=sensors?.GoogleView??false,googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,
+            vacuum=vacuum.Status,pending,
             vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
@@ -120,7 +130,7 @@ sealed class SmartHome : IDisposable
     public void Message(string command)
     {
         if(!active||disposed)return;
-        if(command=="iot:clock"){powerRequested=0;clock=true;sensors?.Hide();waterRead?.Cancel();Refresh();return;}
+        if(command=="iot:clock"){StopVacuum();powerRequested=0;clock=true;sensors?.Hide();waterRead?.Cancel();Refresh();return;}
         if(command=="iot:panel"){clock=false;sensors?.Show();Refresh();return;}
         if(clock)return;
         if(command=="iot:frame"||command=="iot:records"){
@@ -129,14 +139,26 @@ sealed class SmartHome : IDisposable
             }
             return;
         }
-        if(command=="iot:refresh"){sensors?.Retry();Refresh();return;}
+        if(command=="iot:refresh"){CancelShortcut();sensors?.Retry();Refresh();return;}
+        if(command=="iot:vacuum-link"){
+            if(VisibleHome&&!history&&sensors is {HasGoogleHome:true}&&vacuum.Enabled&&vacuumRead==null){
+                _=CheckVacuum(true);Refresh();
+            }
+            return;
+        }
+        if(command=="iot:quick-cancel"){CancelShortcut();Refresh();return;}
+        if(command is "iot:quick-start" or "iot:quick-pause" or "iot:quick-dock"){
+            if(VisibleHome&&sensors is {HasGoogleHome:true,Expanded:false,State:not "opening"}&&quick==null)
+                _=Shortcut(sensors,"iot:x1-"+command[10..]);
+            return;
+        }
         if(command=="iot:x1-phone"){
             if(sensors is {GoogleRoutines:true}&&dashboard.Visible&&dashboard.WindowState==FormWindowState.Normal)
                 _=ToggleVacuumPhone(sensors);
             return;
         }
         if(command is "iot:x1-start" or "iot:x1-pause" or "iot:x1-dock"){
-            if(sensors is {GoogleRoutines:true,State:"attached"}&&dashboard.Visible&&dashboard.WindowState==FormWindowState.Normal)
+            if(quick==null&&sensors is {GoogleRoutines:true,State:"attached"}&&VisibleHome)
                 sensors.Robot.Press(command);
             return;
         }
@@ -149,6 +171,7 @@ sealed class SmartHome : IDisposable
             _=>null
         };
         if(destination.HasValue&&sensors!=null){
+            CancelShortcut();
             powerRequested=0;
             sensors.Navigate(destination.Value);
             Refresh();return;
@@ -198,6 +221,56 @@ sealed class SmartHome : IDisposable
             return;
         }
         TvCommand(key);
+    }
+    void CancelShortcut(){
+        quick?.Cancel();
+        pending=null;
+    }
+    void StopVacuum(){
+        CancelShortcut();
+        vacuumRead?.Cancel();
+    }
+    // Only an explicit, trusted main-card tap can start this bounded operation.
+    // Reopening the page, polling, reconnecting and attaching Chrome never replay it.
+    async Task Shortcut(HomeSurface surface,string command){
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        request.CancelAfter(7500);
+        quick=request;
+        pending=command;
+        powerRequested=0;
+        surface.Navigate(HomePage.GoogleRoutines);
+        Refresh();
+        try{
+            while(VisibleHome&&surface.GoogleRoutines&&surface.State is "opening" or "attached"){
+                request.Token.ThrowIfCancellationRequested();
+                if(surface.Robot.Failed)break;
+                if(surface.State=="attached"&&surface.Robot.CanPress){
+                    pending=null;
+                    surface.Robot.Press(command,request.Token);
+                    return;
+                }
+                await Task.Delay(90,request.Token);
+            }
+        }catch(OperationCanceledException){}
+        finally{
+            pending=null;
+            quick=null;
+            if(!disposed&&active)Refresh();
+        }
+    }
+    async Task CheckVacuum(bool show){
+        if(vacuumRead!=null)return;
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        vacuumRead=request;
+        try{
+            await vacuum.Update(show,request.Token);
+        }finally{
+            if(vacuumRead==request){
+                vacuumRead=null;
+                nextVacuum=Environment.TickCount64+(request.IsCancellationRequested?0:vacuum.Interval);
+                if(!disposed&&active&&!clock)Refresh();
+            }
+        }
     }
     async Task ToggleVacuumPhone(HomeSurface surface){
         await surface.Phone.Toggle(dashboard.RectangleToScreen(dashboard.ClientRectangle));
@@ -328,5 +401,5 @@ sealed class SmartHome : IDisposable
         if(notice.Contains("TV")||notice.Contains("음량")||notice.Contains("검색"))room?.Notice(notice);
     }
     public void Leave(){clock=false;Activate(false);}
-    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();sensors?.Dispose();}
+    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();vacuum.Dispose();sensors?.Dispose();}
 }

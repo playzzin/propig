@@ -16,6 +16,8 @@ sealed class VacuumControls(Action changed)
     string state="idle";
     string? action;
     long lastPress;
+    public bool CanPress=>panel!=null&&ready&&!busy;
+    public bool Failed=>panel!=null&&!ready&&state!="loading";
     public object? Status=>panel==null?null:new {ready,busy,state,action};
 
     public void Detach(){
@@ -44,12 +46,12 @@ sealed class VacuumControls(Action changed)
         }
         if(panel==current)changed();
     }
-    public async void Press(string command){
+    public async void Press(string command,CancellationToken cancel=default){
         if(panel is not {} current||!ready||busy||!Names.TryGetValue(command,out string? label))return;
         long now=Environment.TickCount64;
         if(action==command&&now-lastPress<1600){changed();return;}
         lastPress=now;action=command;state="sending";busy=true;
-        using var limit=CancellationTokenSource.CreateLinkedTokenSource(current.Lifetime.Token);
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(current.Lifetime.Token,cancel);
         limit.CancelAfter(3000);
         var token=limit.Token;
         changed();

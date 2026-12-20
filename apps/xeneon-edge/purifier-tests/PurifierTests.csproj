@@ -4,8 +4,10 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../dashboard/Purifier.cs;../dashboard/PurifierDesktop.cs" />
+    <Compile Include="../dashboard/VacuumMonitor.cs;../dashboard/VacuumSession.cs" />
   </ItemGroup>
 </Project>
