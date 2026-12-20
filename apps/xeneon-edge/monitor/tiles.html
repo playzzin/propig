@@ -50,6 +50,14 @@ main.compact{width:min(100vw,121vh);height:min(82.64vw,100vh);grid-template-rows
 .compact .model{grid-column:1/3;margin-left:0;font-size:4.1cqw;line-height:1.12}
 .compact .temp{grid-area:1/3/3/4;justify-content:flex-end;gap:1cqw}
 .compact .temp b{font-size:10.8cqw}
+.compact .temp.precise b{font-size:9.3cqw}
+.compact .temp.precise.long b{font-size:7.55cqw}
+.compact .temp.precise span{font-size:5.1cqw}
+.compact .temp[hidden]{display:none}
+.recover{grid-area:1/3/3/4;justify-self:end;align-self:center;border:.22cqw solid #347089;border-radius:2.2cqw;background:#0b2530;color:#8ae6ff;font:600 3.65cqw/1.24 "Segoe UI","Malgun Gothic",sans-serif;width:96%;height:72%;touch-action:manipulation}
+.recover small{display:block;font-size:3.1cqw;color:#bdc5cf;margin-bottom:.4cqw}
+.recover:active{background:#12465c}
+.recover:disabled{opacity:.75}
 .compact .temp span{font-size:6.4cqw}
 .compact .thermo{order:-1;height:7.3cqw;margin:0 .4cqw 0 0}
 .compact .stat{grid-area:1/3/2/4;align-self:end;padding-bottom:.7cqw}
@@ -85,6 +93,19 @@ for(const part of panels){
    section.append(article);
    const get=q=>article.querySelector(q);
    const fixed=x=>Number.isFinite(x)?x.toFixed(1):'–';
+   const allowRecovery=id==='cpu'&&main.classList.contains('compact')&&parent!==window;
+   let retry,missingSince,requested=0;
+   if(allowRecovery){
+     retry=document.createElement('button');
+     retry.className='recover';retry.hidden=true;
+     retry.innerHTML='<small>온도 연결 끊김</small>Core Temp 열기';
+     retry.onclick=e=>{
+       if(!e.isTrusted||retry.disabled||retry.hidden)return;
+       requested=Date.now();retry.disabled=true;
+       parent.postMessage('xeneon:cpu-temperature','*');
+     };
+     get('.info').append(retry);
+   }
    each.push(s=>{
      const v=s[id], live=Number.isFinite(v);
      article.classList.toggle('offline',!live||v<=0);
@@ -95,7 +116,18 @@ for(const part of panels){
        get('.total strong').textContent=fixed(s[id+'Total']);
      }else{
        const t=s[id+'Temp'];
-       get('.temp b').textContent=Number.isFinite(t)?Math.round(t):'–';
+       const valid=Number.isFinite(t),temp=get('.temp');
+       const precise=valid&&id==='cpu'&&main.classList.contains('compact');
+       temp.classList.toggle('precise',precise);
+       temp.classList.toggle('long',precise&&fixed(t).length>4);
+       get('.temp b').textContent=precise?fixed(t):valid?Math.round(t):'–';
+       if(retry){
+         if(valid||!Number.isFinite(s.time))missingSince=null;
+         else missingSince??=Date.now();
+         retry.hidden=missingSince==null||Date.now()-missingSince<4000;
+         retry.disabled=Date.now()-requested<7000;
+         temp.hidden=!retry.hidden;
+       }
      }
    });
  }

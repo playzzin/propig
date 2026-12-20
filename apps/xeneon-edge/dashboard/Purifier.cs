@@ -19,22 +19,35 @@ sealed class Purifier
     const string Model="SK매직 all in one 직수 얼음정수기";
     readonly string cache;
     readonly Binding? binding;
+    readonly PurifierDesktop? pc;
+    internal bool IsDesktop=>pc!=null;
+    bool resume;
+    int autoSteps;
     internal Sample? Last {get;private set;}
     internal bool Enabled=>binding!=null;
     internal Purifier(string directory)
     {
-        cache=Path.Combine(directory,"purifier-last.json");
+        bool desktop=File.Exists(Path.Combine(directory,"purifier-pc.json"));
+        cache=Path.Combine(directory,desktop?"purifier-pc-last.json":"purifier-last.json");
         try{
-            var file=Path.Combine(directory,"purifier.json");
-            if(!File.Exists(file))return;
-            var b=JsonSerializer.Deserialize<Binding>(File.ReadAllText(file));
-            if(b==null||!Path.IsPathFullyQualified(b.Adb)||b.Adb.StartsWith(@"\\")||
-               !string.Equals(Path.GetFileName(b.Adb),"adb.exe",StringComparison.OrdinalIgnoreCase)||
-               b.Sha256?.Length!=64||b.Device?.Length!=64)return;
-            binding=b;
+            if(desktop){
+                pc=new PurifierDesktop(directory);
+                binding=new(pc.Adb,pc.Hash,PurifierDesktop.Serial);
+            }else{
+                var file=Path.Combine(directory,"purifier.json");
+                if(!File.Exists(file))return;
+                var b=JsonSerializer.Deserialize<Binding>(File.ReadAllText(file));
+                if(b==null||!Path.IsPathFullyQualified(b.Adb)||b.Adb.StartsWith(@"\\")||
+                   !string.Equals(Path.GetFileName(b.Adb),"adb.exe",StringComparison.OrdinalIgnoreCase)||
+                   b.Sha256?.Length!=64||b.Device?.Length!=64)return;
+                binding=b;
+            }
             if(File.Exists(cache)&&new FileInfo(cache).Length<1024){
                 var prior=JsonSerializer.Deserialize<Sample>(File.ReadAllText(cache));
-                if(prior!=null&&DateTimeOffset.Now-prior.observed is {TotalHours:>=0 and <24})Last=prior;
+                if(prior!=null){
+                    resume=pc!=null;
+                    if(DateTimeOffset.Now-prior.observed is {TotalHours:>=0 and <24})Last=prior;
+                }
             }
         }catch(Exception e)when(e is IOException or ArgumentException or UnauthorizedAccessException or JsonException){}
     }
@@ -44,6 +57,11 @@ sealed class Purifier
         ct.ThrowIfCancellationRequested();
         var start=new ProcessStartInfo(binding!.Adb){UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true,StandardOutputEncoding=Encoding.UTF8,RedirectStandardError=true};
+        if(pc!=null){
+            pc.EnvironmentFor(start);
+            start.ArgumentList.Add("-P");
+            start.ArgumentList.Add(PurifierDesktop.Port);
+        }
         foreach(string arg in args)start.ArgumentList.Add(arg);
         using var p=Process.Start(start)??throw new IOException();
         try{
@@ -97,8 +115,8 @@ sealed class Purifier
         return new(a,b,fill==""?"—":fill,c,d,DateTimeOffset.Now);
     }
 
-    // Explicit actions can open the official app or one of its named tabs.
-    // Background refresh never taps, wakes the phone, changes a setting or dispenses water.
+    // The PC can return to a previously connected device after a cold start.
+    // The phone path only reads the foreground and never wakes or navigates it in a poll.
     internal async Task<string> Update(string mode,CancellationToken cancellation)
     {
         if(binding==null)return "missing";
@@ -108,8 +126,24 @@ sealed class Purifier
         try {
             using(var stream=File.OpenRead(binding.Adb))
                 if(Convert.ToHexString(await SHA256.HashDataAsync(stream,ct))!=binding.Sha256)return "binding";
-            var serial=(await Run(ct,"devices")).Split('\n').Select(s=>s.Trim().Split('\t'))
-                .SingleOrDefault(p=>p is [_, "device"]&&Digest(Encoding.UTF8.GetBytes(p[0]))==binding.Device)?[0];
+            string? serial;
+            bool show=mode is "open" or "controls" or "stats" or "client";
+            if(pc!=null){
+                var state=await pc.Prepare(show,ct);
+                if(state!=null){
+                    if(state=="boot"){resume=Last!=null||File.Exists(cache);autoSteps=0;}
+                    return state;
+                }
+                serial=PurifierDesktop.Serial;
+                var name=await Run(ct,"-s",serial,"emu","avd","name");
+                if(name.Split('\n')[0].Trim()!=PurifierDesktop.Name)return "binding";
+                if((await Run(ct,"-s",serial,"shell","getprop sys.boot_completed")).Trim()!="1")return "boot";
+                var pkg=await Run(ct,"-s",serial,"shell","pm list packages -i com.magic.cs");
+                if(!Regex.IsMatch(pkg.Trim(),@"^package:com\.magic\.cs\s+installer=com\.android\.vending$"))return "setup";
+            }else{
+                serial=(await Run(ct,"devices")).Split('\n').Select(s=>s.Trim().Split('\t'))
+                    .SingleOrDefault(p=>p is [_, "device"]&&Digest(Encoding.UTF8.GetBytes(p[0]))==binding.Device)?[0];
+            }
             if(string.IsNullOrEmpty(serial))return "usb";
             Task<string> Shell(string cmd)=>Run(ct,"-s",serial,"shell",cmd);
             async Task<string> Focus(){
@@ -118,11 +152,37 @@ sealed class Purifier
             }
             var front=await Focus();
             if(front=="")return "locked";
+            if(pc!=null){
+                if(mode is "open" or "client"){resume=Last!=null||File.Exists(cache);autoSteps=0;}
+                bool launchable=front.Contains(" com.google.android.apps.nexuslauncher/")||
+                    show&&front.Contains(" com.android.vending/");
+                if(launchable&&(resume||show)&&autoSteps<1){
+                    autoSteps++;
+                    await Shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.magic.cs");
+                    return "loading";
+                }
+                if(!front.Contains(" "+App+"/")||front.Contains("Login",StringComparison.OrdinalIgnoreCase))return "open";
+                if(autoSteps>0&&front.Contains("IntroActivity"))return "loading";
+                var network=await Shell("dumpsys connectivity | grep 'Active default network'");
+                if(!Regex.IsMatch(network,@"Active default network:\s*\d+\b"))return "offline";
+            }
             if(!front.Contains(Detail)){
-                if(mode=="open"&&!front.Contains(" "+App+"/"))
+                if(pc==null&&mode=="open"&&!front.Contains(" "+App+"/"))
                     await Shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.magic.cs/.activity.IntroActivity");
+                if(pc!=null&&resume&&autoSteps<3&&front.Contains(" "+App+"/")&&
+                    (front.Contains("MainActivity")||front.Contains("ApplianceList"))){
+                    var list=await Run(ct,"-s",serial,"exec-out","uiautomator","dump","/dev/tty");
+                    var target=ResumeTarget(list);
+                    if(target!=null&&await Focus()==front){
+                        autoSteps++;
+                        await Shell($"input tap {target.Value.X} {target.Value.Y}");
+                        return "loading";
+                    }
+                    resume=false;
+                }
                 return "open";
             }
+            resume=false;
             var xml=await Run(ct,"-s",serial,"exec-out","uiautomator","dump","/dev/tty");
             if(await Focus()!=front)return "open";
             var nodes=Nodes(xml);
@@ -157,5 +217,23 @@ sealed class Purifier
             System.ComponentModel.Win32Exception or UnauthorizedAccessException or XmlException or CryptographicException){
             return "retry";
         }
+    }
+    // Only the known read-only menu and a unique matching appliance may be
+    // selected. Never tap account prompts, controls, payments or ambiguous rows.
+    internal static (int X,int Y)? ResumeTarget(string xml){
+        var nodes=Nodes(xml);
+        if(xml.Contains("password=\"true\"")||nodes.Any(n=>Regex.IsMatch(Text(n),
+           "로그인|인증|승인|비밀번호|동의|결제|제품작동|설정|출수|계속하기")))return null;
+        var devices=nodes.Where(n=>Text(n)==Model).ToArray();
+        var candidates=devices.Length>0?devices:nodes.Where(n=>Text(n).ToUpperInvariant() is "IOT" or "MY IOT").ToArray();
+        if(candidates.Length!=1)return null;
+        var node=candidates[0];
+        if((string?)node.Attribute("enabled")!="true"||!node.AncestorsAndSelf().Any(n=>
+            (string?)n.Attribute("package")==App&&(string?)n.Attribute("clickable")=="true"))return null;
+        var m=Regex.Match((string?)node.Attribute("bounds")??"",@"^\[(\d{1,4}),(\d{1,4})\]\[(\d{1,4}),(\d{1,4})\]$");
+        if(!m.Success)return null;
+        int N(int i)=>int.Parse(m.Groups[i].Value);
+        if(N(1)>=N(3)||N(2)>=N(4)||N(3)>800||N(4)>1740)return null;
+        return ((N(1)+N(3))/2,(N(2)+N(4))/2);
     }
 }

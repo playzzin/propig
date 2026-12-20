@@ -189,6 +189,12 @@ try{
     const cropped=await page.locator('#smart .water, #smart .water :is(div,span,strong,button,p)').evaluateAll(nodes=>
         nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight+1).map(e=>e.className||e.tagName));
     assert.deepEqual(cropped,[],'water '+size[0]);
+    await send({...withWater,water:{...withWater.water,pc:true}});
+    assert.equal(await page.locator('.water .live').innerText(),'PC 연결됨');
+    assert.equal(await key('water-open').innerText(),'PC 앱 보기');
+    assert.doesNotMatch(await page.locator('.water').innerText(),/갤럭시/);
+    assert.deepEqual(await page.locator('.water,.water :is(button,p,strong,span)').evaluateAll(nodes=>
+      nodes.filter(e=>e.scrollWidth>e.clientWidth+2||e.scrollHeight>e.clientHeight+2).map(e=>e.tagName)),[]);
     for(const name of ['devices','assistant']){
       await tab(name).tap();
       const overflow=await page.locator('#smart .tools:not([hidden]) :is(article,button)').evaluateAll(nodes=>
@@ -196,6 +202,8 @@ try{
       assert.deepEqual(overflow,[],name+' '+size[0]);
     }
     await tab('devices').tap();
+    assert.equal(await key('water-client').isVisible(),true);
+    assert.equal(await key('phone').isVisible(),false);
     await send({...live,curtains:true});
     const card=page.locator('#smart [data-pane=devices] article').first();
     assert.ok(await card.locator('.device-note').isVisible());
@@ -264,6 +272,21 @@ try{
   assert.equal(await page.locator('.water .live').count(),0);
   await send({...live,water:{state:'live',sample:{...sampleWater,observed:'2020-01-01T00:00:00Z'}}});
   assert.equal(await page.locator('[data-water="cold"]').innerText(),'—');
+  for(const state of ['closed','offline','locked','open','setup','boot','retry','binding','detail']){
+    await send({...live,water:{pc:true,state,sample:sampleWater}});
+    assert.equal(await page.locator('.water .live').count(),0);
+    assert.match(await page.locator('.water p').innerText(),/마지막 확인/);
+    assert.doesNotMatch(await page.locator('.water').innerText(),/갤럭시/);
+  }
+  await send({...live,water:{pc:true,state:'open'}});
+  assert.equal(await page.locator('[data-water="cold"]').innerText(),'—');
+  assert.equal(await key('water-controls').isVisible(),false);
+  assert.match(await page.locator('.water p').innerText(),/네이버 로그인/);
+  await send({...live,water:{pc:true,state:'live',sample:{...sampleWater,observed:new Date(Date.now()-50000).toISOString()}}});
+  assert.equal(await page.locator('.water .live').count(),0);
+  await tab('devices').tap();
+  await key('water-client').tap();
+  assert.equal(await current(),'iot:water-client');
   console.log('PASS TV search ×3, web fallback, SK status, offline and stale checks');
   for(const [name,actions] of [['assistant',['house','television','skydive']],['devices',['tuya','covers','phone']]]){
     await tab(name).tap();await send(live);

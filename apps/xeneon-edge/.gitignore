@@ -20,6 +20,8 @@ smart-home.json
 smart-home.png
 purifier.json
 purifier-last.json*
+purifier-pc*.json*
+Purifier-PC/
 *.dpapi
 *-state.json
 check-layout.json

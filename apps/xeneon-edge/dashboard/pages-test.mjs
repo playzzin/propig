@@ -13,6 +13,12 @@ try {
   const errors = [];
   view.on('pageerror', e => errors.push(e.message));
   await view.route('**/*', route => route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+  const tiles=readFileSync(new URL('../monitor/tiles.html',import.meta.url),'utf8');
+  let degrees=null;
+  await view.route('http://127.0.0.1:17835/?view=compact',r=>r.fulfill({contentType:'text/html',body:tiles}));
+  await view.route('http://127.0.0.1:17835/data',r=>r.fulfill({
+    json:{time:Date.now(),cpu:33,gpu:22,cpuTemp:degrees,gpuTemp:51}
+  }));
   await view.evaluate(() => {
     window.mountBriefing = () => ({dispose(){}});
     window.chrome ??= {};
@@ -44,6 +50,23 @@ try {
   for (let pass=0; pass<2; pass++) {
     await select(2,'PC');
     assert.deepEqual(await frames(), ['/?view=compact','/network','/mixer']);
+    const frame=view.frameLocator('main iframe').first();
+    const rescue=frame.locator('.recover'),temp=frame.locator('.temp b').first();
+    if(!pass){
+      await rescue.waitFor({state:'visible',timeout:9000});
+      assert.equal(await frame.locator('.temp b').nth(1).innerText(),'51');
+      await rescue.evaluate(b=>b.click());
+      assert.ok(!await view.evaluate(()=>window.sent.includes('cpu:temperature')));
+      await rescue.tap();
+      await view.waitForFunction(()=>window.sent.includes('cpu:temperature'));
+      degrees=56.7;
+      await rescue.waitFor({state:'hidden'});
+      assert.equal(await temp.innerText(),'56.7');
+      degrees=102.2;
+    }else{
+      await frame.getByText('102.2',{exact:true}).waitFor();
+      assert.ok(await temp.evaluate(t=>t.closest('.temp').scrollWidth<=t.closest('.temp').clientWidth+1));
+    }
     await select(3,'AI');
     assert.deepEqual(await frames(), ['/activity','/usage','/approvals']);
     await select(5,'웹앱');

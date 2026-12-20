@@ -37,7 +37,7 @@ sealed class SmartHome : IDisposable
 #endif
     public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
         panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
-        purifier=water.Enabled?waterState:null,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
+        purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
     public SmartHome(Form owner,Action<string> send)
     {
         this.send=send;
@@ -98,7 +98,7 @@ sealed class SmartHome : IDisposable
         }
         if(!clock&&!history&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
-            water=water.Enabled?new {state=waterState,sample=water.Last,reading=waterRead!=null}:null,
+            water=water.Enabled?new {state=waterState,pc=water.IsDesktop,sample=water.Last,reading=waterRead!=null}:null,
             search=searchAdapter!=null,searching,
             curtainView=sensors?.Curtains??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
@@ -125,8 +125,8 @@ sealed class SmartHome : IDisposable
         if(history&&!(command=="iot:curtain-status"&&sensors is {Curtains:true,CompactApplied:true}))return;
         if(!command.StartsWith("iot:",StringComparison.Ordinal))return;
         string key=command[4..];
-        if(key is "water-open" or "water-controls" or "water-stats" or "water-poll"){
-            if(water.Enabled&&waterRead==null){_=CheckWater(key[6..]);Refresh();}
+        if(key is "water-open" or "water-controls" or "water-stats" or "water-poll" or "water-client"){
+            if(water.Enabled&&waterRead==null&&(key!="water-client"||water.IsDesktop)){_=CheckWater(key[6..]);Refresh();}
             return;
         }
         if(key.StartsWith("find:",StringComparison.Ordinal)){
@@ -195,14 +195,21 @@ sealed class SmartHome : IDisposable
             var result=await water.Update(mode,request.Token);
             if(request.IsCancellationRequested)return;
             waterState=result;
-            if(mode!="poll")Notice(result switch{
+            if(mode!="poll"&&water.IsDesktop)Notice(result switch{
+                "live"=>"PC에서 정수기 상태를 확인했어요.","boot"=>"정수기 전용 Android를 시작하고 있어요.",
+                "open"=>"PC의 SK 앱에서 로그인과 정수기 선택을 확인하세요.",
+                "setup"=>"Google Play에서 SK인텔릭스 서비스를 설치하세요.",
+                "detail"=>"PC의 정수기 화면을 확인하세요.","loading"=>"정수기 상태를 불러와요.",
+                _=>"PC의 정수기 연결을 확인하세요."});
+            else if(mode!="poll")Notice(result switch{
                 "live"=>"정수기 상태를 확인했어요.","locked"=>"갤럭시 잠금을 풀어 주세요.",
                 "open"=>"SK인텔릭스 서비스에서 IoT → 정수기 → 상태표시를 열어 주세요.",
                 "detail"=>"갤럭시에서 정수기 화면을 확인하세요.","loading"=>"정수기 상태를 불러와요.",
                 _=>"갤럭시 연결을 확인해 주세요."});
         }finally{
             waterRead=null;
-            nextWater=Environment.TickCount64+(request.IsCancellationRequested?0:waterState=="loading"?1500:25000);
+            nextWater=Environment.TickCount64+(request.IsCancellationRequested?0:waterState switch{
+                "loading"=>2000,"boot"=>5000,"setup" or "open" when water.IsDesktop=>10000,_=>25000});
             if(active&&!disposed&&!clock&&!history)Refresh();
         }
     }

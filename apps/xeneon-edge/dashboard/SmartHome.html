@@ -210,9 +210,9 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   <article>
    <div class="lead"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>SK인텔릭스 서비스</div>
    <h2>SK 정수기</h2>
-   <p>갤럭시의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 열어 두세요.</p>
-   <p>연결된 갤럭시에서 확인한 값은 상단 ‘정수기’에 표시돼요. 잠기면 갱신이 멈춰요.</p>
-   <footer><button data-act="phone" class="primary">휴대폰과 연결</button><button data-act="purifier">갤럭시 QR</button></footer>
+   <p data-water-setup></p>
+   <p data-water-help></p>
+   <footer><button data-act="water-client" class="primary" hidden>PC 앱 보기</button><button data-act="phone" class="primary">휴대폰과 연결</button><button data-act="purifier">갤럭시 QR</button></footer>
   </article>
  </section>
  <section hidden class="tools" data-pane="assistant" aria-label="자비스와 Skydive">
@@ -264,11 +264,28 @@ function mountSmartHome(container,send){
    youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z'};
  const $=s=>root.querySelector(s),act=k=>$('[data-act="'+k+'"]');
  function waterStatus(data){
-   const w=data.water,s=w?.sample;
+   const w=data.water,s=w?.sample,pc=!!w?.pc;
+   $('[data-water-setup]').textContent=pc?'PC의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 여세요.':'갤럭시의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 열어 두세요.';
+   $('[data-water-help]').textContent=pc?'갤럭시 없이 사용합니다. 전용 창은 최소화해도 돼요. 로그인이 만료되면 PC 앱에서 다시 로그인하세요.':'연결된 갤럭시에서 확인한 값은 상단 ‘정수기’에 표시돼요. 잠기면 갱신이 멈춰요.';
+   act('water-client').hidden=!pc;act('water-client').disabled=!pc||w.reading;
+   act('phone').hidden=act('purifier').hidden=pc;
+   act('water-controls').textContent=pc?'제품작동 보기':'갤럭시 제품작동';
+   act('water-open').textContent=pc?(w.state==='closed'?'PC 앱 다시 열기':w.state==='detail'?'상태표시 복귀':'PC 앱 보기'):'상태 불러오기';
+   for(const k of ['water-controls','water-stats'])act(k).hidden=pc&&!['live','detail'].includes(w.state);
    const stamp=s&&new Date(s.observed),age=stamp?Date.now()-stamp.getTime():Infinity;
    const live=w?.state==='live'&&age>=-2000&&age<45000;
    const showSample=age>=-2000&&age<86400000;
-   const hints={
+   const hints=pc?{
+     setup:'PC의 Google Play에서 SK인텔릭스 서비스를 설치하고 네이버로 로그인하세요.',
+     boot:'PC에서 정수기 전용 Android를 시작하고 있어요.',
+     closed:'전용 창을 다시 열면 정수기 상태를 확인할 수 있어요.',
+     binding:'PC에 등록된 정수기 연결 도구와 일치하지 않아요.',
+     locked:'PC의 Android 화면 잠금을 해제하세요.',
+     offline:'PC의 Android 인터넷 연결을 확인하세요.',
+     detail:'PC 앱에서 제품을 보고 있어요. 다시 확인하려면 ‘상태표시 복귀’를 누르세요.',
+     open:'PC의 SK 앱에서 네이버 로그인 후 IoT → 정수기 → 상태표시를 여세요.',
+     retry:'PC의 Android 연결을 다시 확인하고 있어요.'
+   }:{
      locked:'갤럭시 잠금을 풀고 정수기 상태표시를 열어 주세요.',
      usb:'설정한 갤럭시를 이 PC에 다시 연결하세요.',
      binding:'갤럭시 연결 도구가 변경됐어요. 이 PC의 연결 설정을 확인하세요.',
@@ -278,12 +295,12 @@ function mountSmartHome(container,send){
    };
    const status=$('.water .line span');
    status.classList.toggle('live',live);
-   status.textContent=live?'갤럭시 연결됨':w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':'연결 대기';
+   status.textContent=live?(pc?'PC 연결됨':'갤럭시 연결됨'):w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':w.state==='setup'?'설치 대기':w.state==='boot'?'시작 중':'연결 대기';
    $('.water time').textContent=showSample?'최근 확인 '+stamp.toLocaleTimeString('ko-KR',{hour12:false}):'';
    for(const el of root.querySelectorAll('[data-water]'))el.textContent=showSample?s[el.dataset.water]||'—':'—';
-   $('.water p').textContent=live?'갤럭시의 상태표시를 약 30초마다 읽어요. 온도는 앱이 제공할 때만 표시돼요.':
+   $('.water p').textContent=live?(pc?'PC의 SK 앱을 약 30초마다 확인해요. 전용 창을 최소화해도 갱신됩니다.':'갤럭시의 상태표시를 약 30초마다 읽어요. 온도는 앱이 제공할 때만 표시돼요.'):
      !w?'이 PC에서 갤럭시 연결을 설정하세요. 정수기는 SK인텔릭스 서비스 앱에서 관리할 수 있어요.':
-     (hints[w.state]||'연결된 갤럭시에서 정수기 상태를 확인하고 있어요.')+(showSample?' 표시된 값은 마지막 확인 기준입니다.':'');
+     (hints[w.state]||(pc?'PC에서 정수기 상태를 확인하고 있어요.':'연결된 갤럭시에서 정수기 상태를 확인하고 있어요.'))+(showSample?' 표시된 값은 마지막 확인 기준입니다.':'');
    for(const button of root.querySelectorAll('.water [data-act]'))button.disabled=!w||w.reading;
  }
  function showClock(){

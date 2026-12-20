@@ -229,6 +229,18 @@ sealed class DashboardWindow:Form
             turnCount,lastWay,shownPage,history,chatPage=Program.ChatPage,pageCount=Program.PageCount,musicStatus,cy=page==8?cy?.Status:null,album=page==7?photos?.Status:null,briefing=page==1?home?.Status:null,decks=hub?.Summary(),updated=DateTimeOffset.Now});
     }
     readonly Action displayChanged;
+    bool startingTemperature;
+    long nextTemperature;
+    async Task OpenTemperature()
+    {
+        if(startingTemperature||Environment.TickCount64<nextTemperature)return;
+        startingTemperature=true;
+        string notice;
+        try { notice=await Task.Run(CpuTemperature.Start); }
+        finally { startingTemperature=false;nextTemperature=Environment.TickCount64+6000; }
+        if(ready&&!parked&&!IsDisposed&&page==2&&shownPage==2)
+            web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="notice",notice}));
+    }
     bool parked;
     int reconnects;
     public int SelectedPage=>page;
@@ -333,6 +345,7 @@ sealed class DashboardWindow:Form
                 }
                 else if(text.StartsWith("shown:"))Acknowledge(text);
                 else if(int.TryParse(text,out var n))Go(n);
+                else if(ready&&page==2&&shownPage==2&&!parked&&text=="cpu:temperature")_=OpenTemperature();
                 else if(page==10&&shownPage==10&&!parked&&text.StartsWith("iot:",StringComparison.Ordinal))smartHome.Message(text);
                 else if(page==8&&text.StartsWith("cy:"))cy.Message(text);
                 else if(!parked&&page==7&&text.StartsWith("album:"))photos.Message(text);
