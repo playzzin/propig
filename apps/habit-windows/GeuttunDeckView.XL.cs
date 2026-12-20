@@ -581,7 +581,13 @@ internal sealed partial class GeuttunDeckView
             var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             Border? readingPlate = null;
-            if (launcherFace && GeuttunDeckLiveFace.Supports(key))
+            bool skydive = GeuttunDeckSkydive.Official(key);
+            bool live = skydive || (!GeuttunDeckSkydive.Supports(key) && GeuttunDeckLiveFace.Supports(key));
+            // Without a caption keep the full device name on the key itself.
+            var signal = showCaption && !editing && !SystemParameters.HighContrast &&
+                (skydive || key is { Action: "audio", Target: "mic", Image: null })
+                ? new GeuttunDeckSignal(!skydive, (symbol as Image)?.Source) : null;
+            if (launcherFace && live && signal == null)
             {
                 // Readings replace the icon. Give them a stable theme surface independent of the saved key colour.
                 readingPlate = new Border { CornerRadius = new(15), Margin = box.Margin, MaxWidth = 74 * scale,
@@ -606,9 +612,9 @@ internal sealed partial class GeuttunDeckView
                 AutomationProperties.SetAutomationId(mark, "XLGroupMark");
                 grid.Children.Add(mark);
             }
-            if (GeuttunDeckLiveFace.Supports(key))
-                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale,
-                    launcherFace ? null : ink, readingPlate);
+            if (live)
+                liveFaces[slot] = new(skydive ? GeuttunDeckSkydive.Target : GeuttunDeckLiveFace.LiveTarget(key.Target),
+                    buttons[slot], box, keySize, scale, launcherFace ? null : ink, readingPlate, signal);
             if (showCaption)
             {
                 var label = FaceTitle(key);

@@ -10,7 +10,7 @@ namespace ProPig.Habits;
 
 internal sealed class GeuttunDeckLiveFace
 {
-    internal readonly record struct Reading(string Text, string Spoken);
+    internal readonly record struct Reading(string Text, string Spoken, GeuttunSignal Signal = GeuttunSignal.Unknown);
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
 
     private readonly Button button;
@@ -20,17 +20,19 @@ internal sealed class GeuttunDeckLiveFace
     private readonly double iconSize, textSize;
     private string name, help;
     private readonly TextBlock text;
+    private readonly GeuttunDeckSignal? signal;
     private Reading? displayed;
 
     internal string Target { get; }
 
     internal GeuttunDeckLiveFace(string target, Button button, Viewbox box, int keySize, double scale, Brush? ink,
-        Border? readingPlate = null)
+        Border? readingPlate = null, GeuttunDeckSignal? signal = null)
     {
         Target = target;
         this.button = button;
         this.box = box;
         this.readingPlate = readingPlate;
+        this.signal = signal;
         icon = box.Child;
         iconSize = box.MaxWidth;
         textSize = 64 * scale;
@@ -46,6 +48,7 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
+        GeuttunDeckSkydive.Supports(key) ||
         key is { Action:"timer" or "stopwatch" } or { Action:"media", Target:"volume-up" or "volume-down" } ||
         key is { Action: "audio", Target: var target } && GeuttunDeckAudio.Name(target) != null ||
         key is { Action: "widget", Image: null } && LiveTarget(key.Target) is "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage";
@@ -92,22 +95,36 @@ internal sealed class GeuttunDeckLiveFace
         if (GeuttunDeckAudio.Name(target) is not { } name) return null;
         return state switch
         {
-            GeuttunDeckAudioState.On => new($"{name}\n켜짐", $"{name} 음소거 해제됨"),
-            GeuttunDeckAudioState.Muted => new($"{name}\n꺼짐", $"{name} 음소거됨"),
+            GeuttunDeckAudioState.On => new($"{name}\n켜짐", $"{name} 음소거 해제됨", GeuttunSignal.Active),
+            GeuttunDeckAudioState.Muted => new($"{name}\n꺼짐", $"{name} 음소거됨", GeuttunSignal.Off),
             _ => new($"{name}\n없음", $"{name} 상태를 확인할 수 없음")
         };
     }
 
+    internal static Reading Skydive(SkydiveState state) => state switch
+    {
+        SkydiveState.Closed => new("Skydive\n꺼짐", "꺼짐, 누르면 열기", GeuttunSignal.Off),
+        SkydiveState.Open => new("Skydive\n대기", "입력 대기, 누르면 닫기", GeuttunSignal.Open),
+        SkydiveState.Task => new("Skydive\n작업 중", "작업 중, 누르면 중지", GeuttunSignal.Active),
+        _ => new("Skydive\n확인 중", "Skydive 상태를 확인할 수 없음")
+    };
+
     internal void Update(Reading? value)
     {
-        value ??= Audio(Target, GeuttunDeckAudioState.Unavailable);
+        value ??= Target == GeuttunDeckSkydive.Target ? Skydive(SkydiveState.Unknown) : Audio(Target, GeuttunDeckAudioState.Unavailable);
         if (displayed == value) return;
         displayed = value;
         if (readingPlate != null) readingPlate.Visibility = value == null ? Visibility.Collapsed : Visibility.Visible;
         if (value is { } reading)
         {
             text.Text = reading.Text;
-            if(Target is "volume-up" or "volume-down" && icon!=null)
+            if (signal != null)
+            {
+                signal.Show(reading.Signal);
+                box.MaxWidth = box.MaxHeight = textSize;
+                box.Child = signal.Tile;
+            }
+            else if(Target is "volume-up" or "volume-down" && icon!=null)
             {
                 if(ReferenceEquals(box.Child,icon))
                 {
@@ -178,6 +195,9 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private readonly GeuttunDeckAudio speaker=new();
     private GeuttunDeckLiveFace.Reading? volume;
     private bool volumeVisible;
+    private Task<SkydiveWindow>? skydiveRead;
+    private SkydiveState skydive;
+    internal Func<SkydiveWindow> ReadSkydive { get; init; } = WindowsLaunchMonitor.ReadSkydive;
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
@@ -203,6 +223,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         "clock" => clock, "calendar" => calendar, "system" => usage,
         "habit-daily" => habits, "todo" => todos, "usage" => ai,
         "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
+        GeuttunDeckSkydive.Target => GeuttunDeckLiveFace.Skydive(skydive),
         _ => null
     };
 
@@ -210,7 +231,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     internal void Start(bool sampleSystem, IEnumerable<string>? faceTargets = null)
     {
         var wanted = sources == null ? [] : (faceTargets ?? [])
-            .Where(target => GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
+            .Where(target => target == GeuttunDeckSkydive.Target || GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
             .ToHashSet(StringComparer.Ordinal);
         bool wantsVolume=faceTargets?.Any(t=>t is "volume-up" or "volume-down")==true;
         if(volumeVisible!=wantsVolume) { volumeRead=null; volume=null; }
@@ -248,6 +269,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             case "todo": todos = null; nextTodos = 0; todoRead = null; break;
             case "usage": ai = null; nextAi = 0; break;
             case "speaker" or "mic": audio.Remove(target); break;
+            case GeuttunDeckSkydive.Target: skydiveRead = null; skydive = SkydiveState.Unknown; break;
         }
     }
 
@@ -289,6 +311,11 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             if(volumeRead is not {IsCompleted:false}) volumeRead=speaker.Volume();
         }
         if (sources is not { } read) return;
+        if (targets.Contains(GeuttunDeckSkydive.Target))
+        {
+            skydive = skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result.State : SkydiveState.Unknown;
+            if (skydiveRead is not { IsCompleted: false }) skydiveRead = Task.Run(ReadSkydive);
+        }
         if (read.Audio is { } readAudio)
         {
             foreach (var target in targets)

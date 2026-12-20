@@ -169,6 +169,23 @@ internal static class GeuttunDeckAudioKeysChecks
             Check(Spoken().EndsWith("마이크 상태를 확인할 수 없음", StringComparison.Ordinal), "Missing hardware also clears the spoken mute state.");
             Volatile.Write(ref mic, new Endpoint());
             WaitFor(() => Text(0) == "마이크\n켜짐", "A new default endpoint is read on the next polls.");
+            if (!SystemParameters.HighContrast)
+            {
+                view.ApplyPresentation(new DesktopWidgetPlacement());
+                string? Signal()
+                {
+                    var tile = ((Grid)Slot(0).Content).Children.OfType<Viewbox>().Single().Child as Border;
+                    return tile?.Child is Grid panel && panel.Children[0] is Image { Source: not null } &&
+                        panel.Children[1] is Border { Child: TextBlock status } ? status.Text : null;
+                }
+                WaitFor(() => Signal() == "켜짐", "The default microphone shows a portrait and on status.");
+                Slot(0).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitFor(() => Signal() == "꺼짐" && Spoken().EndsWith("마이크 음소거됨", StringComparison.Ordinal),
+                    "The portrait follows the confirmed mute after tapping the key.");
+                Volatile.Write(ref mic, null);
+                WaitFor(() => Signal() == "미확인", "A disconnected microphone cannot be shown as muted.");
+                view.ApplyPresentation(new DesktopWidgetPlacement { HiddenParts = ["key-labels"] });
+            }
             window.Hide();
             Check(view.ActiveLiveTimerCount == 0 && Text(0) == "마이크\n없음", "Hiding stops the timer and clears the last audio state.");
         }
