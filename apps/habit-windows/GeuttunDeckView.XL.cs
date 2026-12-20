@@ -194,7 +194,15 @@ internal sealed partial class GeuttunDeckView
         {
             if (state!=null && Page is {} page && page.Keys.GetValueOrDefault(slot) is { Action:"timer" or "stopwatch" } key)
                 face.Update(store.TimeKeys.Read(store.ActiveProfile(state),page.Id,slot,key,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-            else face.Update(liveSampler?.ReadingFor(face.Target));
+            else
+            {
+                var reading = liveSampler?.ReadingFor(face.Target);
+                face.Update(reading);
+                if (face.Target != GeuttunDeckSkydive.Target) continue;
+                if (Feedback.Text == GeuttunDeckSkydive.CheckStop && reading?.Signal is GeuttunSignal.Off or GeuttunSignal.Open ||
+                    Feedback.Text == GeuttunDeckSkydive.CheckStart && reading?.Signal == GeuttunSignal.Active)
+                    Say("", announce: false);
+            }
         }
     }
 
