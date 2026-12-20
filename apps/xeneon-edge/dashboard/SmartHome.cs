@@ -4,20 +4,31 @@ using System.Text.Json;
 
 namespace XeneonDashboard;
 
-// Personal addresses and artwork live beside the installation, never in the app bundle.
+// Personal addresses, the optional paired TV driver and artwork stay on this PC.
 sealed class SmartHome : IDisposable
 {
     readonly Action<string> send;
     readonly HomeSurface? sensors;
     readonly string tvDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HomeAssistant-9950X","GeuttunTV");
-    readonly string? art;
-    bool active,clock,disposed,sendArt;
-    long lastCommand;
+    readonly string? art,qr;
+    readonly bool tvEnabled,console,curtains;
+    bool active,clock,disposed,sendArt,history,busy=false;
+    string? lastKey;
+    long lastCommand,powerRequested;
     string TvExe=>Path.Combine(tvDir,"Run","GeuttunTV.exe");
-    record Config(string? Origin,bool EnableTV);
+    static readonly string Skydive=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Skydive (Freefall).lnk");
+    long lastLaunch;
+    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false);
     record TvInfo(bool open,bool ready,string? status,string? volume,bool? muted,DateTimeOffset updated);
-    readonly bool tvEnabled;
-    public object Status=>new { active,clock,view=sensors?.State??"unconfigured",tv=tvEnabled };
+    TvInfo? latest;
+#if LOCAL_TV
+    GeuttunTV.Home? driver;
+    long nextPoll;
+    const bool CanPower=true;
+#else
+    const bool CanPower=false;
+#endif
+    public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower };
     public SmartHome(Form owner,Action<string> send)
     {
         this.send=send;
@@ -26,13 +37,16 @@ sealed class SmartHome : IDisposable
         try {
             var config=JsonSerializer.Deserialize<Config>(File.ReadAllText(path));
             if(config==null||!ValidOrigin(config.Origin,out var origin))return;
-            sensors=new HomeSurface(owner,new Uri(origin!,"/home-sensors/ten"),Refresh);
+            console=config.Console;
+            curtains=config.Curtains;
+            sensors=new HomeSurface(owner,origin!,Refresh,console);
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
-            string file=Path.Combine(Program.DataFolder,"smart-home.png");
-            if(new FileInfo(file) is {Exists:true, Length: >0 and < 600000})
-                art="data:image/png;base64,"+Convert.ToBase64String(File.ReadAllBytes(file));
+            art=Artwork(Path.Combine(Program.DataFolder,"smart-home.png"));
+            if(tvEnabled)qr=Artwork(Path.Combine(tvDir,"Galaxy-TV.png"));
         } catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException) { }
     }
+    static string? Artwork(string file)=>new FileInfo(file) is {Exists:true,Length:>0 and <600000}
+        ?"data:image/png;base64,"+Convert.ToBase64String(File.ReadAllBytes(file)):null;
     static bool ValidOrigin(string? input,out Uri? uri)
     {
         if(!Uri.TryCreate(input,UriKind.Absolute,out uri)||uri.Scheme is not ("http" or "https")||
@@ -42,50 +56,125 @@ sealed class SmartHome : IDisposable
     public void Activate(bool enabled)
     {
         if(disposed)return;
-        if(!enabled){active=false;sensors?.Hide();return;}
+        if(!enabled){
+            active=false;powerRequested=0;sensors?.Hide();
+#if LOCAL_TV
+            if(!busy)ReleaseDriver();
+#endif
+            return;
+        }
         if(active)return;
         active=true;sendArt=true;
         if(sensors==null)clock=true;
         if(!clock)sensors?.Show();
         Refresh();
     }
+    static bool Fresh(TvInfo? info)=>info is {open:true,ready:true}&&(DateTimeOffset.Now-info.updated).TotalSeconds is >=-2 and <15;
     public void Refresh()
     {
         if(!active||disposed)return;
         if(!clock)sensors?.Fit();
-        TvInfo? data=null;
-        if(tvEnabled){
+        if(tvEnabled&&!clock&&!history){
+            TvInfo? reported=null;
             try{
-                var d=JsonSerializer.Deserialize<TvInfo>(File.ReadAllText(Path.Combine(tvDir,"display.json")));
-                if(d is {open:true,ready:true}&&(DateTimeOffset.Now-d.updated).TotalSeconds is >=-2 and <15)data=d;
+                reported=JsonSerializer.Deserialize<TvInfo>(File.ReadAllText(Path.Combine(tvDir,"display.json")));
             }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
+            if(Fresh(reported)&&(latest==null||reported!.updated>latest.updated))latest=reported;
+            if(!Fresh(latest))latest=null;
+#if LOCAL_TV
+            // Reuse the companion's readings. Poll only while the remote is visible and standalone.
+            if(!Fresh(reported)&&!busy&&Environment.TickCount64>=nextPoll)_=Operate(null);
+#endif
         }
-        send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,
-            state=sensors?.State,art=sendArt?art:null,tvEnabled,tv=data}));
+        send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
+            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
         sendArt=false;
     }
     public void Message(string command)
     {
         if(!active||disposed)return;
-        if(command=="iot:clock"){clock=true;sensors?.Hide();Refresh();return;}
+        if(command=="iot:clock"){powerRequested=0;clock=true;sensors?.Hide();Refresh();return;}
         if(command=="iot:panel"){clock=false;sensors?.Show();Refresh();return;}
         if(clock)return;
         if(command=="iot:refresh"){sensors?.Retry();Refresh();return;}
-        if(!tvEnabled||command is not ("iot:remote" or "iot:ytmusic" or "iot:netflix" or "iot:quieter" or "iot:louder" or "iot:mute" or "iot:play"))return;
+        if((command=="iot:history"||command=="iot:curtains"&&curtains&&!history)&&sensors!=null){
+            powerRequested=0;
+            if(sensors.SetHistory(!history,command=="iot:curtains"))history=!history;
+            Refresh();return;
+        }
+        if(history||!command.StartsWith("iot:",StringComparison.Ordinal))return;
+        string key=command[4..];
         var now=Environment.TickCount64;
-        if(now-lastCommand<450)return;
-        lastCommand=now;
+        if(key is "house" or "television" or "tuya" or "covers" or "skydive" or "phone"){
+            if(now-lastLaunch<1500||sensors==null||key=="television"&&!tvEnabled)return;
+            lastLaunch=now;
+            try{
+                if(key is "skydive" or "phone"){
+                    if(key=="skydive"&&!File.Exists(Skydive)){Notice("바탕화면의 Skydive 바로가기를 확인해 주세요.");return;}
+                    using var p=Process.Start(new ProcessStartInfo(key=="phone"?"ms-phone:":Skydive){UseShellExecute=true});
+                    Notice(key=="phone"?"PC에서 휴대폰과 연결을 확인하세요.":"주 모니터에서 직접 연결을 시작하세요.");
+                }else if(!sensors.OpenOnPrimary(key))Notice("PC에서 Chrome 연결을 확인하세요.");
+            }catch(Exception e)when(e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException){
+                Notice("PC에서 앱 설치와 연결 상태를 확인해 주세요.");
+            }
+            return;
+        }
+        if(!tvEnabled)return;
+        if(key=="cancel"){powerRequested=0;return;}
+        if(key=="remote"){OpenCompanion(null);return;}
+        if(key is not ("back" or "up" or "home" or "left" or "ok" or "right" or "prev" or "down" or "next" or
+            "quieter" or "mute" or "louder" or "play" or "youtube" or "ytmusic" or "netflix" or "power" or "confirm-power"))return;
+        if(!Fresh(latest)){Notice("TV 상태를 다시 확인해 주세요.");Refresh();return;}
+        bool volume=key is "quieter" or "louder" or "mute";
+        if(key is "power" or "confirm-power"){
+            if(!CanPower||latest!.status is not ("on" or "off" or "unknown"))return;
+            if(key=="power"){powerRequested=now;return;}
+            if(powerRequested==0||now-powerRequested>12000){Notice("전원 변경을 다시 확인해 주세요.");return;}
+            key="power";
+        }else if(latest!.status!="on"&&!(volume&&latest.status=="cast"))return;
+        powerRequested=0;
+        if(busy){Notice("TV 응답을 기다리고 있어요.");return;}
+        if(key==lastKey&&now-lastCommand<(key is "mute" or "play" or "power" or "youtube" or "ytmusic" or "netflix"?850:145))return;
+        lastKey=key;lastCommand=now;
+#if LOCAL_TV
+        _=Operate(key);
+#else
+        OpenCompanion(key);
+#endif
+    }
+#if LOCAL_TV
+    void ReleaseDriver(){driver?.Dispose();driver=null;}
+    async Task Operate(string? key)
+    {
+        busy=true;
+        try{
+            driver??=new GeuttunTV.Home();
+            var (state,sent)=await driver.Run(key);
+            if(disposed)return;
+            latest=new(true,true,state.status,state.volume,state.muted,DateTimeOffset.Now);
+            if(key!=null)Notice(!sent?"TV 변경을 확인하지 못했어요.":key is "quieter" or "louder" or "mute"?"음량 변경을 확인했어요.":"시청용 TV에 전송했어요.");
+        }catch(Exception){if(!disposed&&key!=null)Notice("시청용 TV 연결을 확인해 주세요.");}
+        finally{
+            busy=false;nextPoll=Environment.TickCount64+4500;
+            if(disposed||!active||clock||history)ReleaseDriver();
+            else Refresh();
+        }
+    }
+#endif
+    void OpenCompanion(string? key)
+    {
+        if(key=="power")return;
         try{
             var start=new ProcessStartInfo(TvExe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(TvExe)!};
-            if(command=="iot:remote")start.ArgumentList.Add("--show");
-            else{start.ArgumentList.Add("--key");start.ArgumentList.Add(command[4..]);}
+            if(key==null)start.ArgumentList.Add("--show");
+            else{start.ArgumentList.Add("--key");start.ArgumentList.Add(key);}
             using var p=Process.Start(start);
-            Notice(p==null?"리모컨을 열 수 없어요.":command=="iot:remote"?"데스크톱에서 TV 리모컨을 열었어요.":"시청용 TV 리모컨에 요청을 보냈어요.");
+            Notice(p==null?"리모컨을 열 수 없어요.":key==null?"데스크톱에서 TV 리모컨을 열었어요.":"시청용 TV 리모컨에 요청을 보냈어요.");
         }catch(Exception e)when(e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException){
             Notice("TV 리모컨 실행 파일을 확인해 주세요.");
         }
     }
-    void Notice(string notice)=>send(JsonSerializer.Serialize(new{type="notice",notice}));
+    void Notice(string notice){if(active&&!clock&&!history)send(JsonSerializer.Serialize(new{type="notice",notice}));}
     public void Leave(){clock=false;Activate(false);}
-    public void Dispose(){if(disposed)return;disposed=true;sensors?.Dispose();}
+    public void Dispose(){if(disposed)return;Activate(false);disposed=true;sensors?.Dispose();}
 }

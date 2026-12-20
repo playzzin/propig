@@ -16,6 +16,14 @@
     <ProfileFlavor Condition="'$(ProfileFlavor)' == ''">portable</ProfileFlavor>
     <SurfaceDir>$(BaseIntermediateOutputPath)surface/$(Configuration)/$(ProfileFlavor)</SurfaceDir>
   </PropertyGroup>
+  <!-- Optional, private companion sources. No local endpoint or pairing file in portable builds. -->
+  <PropertyGroup Condition="'$(UseLocalProfile)' == 'true' and Exists('.local/TV/Home.cs')">
+    <DefineConstants>$(DefineConstants);LOCAL_TV</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseLocalProfile)' == 'true' and Exists('.local/TV/Home.cs')">
+    <Compile Include=".local/TV/Home.cs;.local/TV/Audio.cs" />
+    <EmbeddedResource Include=".local/TV/controls.json" LogicalName="keys" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../ConversationLinks.cs" Link="ConversationLinks.cs" />
     <Compile Include="../home/HomeBoard.cs;../home/PlannerSync.cs;../home/Reminders.cs" Link="Home/%(Filename)%(Extension)" />

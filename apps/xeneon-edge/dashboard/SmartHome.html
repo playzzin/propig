@@ -1,90 +1,192 @@
 <style>
-#smart{flex:1;display:grid;grid-template-columns:224vh 1fr;grid-template-rows:10vh minmax(0,1fr);gap:3vh;padding:3vh 3.4vh 3.5vh;overflow:hidden;user-select:none;background:radial-gradient(ellipse at 90% 0%,#173e41,transparent 44%),#0a111a;color:#f5f9ff;font:600 3.4vh/1.35 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.09vh}
+#smart{--mint:#74ead5;--edge:#344961;--blue:#98bdff;--muted:#aec2db;flex:1;display:grid;grid-template-columns:116vh minmax(0,1fr);grid-template-rows:10vh minmax(0,1fr);gap:3vh;padding:3vh 3.4vh;background:radial-gradient(ellipse at 15% 0%,#163241,transparent 55%),#0b121f;color:#f5f9ff;user-select:none;overflow:hidden;font:600 3.4vh/1.28 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.09vh}
 #smart *{min-width:0;font-variant-numeric:tabular-nums}
-main:has(#smart)+#msg{bottom:auto;top:3.4vh;left:55%;max-width:93vh;padding:1.9vh 3vh;font-size:3vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#smart header,#smart .bar,#smart .volume{display:flex;align-items:center;gap:2vh}
-#smart header{grid-column:1/-1;gap:2.2vh}
-#smart header strong{font-size:5.8vh;letter-spacing:-.23vh}
-#smart header .homeSign{background:#18453f;color:#78efd0;display:grid;place-items:center;width:8.7vh;height:8.7vh;border-radius:2.7vh}
-#smart .homeSign svg{width:5.4vh;height:5.4vh}
-#smart .stamp{font-size:3.45vh;color:#b8cfdb;font-weight:500;margin-left:1.6vh}
-#smart .stamp b{margin-right:2vh;color:#f2f9ff;font-size:4.65vh;font-weight:600}
+#smart section{place-items:stretch;min-height:0;padding:0;background:transparent;overflow:visible}
+#smart [hidden]{display:none!important}
+main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3vh;font-size:3.15vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:2vh;color:#94efdb}
+#smart header,#smart .stamp,#smart .line,#smart .status,#smart .meter div{display:flex;align-items:center;gap:2vh}
+#smart header{grid-column:1/-1;gap:1.8vh}
+#smart header strong{font-size:5.7vh;letter-spacing:-.26vh}
+#smart .portrait{background:linear-gradient(135deg,#24695e,#123534);color:var(--mint);display:grid;place-items:center;width:10.4vh;height:10.4vh;border-radius:50%;overflow:hidden;border:.17vh solid #9affee35}
+#smart .portrait img{height:10.6vh;width:11.5vh;object-fit:cover;object-position:top;transform:translate(-.5vh,.5vh)}
+#smart .stamp{font-size:3.25vh;color:#bfd0e0;font-weight:500;border-left:1px solid #3c5765;margin-left:1.5vh;padding-left:3.5vh}
+#smart .stamp b{font-size:4.65vh;font-weight:600;color:#f4f9ff}
 #smart .rest{margin-left:auto}
-#smart svg{width:4.2vh;height:4.2vh;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#smart button,#more button.iot-back{display:flex;flex-direction:row;align-items:center;gap:1.35vh;width:auto;height:100%;color:#e8f5ff;font:600 3.45vh/1.15 "Segoe UI","Malgun Gothic",sans-serif;border:1px solid #cdefff1c;background:#a2c8e314;border-radius:2.25vh;letter-spacing:-.12vh;padding:0 3vh;transition:filter .12s,transform .12s;touch-action:manipulation}
-#more button.iot-back{color:#7ee9d3;background:#154039}
-#smart button:enabled:hover,#more button.iot-back:hover{background-color:#ffffff1c}
-#smart button:enabled:active{transform:scale(.97);filter:brightness(1.25)}
-#smart button:focus-visible{outline:.4vh solid #7fe5d5;outline-offset:.25vh}
-#smart button:disabled{opacity:.48;cursor:default}
-#smart .space{background:linear-gradient(130deg,#10212a,#101823);border-radius:3vh;box-shadow:inset 0 0 0 1px #ffffff12;display:grid;place-content:center;justify-items:center;gap:2.5vh}
-#smart .space svg{color:#6fdec3;width:9vh;height:9vh}
-#smart .space b{font-size:4.6vh}
-#smart .space span{color:#a1b5c8;font-size:3.2vh}
-#smart aside{display:grid;grid-template-rows:27vh 1fr;gap:2.4vh}
-#smart .welcome{border-radius:3.3vh;position:relative;background:radial-gradient(ellipse at 82% 55%,#298373 0%,transparent 62%),linear-gradient(125deg,#143c3c,#113535);padding:3.9vh;display:flex;align-items:start;justify-content:center;flex-direction:column;overflow:hidden}
-#smart .welcome:before,#smart .welcome:after{content:"";position:absolute;height:51vh;width:51vh;border:1px solid #b4fff030;border-radius:50%;right:-4vh;top:-9vh}
-#smart .welcome:after{height:42vh;width:42vh;right:0;top:-4vh}
-#smart .welcome img{position:absolute;right:1vh;bottom:-1.05vh;height:27.5vh;z-index:1}
-#smart .welcome b{font-size:4.6vh;font-weight:700;letter-spacing:-.16vh;margin:1.2vh 0}
-#smart .welcome span{color:#c3e2de;font-size:3.05vh}
-#smart .welcome small{font-size:2.5vh;letter-spacing:.4vh;color:#8aedd4}
-#smart .tv{background:#14202d;border-radius:3.3vh;padding:2.9vh 3vh;box-shadow:inset 0 0 0 1px #ffffff12;display:grid;grid-template-rows:8.6vh 13vh 12vh 1fr;gap:1.95vh}
-#smart .bar{gap:1.4vh}
-#smart .bar b{font-size:3.9vh;letter-spacing:-.12vh}
-#smart .bar svg{color:#a4c6f3}
-#smart .bar span{color:#b1ccdc;font-size:3.2vh}
-#smart .bar span.on{color:#73e4c6}
-#smart .services,#smart .volume{display:grid;grid-template-columns:1.2fr 1fr;gap:1.8vh}
-#smart .services button{white-space:nowrap;font-size:3.5vh}
-#smart button[data-act=netflix]{background:#391d28;border-color:#7a3848}
-#smart button[data-act=ytmusic]{background:#26374a}
-#smart .services svg{width:6vh;height:6vh;stroke:none}
-#smart .volume{grid-template-columns:repeat(4,1fr)}
-#smart .volume button{padding:0}
-#smart .volume svg{width:5.4vh;height:5.4vh}
-#smart button[data-act=remote]{display:flex;justify-content:space-between;color:#8cebd1;background:#143936;border-color:#316457;font-size:3.15vh}
-#smart button[data-act=remote] svg{width:3.7vh}
-@media (prefers-reduced-motion:reduce){#smart button{transition:none}}
+#smart svg{width:4.3vh;height:4.3vh;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#smart button,#more button.iot-back{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:1.25vh;width:auto;height:100%;color:#eef6ff;font:600 3.5vh/1.25 "Segoe UI","Malgun Gothic",sans-serif;white-space:nowrap;letter-spacing:-.09vh;border:1px solid var(--edge,#34535a);background:#1c2a40;border-radius:2.6vh;padding:0 2.75vh;transition:background .14s,transform .1s,filter .14s;touch-action:manipulation}
+#smart header button{font-size:3.18vh;border-radius:2.15vh;background:#162438}
+#smart header button svg{color:var(--blue);width:3.9vh;height:3.9vh}
+#smart button:enabled:hover{filter:brightness(1.2);border-color:#7696b5}
+#smart button:enabled:active{transform:scale(.97);filter:brightness(1.38)}
+#smart button:focus-visible{outline:.4vh solid var(--mint);outline-offset:.2vh}
+#smart button:disabled{opacity:.47;cursor:default}
+#more button.iot-back,#smart button[data-act=history]{color:#91efdc;background:#123939;border-color:#2f615f}
+#smart [data-act=history] svg{color:var(--mint)}
+#smart .space{border-radius:3vh;background:linear-gradient(135deg,#152c39,#101c2c);display:grid;text-align:center;place-content:center;place-items:center;gap:2.4vh;box-shadow:inset 0 0 0 1px #ffffff12}
+#smart .space svg{color:var(--mint);height:8vh;width:8vh}
+#smart .space b{font-size:4.4vh}
+#smart .space span{font-size:3.1vh;color:var(--muted)}
+#smart .space.wide{grid-column:1/-1}
+#smart .tv{display:grid;grid-template-rows:18.5vh minmax(0,1fr);gap:2.2vh}
+#smart .line{gap:2.1vh;border:1px solid #30485e;border-radius:3vh;background:linear-gradient(112deg,#142f3d,#111e30 75%);padding:2.75vh 3vh}
+#smart .mark{display:grid;place-items:center;width:11.6vh;height:11.6vh;border-radius:3vh;color:var(--mint);background:#1c494e}
+#smart .mark svg,#smart .portrait svg{width:6.6vh;height:6.6vh}
+#smart .device{min-width:32vh}
+#smart .device b{font-size:4.5vh;letter-spacing:-.2vh}
+#smart .status{font-size:2.75vh;color:var(--muted);gap:1vh;margin-top:.55vh}
+#smart .status:before{content:"";width:1.22vh;height:1.22vh;border-radius:50%;background:currentColor}
+#smart .status.on{color:var(--mint)}
+#smart .meter{flex:1;padding:0 4vh 0 2.5vh;border-left:1px solid #355065}
+#smart .meter div{font-size:3.05vh;color:#c3d6e7}
+#smart .meter strong{font-size:5.15vh;color:#f5f9ff}
+#smart .meter time{font-size:2.7vh;font-weight:500;margin-left:auto}
+#smart .meter i{height:1.05vh;display:block;border-radius:1vh;background:#30465b;margin-top:1.6vh;overflow:hidden}
+#smart .meter i:after{content:"";display:block;width:var(--level,0%);background:var(--mint);height:100%;border-radius:1vh;transition:width .2s}
+#smart .line button{font-size:3.25vh;border-radius:2.25vh;height:10.8vh}
+#smart [data-act=power],#smart [data-act=confirm-power]{color:#ffabab;border-color:#70414f;background:#362337}
+#smart .controls{display:grid;grid-template-columns:1fr 1.16fr;gap:3.4vh}
+#smart .controls .pad button,#smart .controls .sound button,#smart .controls .media button{min-height:0}
+#smart .pad,#smart .sound,#smart .media,#smart .playback{display:grid;gap:1.85vh;grid-template-columns:repeat(3,1fr)}
+#smart .pad{grid-template-rows:repeat(3,1fr)}
+#smart .controls button{padding:0 1.5vh;font-size:3.55vh}
+#smart .controls svg{width:5.4vh;height:5.4vh}
+#smart .pad svg{color:var(--blue)}
+#smart .pad .arrow{background:#243751}
+#smart .pad .arrow svg{color:#deedff;width:7vh;height:7vh;stroke-width:2.25}
+#smart button[data-act=ok]{font-size:4.6vh;background:var(--mint);border-color:#aaffef;color:#0b3039;font-weight:750}
+#smart .playback{grid-template-columns:1fr;grid-template-rows:1.16fr 2fr}
+#smart .sound button{flex-direction:column;font-size:3.2vh;gap:1.25vh}
+#smart .sound svg{color:var(--mint);width:5.9vh;height:5.9vh}
+#smart [aria-pressed=true]{background:#3b2c37;color:#ffaeb3;border-color:#975261}
+#smart [aria-pressed=true] svg{color:inherit}
+#smart .media{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr)}
+#smart .media svg{color:#ff7781}
+#smart [data-act=play] svg{color:#c7adff}
+#smart [data-act=netflix] svg{fill:#ff384d;stroke:none}
+#smart dialog{position:fixed;inset:0 3.4vh 0 auto;width:119vh;max-height:90vh;margin:auto 44vh auto 0;padding:5vh;color:#f1f6ff;background:#152438;border:1px solid #405975;border-radius:3.2vh;text-align:center}
+#smart dialog::backdrop{background:#06101bcc}
+#smart dialog b{font-size:4.5vh}
+#smart dialog p{font-size:3.2vh;color:var(--muted);margin:2vh 0}
+#smart dialog img{image-rendering:pixelated;max-width:42vh;width:42vh;border-radius:1.4vh}
+#smart dialog footer{display:flex;gap:2vh;margin-top:3vh;height:11vh}
+#smart dialog button{flex:1}
+#smart .pageTabs{display:flex;margin-left:5vh;gap:.6vh;background:#0a1523;border:1px solid #304559;border-radius:2.4vh;padding:.6vh;height:100%}
+#smart .pageTabs button{font-size:3.2vh;gap:1.2vh;background:transparent;color:#b4c7dd;border:1px solid transparent;border-radius:1.8vh}
+#smart .pageTabs button[aria-pressed=true]{background:#203d4d;color:#9bf6e2;border-color:#356375}
+#smart .pageTabs button[aria-pressed=true] svg{color:var(--mint)}
+#smart .tools{display:grid;grid-template-columns:repeat(2,1fr);gap:2.2vh}
+#smart .tools article{border:1px solid #354b63;border-radius:3vh;background:linear-gradient(141deg,#1c3046,#132236);padding:4vh;display:flex;flex-direction:column;gap:2.8vh}
+#smart .tools .lead{display:flex;align-items:center;gap:2vh;color:var(--mint);font-size:3.1vh}
+#smart .tools .lead svg{width:6vh;height:6vh}
+#smart .tools .lead span{margin-left:auto;color:#ffcc93;font-size:2.85vh}
+#smart .tools h2{margin:0;font-size:4.75vh;letter-spacing:-.22vh}
+#smart .tools p{margin:0;color:#cadaec;font-weight:500;font-size:3.12vh;line-height:1.58;word-break:keep-all}
+#smart .tools footer{margin-top:auto;display:flex;gap:1.5vh}
+#smart .tools footer button{height:12vh;flex:1;font-size:3.25vh;border-radius:2.25vh;background:#263e58;border-color:#405c77}
+#smart .tools footer button.primary{background:var(--mint);color:#0c3337}
+@media (prefers-reduced-motion:reduce){#smart button,#smart .meter i:after{transition:none}}
 </style>
 <template id="iot-template">
 <div id="smart">
-<header>
- <div class="homeSign"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg></div>
- <strong>우리 집</strong>
- <div class="stamp"><b></b><span></span></div>
- <button class="rest" data-act="refresh"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20.5 10A9 9 0 0 0 4 7M3.5 14A9 9 0 0 0 20 17"/></svg>센서 다시 연결</button>
- <button data-act="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>세계 시계</button>
-</header>
-<div class="space">
- <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.7"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>
- <b>우리 집 센서를 연결하고 있어요.</b><span>Home Assistant</span>
+ <header>
+  <div class="portrait"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg><img alt="" hidden></div>
+  <strong>우리 집</strong>
+  <div class="stamp"><b></b><span></span></div>
+  <div class="pageTabs" role="group" aria-label="우리 집 메뉴">
+   <button data-page="tv" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8"/></svg>TV 리모컨</button>
+   <button data-page="devices" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>커튼 · 정수기</button>
+   <button data-page="assistant" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>Skydive</button>
+  </div>
+  <button class="rest" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 2 6-8"/></svg><span>센서 기록</span></button>
+  <button data-act="refresh"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20.5 10A9 9 0 0 0 4 7M3.5 14A9 9 0 0 0 20 17"/></svg>센서 다시 연결</button>
+  <button data-act="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>세계 시계</button>
+ </header>
+ <section class="space">
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.7"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>
+  <b>우리 집 센서를 연결하고 있어요.</b><span>Home Assistant</span>
+ </section>
+ <section class="tv" data-pane="tv" aria-label="그뚠뎃 시청용 TV 리모컨">
+  <div class="line">
+   <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2m4 17h8M10 8l5 3-5 3z"/></svg></div>
+   <div class="device"><b>시청용 TV</b><div class="status" role="status"></div></div>
+   <div class="meter"><div><span>음량</span><strong>—</strong><time></time></div><i></i></div>
+   <button data-act="qr" hidden><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v4m0 3h-4m-3 0h.1"/></svg>갤럭시 QR</button>
+   <button data-act="remote" hidden>PC 리모컨 열기</button>
+   <button data-act="power" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10 M6 5a9 9 0 1 0 12 0"/></svg>TV 전원</button>
+  </div>
+  <div class="controls"><div class="pad"></div><div class="playback"><div class="sound"></div><div class="media"></div></div></div>
+  <dialog aria-labelledby="confirm-title">
+   <b id="confirm-title"></b><p></p><img hidden alt="갤럭시 TV 리모컨 연결용 QR">
+   <footer><button data-act="cancel" autofocus>취소</button><button data-act="confirm-power">전원 전환</button></footer>
+  </dialog>
+ </section>
+ <section hidden class="tools" data-pane="devices" aria-label="기기 연결">
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 3h20M4 3v18h4l-1-8q4-2 4-10m9 0v18h-4l1-8q-4-2-4-10M4 13h3m10 0h3"/></svg>Smart Life · Tuya</div>
+   <h2>커튼</h2>
+   <p class="pairing">처음 한 번은 휴대폰 앱의 ‘나 → 설정 → 계정 및 보안’에서 사용자 코드를 찾아 PC에 입력하고 QR을 스캔하세요.</p>
+   <p class="pairing">등록 후에는 ‘연결된 기기’에서 좌우 커튼을 따로 확인하세요. 블루투스 전용 커튼에는 게이트웨이가 필요해요.</p>
+   <p hidden class="paired">왼쪽과 오른쪽 커튼의 상태를 확인하고 한쪽씩 조작하세요. 움직임을 멈출 때는 ‘정지’를 누르세요.</p>
+   <footer><button class="primary" data-act="tuya">Tuya 연결</button><button class="primary" data-act="curtains" hidden>좌우 커튼 제어</button><button data-act="covers">연결된 기기</button></footer>
+  </article>
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>SK인텔릭스 서비스</div>
+   <h2>SK 정수기</h2>
+   <p>갤럭시와 연결한 PC에서 ‘SK인텔릭스 서비스 → IoT’로 들어가면 휴대폰에 등록한 정수기를 확인할 수 있어요.</p>
+   <p>보호된 화면은 갤럭시에서 직접 확인하세요. 출수와 온수 설정은 자동으로 변경하지 않아요.</p>
+   <footer><button data-act="phone" class="primary">휴대폰과 연결</button><button data-act="purifier">갤럭시 QR</button></footer>
+  </article>
+ </section>
+ <section hidden class="tools" data-pane="assistant" aria-label="자비스와 Skydive">
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>01　주 모니터</div>
+   <h2>어느 화면을 함께 볼까요?</h2>
+   <p>Skydive는 PC 주 모니터를 봅니다. 먼저 집 상태나 시청용 TV 리모컨을 주 모니터에 열어 주세요.</p>
+   <p>집 상태에서는 온습도 변화와 최근 움직임, 외출 설정을 볼 수 있어요.</p>
+   <footer><button data-act="house">집 상태 보기</button><button data-act="television">TV 리모컨</button></footer>
+  </article>
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>02　자비스 · Skydive</div>
+   <h2>필요할 때만 연결</h2>
+   <p data-assist>공유할 화면을 확인한 다음 Skydive에서 직접 연결을 시작하세요.</p>
+   <p>예시　“실내 온도와 습도 알려 줘.”<br>“외출 모드가 켜져 있어?”</p>
+   <footer><button data-act="skydive" class="primary">Skydive 열기</button></footer>
+  </article>
+ </section>
+ <dialog class="purifier" aria-labelledby="purifier-title">
+  <b id="purifier-title">SK인텔릭스 서비스</b>
+  <p>갤럭시 카메라로 스캔한 뒤 Google Play에서<br>‘열기’를 누르고 IoT 메뉴를 선택하세요.</p>
+  <!-- This public listing QR contains only https://play.google.com/store/apps/details?id=com.magic.cs -->
+  <img alt="SK인텔릭스 서비스 Google Play" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAApAQMAAACSrpK1AAAABlBMVEUAAAD///+l2Z/dAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAA9klEQVQYlWP4DwINDFipDxIX57A3MHy/Jhz6vYHhS/CyteINDF8Cf7OCqLgVvOINDN/vCMt+b2D4IBoawt7A8P9T/PX/DQzfr3Yf7G9g+Kru0c7fwPCL7+18/waG71vOBck3MHy41F7yvIHh5yoBneMNDJ9j6yPWNzD8Kst/Fd7A8GmCwanyBoYP5Swv2xsYfp/uOTW9geFnXXqwfAPD35CZt+0bGD4/DGizb2D4ckf5/voGhm8v/dymNzB8YE1P0G9g+P+1ydy9geGDfPZRkH23Yp+zNzB8iX50AaQh5sknEC/mzC+Qj27ze4DcInTo2HscfodQANL1m8ywAyVpAAAAAElFTkSuQmCC">
+  <footer><button data-act="dismiss" autofocus>닫기</button></footer>
+ </dialog>
 </div>
-<aside>
- <div class="welcome"><small>GEUTTUN HOME</small><b>실내 환경</b><span>온도와 습도 · 24시간</span><span>움직임 기록 · 6시간</span><img alt="" hidden></div>
- <div class="tv">
-  <div class="bar"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><b>시청용 TV</b><span class="rest" aria-live="polite"></span></div>
-  <div class="services">
-   <button disabled data-act="ytmusic"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#fc2436"/><circle cx="16" cy="16" r="10" stroke="white" stroke-width="1.2"/><path fill="#fff" d="M13 10.5 22 16l-9 5.5z"/></svg>YouTube Music</button>
-   <button disabled data-act="netflix"><svg viewBox="0 0 32 32"><path fill="#bd0717" d="M7 3h6v25l-6 1zm12 0h6v26l-6-1z"/><path fill="#ff2638" d="M7 3h6l12 26-6-1z"/></svg>넷플릭스</button>
-  </div>
-  <div class="volume">
-   <button disabled data-act="quieter" aria-label="음량 줄이기"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6"/></svg></button>
-   <button disabled data-act="mute" aria-label="음소거 전환"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m0-6-6 6"/></svg></button>
-   <button disabled data-act="louder" aria-label="음량 높이기"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6m-3-3v6"/></svg></button>
-   <button disabled data-act="play" aria-label="재생 또는 일시정지"><svg viewBox="0 0 24 24"><path d="M4 5v14l9-7zm13 1v12m4-12v12"/></svg></button>
-  </div>
-  <button disabled data-act="remote">데스크톱에서 리모컨 열기<svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
- </div>
-</aside></div>
 </template>
 <script>
 function mountSmartHome(container,send){
- let clock,art,root;
+ let clock,art,qr,root,timeout,pane='tv';
+ function selectPane(name,history=false){
+   pane=name;
+   $('.pageTabs').hidden=history;
+   for(const b of root.querySelectorAll('[data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===name));
+   for(const el of root.querySelectorAll('[data-pane]'))el.hidden=history||el.dataset.pane!==name;
+ }
  const date=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long'});
  const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ const labels={back:'뒤로',up:'위',home:'홈',left:'왼쪽',ok:'확인',right:'오른쪽',prev:'이전',down:'아래',next:'다음',
+   quieter:'작게',mute:'음소거',louder:'크게',play:'재생 · 일시정지',youtube:'YouTube',ytmusic:'YouTube Music',netflix:'넷플릭스'};
+ const paths={
+   back:'M9 4 3 10l6 6M3 10h11q6 0 6 5t-6 5h-2',home:'M3 10l9-8 9 8v10H15v-7H9v7H3z',
+   up:'M5 15l7-7 7 7',down:'m5 9 7 7 7-7',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
+   prev:'M5 5v14M19 5 8 12l11 7z',next:'M19 5v14M5 5l11 7-11 7z',
+   quieter:'M2 9h4l6-5v16l-6-5H2zM16 12h6',louder:'M2 9h4l6-5v16l-6-5H2zM16 12h6m-3-3v6',
+   mute:'M2 9h4l6-5v16l-6-5H2zM16 9l6 6m0-6-6 6',play:'M3 5l10 7-10 7zM16 5v14M21 5v14',
+   ytmusic:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 8l6 4-6 4Z',
+   netflix:'M5 2h4.4l5.3 11.3V2H19v20l-4.5-.55L9.3 10.2v11.25L5 22Z',
+   youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z'};
+ const $=s=>root.querySelector(s),act=k=>$('[data-act="'+k+'"]');
  function showClock(){
-   root=null;container.replaceChildren();clock=mountExtra(container,10);
+   clearTimeout(timeout);root=null;container.replaceChildren();clock=mountExtra(container,10);
    const back=document.createElement('button');back.className='iot-back';back.textContent='← 우리 집';
    back.onclick=()=>send('iot:panel');container.querySelector('#more header small').replaceWith(back);
  }
@@ -92,26 +194,79 @@ function mountSmartHome(container,send){
    clock?.dispose();clock=null;
    root=document.querySelector('#iot-template').content.firstElementChild.cloneNode(true);
    container.replaceChildren(root);
-   root.onclick=e=>{const key=e.target.closest('button[data-act]');if(e.isTrusted&&key&&!key.disabled)send('iot:'+key.dataset.act)};
+   for(const [group,keys] of Object.entries({pad:'back up home left ok right prev down next',sound:'quieter mute louder',media:'play youtube ytmusic netflix'})){
+     for(const k of keys.split(' ')){
+       const b=document.createElement('button');b.dataset.act=k;b.disabled=true;b.setAttribute('aria-label',labels[k]);
+       if(paths[k])b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+       if(['up','down','left','right'].includes(k))b.className='arrow';
+       else b.append(labels[k]);
+       $('.'+group).append(b);
+     }
+   }
+   const dialog=$('dialog');
+   const purifier=$('dialog.purifier');
+   purifier.onclose=()=>clearTimeout(timeout);
+   function dismiss(){clearTimeout(timeout);dialog.close();if(!act('confirm-power').hidden)send('iot:cancel')}
+   dialog.oncancel=e=>{e.preventDefault();dismiss()};
+   root.onclick=e=>{
+     const tab=e.target.closest('button[data-page]');
+     if(tab&&e.isTrusted){selectPane(tab.dataset.page);return}
+     const b=e.target.closest('button[data-act]');
+     if(!e.isTrusted||!b||b.disabled||b.hidden)return;
+     const k=b.dataset.act;
+     if(k==='purifier'){purifier.showModal();timeout=setTimeout(()=>purifier.close(),60000);return}
+     if(k==='dismiss'){purifier.close();return}
+     if(k==='cancel'){dismiss();return}
+     if(k==='power'||k==='qr'){
+       const power=k==='power';
+       $('dialog b').textContent=power?'시청용 TV 전원을 전환할까요?':'갤럭시 리모컨';
+       $('dialog p').textContent=power?'재생 중인 영상이 중단될 수 있어요.':'같은 집 Wi-Fi에서 카메라로 QR을 스캔하세요.';
+       $('dialog img').hidden=power;if(!power)$('dialog img').src=qr;
+       act('cancel').textContent=power?'취소':'닫기';act('confirm-power').hidden=!power;
+       if(power)send('iot:power');
+       dialog.showModal();timeout=setTimeout(dismiss,power?11000:60000);return;
+     }
+     if(k==='confirm-power'){if(!dialog.open)return;clearTimeout(timeout);dialog.close()}
+     send('iot:'+k);
+   };
  }
  showHome();
- return {dispose(){clock?.dispose();root=null},receive(data){
-   if(data.art)art=data.art;
+ return {dispose(){clearTimeout(timeout);clock?.dispose();root=null},receive(data){
+   if(data.art)art=data.art;if(data.qr)qr=data.qr;
    if(data.clock){if(!clock)showClock();return}
    if(clock)showHome();
-   const $=s=>root.querySelector(s),now=new Date();
+   const now=new Date();
    $('.space').setAttribute('aria-hidden',String(data.state==='attached'));
    $('.stamp b').textContent=time.format(now);$('.stamp span').textContent=date.format(now);
-   if(art&&$('img').hidden){$('img').src=art;$('img').hidden=false}
+   if(art&&$('.portrait img').hidden){$('.portrait img').src=art;$('.portrait img').hidden=false;$('.portrait svg').setAttribute('hidden','')}
    $('.space b').textContent=!data.configured?'Home Assistant 연결이 필요해요.':
      data.state==='browser'?'Chrome을 열 수 없어요.':data.state==='window'?'센서 창의 위치를 확인해 주세요.':
      data.state==='closed'?'센서 창이 닫혔어요.':'우리 집 센서를 연결하고 있어요.';
-   $('.space span').textContent=data.configured?'표시되지 않으면 위쪽의 ‘센서 다시 연결’을 누르세요.':'이 PC에서 센서 연결 설정을 확인해 주세요.';
-   $('[data-act=refresh]').disabled=!data.configured||data.state==='opening';
-   const t=data.tv,v=parseFloat(t?.volume),on=t?.status==='on';
-   $('.bar span').classList.toggle('on',on);
-   $('.bar span').textContent=!data.tvEnabled?'연결 전':on?'켜짐'+(t.muted?'  ·  음소거':Number.isFinite(v)&&v>=0&&v<=1?'  ·  음량 '+Math.round(100*v)+'%':''):t?.status==='off'?'꺼짐':'상태 확인 필요';
-   for(const key of root.querySelectorAll('.tv button'))key.disabled=!data.tvEnabled;
+   $('.space span').textContent=data.configured?'화면이 멈추면 ‘센서 다시 연결’을 누르세요.':'이 PC에서 센서 연결 설정을 확인해 주세요.';
+   act('history').disabled=act('refresh').disabled=!data.configured||data.state==='opening';
+   $('[data-act=history] span').textContent=data.history?'우리 집으로':'센서 기록';
+   $('.space').classList.toggle('wide',!!data.history);selectPane(pane,!!data.history);
+   act('house').disabled=act('tuya').disabled=act('covers').disabled=act('phone').disabled=!data.configured;
+   act('tuya').hidden=!!data.curtains;act('curtains').hidden=!data.curtains;
+   act('curtains').disabled=!data.configured||data.state==='opening';
+   for(const el of root.querySelectorAll('.pairing'))el.hidden=!!data.curtains;
+   $('.paired').hidden=!data.curtains;
+   act('television').disabled=!data.tvEnabled;
+   act('skydive').disabled=!data.skydive;
+   $('[data-assist]').textContent=data.skydive?'공유할 화면을 확인한 다음 Skydive에서 직접 연결을 시작하세요.':'바탕화면의 Skydive (Freefall) 바로가기를 확인해 주세요.';
+   const t=data.tv,v=parseFloat(t?.volume),on=t?.status==='on',sound=on||t?.status==='cast';
+   const volume=sound&&Number.isFinite(v)&&v>=0&&v<=1?Math.round(v*100)+'%':null;
+   $('.status').classList.toggle('on',sound);
+   $('.status').textContent=!data.tvEnabled?'연결 전':on?'켜짐':sound?'음량 연결됨':t?.status==='off'?'꺼짐':'상태 확인 필요';
+   $('.meter span').textContent=sound&&t.muted?'음소거':'음량';
+   $('.meter strong').textContent=volume??'—';$('.meter i').style.setProperty('--level',volume??'0%');
+   $('time').textContent=sound&&t.updated?new Date(t.updated).toTimeString().slice(0,8):'';
+   act('mute').setAttribute('aria-pressed',String(!!(sound&&t.muted)));
+   for(const b of root.querySelectorAll('.controls button'))b.disabled=!data.tvEnabled||!(b.closest('.sound')?sound:on);
+   act('power').hidden=!data.canPower;act('power').disabled=!data.tvEnabled||!['on','off','unknown'].includes(t?.status);
+   act('confirm-power').disabled=act('power').disabled;
+   act('qr').hidden=!qr||!data.tvEnabled;
+   act('remote').hidden=!!data.canPower&&!!t;act('remote').disabled=!data.tvEnabled;
  }};
 }
 </script>

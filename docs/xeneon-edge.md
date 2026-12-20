@@ -56,6 +56,7 @@ dotnet build apps/xeneon-edge/dashboard -c Release -p:UseLocalProfile=true -o ou
 
 ```powershell
 node apps/xeneon-edge/dashboard/smart-home-config.mjs view sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
+node apps/xeneon-edge/dashboard/smart-home-config.mjs console sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
 node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_temp sensor.room_rh binary_sensor.room_motion input_boolean.edge_away '센서 위치'
 ```
 
@@ -63,7 +64,11 @@ node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_tem
 
 - `--iot`로 새로 시작하면 10번으로 진입합니다. 오른쪽 위 **세계 시계**와 **우리 집**으로 전환합니다. **센서 다시 연결**은 전용 센서 창만 다시 엽니다. Chrome 세션이 만료됐다면 해당 창에서 로그인합니다.
 - **외출 모드 켜기**를 확인하면 60초 동안 기다립니다. 센서 해제 후 새로 감지될 때 Home Assistant에서 같은 알림 한 개를 갱신하고 5분간 중복을 막습니다. **귀가**를 누르거나 센서가 사용 불가로 바뀌거나 서버가 다시 시작되면 꺼집니다. 화면을 닫아도 Home Assistant 자동화는 계속 실행됩니다.
-- **시청용 TV**는 기존 GeuttunTV 리모컨 설치와 연결이 끝난 PC에서만 `EnableTV`를 켭니다. 전원·입력 전환은 이 화면에 포함되지 않습니다. 리모컨의 상태 기록이 15초 이상 지나면 이전 음량을 숨깁니다.
+- `console` 출력을 같은 대시보드의 별도 하위 보기로 추가한 후 PC 설정에 `"Console":true`를 넣습니다. 실제 수치는 Home Assistant가 표시합니다. **센서 기록**은 기존 `ten`을 넓게 열며, **우리 집으로**를 누르면 직전에 보던 탭이 돌아옵니다. 기본 배율에서 전용 센서 창만 패널에 맞춥니다. 로그인이나 오류 창은 원래 형태로 보입니다.
+- **시청용 TV**는 기존 GeuttunTV 리모컨 설치와 연결이 끝난 PC에서만 `EnableTV`를 켭니다. 휴대폰용 QR은 그 PC의 기존 그림만 사용합니다. 15초 이상 된 음량은 숨기고, 음량 전용 연결에서는 음량 세 키만 사용합니다. 이동과 미디어 명령은 재시도하지 않습니다.
+- 기본 빌드는 기존 리모컨의 `--key`로 16개 키를 보내고 전원은 기존 리모컨으로 처리합니다. 독립 실행과 확인 후 전원 전환은 개인 빌드에서만 지원합니다. `UseLocalProfile=true`인 경우에만 기존 리모컨의 `Home.cs`, `Audio.cs`, `controls.json`을 `dashboard/.local/TV`에 준비합니다. 개인 드라이버의 `Home.Dir`은 원래 페어링된 리모컨 폴더를 가리켜야 합니다. 장치 주소, 연결 파일이나 사용자 키를 복사하거나 공개 빌드에 포함하지 않습니다.
+- **커튼 · 정수기**에서 [Tuya 연결](https://www.home-assistant.io/integrations/tuya/)을 열어 Smart Life 계정을 직접 승인합니다. BLE 커튼은 게이트웨이 하위 기기로 등록해야 합니다. Home Assistant에서 두 기기의 좌우와 정지 기능을 확인한 뒤 `node apps/xeneon-edge/dashboard/smart-home-config.mjs curtains cover.left cover.right`의 두 예시 ID를 실제 값으로 바꾸고 결과를 `curtains` 하위 보기로 추가합니다. 그 뒤에만 `"Curtains":true`로 설정합니다. 열기와 닫기는 기기별로 확인하고 정지는 즉시 실행합니다. 정수기는 휴대폰과 연결 또는 [SK인텔릭스 공식 앱](https://play.google.com/store/apps/details?id=com.magic.cs) QR을 통해 확인합니다. Home Assistant에서 출수·온수 명령을 보내지 않습니다.
+- **Skydive** 탭의 집 상태와 TV 리모컨은 주 모니터에서 직접 확인할 수 있는 Home Assistant 화면입니다. Skydive 열기는 설치된 사용자의 바탕화면 바로가기를 실행합니다. 사용자가 공유를 직접 시작합니다. 화면 공유나 녹음을 자동으로 시작하지 않습니다.
 - 화면 확인 시 PC의 주소와 계정, 센서 식별자, 연결 파일과 개인 이미지를 공유하지 않습니다. 센서 창 연결 여부와 실제 측정값 갱신은 별도로 확인합니다.
 
 ## 확인 순서

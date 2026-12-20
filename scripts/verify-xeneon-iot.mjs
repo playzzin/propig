@@ -2,9 +2,23 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { smartHomeConfig } from '../apps/xeneon-edge/dashboard/smart-home-config.mjs';
+import { curtainView, smartHomeConfig } from '../apps/xeneon-edge/dashboard/smart-home-config.mjs';
+assert.throws(()=>curtainView('cover.left','cover.left'));
+assert.throws(()=>curtainView('cover.left','switch.right'));
+const covers=['cover.left','cover.right'];
+for(const [index,side] of curtainView(...covers).cards[0].cards.entries()){
+  const conditional=side.cards[1];
+  assert.equal(conditional.conditions[0].entity,covers[index]);
+  assert.deepEqual(conditional.conditions[0].state,['open','closed','opening','closing']);
+  for(const [i,b] of conditional.card.cards.entries()){
+    assert.deepEqual(b.tap_action.target,{entity_id:covers[index]});
+    assert.equal(b.tap_action.perform_action,'cover.'+['open','stop','close'][i]+'_cover');
+    assert.equal(Boolean(b.tap_action.confirmation),i!==1);
+    assert.equal(b.hold_action.action,'none');assert.equal(b.double_tap_action.action,'none');
+  }
+}
 const sample=['sensor.temp','sensor.rh','binary_sensor.pir','input_boolean.away','방'];
-const {view,automation}=smartHomeConfig(...sample);
+const {view,automation,console:panel}=smartHomeConfig(...sample);
 assert.throws(()=>smartHomeConfig(...sample.slice(0,4),'{{ now() }}'));
 assert.throws(()=>smartHomeConfig('media_player.tv',...sample.slice(1)));
 assert.equal(view.subview,true);
@@ -13,6 +27,16 @@ assert.deepEqual(sensors.cards.slice(0,2).map(c=>c.hours_to_show),[24,24]);
 assert.equal(sensors.cards[2].cards[1].hours_to_show,6);
 assert.ok(controls.cards[1].card.tap_action.confirmation);
 assert.equal(controls.cards[2].card.tap_action.perform_action,'input_boolean.turn_off');
+assert.equal(panel.path,'console');
+assert.equal(panel.subview,true);
+const elements=panel.cards[0].elements;
+assert.deepEqual(elements.slice(0,4).map(c=>c.elements[0].entity),[sample[0],sample[0],sample[1],sample[1]]);
+assert.deepEqual(elements.slice(4,6).map(c=>c.entity),sample.slice(2,4));
+for(const i of [0,1]){
+  assert.deepEqual(elements[6+i].conditions,controls.cards[1+i].conditions);
+  assert.deepEqual(elements[6+i].elements[0].tap_action,controls.cards[1+i].card.tap_action);
+  assert.equal(elements[6+i].elements[0].hold_action.action,'none');
+}
 assert.equal(automation.mode,'restart');
 assert.deepEqual(automation.triggers.map(t=>t.id),['leave','return','disconnect','start','reload']);
 const rule=automation.actions[0], [grace, watch]=rule.choose[0].sequence;
@@ -48,38 +72,89 @@ try{
   const current=()=>page.evaluate(()=>window.calls.at(-1));
   let id=0;
   const select=n=>send({type:'page',page:n,id:++id});
-  const live={type:'iot',state:'attached',tvEnabled:true,configured:true,tv:{status:'on',muted:false,volume:'0.16'}};
+  const live={type:'iot',state:'attached',tvEnabled:true,configured:true,canPower:true,skydive:true,
+    qr:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
+    tv:{status:'on',muted:false,volume:'0.16',updated:'2026-01-01T12:00:00Z'}};
   const key=k=>page.locator('[data-act="'+k+'"]');
+  const tab=name=>page.locator('#smart [data-page="'+name+'"]');
   await select(10);
   await page.waitForFunction(()=>window.calls.includes('shown:1:10'));
   await send({type:'iot',configured:false,tvEnabled:false});
   assert.equal(await key('remote').isDisabled(),true);
   assert.equal(await key('refresh').isDisabled(),true);
   await send(live);
-  assert.match(await page.locator('.bar span').innerText(),/16%/);
+  assert.equal(await page.locator('.meter strong').innerText(),'16%');
+  assert.equal(await page.locator('.controls button').count(),16);
   for(const size of [[2560,720],[2048,576],[1707,480],[1280,360]]){
     await page.setViewportSize({width:size[0],height:size[1]});
     const layout=await page.evaluate(()=>{
       const b=document.querySelector('#smart .space').getBoundingClientRect();
       return {bounds:[b.left,b.top,b.right,b.bottom].map(x=>Math.round(100*x/innerHeight)),
-        overflow:[...document.querySelectorAll('#smart,#smart aside,#smart button,#smart .tv,#smart header')]
+        overflow:[...document.querySelectorAll('#smart,#smart section,#smart button,#smart .line,#smart .controls,#smart header')]
           .filter(e=>e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1).map(e=>e.className||e.textContent)};
     });
-    assert.deepEqual(layout.bounds.slice(0,3),[16,16,240]);
-    assert.ok([96,97].includes(layout.bounds[3]));
+    assert.deepEqual(layout.bounds,[16,16,132,97]);
     assert.deepEqual(layout.overflow,[]);
+    const fill=await page.evaluate(()=>{
+      const rect=s=>document.querySelector('#smart '+s).getBoundingClientRect();
+      return [rect('.controls').width/rect('.tv').width,rect('.pad button').height/innerHeight];
+    });
+    assert.ok(fill[0]>.99&&fill[1]>.16,'the direction pad must fill its column at '+size[0]);
+    for(const name of ['devices','assistant']){
+      await tab(name).tap();
+      const overflow=await page.locator('#smart .tools:not([hidden]) :is(article,button)').evaluateAll(nodes=>
+        nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight).map(e=>e.tagName));
+      assert.deepEqual(overflow,[],name+' '+size[0]);
+    }
+    await tab('tv').tap();
   }
   await page.setViewportSize({width:2560,height:720});
-  for(const k of ['quieter','louder','mute','play','ytmusic','netflix','remote','refresh','clock']){
+  const keys=['back','up','home','left','ok','right','prev','down','next','quieter','louder','mute','play','youtube','ytmusic','netflix'];
+  const calls=()=>page.evaluate(()=>window.calls.filter(c=>c.startsWith('iot:')));
+  for(const k of keys){
     await key(k).tap();assert.equal(await current(),'iot:'+k);
   }
+  assert.deepEqual(await calls(),keys.map(k=>'iot:'+k));
+  for(const [name,actions] of [['assistant',['house','television','skydive']],['devices',['tuya','covers','phone']]]){
+    await tab(name).tap();await send(live);
+    for(const k of actions){await key(k).tap();assert.equal(await current(),'iot:'+k)}
+  }
+  await key('purifier').tap();assert.equal(await page.locator('dialog.purifier img').isVisible(),true);
+  assert.equal(await current(),'iot:phone');
+  await key('dismiss').tap();
+  assert.equal(await key('curtains').isVisible(),false);
+  await send({...live,curtains:true});
+  assert.equal(await key('tuya').isVisible(),false);
+  await key('curtains').tap();assert.equal(await current(),'iot:curtains');
+  await send(live);
+  await tab('tv').tap();
+  await key('power').tap();assert.equal(await current(),'iot:power');
+  assert.equal(await page.locator('.tv dialog').isVisible(),true);
+  await key('cancel').tap();assert.equal(await current(),'iot:cancel');
+  assert.equal((await calls()).includes('iot:confirm-power'),false);
+  await key('power').tap();await key('confirm-power').tap();assert.equal(await current(),'iot:confirm-power');
+  await key('qr').tap();assert.equal(await page.locator('.tv dialog img').isVisible(),true);
+  await key('cancel').tap();assert.equal(await current(),'iot:confirm-power');
+  await send({...live,tv:{status:'cast',volume:'0.3',muted:true}});
+  assert.equal(await key('mute').getAttribute('aria-pressed'),'true');
+  for(const k of keys)assert.equal(await key(k).isEnabled(),['quieter','louder','mute'].includes(k));
+  assert.equal(await key('power').isEnabled(),false);
+  await send({...live,canPower:false});
+  assert.equal(await key('power').isVisible(),false);
+  await key('remote').tap();assert.equal(await current(),'iot:remote');
+  await key('history').tap();assert.equal(await current(),'iot:history');
+  await send({...live,history:true});assert.equal(await key('ok').isVisible(),false);
+  await key('history').tap();await send(live);assert.equal(await key('ok').isVisible(),true);
+  for(const k of ['refresh','clock']){await key(k).tap();assert.equal(await current(),'iot:'+k)}
   await send({...live,clock:true});
   assert.equal(await page.locator('.city').count(),3);
   await page.locator('.iot-back').tap();
   assert.equal(await current(),'iot:panel');
   await send(live);
   await send({...live,tv:null,state:'closed'});
-  assert.match(await page.locator('.bar span').innerText(),/확인 필요/);
+  assert.match(await page.locator('.status').innerText(),/확인 필요/);
+  assert.equal(await page.locator('.meter strong').innerText(),'—');
+  for(const k of [...keys,'power'])assert.equal(await key(k).isDisabled(),true);
   assert.match(await page.locator('.space b').innerText(),/닫혔/);
   for(let i=0;i<20;i++){
     await select(9);await send(live);
@@ -88,5 +163,5 @@ try{
     assert.equal(await page.locator('#smart').count(),1);
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS 10 ↔ 9 ×20, sensor bounds at 4 scales, 9 controls, TV freshness, unavailable states, clock and return');
+  console.log('PASS 10 ↔ 9 ×20, 4 scales, 17 TV keys, confirmation/cancel, QR, audio-only, stale, history, clock, curtains, SK and Skydive');
 }finally{await browser.close()}
