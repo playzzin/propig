@@ -200,7 +200,7 @@ internal sealed partial class GeuttunDeckView
                 face.Update(reading);
                 if (face.Target != GeuttunDeckSkydive.Target) continue;
                 if (Feedback.Text == GeuttunDeckSkydive.CheckStop && reading?.Signal is GeuttunSignal.Off or GeuttunSignal.Open ||
-                    Feedback.Text == GeuttunDeckSkydive.CheckStart && reading?.Signal == GeuttunSignal.Active)
+                    Feedback.Text == GeuttunDeckSkydive.CheckStart && reading?.Signal == GeuttunSignal.Listening)
                     Say("", announce: false);
             }
         }

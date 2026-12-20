@@ -4,9 +4,20 @@ using System.Text;
 
 namespace ProPig.Habits;
 
-internal enum SkydiveState { Unknown, Closed, Open, Task }
+internal enum SkydiveState { Unknown, Closed, Open, Task, Listening }
 
-internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 0, uint ProcessId = 0, nint Taskbar = 0);
+internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 0, uint ProcessId = 0, nint Taskbar = 0,
+    nint Bar = 0)
+{
+    internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
+
+    internal SkydiveWindow WithCapture(bool? active) => active switch
+    {
+        true when ProcessId != 0 => this with { State = SkydiveState.Listening },
+        false => this,
+        _ => default
+    };
+}
 
 // The local key is a single hotkey with the official app shortcut on long press.
 // Do not reinterpret unrelated Ctrl+Shift+Space keys, sequences or other apps.
@@ -25,15 +36,15 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     internal static bool Official(GeuttunDeckKey key) => Supports(key) &&
         WindowsLaunchTarget.ResolveDeckPath(key.Hold!.Target) is { Packaged:true, AppId: AppId };
 
-    internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 28)
+    internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 40)
     {
         if (Interlocked.Exchange(ref pending, 1) != 0) return "! Skydive 상태를 확인하고 있어요.";
         try
         {
-            var before = await Task.Run(read);
-            if (!current() || read() != before) return "! 상태가 바뀌어 실행을 취소했어요.";
+            var before = await Observe();
+            if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
-            bool stopping = before.State == SkydiveState.Task;
+            bool stopping = before.Working;
             // The global shortcut opens a closed bar but switches focus to the
             // text field if it is already open. Never send a second toggle.
             if (before.State == SkydiveState.Closed)
@@ -49,18 +60,21 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             for (int i = 0; i < attempts; i++)
             {
                 await Task.Delay(125);
-                var now = await Task.Run(read);
+                var now = await Observe();
                 if (!current()) return "! 키가 바뀌어 확인을 중단했어요.";
                 if (now != previous) { previous = now; continue; }
                 if (stopping && now.State is SkydiveState.Open or SkydiveState.Closed)
                     return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
-                if (!stopping && now.State == SkydiveState.Task &&
+                if (!stopping && now.State == SkydiveState.Listening &&
                     (before.ProcessId == 0 || before.ProcessId == now.ProcessId))
-                    return "✓ Skydive 작업이 시작됐어요. 다시 누르면 중지해요.";
+                    return "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
             }
             return stopping ? CheckStop : CheckStart;
         }
+        catch (TimeoutException) { return "! 음성 상태 확인이 늦어지고 있어요. Skydive 상단을 확인해 주세요."; }
         finally { Volatile.Write(ref pending, 0); }
+
+        Task<SkydiveWindow> Observe() => Task.Run(read).WaitAsync(TimeSpan.FromMilliseconds(900));
     }
 }
 
@@ -92,16 +106,30 @@ internal partial class WindowsLaunchMonitor
         finally { CloseHandle(process); }
     }
 
-    internal static bool ActivateSkydive(SkydiveWindow expected)
+    internal static SkydiveWindow ReadSkydive()
     {
-        if (expected is not { Taskbar: not 0, ProcessId: not 0, State: SkydiveState.Open or SkydiveState.Task } ||
-            ReadSkydive() != expected || !IsIconic(expected.Taskbar)) return false;
-        // A single taskbar activation. Do not launch a separate process or
-        // send synthetic Escape presses into the user's foreground window.
-        return FocusWorkspace(expected.Taskbar);
+        var host = SkydiveHost();
+        return host.ProcessId == 0 ? host : host.WithCapture(GeuttunSkydiveCapture.Active(host.ProcessId));
     }
 
-    internal static SkydiveWindow ReadSkydive()
+    internal static bool ActivateSkydive(SkydiveWindow expected)
+    {
+        if (expected is not { Taskbar: not 0, ProcessId: not 0, Bar: not 0 } || !IsIconic(expected.Taskbar)) return false;
+        // The taskbar entry is contextual. If another app has focus it can
+        // just focus the input field, leaving the mic on. Select the verified
+        // input bar first, without clicking, typing or sending global Escape.
+        var host = SkydiveHost();
+        if (host.ProcessId != expected.ProcessId || host.Handle != expected.Handle ||
+            host.Taskbar != expected.Taskbar || host.Bar != expected.Bar) return false;
+        if (!FocusWorkspace(host.Bar)) return false;
+        if (!IsWindowVisible(host.Bar) || !IsIconic(host.Taskbar)) return false;
+        GetWindowThreadProcessId(host.Taskbar, out var current);
+        if (current != expected.ProcessId) return false;
+        const int restore = 9;
+        return ShowWindowAsync(host.Taskbar, restore) || FocusWorkspace(host.Taskbar);
+    }
+
+    private static SkydiveWindow SkydiveHost()
     {
         var found = new SkydiveWindow(SkydiveState.Closed);
         nint bar = 0;
@@ -141,8 +169,8 @@ internal partial class WindowsLaunchMonitor
                 }
             }
         }
-        return found.State == SkydiveState.Task || bar == 0 ? found :
-            found with { State = SkydiveState.Open, Handle = bar };
+        return found.State == SkydiveState.Task || bar == 0 ? found with { Bar = bar } :
+            found with { State = SkydiveState.Open, Handle = bar, Bar = bar };
     }
 
 }

@@ -15,7 +15,7 @@ internal static class GeuttunDeckSignalChecks
             return true;
         }
         if (args is not ["--xl-skydive-status"]) return false;
-        var current = WindowsLaunchMonitor.ReadSkydive();
+        var current = Task.Run(WindowsLaunchMonitor.ReadSkydive).GetAwaiter().GetResult();
         Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}");
         return true;
     }
@@ -36,7 +36,10 @@ internal static class GeuttunDeckSignalChecks
         var closed = new SkydiveWindow(SkydiveState.Closed);
         var idle = new SkydiveWindow(SkydiveState.Closed, 0, 42, 120);
         var bar = new SkydiveWindow(SkydiveState.Open, 123, 42, 120);
-        var task = new SkydiveWindow(SkydiveState.Task, 124, 42, 120);
+        var host = new SkydiveWindow(SkydiveState.Task, 124, 42, 120);
+        var task = host.WithCapture(true);
+        Check(bar.WithCapture(true).Working && idle.WithCapture(true).Working &&
+            bar.WithCapture(null).State == SkydiveState.Unknown, "An open mic must never look idle.");
         var observed = idle;
         int opened = 0, activated = 0;
         string Open() { opened++; observed = task; return "✓ ok"; }
@@ -65,6 +68,12 @@ internal static class GeuttunDeckSignalChecks
         observed = bar;
         Check(await textOnly.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart && sent == 1,
             "A visible bar is not confirmation of a voice task. Do not retry.");
+        var mutedTask = new GeuttunDeckSkydive(() => observed, _ => { observed = host; return true; });
+        Check(await mutedTask.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart,
+            "A task window without capture cannot confirm voice.");
+        var stillListening = new GeuttunDeckSkydive(() => observed, _ => { observed = bar.WithCapture(true); return true; });
+        Check(await stillListening.Toggle(() => true, Open, 2) == GeuttunDeckSkydive.CheckStop,
+            "A hidden task with an active capture session is still listening.");
         foreach (var accepted in new[] { true, false })
         {
             var denied = new GeuttunDeckSkydive(() => task, _ => accepted);
@@ -94,15 +103,19 @@ internal static class GeuttunDeckSignalChecks
         {
             var button = new Button();
             var box = new Viewbox();
-            var signal = new GeuttunDeckSignal(false, null);
+            var originalArt = new DrawingImage();
+            var signal = new GeuttunDeckSignal(false, originalArt);
             var face = new GeuttunDeckLiveFace("skydive", button, box, 1, 1, null, signal:signal);
             var seen = new HashSet<ImageSource>();
-            foreach (var state in new[] {SkydiveState.Closed, SkydiveState.Open, SkydiveState.Task, SkydiveState.Unknown})
+            foreach (var state in Enum.GetValues<SkydiveState>())
             {
                 var reading = GeuttunDeckLiveFace.Skydive(state);
                 face.Update(reading);
                 var grid = (Grid)((Border)box.Child).Child;
                 var art = ((Image)grid.Children[0]).Source;
+                if (state == SkydiveState.Listening)
+                    Check(ReferenceEquals(art, originalArt) && ((TextBlock)((Border)grid.Children[1]).Child).Text == "듣는 중",
+                        "Voice capture uses the user's original Skydive art with an explicit listening label.");
                 Check(art != null && seen.Add(art) && AutomationProperties.GetName(button).Contains(reading.Spoken),
                     "Each state needs its own portrait and accessible name.");
             }

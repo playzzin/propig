@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace ProPig.Habits;
 
-internal enum GeuttunSignal { Unknown, Off, Open, Active }
+internal enum GeuttunSignal { Unknown, Off, Open, Active, Listening }
 
 // Keep the saved key art in the profile; only the visible face changes.
 internal sealed class GeuttunDeckSignal
@@ -49,11 +49,12 @@ internal sealed class GeuttunDeckSignal
         var (art, label, accent) = value switch
         {
             GeuttunSignal.Active => ("geuttun-cheer", microphone ? "켜짐" : "작업 중", Mint),
+            GeuttunSignal.Listening => ("geuttun-cheer", "듣는 중", Mint),
             GeuttunSignal.Open => ("geuttun-wave", "대기", Lilac),
             GeuttunSignal.Off => ("geuttun-rest", "꺼짐", microphone ? Coral : Silver),
             _ => ("geuttun-think", "미확인", Silver)
         };
-        portrait.Source = value == GeuttunSignal.Active && custom != null ? custom : QuickLauncherCompanion.Portrait(art);
+        portrait.Source = value == GeuttunSignal.Listening && custom != null ? custom : QuickLauncherCompanion.Portrait(art);
         tile.BorderBrush = accent;
         tile.Background = new LinearGradientBrush(Color.FromRgb(47, 29, 85), Night.Color, 90);
         chip.Background = accent;
