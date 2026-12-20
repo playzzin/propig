@@ -55,6 +55,10 @@ internal static class GeuttunDeckSignalChecks
         var idle = new SkydiveWindow(SkydiveState.Closed, 0, 42, 120);
         var bar = new SkydiveWindow(SkydiveState.Open, 123, 42, 120);
         var host = new SkydiveWindow(SkydiveState.Task, 124, 42, 120);
+        Check(host.WithTaskOverlay(500, 42) == host &&
+            idle.WithTaskOverlay(500, 42).WithTaskOverlay(124, 42) == host &&
+            host.WithTaskOverlay(500, 43).State == SkydiveState.Unknown,
+            "Multiple same-owner monitor overlays must be stable in either order. Reject a different owner.");
         var task = host.WithCapture(true);
         Check(bar.WithCapture(true).Working && idle.WithCapture(true).Working &&
             bar.WithCapture(null).State == SkydiveState.Unknown, "An open mic must never look idle.");

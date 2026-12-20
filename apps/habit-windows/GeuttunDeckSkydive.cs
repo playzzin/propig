@@ -11,6 +11,13 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
 
+    // A single Skydive session can put an overlay on each monitor. Their
+    // z-order changes with focus. Never use an overlay as an action target.
+    internal SkydiveWindow WithTaskOverlay(nint overlay, uint owner) =>
+        owner == 0 || ProcessId != 0 && ProcessId != owner ? default :
+        this with { State = SkydiveState.Task, ProcessId = owner,
+            Handle = Handle == 0 || (nuint)overlay < (nuint)Handle ? overlay : Handle };
+
     internal SkydiveWindow WithCapture(bool? active) => active switch
     {
         true when ProcessId != 0 => this with { State = SkydiveState.Listening },
@@ -115,18 +122,17 @@ internal partial class WindowsLaunchMonitor
     internal static bool ActivateSkydive(SkydiveWindow expected)
     {
         if (expected is not { Taskbar: not 0, ProcessId: not 0, Bar: not 0 } || !IsIconic(expected.Taskbar)) return false;
-        // The taskbar entry is contextual. If another app has focus it can
-        // just focus the input field, leaving the mic on. Select the verified
-        // input bar first, without clicking, typing or sending global Escape.
+        // Restore and foreground the official taskbar control, without typing
+        // into its input bar or sending global Escape to the foreground app.
         var host = SkydiveHost();
         if (host.ProcessId != expected.ProcessId || host.Handle != expected.Handle ||
             host.Taskbar != expected.Taskbar || host.Bar != expected.Bar) return false;
-        if (!FocusWorkspace(host.Bar)) return false;
         if (!IsWindowVisible(host.Bar) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;
         const int restore = 9;
-        return ShowWindowAsync(host.Taskbar, restore) || FocusWorkspace(host.Taskbar);
+        bool restored = ShowWindowAsync(host.Taskbar, restore);
+        return FocusWorkspace(host.Taskbar) || restored;
     }
 
     private static SkydiveWindow SkydiveHost()
@@ -153,8 +159,7 @@ internal partial class WindowsLaunchMonitor
                 found = found with { ProcessId = pid };
                 if (title == "Skydive task")
                 {
-                    if (found.Handle != 0) return default;
-                    found = found with { State = SkydiveState.Task, Handle = window };
+                    found = found.WithTaskOverlay(window, pid);
                 }
                 else if (IsIconic(window))
                 {
