@@ -59,7 +59,13 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 var result = coldStart();
                 if (!result.StartsWith('✓')) return result;
             }
-            else if (before.Taskbar == 0 || !activate(before)) return stopping ? CheckStop : CheckStart;
+            else
+            {
+                long expires = Environment.TickCount64 + 500;
+                if (before.Taskbar == 0 || !await Task.Run(() =>
+                        Environment.TickCount64 <= expires && activate(before)).WaitAsync(TimeSpan.FromSeconds(1)))
+                    return stopping ? CheckStop : CheckStart;
+            }
 
             // Never report a text-only bar as a started voice task, or a transient
             // disappearance of the task host as a stop.
@@ -119,20 +125,21 @@ internal partial class WindowsLaunchMonitor
         return host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId));
     }
 
+    [DllImport("user32.dll", EntryPoint = "ShowWindow")]
+    private static extern bool RestoreSkydive(nint window, int command);
+
     internal static bool ActivateSkydive(SkydiveWindow expected)
     {
         if (expected is not { Taskbar: not 0, ProcessId: not 0, Bar: not 0 } || !IsIconic(expected.Taskbar)) return false;
-        // Restore and foreground the official taskbar control, without typing
-        // into its input bar or sending global Escape to the foreground app.
-        var host = SkydiveHost();
-        if (host.ProcessId != expected.ProcessId || host.Handle != expected.Handle ||
-            host.Taskbar != expected.Taskbar || host.Bar != expected.Bar) return false;
+        // Let SW_RESTORE do the activation. Setting foreground while the
+        // restoration is still queued can just focus the minimized host.
+        var host = ReadSkydive();
+        if (host != expected) return false;
         if (!IsWindowVisible(host.Bar) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;
         const int restore = 9;
-        bool restored = ShowWindowAsync(host.Taskbar, restore);
-        return FocusWorkspace(host.Taskbar) || restored;
+        return RestoreSkydive(host.Taskbar, restore);
     }
 
     private static SkydiveWindow SkydiveHost()
