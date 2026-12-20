@@ -109,7 +109,7 @@ internal partial class WindowsLaunchMonitor
     internal static SkydiveWindow ReadSkydive()
     {
         var host = SkydiveHost();
-        return host.ProcessId == 0 ? host : host.WithCapture(GeuttunSkydiveCapture.Active(host.ProcessId));
+        return host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId));
     }
 
     internal static bool ActivateSkydive(SkydiveWindow expected)

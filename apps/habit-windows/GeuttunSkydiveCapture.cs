@@ -4,17 +4,19 @@ namespace ProPig.Habits;
 
 // Read-only Core Audio session metadata. The Skydive input bar can keep
 // listening after its task window is hidden. No recording client is opened.
-internal static class GeuttunSkydiveCapture
+internal sealed partial class GeuttunDeckAudio
 {
-    internal static bool? Active(uint pid)
+    internal static bool? Capturing(uint pid)
     {
         if (pid == 0) return null;
         try
         {
-            var enumerator = (IDevices)(object)new Devices();
+            // Use the same COM interfaces as the PC mic key. Their RCWs can
+            // be shared when both keys are polled on the same timer tick.
+            var enumerator = (IMMDeviceEnumerator)(object)new MMDeviceEnumerator();
             try
             {
-                enumerator.EnumAudioEndpoints(1, 1, out var devices); // eCapture, DEVICE_STATE_ACTIVE
+                enumerator.EnumAudioEndpoints(DataFlow.Capture, 1, out var devices); // DEVICE_STATE_ACTIVE
                 try
                 {
                     devices.GetCount(out var count);
@@ -36,13 +38,13 @@ internal static class GeuttunSkydiveCapture
         }
     }
 
-    private static bool ContainsActiveSession(IDevice device, uint pid)
+    private static bool ContainsActiveSession(IMMDevice device, uint pid)
     {
         var iid = typeof(ISessionManager).GUID;
         device.Activate(in iid, 0x17, 0, out var manager);
         try
         {
-            manager.GetSessionEnumerator(out var sessions);
+            ((ISessionManager)manager).GetSessionEnumerator(out var sessions);
             try
             {
                 sessions.GetCount(out int count);
@@ -66,26 +68,11 @@ internal static class GeuttunSkydiveCapture
         finally { Marshal.ReleaseComObject(manager); }
     }
 
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    private sealed class Devices;
-
-    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDevices
-    {
-        void EnumAudioEndpoints(int flow, uint mask, out IDeviceCollection devices);
-    }
-
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDeviceCollection
     {
         void GetCount(out uint count);
-        void Item(uint index, out IDevice device);
-    }
-
-    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDevice
-    {
-        void Activate(in Guid iid, uint context, nint parameters, out ISessionManager manager);
+        void Item(uint index, out IMMDevice device);
     }
 
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

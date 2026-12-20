@@ -14,6 +14,24 @@ internal static class GeuttunDeckSignalChecks
             DesktopLayerChecks.RunSta(FaceChecks);
             return true;
         }
+        if (args is ["--xl-skydive-audio-readback"])
+        {
+            // Local Windows hardware diagnostic only. Read both keys concurrently,
+            // without launching the app, capturing samples or changing mute.
+            var audio = new GeuttunDeckAudio();
+            var first = Task.Run(WindowsLaunchMonitor.ReadSkydive).GetAwaiter().GetResult();
+            Check(first.ProcessId != 0, "This diagnostic requires a running official Skydive host.");
+            for (int i = 0; i < 100; i++)
+            {
+                var mic = audio.ReadAsync("mic");
+                var reading = Task.Run(WindowsLaunchMonitor.ReadSkydive).GetAwaiter().GetResult();
+                Check(mic.GetAwaiter().GetResult() != GeuttunDeckAudioState.Unavailable &&
+                    reading.ProcessId == first.ProcessId && reading.State != SkydiveState.Unknown,
+                    "Simultaneous deck audio reads should both resolve.");
+            }
+            Console.WriteLine("PASS 100 concurrent Skydive and PC microphone status reads.");
+            return true;
+        }
         if (args is not ["--xl-skydive-status"]) return false;
         var current = Task.Run(WindowsLaunchMonitor.ReadSkydive).GetAwaiter().GetResult();
         Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}");
