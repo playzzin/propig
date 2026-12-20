@@ -74,6 +74,7 @@ node apps/xeneon-edge/chat/ui-test.mjs
 
 - 설치 폴더의 `Dashboard/album-source.json`에 `selected`를 `google-wallpapers`로, `wallpapers`를 이 PC에 연결된 `Wallpapers` 폴더의 절대 경로로 지정합니다. 경로는 해당 PC에서만 관리합니다. 기존 문자열 형식의 OneDrive 설정도 읽을 수 있습니다.
 - 폴더 안의 사진만 표시하며 하위 폴더는 제외합니다. 7번에 들어오거나 새로고침을 누를 때, 그리고 재생 중 약 45초마다 목록을 확인합니다. 드라이브가 연결되지 않았을 때도 선택한 앨범을 유지합니다. 왼쪽 아래에서 OneDrive로 전환하거나 Google 드라이브를 다시 선택할 수 있습니다.
+- 원본과 파일 이름이 같은 애니메이션 WebP를 `Wallpapers/XENEON EDGE` 또는 이 PC의 `Dashboard/Wallpapers-Motion`에 넣으면 해당 사진 자리에서 재생합니다. 두 곳에 모두 있으면 PC의 파일이 우선합니다. 원본이 더 새롭거나 WebP 형식을 확인할 수 없으면 원본을 표시합니다. 화면을 누르면 다음 사진으로 넘어가지 않고 현재 움짤을 계속 반복합니다.
 - 일반 실행과 Windows 로그인 시에는 1번으로 시작합니다. 대시보드를 종료한 뒤 `XeneonDashboard.exe --album`으로 실행하면 그 실행에 한해 7번으로 시작합니다.
 - Windows에서 `dotnet run --project apps/xeneon-edge/album-tests/AlbumTests.csproj -c Release`로 임시 사진을 이용해 이전 설정, 폴더 재연결, 추가 사진과 선택 유지 동작을 확인합니다. 뒤에 `-- --verify-wallpapers "<Wallpapers 폴더의 전체 경로>"`를 지정하면 해당 폴더의 사진도 읽어 장수와 건너뛴 수를 확인합니다.
 

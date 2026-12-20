@@ -86,6 +86,17 @@ try {
   assert.equal(await view.evaluate(()=>window.sent.at(-1)),'album:retry');
   await send(sources);await send({...frame,serial:3});
   await view.waitForFunction(()=>window.sent.includes('album:shown:3:2'));
+  const loop='data:image/webp;base64,UklGRiwBAABXRUJQVlA4WAoAAAACAAAA/wkAzwIAQU5JTQYAAAD/////AABBTk1GegAAAAAAAAAAAP8JAM8CAGQAAAJWUDhMYgAAAC//ybMABxAR/Q8ISJL+7w+M6H/Gf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+b8NQU5NRn4AAAAAAAAAAAD/CQDPAgBkAAAAVlA4TGUAAAAv/8mzAAdQ5CIXuf8BAUnS//2BEf3P+M9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP/+3AQA=';
+  await send({...frame,serial:4,pictures:[loop,loop]});
+  await view.waitForFunction(()=>window.sent.includes('album:shown:4:2'));
+  const clip=view.locator('.ph-motion img');
+  assert.equal(await clip.count(),2);
+  assert.equal(await view.locator('.ph-motion canvas.ph-mat').count(),2);
+  assert.equal(await clip.first().evaluate(n=>n.naturalWidth===2560&&n.naturalHeight===720&&getComputedStyle(n).objectFit==='contain'),true);
+  await view.locator('.ph-stage').tap();
+  assert.equal(await view.locator('.ph-mode').innerText(),'현재 사진 반복');
+  await view.locator('.ph-stage').tap();
+  assert.equal(await view.locator('.ph-mode').innerText(),'30초 간격');
   await select(2,'PC');
   assert.equal(await view.locator('#photos').count(),0);
   console.log('PASS page 7 Google Drive, slideshow, album selection, reconnect and cleanup');

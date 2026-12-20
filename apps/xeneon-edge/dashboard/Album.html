@@ -43,8 +43,8 @@
 #photos .ph-scene{display:flex;gap:.48vh;opacity:0;transition:opacity .86s ease-in-out;pointer-events:none;background:#030506}
 #photos .ph-scene.ph-on{opacity:1}
 #photos figure{flex:1;position:relative;margin:0;overflow:hidden;min-width:0;background:#0c1016}
-#photos .ph-scene img{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-#photos .ph-scene img.ph-mat{object-fit:cover;transform:scale(1.23);filter:blur(4.25vh) brightness(.52) saturate(.8)}
+#photos .ph-scene :is(img,canvas){display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#photos .ph-scene .ph-mat{object-fit:cover;transform:scale(1.23);filter:blur(4.25vh) brightness(.52) saturate(.8)}
 #photos .ph-info{background:radial-gradient(ellipse at 50% 110%,#17453f 0%,#0b1a23 47%,#060b12 85%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.3vh;pointer-events:none}
 #photos .ph-info>svg{color:#73e8cc;width:11.5vh;height:10.5vh;margin-bottom:2.5vh}
 #photos .ph-info strong{font-size:5.1vh;letter-spacing:-.15vh}
@@ -110,7 +110,8 @@ function mountAlbum(container){
    halt();
    const run=canPlay();
    strip.hidden=!frame;
-   mode.textContent=!frame?'':loading?'불러오는 중':paused?'일시 정지':run?'30초 간격':'사진 앨범';
+   const motion=frame?.classList.contains('ph-motion');
+   mode.textContent=!frame?'':loading?'불러오는 중':paused?(motion?'현재 사진 반복':'일시 정지'):run?'30초 간격':motion?'움짤 반복':'사진 앨범';
    toggle.setAttribute('aria-label',paused?'슬라이드 쇼 재생':'일시 정지');
    toggle.querySelector('svg').innerHTML=paused?'<path fill="currentColor" d="M7 4v16l13-8z"/>':'<path d="M8 5v14M16 5v14" stroke-width="4"/>';
    if(!run)return;
@@ -179,13 +180,20 @@ function mountAlbum(container){
    const id=++seq;loading=true;halt();
    if(!d.pictures.length){unavailable(d.error,d.serial);return}
    const next=document.createElement('div');next.className='ph-scene';
+   next.classList.toggle('ph-motion',d.pictures.some(url=>url.startsWith('data:image/webp;')));
    const ready=[];
    for(const url of d.pictures){
      const cell=document.createElement('figure'),photo=new Image();
      photo.alt='';photo.draggable=false;photo.src=url;
-     const back=photo.cloneNode();back.className='ph-mat';
-     cell.append(back,photo);next.append(cell);
-     ready.push(photo.decode().catch(()=>cell.remove()));
+     cell.append(photo);next.append(cell);
+     ready.push(photo.decode().then(()=>{
+       // Use a single still sample for the blurred borders of each photo.
+       const back=document.createElement('canvas');
+       back.className='ph-mat';back.width=96;
+       back.height=Math.max(1,Math.min(192,Math.round(96*photo.naturalHeight/photo.naturalWidth)));
+       const ctx=back.getContext('2d');
+       if(ctx){ctx.drawImage(photo,0,0,back.width,back.height);cell.prepend(back)}
+     },()=>cell.remove()));
    }
    await Promise.all(ready);
    if(disposed||id!==seq)return;

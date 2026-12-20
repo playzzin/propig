@@ -15,11 +15,11 @@ internal sealed class PhotoAlbum:IDisposable
     readonly SemaphoreSlim worker=new(1,1);
     CancellationTokenSource? session;
     string key="*",shape="",state="";
-    int total,skipped,shown,serial,frames;
+    int total,loops,animated,skipped,shown,serial,frames;
     bool paused;
     PhotoSource[] sources=[];
     static readonly JsonSerializerOptions messageOptions=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
-    public object Status=>new {state,total,skipped,shape,shown,paused,frames,
+    public object Status=>new {state,total,loops,animated,skipped,shape,shown,paused,frames,
         provider=key==PhotoRoll.GoogleKey?"google-drive":"onedrive"};
     public PhotoAlbum(string folder,Action<string> post)
     {
@@ -40,14 +40,14 @@ internal sealed class PhotoAlbum:IDisposable
                 }
             }
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
-        roll=new PhotoRoll(Path.Combine(root,"Pictures"),wallpapers);
+        roll=new PhotoRoll(Path.Combine(root,"Pictures"),wallpapers,Path.Combine(folder,"Wallpapers-Motion"));
     }
     public void Activate(bool active)
     {
         session?.Cancel();session?.Dispose();session=null;
         if(!active)return;
         session=new CancellationTokenSource();
-        shown=0;paused=false;state="opening";shape="";
+        shown=animated=0;paused=false;state="opening";shape="";
     }
     public void Dispose()=>Activate(false);
 
@@ -92,7 +92,7 @@ internal sealed class PhotoAlbum:IDisposable
                     bool changed=await Task.Run(()=>roll.Scan(src,stop,cmd=="retry"||state=="empty"),stop);
                     stop.ThrowIfCancellationRequested();
                     if(key!=requested)return;
-                    total=roll.Total;
+                    total=roll.Total;loops=roll.Loops;
                     send(JsonSerializer.Serialize(new{type="album",action="sources",index,total,
                         googleIndex=Array.FindIndex(sources,s=>s.Key==PhotoRoll.GoogleKey),
                         labels=sources.Select(s=>s.Label).ToArray()}));
@@ -105,6 +105,7 @@ internal sealed class PhotoAlbum:IDisposable
                 stop.ThrowIfCancellationRequested();
                 if(preview||key!=requested)return;
                 skipped=roll.Skipped;
+                animated=frame.Pictures.Count(url=>url.StartsWith("data:image/webp;",StringComparison.Ordinal));
                 shape=frame.Shape;state="sent";serial++;frames++;
                 var error=roll.Available?(total>0?"cloud":"empty"):"folder";
                 send(JsonSerializer.Serialize(new{type="album",action="frame",serial,shape,pictures=frame.Pictures,error},messageOptions));

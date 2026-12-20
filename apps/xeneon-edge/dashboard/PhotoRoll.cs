@@ -1,14 +1,16 @@
+using System.Buffers.Binary;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 namespace XeneonDashboard;
 
 // Leave synchronization to the desktop clients. Only read actual pixels
 // of a small batch, on a worker, as the album advances.
-internal sealed record PhotoFile(string Path, long Modified, long Bytes);
+internal sealed record AlbumLoop(string Path,long Modified,long Bytes);
+internal sealed record PhotoFile(string Path, long Modified, long Bytes,AlbumLoop? Loop=null);
 internal sealed record PhotoSource(string Key, string Label, string[] Folders, bool Recursive=false);
 internal sealed record AlbumFrame(string Shape,string[] Pictures);
 
-internal sealed class PhotoRoll(string pictures,string? wallpapers=null)
+internal sealed class PhotoRoll(string pictures,string? wallpapers=null,string? localLoops=null)
 {
     public const string GoogleKey="google-wallpapers";
     static readonly HashSet<string> formats=new(StringComparer.OrdinalIgnoreCase)
@@ -46,9 +48,23 @@ internal sealed class PhotoRoll(string pictures,string? wallpapers=null)
     List<PhotoFile> original=[];
     int at=-1;
     public int Total => original.Count;
+    public int Loops => original.Count(f=>f.Loop!=null);
     public int Skipped {get;private set;}
     public string Key {get;private set;}="";
     public bool Available {get;private set;}
+    // Each original controls its own album slot. Keep its order and never add
+    // orphan animations or enumerate arbitrary subfolders in Google Drive.
+    static void ReadLoops(DirectoryInfo folder,Dictionary<string,AlbumLoop> result,CancellationToken stop)
+    {
+        try{
+            if(!folder.Exists||!Ordinary(folder))return;
+            foreach(var file in folder.EnumerateFiles("*.webp")){
+                stop.ThrowIfCancellationRequested();
+                if(Ordinary(file)&&file.Length is >=48 and <=16_000_000)
+                    result[Path.GetFileNameWithoutExtension(file.Name)]=new(file.FullName,file.LastWriteTimeUtc.Ticks,file.Length);
+            }
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+    }
     public bool Scan(PhotoSource source, CancellationToken stop, bool force=false)
     {
         List<PhotoFile> list=[];
@@ -60,35 +76,85 @@ internal sealed class PhotoRoll(string pictures,string? wallpapers=null)
             try{
                 if(!dir.Exists||!Ordinary(dir))continue;
                 available=true;
+                Dictionary<string,AlbumLoop>? loops=null;
+                if(source.Key==GoogleKey){
+                    loops=new(StringComparer.OrdinalIgnoreCase);
+                    ReadLoops(new DirectoryInfo(Path.Combine(dir.FullName,"XENEON EDGE")),loops,stop);
+                    if(localLoops!=null)ReadLoops(new DirectoryInfo(localLoops),loops,stop);
+                }
                 foreach(var entry in dir.EnumerateFileSystemInfos()){
                     stop.ThrowIfCancellationRequested();
                     if(!Ordinary(entry))continue;
                     if(entry is DirectoryInfo child&&source.Recursive&&item.Depth<12)
                         todo.Push((child.FullName,item.Depth+1));
-                    if(entry is FileInfo f && formats.Contains(f.Extension) && f.Length is >0 and <= 100_000_000)
-                        list.Add(new(f.FullName,f.LastWriteTimeUtc.Ticks,f.Length));
+                    if(entry is FileInfo f && formats.Contains(f.Extension) && f.Length is >0 and <= 100_000_000){
+                        var loop=loops?.GetValueOrDefault(Path.GetFileNameWithoutExtension(f.Name));
+                        if(loop!=null&&loop.Modified<f.LastWriteTimeUtc.Ticks)loop=null;
+                        list.Add(new(f.FullName,f.LastWriteTimeUtc.Ticks,f.Length,loop));
+                    }
                 }
             }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}
         }
         list=list.OrderByDescending(f=>f.Modified).ThenBy(f=>f.Path,StringComparer.OrdinalIgnoreCase).ToList();
         var changed=Key!=source.Key||available!=Available||!original.SequenceEqual(list);
         if(!changed&&!force)return false;
-        if(Key!=source.Key){cache.Clear();order.Clear();}
+        if(Key!=source.Key||force){cache.Clear();order.Clear();}
         original=list;
         Key=source.Key;Available=available;
         groups.Clear();at=-1;unused.Clear();unused.AddRange(list);Skipped=0;
         return true;
     }
 
+    // Keep the animated WebP bitstream intact. The normal WIC path intentionally
+    // converts a single still to JPEG and would discard the remaining frames.
+    static int Dimension(ReadOnlySpan<byte> data,int offset) =>
+        1+(int)(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..])&0xffffff);
+    static string Layout(double ratio)=>ratio>=2.1?"wide":ratio>=1?"pair":"trio";
+    internal static bool IsLoop(ReadOnlySpan<byte> data)
+    {
+        if(data.Length<48 || !data.StartsWith("RIFF"u8) ||
+            BinaryPrimitives.ReadUInt32LittleEndian(data[4..])!=data.Length-8 ||
+            !data[8..].StartsWith("WEBPVP8X"u8) || (data[20]&2)==0 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(data[16..])!=10 ||
+            Dimension(data,24) is <320 or >2560 || Dimension(data,27) is <180 or >1440)return false;
+        int frames=0;
+        bool animation=false;
+        for(int at=12;at<data.Length;){
+            if(data.Length-at<8)return false;
+            var chunk=data[at..];
+            uint size=BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..]);
+            if(size>chunk.Length-8)return false;
+            if(chunk.StartsWith("ANIM"u8)&&size==6)animation=true;
+            if(chunk.StartsWith("ANMF"u8)){
+                if(!animation||size<24||++frames>60)return false;
+            }
+            at+=8+(int)size+(int)(size%2);
+            if(at>data.Length)return false;
+        }
+        return frames>1;
+    }
     static async Task<(string Shape,string Url)> ReadPhoto(PhotoFile file,CancellationToken stop)
     {
+        if(file.Loop is {} loop){
+            try{
+                await using var inputLoop=new FileStream(loop.Path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,true);
+                if(inputLoop.Length==loop.Bytes){
+                    var data=new byte[checked((int)loop.Bytes)];
+                    await inputLoop.ReadExactlyAsync(data,stop);
+                    if(IsLoop(data)){
+                        var layout=Layout((double)Dimension(data,24)/Dimension(data,27));
+                        return (layout,"data:image/webp;base64,"+Convert.ToBase64String(data));
+                    }
+                }
+            }catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+        }
         using var stream=new FileStream(file.Path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,true);
         using var input=stream.AsRandomAccessStream();
         var decoder=await BitmapDecoder.CreateAsync(input).AsTask(stop);
         if(decoder.PixelWidth==0||decoder.PixelHeight==0||(long)decoder.PixelWidth*decoder.PixelHeight>160_000_000)
             throw new InvalidDataException("Invalid dimensions");
         double ratio=(double)decoder.OrientedPixelWidth/decoder.OrientedPixelHeight;
-        var shape=ratio>=2.1?"wide":ratio>=1?"pair":"trio";
+        var shape=Layout(ratio);
         double scale=Math.Min(1,Math.Min(2490.0/decoder.OrientedPixelWidth,900.0/decoder.OrientedPixelHeight));
         var transform=new BitmapTransform{
             ScaledWidth=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale)),
