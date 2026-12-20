@@ -135,6 +135,36 @@ try{
         nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight).map(e=>e.tagName));
       assert.deepEqual(overflow,[],name+' '+size[0]);
     }
+    await tab('devices').tap();
+    await send({...live,curtains:true});
+    const card=page.locator('#smart [data-pane=devices] article').first();
+    assert.ok(await card.locator('.device-note').isVisible());
+    assert.ok(await card.evaluate(e=>e.scrollHeight<=e.clientHeight+1));
+    const curtainState={...live,curtains:true,history:true,curtainView:true};
+    await send(curtainState);
+    assert.equal(await key('frame').isVisible(),false);
+    assert.equal(await key('records').isVisible(),false);
+    assert.equal(await key('refresh').innerText(),'화면 새로고침');
+    const wide=await page.evaluate(()=>{
+      const b=document.querySelector('#smart .space').getBoundingClientRect();
+      const h=document.querySelector('#smart header');
+      return {bounds:[b.left,b.top,innerWidth-b.right,b.bottom].map(v=>Math.round(v*1000/innerHeight)),
+        overflow:h.scrollWidth>h.clientWidth+1||h.getBoundingClientRect().bottom>b.top};
+    });
+    assert.deepEqual(wide,{bounds:[160,160,34,970],overflow:false});
+    await send({...curtainState,compact:true});
+    const positions=await page.evaluate(()=>{
+      const get=s=>document.querySelector('#smart '+s).getBoundingClientRect();
+      const b=get('.space'),l=get('[data-act=records]'),r=get('[data-act=curtain-status]');
+      return [b.bottom<l.top,l.left===b.left,r.right===b.right,Math.abs(l.width-r.width)<1,
+        l.bottom<=innerHeight,l.right<r.left,l.height>.2*innerHeight,
+        Math.abs(b.height-(b.width-8)/6-2)<3];
+    });
+    assert.ok(positions.every(Boolean),'curtain panel overlap at '+size[0]+': '+positions);
+    await send({...curtainState,fullFrame:true});
+    assert.equal(await key('frame').innerText(),'패널 맞춤');
+    await send(live);
+    assert.equal(await key('frame').isVisible(),false);
     await tab('tv').tap();
   }
   await page.setViewportSize({width:2560,height:720});
@@ -155,6 +185,12 @@ try{
   await send({...live,curtains:true});
   assert.equal(await key('tuya').isVisible(),false);
   await key('curtains').tap();assert.equal(await current(),'iot:curtains');
+  await send({...live,curtains:true,history:true,curtainView:true,compact:true});
+  await key('curtain-status').tap();assert.equal(await current(),'iot:curtain-status');
+  await key('records').tap();assert.equal(await current(),'iot:records');
+  await send({...live,curtains:true,history:true,curtainView:true,fullFrame:true});
+  await key('frame').tap();assert.equal(await current(),'iot:frame');
+  await send({...live,curtains:true});
   await send(live);
   await tab('tv').tap();
   await key('power').tap();assert.equal(await current(),'iot:power');

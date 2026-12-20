@@ -12,8 +12,10 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         "Google","Chrome","Application","chrome.exe");
     readonly string mark="XeneonSensors-"+Guid.NewGuid().ToString("N");
     nint window;
-    bool wanted,opening,disposed,history,curtains;
+    bool wanted,opening,disposed,history,curtains,fullFrame;
     Rectangle? clipped;
+    public bool Curtains=>curtains;
+    public bool FullFrame=>fullFrame;
     Uri Target=>new(origin,curtains?"/home-sensors/curtains":console&&!history?"/home-sensors/console":"/home-sensors/ten");
     // Skydive can see the primary monitor only. These are ordinary user-facing
     // pages, separate from the owned sensor panel and its lifecycle.
@@ -38,7 +40,27 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     string? error;
     long launched;
     public string State=>opening?"opening":Bound?(!wanted?"hidden":"attached"):error??"closed";
-    public bool CompactApplied=>Bound&&clipped.HasValue;
+    public bool CompactApplied=>Bound&&clipped is {} area&&MatchesClip(area);
+    public object? PanelBounds {
+        get {
+            if(!Bound||!wanted||!GetWindowRect(window,out var r))return null;
+            var b=Surface();
+            var visible=clipped is {} area&&MatchesClip(area)
+                ?new Rectangle(r.Left+area.Left,r.Top+area.Top,area.Width,area.Height)
+                :Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom);
+            if(curtains&&CompactApplied)b.Height=CurtainHeight(b);
+            var p=owner.PointToClient(visible.Location);
+            // A region can be reported as a solid rectangle by a window capture.
+            // Check who actually owns the header, content and lower touch targets.
+            var host=owner.RectangleToScreen(owner.ClientRectangle);
+            bool HostAt(int x,int y)=>DisplayLayer.ReceivesInput(owner.Handle,host.X+x,host.Y+y);
+            bool PanelAt(int x)=>DisplayLayer.ReceivesInput(window,visible.Left+x,visible.Top+visible.Height/2);
+            return new {p.X,p.Y,visible.Width,visible.Height,aligned=visible==b,
+                header=HostAt(155,55)&&HostAt(795,55)&&HostAt(2020,55)&&HostAt(2440,55),
+                content=PanelAt(visible.Width/4)&&PanelAt(3*visible.Width/4),
+                footer=curtains&&CompactApplied?(bool?)(HostAt(720,612)&&HostAt(1930,612)):null};
+        }
+    }
     bool Bound=>window!=0&&owner.IsHandleCreated&&GetProp(window,mark)==owner.Handle;
     Rectangle Surface(){
         var b=owner.RectangleToScreen(owner.ClientRectangle);
@@ -46,13 +68,23 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         int Y(double f)=>b.Top+(int)Math.Round(b.Height*f/100);
         return Rectangle.FromLTRB(X(16),Y(16),history?b.Right-(int)Math.Round(b.Height*.034):X(132),Y(97));
     }
-    // Restrict the inset to our own dedicated, signed-in compact panel at native scale.
-    // The detailed dashboard, login, error and any other windows keep their chrome.
+    // Only our signed-in panel has known insets. Login, errors and the history
+    // editor retain the normal browser frame. The user can also reveal it directly.
     bool Compact(Rectangle b){
-        if(!console||history||owner.DeviceDpi!=96||b.Width is <815 or >851)return false;
+        if(fullFrame||!console||history&&!curtains||owner.DeviceDpi!=96)return false;
+        if(curtains?b.Width is <2400 or >2440:b.Width is <815 or >851)return false;
         var title=new StringBuilder(256);
         return GetWindowText(window,title,title.Capacity)>0&&
                title.ToString().StartsWith("우리 집 센서",StringComparison.Ordinal)&&title.ToString().Contains("Home Assistant");
+    }
+    bool MatchesClip(Rectangle area)=>GetWindowRgnBox(window,out var box)>1&&
+        box.Left==area.Left&&box.Top==area.Top&&box.Right==area.Right&&box.Bottom==area.Bottom;
+    // Two 1200 x 400 cards, separated by HA's 8px grid gap and a 1px card border.
+    static int CurtainHeight(Rectangle b)=>(int)Math.Ceiling((b.Width-8)/6d)+2;
+    public void ToggleFrame(){
+        if(!curtains||opening||!Bound)return;
+        fullFrame=!fullFrame;
+        Fit();
     }
     void RestoreFrame(){
         if(clipped.HasValue&&Bound)SetWindowRgn(window,0,true);
@@ -62,19 +94,32 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     {
         if(!wanted||!Bound||!owner.Visible||owner.WindowState!=FormWindowState.Normal)return;
         var b=Surface();
-        if(Compact(b)){
-            var area=new Rectangle(8,87,b.Width,b.Height);
-            b=new Rectangle(b.Left-area.X,b.Top-area.Y,b.Width+16,b.Height+area.Y+8);
-            if(clipped!=area){
-                var region=CreateRoundRectRgn(area.Left,area.Top,area.Right+1,area.Bottom+1,40,40);
-                if(region!=0){
-                    if(SetWindowRgn(window,region,true)!=0)clipped=area;
-                    else DeleteObject(region);
-                }
-            }
-        }else RestoreFrame();
-        if(GetWindowRect(window,out var r)&&Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom)==b&&IsWindowVisible(window))return;
-        SetWindowPos(window,0,b.X,b.Y,b.Width,b.Height,0x10|0x40|0x200|0x4000);
+        if(!Compact(b)){
+            RestoreFrame();
+            Position(b);
+            return;
+        }
+        // On the wide curtain view HA also draws its 256px navigation rail.
+        // Resize first: Chromium can reset a previous region when its frame changes.
+        var area=new Rectangle(8+(curtains?256:0),87,b.Width,curtains?CurtainHeight(b):b.Height);
+        // Retain the full viewport for the history chart and confirmation dialogs.
+        var outer=new Rectangle(b.Left-area.X,b.Top-area.Y,area.Right+8,area.Top+b.Height+8);
+        if(Position(outer)&&ApplyClip(area))return;
+        // An unmasked window must never overlap a navigation target.
+        RestoreFrame();
+        Position(b);
+    }
+    bool Position(Rectangle b){
+        if(GetWindowRect(window,out var r)&&Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom)==b&&IsWindowVisible(window))return true;
+        return SetWindowPos(window,0,b.X,b.Y,b.Width,b.Height,0x10|0x40|0x200|0x4000);
+    }
+    bool ApplyClip(Rectangle area){
+        if(clipped==area&&MatchesClip(area))return true;
+        var region=CreateRoundRectRgn(area.Left,area.Top,area.Right+1,area.Bottom+1,40,40);
+        if(region==0)return false;
+        if(SetWindowRgn(window,region,true)==0){DeleteObject(region);return false;}
+        clipped=area;
+        return MatchesClip(area);
     }
     public void Show(){
         if(disposed)return;
@@ -96,6 +141,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         bool navigate=console||curtains||showCurtains;
         history=enabled;
         curtains=enabled&&showCurtains;
+        fullFrame=false;
         if(navigate){CloseWindow();Show();}
         else Fit();
         return true;
@@ -169,6 +215,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     [DllImport("user32")] static extern nint GetWindow(nint h,int cmd);
     [DllImport("user32")] static extern bool GetWindowRect(nint h,out Rect rect);
     [DllImport("user32")] static extern int SetWindowRgn(nint h,nint region,bool redraw);
+    [DllImport("user32")] static extern int GetWindowRgnBox(nint h,out Rect bounds);
     [DllImport("gdi32")] static extern nint CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
     [DllImport("gdi32")] static extern bool DeleteObject(nint handle);
     [DllImport("user32")] static extern bool IsWindowVisible(nint h);

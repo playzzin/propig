@@ -20,6 +20,7 @@ static class DisplayLayer
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
 
     static nint At(int x, int y) => GetAncestor(WindowFromPoint(new Point(x, y)), 2); // GA_ROOT
+    public static bool ReceivesInput(nint window,int x,int y)=>window!=0&&At(x,y)==window;
 
     static bool IsWidget(nint window)
     {

@@ -28,7 +28,8 @@ sealed class SmartHome : IDisposable
 #else
     const bool CanPower=false;
 #endif
-    public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower };
+    public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
+        panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,history,tv=tvEnabled,integrated=tvEnabled&&CanPower };
     public SmartHome(Form owner,Action<string> send)
     {
         this.send=send;
@@ -87,6 +88,7 @@ sealed class SmartHome : IDisposable
 #endif
         }
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
+            curtainView=sensors?.Curtains??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
         sendArt=false;
     }
@@ -96,14 +98,25 @@ sealed class SmartHome : IDisposable
         if(command=="iot:clock"){powerRequested=0;clock=true;sensors?.Hide();Refresh();return;}
         if(command=="iot:panel"){clock=false;sensors?.Show();Refresh();return;}
         if(clock)return;
+        if(command=="iot:frame"||command=="iot:records"){
+            if(sensors is {Curtains:true}&&sensors.FullFrame==(command=="iot:frame")){
+                sensors.ToggleFrame();Refresh();
+            }
+            return;
+        }
         if(command=="iot:refresh"){sensors?.Retry();Refresh();return;}
         if((command=="iot:history"||command=="iot:curtains"&&curtains&&!history)&&sensors!=null){
             powerRequested=0;
             if(sensors.SetHistory(!history,command=="iot:curtains"))history=!history;
             Refresh();return;
         }
-        if(history||!command.StartsWith("iot:",StringComparison.Ordinal))return;
+        if(history&&!(command=="iot:curtain-status"&&sensors is {Curtains:true,CompactApplied:true}))return;
+        if(!command.StartsWith("iot:",StringComparison.Ordinal))return;
         string key=command[4..];
+        if(key=="curtain-status"){
+            if(!history)return;
+            key="covers";
+        }
         var now=Environment.TickCount64;
         if(key is "house" or "television" or "tuya" or "covers" or "skydive" or "phone"){
             if(now-lastLaunch<1500||sensors==null||key=="television"&&!tvEnabled)return;
