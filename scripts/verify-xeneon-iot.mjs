@@ -139,7 +139,7 @@ try{
   const current=()=>page.evaluate(()=>window.calls.at(-1));
   let id=0;
   const select=n=>send({type:'page',page:n,id:++id});
-  const live={type:'iot',state:'attached',tvEnabled:true,configured:true,canPower:true,skydive:true,
+  const live={type:'iot',state:'attached',tvEnabled:true,configured:true,canPower:true,skydive:true,watch:true,
     qr:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
     tv:{status:'on',muted:false,volume:'0.16',updated:'2026-01-01T12:00:00Z'}};
   const key=k=>page.locator('[data-act="'+k+'"]');
@@ -195,7 +195,7 @@ try{
     assert.doesNotMatch(await page.locator('.water').innerText(),/갤럭시/);
     assert.deepEqual(await page.locator('.water,.water :is(button,p,strong,span)').evaluateAll(nodes=>
       nodes.filter(e=>e.scrollWidth>e.clientWidth+2||e.scrollHeight>e.clientHeight+2).map(e=>e.tagName)),[]);
-    for(const name of ['devices','assistant']){
+    for(const name of ['devices','assistant','robot']){
       await tab(name).tap();
       const overflow=await page.locator('#smart .tools:not([hidden]) :is(article,button)').evaluateAll(nodes=>
         nodes.filter(e=>e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().bottom>innerHeight).map(e=>e.tagName));
@@ -289,7 +289,15 @@ try{
   await key('water-client').tap();
   assert.equal(await current(),'iot:water-client');
   console.log('PASS TV search ×3, web fallback, SK status, offline and stale checks');
-  for(const [name,actions] of [['assistant',['house','television','skydive']],['devices',['tuya','covers','phone']]]){
+  await tab('robot').tap();await send({...live,configured:false});
+  assert.ok(await key('vacuum').isDisabled()&&await key('ecovacs').isDisabled());
+  await send({...live,history:true,vacuumView:true});
+  assert.equal(await page.locator('#smart .viewtitle').innerText(),'로봇청소기');
+  assert.ok(!await key('curtain-status').isVisible()&&!await key('frame').isVisible());
+  await key('history').tap();assert.equal(await current(),'iot:history');
+  await send({...live,watch:false});
+  await tab('assistant').tap();assert.ok(!await key('watch').isVisible());
+  for(const [name,actions] of [['robot',['ecovacs','vacuum']],['assistant',['watch','house','television','skydive']],['devices',['tuya','covers','phone']]]){
     await tab(name).tap();await send(live);
     for(const k of actions){await key(k).tap();assert.equal(await current(),'iot:'+k)}
   }
@@ -342,6 +350,76 @@ try{
     await select(10);await send(live);
     assert.equal(await page.locator('#smart').count(),1);
   }
+  const remote=await browser.newPage({viewport:{width:422,height:940}});
+  remote.on('pageerror',e=>errors.push(e.message));
+  remote.setDefaultTimeout(2000);
+  await remote.route('**/*',r=>r.abort());
+  await remote.evaluate(()=>{
+    window.chrome??={};window.calls=[];
+    window.chrome.webview={postMessage:v=>window.calls.push(v),addEventListener:(_,f)=>window.emit=data=>f({data})};
+  });
+  await remote.setContent(read('TvRemote.html'));
+  const post=data=>remote.evaluate(d=>window.emit(d),data);
+  const messages=()=>remote.evaluate(()=>window.calls);
+  const room={type:'remote',status:'on',search:true,cast:true,volume:.13,muted:false};
+  const choice={type:'choice',video:{id:'AbcDE_f-012',title:'<img src=x>제주 바다'}};
+  assert.deepEqual(await messages(),['ready']);
+  await post(room);
+  assert.equal(await remote.locator('#muteState').innerText(),'음소거 해제됨');
+  assert.equal(await remote.locator('#sound').innerText(),'음량 13%');
+  await remote.fill('#query','제주 바다: 산책');
+  await remote.press('#query','Enter');
+  assert.deepEqual(await messages(),['ready','pick:youtube:제주 바다: 산책']);
+  await post(choice);
+  assert.equal(await remote.locator('#selected').innerText(),choice.video.title);
+  assert.equal(await remote.locator('img').count(),0);
+  await post({...room,busy:true});
+  assert.ok(await remote.isDisabled('#cast'));
+  await post({...room,muted:true});
+  assert.equal(await remote.locator('#muteState').innerText(),'음소거 중');
+  await remote.evaluate(()=>document.querySelector('#cast').click());
+  assert.equal((await messages()).length,2);
+  await remote.click('#cast');
+  assert.equal((await messages()).at(-1),'play:'+choice.video.id);
+  assert.ok(await remote.isDisabled('#cast'));
+  await post({...room,status:null});
+  assert.ok(await remote.isDisabled('#cast')&&await remote.isDisabled('[data-key=play]'));
+  await post({...room,status:'cast'});
+  assert.ok(await remote.isDisabled('#cast')&&!await remote.isDisabled('[data-key=quieter]'));
+  await post(room);
+  await remote.selectOption('select','netflix');
+  await remote.fill('#query','다큐');await remote.click('#find');
+  assert.equal((await messages()).at(-1),'tv:netflix:다큐');
+  assert.ok(await remote.isDisabled('#cast'));
+  await remote.selectOption('select','ytmusic');await remote.fill('#query','재즈');await remote.click('#find');
+  assert.equal((await messages()).at(-1),'pick:ytmusic:재즈');
+  await remote.click('#screen');assert.equal((await messages()).at(-1),'menu');
+  await post({type:'menu',show:true});
+  assert.match(await remote.innerText('#screen'),/화면 닫기/);
+  await remote.click('#find');
+  assert.equal((await messages()).at(-1),'tv:ytmusic:재즈');
+  assert.ok(!await remote.isVisible('#cast'));
+  for(const [width,height] of [[448,940],[400,720]]){
+    await remote.setViewportSize({width,height});
+    assert.ok(await remote.locator('[data-key=play]').evaluate(e=>e.getBoundingClientRect().bottom<=innerHeight),'play visible with TV menu');
+  }
+  await remote.click('#screen');assert.equal((await messages()).at(-1),'menu');
+  await post({type:'menu',show:false});
+  assert.equal(await remote.innerText('#screen'),'TV 화면 보기');
+  assert.equal(await remote.locator('[data-key=power]').count(),0);
+  for(const s of [[422,940],[400,720],[355,600]]){
+    await remote.setViewportSize({width:s[0],height:s[1]});
+    assert.ok(await remote.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'remote overflow '+s);
+  }
+  const viewer=await browser.newPage();
+  await viewer.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<ytd-video-renderer><a href="/watch?v=AbcDE_f-012" id="thumbnail">사진</a><a id="video-title" href="/watch?v=AbcDE_f-012">제주 바다</a></ytd-video-renderer>'}));
+  await viewer.addInitScript(()=>{window.chrome??={};window.calls=[];window.chrome.webview={postMessage:v=>window.calls.push(v)}});
+  await viewer.addInitScript({content:read('TvResults.js')});
+  await viewer.goto('https://www.youtube.com/results?search_query=test');
+  await viewer.click('#thumbnail');
+  assert.deepEqual(await viewer.evaluate(()=>window.calls),[{link:'https://www.youtube.com/watch?v=AbcDE_f-012',title:'제주 바다'}]);
+  assert.equal(new URL(viewer.url()).pathname,'/results');
+  console.log('PASS Ecovacs setup/view/back, Skydive selection, explicit cast only, volume/mute and offline gates');
   assert.deepEqual(errors,[]);
   console.log('PASS 10 ↔ 9 ×20, 4 scales, 17 TV keys, confirmation/cancel, QR, audio-only, stale, history, clock, curtains, SK and Skydive');
 }finally{await browser.close()}

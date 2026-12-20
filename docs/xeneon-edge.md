@@ -93,6 +93,12 @@ node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_tem
   - 로컬에서 연결을 선택한 경우에만 대시보드 데이터 폴더에 `purifier.json`을 둡니다. `Adb`는 승인된 adb.exe의 로컬 절대 경로, `Sha256`은 실행 파일의 SHA-256, `Device`는 승인된 갤럭시의 ADB 일련번호를 UTF-8로 인코딩한 SHA-256입니다. 두 해시 모두 대문자 16진수입니다. 이 파일과 `purifier-last.json`은 저장소에 넣지 않습니다. 계정 비밀번호, 세션, 화면 원본은 저장하지 않습니다.
   - 10번 홈이 보이는 동안 약 30초마다 연결된 앱에서 확인합니다. 잠금·연결 해제·다른 앱 전환·로그인 만료 시 최근 확인 시각과 중단 사유를 표시합니다. 앱에 표시된 온도가 없으면 작동 상태만 표시합니다.
 - **Skydive** 탭의 집 상태와 TV 리모컨은 주 모니터에서 직접 확인할 수 있는 Home Assistant 화면입니다. Skydive 열기는 설치된 사용자의 바탕화면 바로가기를 실행합니다. 사용자가 공유를 직접 시작합니다. 화면 공유나 녹음을 자동으로 시작하지 않습니다.
+- **영상 고르기**는 TV 연동이 설치된 개인 빌드에서 주 모니터에 리모컨을 엽니다. 오른쪽에서 YouTube 또는 YouTube Music을 검색하고 왼쪽 결과에서 영상을 고른 뒤 ‘TV에서 재생’을 누릅니다. YouTube 영상 주소도 입력할 수 있습니다. 재생은 시청용 TV의 YouTube로 보냅니다. 넷플릭스는 TV에서 검색하고 방향키와 확인을 사용합니다. 현재 제목과 재생 상태는 TV 앱에서 제공하는 경우에 표시합니다.
+  - 검색은 음소거한 별도 InPrivate 창을 사용합니다. 외부 페이지는 영상 후보만 제안할 수 있고 로컬 리모컨이 선택된 ID와 사용자의 재생 입력을 대조합니다. 전송 결과가 불확실할 때 자동으로 재시도하지 않습니다. 기존 시청용 TV의 Python 3.15, CastLib, cast_audio.py, cast_state.py 및 수신기 등록 정보가 있는 PC에서 사용합니다.
+  - **TV 화면 보기**를 누르면 검색 결과 자리에 TV 메뉴가 표시됩니다. TV가 보내는 정지 화면이 몇 초 간격으로 갱신되므로 한 번 조작하고 화면이 바뀐 뒤 다음 버튼을 누르세요. 소리는 TV에서 나옵니다. [Android의 보호된 화면](https://developer.android.com/security/fraud-prevention/activities)은 검게 보일 수 있습니다.
+  - 화면 보기는 선택 사항입니다. 이 PC의 검증된 Android SDK와 네트워크 ADB 연결을 지원하는 TV가 필요합니다. PC에 이미 등록된 시청용 Cast 수신기만 확인하며 다른 장치로 전환하지 않습니다. 이 모델은 ‘USB 디버깅’을 켜면 집 네트워크에서 5555번으로 연결 요청을 받을 수 있습니다. 디버깅 권한은 화면 보기보다 넓으므로 신뢰하는 네트워크에서만 사용하세요. 요청한 PC를 TV에서 직접 확인하고 허용하세요. 인증 화면을 Skydive에 공유하지 마세요.
+  - 연결 뒤 ‘연결 상태 다시 확인’을 누릅니다. 이미지는 메모리에서만 표시합니다. 창을 최소화하면 수신을 일시 중지하고 ‘TV 화면 닫기’로 종료합니다. 사용을 마치면 TV의 디버깅을 꺼 주세요. 화면 보기 없이도 기존 리모컨과 영상 검색을 쓸 수 있습니다.
+- **청소기** 탭의 ‘에코백스 연결’은 주 모니터에서 [Home Assistant의 Ecovacs 통합](https://www.home-assistant.io/integrations/ecovacs/)을 엽니다. ECOVACS HOME 계정으로 직접 인증합니다. ‘내 청소기 보기’는 기존 Chrome 세션의 기기 목록을 표시합니다. ‘허브 · 항목 없음’이면 등록 전입니다. 기기 확인 후 개인 smart-home.json의 선택 항목 VacuumDevice에 해당 기기의 32자리 레지스트리 ID를 지정하면 기기 상세로 바로 이동합니다. 등록만으로 청소를 시작하지 않습니다.
 - 화면 확인 시 PC의 주소와 계정, 센서 식별자, 연결 파일과 개인 이미지를 공유하지 않습니다. 센서 창 연결 여부와 실제 측정값 갱신은 별도로 확인합니다.
 
 ## 확인 순서
@@ -108,6 +114,8 @@ node apps/xeneon-edge/dashboard/smart-home-config.mjs automation sensor.room_tem
 node apps/xeneon-edge/home/ui-test.mjs apps/xeneon-edge/dashboard/obj/surface/Release/portable
 node apps/xeneon-edge/dashboard/pages-test.mjs
 node scripts/verify-xeneon-iot.mjs
+dotnet run --project apps/xeneon-edge/tv-tests -c Release
+python -IB apps/xeneon-edge/tv-tests/test_cast.py
 node apps/xeneon-edge/chat/ui-test.mjs
 ./apps/xeneon-edge/Test-Live.ps1 -MusicCommit (git rev-parse HEAD)
 ```

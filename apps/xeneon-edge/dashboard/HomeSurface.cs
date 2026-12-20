@@ -6,7 +6,7 @@ namespace XeneonDashboard;
 
 // The signed-in browser owns the HA session. No cookie access, debugger connection
 // or password prompt inside the dashboard. Claim ONLY the window we just created.
-sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : IDisposable
+sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,string? vacuumDevice) : IDisposable
 {
     static readonly string Browser=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         "Google","Chrome","Application","chrome.exe");
@@ -20,7 +20,11 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
     bool Docked=>viewport is {IsDisposed:false,IsHandleCreated:true}&&GetParent(window)==viewport.Handle;
     public bool Curtains=>curtains;
     public bool FullFrame=>fullFrame;
-    Uri Target=>new(origin,curtains?"/home-sensors/curtains":console&&!history?"/home-sensors/console":"/home-sensors/ten");
+    public bool Vacuum {get;private set;}
+    // Chrome already owns the HA session. Only accept an HA registry ID, never a URL from a profile.
+    readonly string vacuumPath=vacuumDevice is {Length:32}&&vacuumDevice.All(char.IsAsciiHexDigit)
+        ?"/config/devices/device/"+vacuumDevice:"/config/integrations/integration/ecovacs";
+    Uri Target=>new(origin,Vacuum?vacuumPath:curtains?"/home-sensors/curtains":console&&!history?"/home-sensors/console":"/home-sensors/ten");
     // Skydive can see the primary monitor only. These are ordinary user-facing
     // pages, separate from the owned sensor panel and its lifecycle.
     public bool OpenOnPrimary(string page){
@@ -29,6 +33,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
             "television"=>"/geuttun-tv/edge",
             "tuya"=>"/config/integrations/dashboard/add?domain=tuya",
             "covers"=>"/config/integrations/integration/tuya",
+            "ecovacs"=>"/config/integrations/dashboard/add?domain=ecovacs",
             _=>null
         };
         if(path==null||!File.Exists(Browser)||Screen.PrimaryScreen is not {} screen)return false;
@@ -219,10 +224,11 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console) : ID
         CloseWindow();
         Show();
     }
-    public bool SetHistory(bool enabled,bool showCurtains=false){
-        if(opening||disposed)return false;
-        bool navigate=console||curtains||showCurtains;
+    public bool SetHistory(bool enabled,bool showCurtains=false,bool showVacuum=false){
+        if(opening||disposed||showCurtains&&showVacuum)return false;
+        bool navigate=console||curtains||showCurtains||Vacuum||showVacuum;
         history=enabled;
+        Vacuum=enabled&&showVacuum;
         curtains=enabled&&showCurtains;
         fullFrame=false;
         if(navigate){CloseWindow();Show();}
