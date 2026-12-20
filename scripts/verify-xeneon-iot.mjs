@@ -272,8 +272,9 @@ try{
   assert.equal(await page.locator('.water .live').count(),0);
   await send({...live,water:{state:'live',sample:{...sampleWater,observed:'2020-01-01T00:00:00Z'}}});
   assert.equal(await page.locator('[data-water="cold"]').innerText(),'—');
-  for(const state of ['closed','offline','locked','open','setup','boot','retry','binding','detail']){
+  for(const state of ['closed','offline','locked','open','setup','boot','loading','retry','binding','detail']){
     await send({...live,water:{pc:true,state,sample:sampleWater}});
+    if(state==='boot'||state==='loading')assert.equal(await page.locator('.water .line span').innerText(),state==='boot'?'시작 중':'연결 중');
     assert.equal(await page.locator('.water .live').count(),0);
     assert.match(await page.locator('.water p').innerText(),/마지막 확인/);
     assert.doesNotMatch(await page.locator('.water').innerText(),/갤럭시/);

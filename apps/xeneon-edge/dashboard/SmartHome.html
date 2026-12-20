@@ -278,6 +278,7 @@ function mountSmartHome(container,send){
    const hints=pc?{
      setup:'PC의 Google Play에서 SK인텔릭스 서비스를 설치하고 네이버로 로그인하세요.',
      boot:'PC에서 정수기 전용 Android를 시작하고 있어요.',
+     loading:'SK 앱에서 정수기 상태표시를 열고 있어요.',
      closed:'전용 창을 다시 열면 정수기 상태를 확인할 수 있어요.',
      binding:'PC에 등록된 정수기 연결 도구와 일치하지 않아요.',
      locked:'PC의 Android 화면 잠금을 해제하세요.',
@@ -295,7 +296,8 @@ function mountSmartHome(container,send){
    };
    const status=$('.water .line span');
    status.classList.toggle('live',live);
-   status.textContent=live?(pc?'PC 연결됨':'갤럭시 연결됨'):w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':w.state==='setup'?'설치 대기':w.state==='boot'?'시작 중':'연결 대기';
+   const pending=pc&&({boot:'시작 중',loading:'연결 중',setup:'설치 대기'})[w.state];
+   status.textContent=live?(pc?'PC 연결됨':'갤럭시 연결됨'):pending|| (w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':'연결 대기');
    $('.water time').textContent=showSample?'최근 확인 '+stamp.toLocaleTimeString('ko-KR',{hour12:false}):'';
    for(const el of root.querySelectorAll('[data-water]'))el.textContent=showSample?s[el.dataset.water]||'—':'—';
    $('.water p').textContent=live?(pc?'PC의 SK 앱을 약 30초마다 확인해요. 전용 창을 최소화해도 갱신됩니다.':'갤럭시의 상태표시를 약 30초마다 읽어요. 온도는 앱이 제공할 때만 표시돼요.'):

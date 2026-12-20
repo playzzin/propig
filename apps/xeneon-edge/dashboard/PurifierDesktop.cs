@@ -15,6 +15,8 @@ sealed class PurifierDesktop
     readonly Pins? pins;
     bool first=true;
     long started;
+    internal bool Starting=>started!=0&&Environment.TickCount64-started<90000;
+    internal void Booted()=>started=0;
     internal string Adb=>Path.Combine(sdk,"platform-tools","adb.exe");
     internal string Hash=>pins?.Adb??"";
     internal PurifierDesktop(string directory)
@@ -63,11 +65,10 @@ sealed class PurifierDesktop
         var auto=first;
         first=false;
         if(window!=0){
-            started=0;
             if(show){ShowWindowAsync(window,9);SetForegroundWindow(window);}
             return null;
         }
-        if(started!=0&&Environment.TickCount64-started<90000)return "boot";
+        if(Starting)return "boot";
         // A deliberate close stays closed until the owner asks to reopen.
         if(!auto&&!show)return "closed";
         if(pins==null||!File.Exists(Path.Combine(user,"avd",Name+".avd","config.ini"))||

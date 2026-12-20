@@ -1,0 +1,57 @@
+using System.Xml.Linq;
+using XeneonDashboard;
+
+// Only synthetic screen data. This test never starts Android or sends commands.
+const string app="com.magic.cs", model="SK매직 all in one 직수 얼음정수기";
+static void Check(bool ok,string test)
+{
+    if(!ok)throw new InvalidOperationException(test);
+}
+static XElement Label(string value,string bounds="[1,1][200,40]",bool button=false)=>
+    new("node",new XAttribute("package",app),new XAttribute("text",value),
+        new XAttribute("enabled","true"),new XAttribute("bounds",bounds),
+        new XAttribute("class",button?"android.widget.Button":"android.widget.TextView"),
+        new XAttribute("clickable",button));
+static string Screen(params XElement[] nodes)=>new XElement("hierarchy",nodes).ToString();
+
+var tab=Label("IOT","[474,1642][628,1668]",true);
+var summary=Label(model+"WPU-I220");
+var enter=Label("IOT 실행","[554,1454][768,1556]",true);
+var usage=Label("오늘의 취수량");
+var menu=Screen(Label("결제정보 변경"),tab);
+Check(Purifier.ResumeTarget(menu,false)==(551,1655,Purifier.Step.Menu),"home tab");
+var overview=Screen(tab,summary,usage,enter);
+Check(Purifier.ResumeTarget(overview,false)==(661,1505,Purifier.Step.Overview),"launch the IoT list once");
+foreach(string xml in new[]{Screen(tab,tab),Screen(tab,usage),Screen(enter,summary),Screen(tab,enter,usage,summary,enter),
+    overview.Replace("WPU-I220","unknown"),overview.Replace("com.magic.cs","other"),overview.Replace("1556","2345"),
+    menu.Replace("clickable=\"true\"","password=\"true\""),Screen(tab,Label("오늘 하루 열지 않기"))})
+    Check(Purifier.ResumeTarget(xml,false)==null,"ambiguous menu or unsafe layout");
+
+var title=Label("가전 목록");
+var list=Label("");
+list.SetAttributeValue("resource-id",app+":id/listView");
+var name=Label(model,"[158,452][557,500]");
+name.SetAttributeValue("resource-id",app+":id/text_model_name");
+var remove=Label("삭제","[590,430][767,488]",true);
+list.Add(name,remove);
+var devices=Screen(title,list);
+Check(Purifier.ResumeTarget(devices,true)==(357,476,Purifier.Step.Device),"model label target");
+Check(Purifier.ResumeTarget(devices,false)==null,"ignore the wrong activity");
+foreach(string xml in new[]{Screen(title,list,list),Screen(list),devices.Replace("삭제","다음"),
+    devices.Replace("590","520"),devices.Replace("text_model_name","other"),devices.Replace(model,"다른 기기")})
+    Check(Purifier.ResumeTarget(xml,true)==null,"reject an unverified row or overlapping action");
+foreach(string text in new[]{"로그인","약관 동의","결제","제품작동","출수","삭제하시겠습니까?"}){
+    Check(Purifier.ResumeTarget(Screen(title,list,Label(text)),true)==null,"blocked device list");
+    Check(Purifier.ResumeTarget(Screen(tab,Label(text)),false)==null,"blocked menu");
+}
+
+string[] labels=[model,"상태표시","제품작동","개인 별명","코크 UV 안심케어 대기 중","남은시간 : 01시간 59분",
+    "아이스룸 UV 안심케어 대기 중","남은시간 : 01시간 27분","냉수","-","정상 작동 중 입니다.",
+    "온수","-","정상 작동 중 입니다.","얼음","얼음양 가득","얼음 생성 대기 중입니다."];
+var detail=Screen(labels.Select(v=>Label(v)).ToArray());
+var sample=Purifier.ReadStatus(detail);
+Check(sample is {cold:"정상",hot:"정상",ice:"가득",nozzle:"01시간 59분",chamber:"01시간 27분"},"five values");
+Check(sample!=null&&sample.GetType().GetProperties().Length==6&&!sample.ToString().Contains("개인 별명"),"do not include private labels");
+Check(Purifier.ReadStatus(detail.Replace("얼음양 가득","얼음량 보통").Replace("생성 대기","생성"))?.ice=="보통 · 생성 중","ice generation");
+Check(Purifier.ReadStatus(detail.Replace("개인 별명","오프라인"))==null,"offline");
+Console.WriteLine("PASS SK purifier screen values, offline, menu order, safe list selection and rejection cases");

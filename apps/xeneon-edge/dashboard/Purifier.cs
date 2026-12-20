@@ -15,16 +15,28 @@ sealed class Purifier
     internal record Sample(string cold,string hot,string ice,string nozzle,string chamber,DateTimeOffset observed);
     record Binding(string Adb,string Sha256,string Device);
     const string App="com.magic.cs";
+    // Android cannot resolve a package-only launcher intent for this version of SK.
+    // Use its exported MAIN/LAUNCHER entry with the normal launcher task flags.
+    internal const string DesktopLaunch="am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+
+        "-f 0x10200000 -n "+App+"/.activity.IntroActivity";
     const string Detail=App+"/com.magic.iot.ui.applianceDetail.ApplianceDetailActvity";
     const string Model="SK매직 all in one 직수 얼음정수기";
     readonly string cache;
     readonly Binding? binding;
     readonly PurifierDesktop? pc;
     internal bool IsDesktop=>pc!=null;
-    bool resume;
-    int autoSteps;
+    bool resume,recognized;
+    internal enum Step { Start, Launched, Menu, Overview, Device }
+    Step progress;
+    int busyPolls,menuPolls;
     internal Sample? Last {get;private set;}
     internal bool Enabled=>binding!=null;
+    void RestartNavigation()
+    {
+        resume=recognized;
+        progress=Step.Start;
+        busyPolls=menuPolls=0;
+    }
     internal Purifier(string directory)
     {
         bool desktop=File.Exists(Path.Combine(directory,"purifier-pc.json"));
@@ -44,8 +56,9 @@ sealed class Purifier
             }
             if(File.Exists(cache)&&new FileInfo(cache).Length<1024){
                 var prior=JsonSerializer.Deserialize<Sample>(File.ReadAllText(cache));
-                if(prior!=null){
-                    resume=pc!=null;
+                if(prior is {cold:not null,hot:not null,ice:not null,nozzle:not null,chamber:not null}&&
+                   prior.observed!=default&&prior.observed<=DateTimeOffset.Now.AddSeconds(2)){
+                    recognized=resume=pc!=null;
                     if(DateTimeOffset.Now-prior.observed is {TotalHours:>=0 and <24})Last=prior;
                 }
             }
@@ -131,13 +144,16 @@ sealed class Purifier
             if(pc!=null){
                 var state=await pc.Prepare(show,ct);
                 if(state!=null){
-                    if(state=="boot"){resume=Last!=null||File.Exists(cache);autoSteps=0;}
+                    if(state=="boot")RestartNavigation();
                     return state;
                 }
                 serial=PurifierDesktop.Serial;
-                var name=await Run(ct,"-s",serial,"emu","avd","name");
-                if(name.Split('\n')[0].Trim()!=PurifierDesktop.Name)return "binding";
-                if((await Run(ct,"-s",serial,"shell","getprop sys.boot_completed")).Trim()!="1")return "boot";
+                try{
+                    var name=await Run(ct,"-s",serial,"emu","avd","name");
+                    if(name.Split('\n')[0].Trim()!=PurifierDesktop.Name)return "binding";
+                    if((await Run(ct,"-s",serial,"shell","getprop sys.boot_completed")).Trim()!="1")return "boot";
+                }catch(IOException)when(pc.Starting){return "boot";}
+                pc.Booted();
                 var pkg=await Run(ct,"-s",serial,"shell","pm list packages -i com.magic.cs");
                 if(!Regex.IsMatch(pkg.Trim(),@"^package:com\.magic\.cs\s+installer=com\.android\.vending$"))return "setup";
             }else{
@@ -153,31 +169,43 @@ sealed class Purifier
             var front=await Focus();
             if(front=="")return "locked";
             if(pc!=null){
-                if(mode is "open" or "client"){resume=Last!=null||File.Exists(cache);autoSteps=0;}
+                if(mode is "open" or "client")RestartNavigation();
                 bool launchable=front.Contains(" com.google.android.apps.nexuslauncher/")||
                     show&&front.Contains(" com.android.vending/");
-                if(launchable&&(resume||show)&&autoSteps<1){
-                    autoSteps++;
-                    await Shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.magic.cs");
+                if(launchable&&(resume||show)&&progress==Step.Start){
+                    progress=Step.Launched;
+                    var result=await Shell(DesktopLaunch);
+                    if(result.Contains("Error:",StringComparison.OrdinalIgnoreCase))return "open";
                     return "loading";
                 }
+                if(front.Contains(" com.android.settings/")&&front.Contains("FallbackHome")&&++busyPolls<=6)return "loading";
+                if(progress==Step.Launched&&launchable&&++busyPolls<=3)return "loading";
                 if(!front.Contains(" "+App+"/")||front.Contains("Login",StringComparison.OrdinalIgnoreCase))return "open";
-                if(autoSteps>0&&front.Contains("IntroActivity"))return "loading";
+                if(progress==Step.Launched&&front.Contains("IntroActivity")){
+                    if(++busyPolls<=8)return "loading";
+                    resume=false;
+                    return "open";
+                }
                 var network=await Shell("dumpsys connectivity | grep 'Active default network'");
                 if(!Regex.IsMatch(network,@"Active default network:\s*\d+\b"))return "offline";
             }
             if(!front.Contains(Detail)){
                 if(pc==null&&mode=="open"&&!front.Contains(" "+App+"/"))
                     await Shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.magic.cs/.activity.IntroActivity");
-                if(pc!=null&&resume&&autoSteps<3&&front.Contains(" "+App+"/")&&
-                    (front.Contains("MainActivity")||front.Contains("ApplianceList"))){
+                bool deviceList=front.Contains(" "+App+"/com.magic.iot.ui.main.activity.IOTMainActivity");
+                if(pc!=null&&resume&&progress<Step.Device&&
+                    (deviceList||front.Contains(" "+App+"/com.magic.cs.activity.MainActivity"))){
                     var list=await Run(ct,"-s",serial,"exec-out","uiautomator","dump","/dev/tty");
-                    var target=ResumeTarget(list);
-                    if(target!=null&&await Focus()==front){
-                        autoSteps++;
-                        await Shell($"input tap {target.Value.X} {target.Value.Y}");
+                    var target=ResumeTarget(list,deviceList,out bool blocked);
+                    if(target is { } next&&next.Stage>progress&&await Focus()==front){
+                        progress=next.Stage;
+                        menuPolls=0;
+                        await Shell($"input tap {next.X} {next.Y}");
                         return "loading";
                     }
+                    // The cold WebView can take longer to publish its first menu than
+                    // Android takes to launch it. Only retry observations, never a tap.
+                    if(!blocked&&++menuPolls<=(progress==Step.Launched?8:3))return "loading";
                     resume=false;
                 }
                 return "open";
@@ -207,6 +235,7 @@ sealed class Purifier
                 return label=="상태표시"?"loading":"detail";
             }
             if(sample==null)return "detail";
+            recognized=pc!=null;
             Last=sample;
             try{
                 await File.WriteAllTextAsync(cache+".new",JsonSerializer.Serialize(sample),ct);
@@ -220,20 +249,48 @@ sealed class Purifier
     }
     // Only the known read-only menu and a unique matching appliance may be
     // selected. Never tap account prompts, controls, payments or ambiguous rows.
-    internal static (int X,int Y)? ResumeTarget(string xml){
+    internal static (int X,int Y,Step Stage)? ResumeTarget(string xml,bool deviceList)=>ResumeTarget(xml,deviceList,out _);
+    static (int X,int Y,Step Stage)? ResumeTarget(string xml,bool deviceList,out bool blocked){
         var nodes=Nodes(xml);
-        if(xml.Contains("password=\"true\"")||nodes.Any(n=>Regex.IsMatch(Text(n),
-           "로그인|인증|승인|비밀번호|동의|결제|제품작동|설정|출수|계속하기")))return null;
-        var devices=nodes.Where(n=>Text(n)==Model).ToArray();
-        var candidates=devices.Length>0?devices:nodes.Where(n=>Text(n).ToUpperInvariant() is "IOT" or "MY IOT").ToArray();
+        blocked=xml.Contains("password=\"true\"")||nodes.Any(n=>Text(n)!="결제정보 변경"&&Regex.IsMatch(Text(n),
+           "로그인|인증|승인|비밀번호|동의|결제|제품작동|설정|출수|계속하기|오늘 하루|허용하시|삭제하시"));
+        if(blocked)return null;
+        XElement[] candidates;
+        Step stage;
+        if(deviceList){
+            if(!nodes.Any(n=>Text(n)=="가전 목록"))return null;
+            candidates=nodes.Where(n=>(string?)n.Attribute("resource-id")==App+":id/text_model_name").ToArray();
+            stage=Step.Device;
+        }else if(nodes.Any(n=>Text(n)=="오늘의 취수량"||Text(n)=="IOT 실행")){
+            // On the signed-in product overview the footer IOT tab just reopens this screen.
+            if(!nodes.Any(n=>Text(n)=="오늘의 취수량")||
+                nodes.Count(n=>Regex.IsMatch(Text(n),"^"+Regex.Escape(Model)+@"\s*WPU-I220$"))!=1)return null;
+            candidates=nodes.Where(n=>Text(n)=="IOT 실행"&&(string?)n.Attribute("class")=="android.widget.Button").ToArray();
+            stage=Step.Overview;
+        }else{
+            candidates=nodes.Where(n=>Text(n).ToUpperInvariant() is "IOT" or "MY IOT").ToArray();
+            stage=Step.Menu;
+        }
         if(candidates.Length!=1)return null;
         var node=candidates[0];
-        if((string?)node.Attribute("enabled")!="true"||!node.AncestorsAndSelf().Any(n=>
-            (string?)n.Attribute("package")==App&&(string?)n.Attribute("clickable")=="true"))return null;
+        if((string?)node.Attribute("enabled")!="true"||Bounds(node) is not { } box)return null;
+        if(deviceList){
+            // SK 1.8.2 handles taps on a ListView row whose label is not clickable.
+            // Target only the model text, never the row centre or the adjacent delete button.
+            if(Text(node)!=Model||!node.Ancestors().Any(n=>(string?)n.Attribute("resource-id")==App+":id/listView"))return null;
+            var remove=nodes.Where(n=>Text(n)=="삭제").ToArray();
+            if(remove.Length!=1||Bounds(remove[0]) is not { } other||
+                box.Right>=other.Left||box.Bottom<=other.Top||box.Top>=other.Bottom)return null;
+        }else if(!node.AncestorsAndSelf().Any(n=>(string?)n.Attribute("package")==App&&
+            (string?)n.Attribute("clickable")=="true"))return null;
+        return ((box.Left+box.Right)/2,(box.Top+box.Bottom)/2,stage);
+    }
+    static (int Left,int Top,int Right,int Bottom)? Bounds(XElement node)
+    {
         var m=Regex.Match((string?)node.Attribute("bounds")??"",@"^\[(\d{1,4}),(\d{1,4})\]\[(\d{1,4}),(\d{1,4})\]$");
         if(!m.Success)return null;
         int N(int i)=>int.Parse(m.Groups[i].Value);
         if(N(1)>=N(3)||N(2)>=N(4)||N(3)>800||N(4)>1740)return null;
-        return ((N(1)+N(3))/2,(N(2)+N(4))/2);
+        return (N(1),N(2),N(3),N(4));
     }
 }
