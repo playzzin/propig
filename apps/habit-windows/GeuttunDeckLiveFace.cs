@@ -104,7 +104,7 @@ internal sealed class GeuttunDeckLiveFace
     internal static Reading Skydive(SkydiveState state) => state switch
     {
         SkydiveState.Closed => new("Skydive\n꺼짐", "꺼짐, 누르면 열기", GeuttunSignal.Off),
-        SkydiveState.Open => new("Skydive\n대기", "입력 대기, 누르면 닫기", GeuttunSignal.Open),
+        SkydiveState.Open => new("Skydive\n대기", "입력 대기, 누르면 Skydive 단축키 전환", GeuttunSignal.Open),
         SkydiveState.Task => new("Skydive\n작업 중", "작업 중, 누르면 중지", GeuttunSignal.Active),
         _ => new("Skydive\n확인 중", "Skydive 상태를 확인할 수 없음")
     };

@@ -6,7 +6,8 @@ namespace ProPig.Habits;
 internal sealed partial class GeuttunDeckStore
 {
     private GeuttunTimeKeys? timeKeys;
-    private readonly GeuttunDeckSkydive skydive = new(WindowsLaunchMonitor.ReadSkydive, WindowsLaunchMonitor.RequestSkydiveClose);
+    internal Func<SkydiveWindow, bool>? StopSkydive { get; init; }
+    private GeuttunDeckSkydive? skydive;
     internal GeuttunTimeKeys TimeKeys=>timeKeys??=new(FilePath);
 
     // Optional local rehearsal host. Navigation and time keys are real, but
@@ -138,8 +139,13 @@ internal sealed partial class GeuttunDeckStore
                     OpenSavedLayouts();
                     return "✓ 저장한 위젯 배치를 열었습니다.";
                 case "hotkey" when GeuttunDeckHotkey.Named(key.Target) is {} shortcut && SendHotkey != null:
-                    if (step == null && launcher != null && observation != null && GeuttunDeckSkydive.Official(key))
-                        return await skydive.Toggle(Current, () => SendHotkey(shortcut, Current));
+                    if (step == null && launcher != null && observation != null && StopSkydive != null &&
+                        GeuttunDeckSkydive.Official(key))
+                    {
+                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, StopSkydive);
+                        return await skydive.Toggle(Current, () => SendHotkey(
+                            shortcut with { Target = GeuttunDeckHotkey.Destination.Windows }, Current));
+                    }
                     return SendHotkey(shortcut, Current);
                 case "audio" when ToggleAudio != null:
                     return ToggleAudio(key.Target, Current);

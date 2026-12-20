@@ -38,12 +38,12 @@ internal static class GeuttunDeckSignalChecks
         var task = new SkydiveWindow(SkydiveState.Task, 124, 42);
         var observed = closed;
         int opened = 0, stopped = 0;
-        string Open() { opened++; observed = task; return "✓ ok"; }
+        string Open() { opened++; observed = observed == bar ? closed : task; return "✓ ok"; }
         bool Close(SkydiveWindow w)
         {
-            Check(w == observed, "Only the observed window may close.");
+            Check(w == observed && w.State == SkydiveState.Task, "Only the observed task may stop.");
             stopped++;
-            observed = observed == task ? bar : closed;
+            observed = bar;
             return true;
         }
         var controller = new GeuttunDeckSkydive(() => observed, Close);
@@ -61,7 +61,16 @@ internal static class GeuttunDeckSignalChecks
             var denied = new GeuttunDeckSkydive(() => task, _ => accepted);
             Check((await denied.Toggle(() => true, Open, 1)).StartsWith('!'), "Do not report an unconfirmed stop.");
         }
-        Check(opened == 1 && stopped == 2, "No fallback hotkey on failed stop, no duplicate close.");
+        Check(opened == 2 && stopped == 1, "No fallback hotkey on failed stop, no duplicate close.");
+        observed = task;
+        var readCount = 0;
+        var change = new GeuttunDeckSkydive(() => ++readCount == 1 ? task : bar, _ => throw new Exception("Wrong task"));
+        Check((await change.Toggle(() => true, Open)).StartsWith('!'), "Never press a different task's control.");
+        int reads = 0;
+        var unstable = new GeuttunDeckSkydive(() => ++reads == 3 ? closed : task, _ => true);
+        Check((await unstable.Toggle(() => true, Open, 3)).StartsWith('!'), "A one-frame disappearance is not a stop.");
+        var finished = new GeuttunDeckSkydive(() => observed, _ => { observed = closed; return true; });
+        Check((await finished.Toggle(() => true, Open)).StartsWith('✓') && observed == closed, "Task stopped, bar hidden.");
         Console.WriteLine("PASS Skydive tap, duplicate, idle, stale key, denied and unconfirmed stop. No real input.");
     }
 

@@ -25,6 +25,7 @@ internal sealed partial class HabitApp
                 return PlaceDeckWidget(target, selected, host);
             },
             SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠뎃을 다시 열어 주세요.",
+            StopSkydive = expected => shortcuts?.StopSkydive(expected) == true,
             OpenSavedLayouts = () => { if (current()) deck?.ShowSavedWidgetLayouts(); },
             ToggleAudio = deckAudio.Toggle,
             ControlMedia = GeuttunDeckMedia.Run,

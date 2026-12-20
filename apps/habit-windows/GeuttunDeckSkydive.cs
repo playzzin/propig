@@ -10,11 +10,12 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
 
 // The local key is a single hotkey with the official app shortcut on long press.
 // Do not reinterpret unrelated Ctrl+Shift+Space keys, sequences or other apps.
-internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveWindow, bool> close)
+internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveWindow, bool> stop)
 {
     internal const string Target = "skydive";
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
-    private const string CheckStop = "! Skydive가 아직 열려 있어요. 상단의 ■ 정지를 눌러 주세요.";
+    private const string CheckStop = "! 종료를 확인하지 못했어요. Skydive 상단의 ■ 정지를 확인해 주세요.";
+    private const string CheckBar = "! 입력 창이 그대로예요. Skydive 상단의 ×로 접을 수 있어요.";
     private int pending;
 
     internal static bool Supports(GeuttunDeckKey? key) =>
@@ -30,30 +31,36 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
         try
         {
             var before = await Task.Run(read);
-            if (!current()) return "! 키가 바뀌어 실행을 취소했어요.";
+            if (!current() || read() != before) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
-            bool opening = before.State == SkydiveState.Closed;
-            if (opening)
+            // The task host and the idle typing bar are separate. Never send
+            // the open shortcut to an active task. Esc is for stopping work.
+            if (before.State != SkydiveState.Task)
             {
                 var result = open();
                 if (!result.StartsWith('✓')) return result;
             }
-            else if (!close(before)) return CheckStop;
+            else if (!stop(before)) return CheckStop;
 
-            // A queued window message is not proof of success. A task may finish
-            // while the separate, idle input bar remains visible.
+            // A keystroke is not confirmation. Wait for two consistent readings.
+            SkydiveWindow previous = default;
             for (int i = 0; i < attempts; i++)
             {
                 await Task.Delay(125);
                 if (!current()) return "! 키가 바뀌어 확인을 중단했어요.";
                 var now = await Task.Run(read);
-                if (opening && now.State is SkydiveState.Task or SkydiveState.Open)
-                    return "✓ Skydive를 열었어요.";
-                if (!opening && now.State == SkydiveState.Closed) return "✓ Skydive를 닫았어요.";
-                if (before.State == SkydiveState.Task && now.State == SkydiveState.Open)
-                    return "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요.";
+                if (now != previous) { previous = now; continue; }
+                if (now.State == SkydiveState.Unknown || now.State == before.State) continue;
+                if (before.State == SkydiveState.Task)
+                    return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
+                if (now.State == SkydiveState.Closed) return "✓ Skydive 입력 창을 접었어요.";
+                return now.State == SkydiveState.Task ? "✓ Skydive 작업이 시작됐어요." : "✓ Skydive를 열었어요.";
             }
-            return opening ? "! 열림을 확인하지 못했어요. 길게 눌러 공식 앱을 열어 보세요." : CheckStop;
+            return before.State switch
+            {
+                SkydiveState.Open => CheckBar, SkydiveState.Task => CheckStop,
+                _ => "! 열림을 확인하지 못했어요. 길게 눌러 공식 앱을 열어 보세요."
+            };
         }
         finally { Volatile.Write(ref pending, 0); }
     }
@@ -65,8 +72,6 @@ internal partial class WindowsLaunchMonitor
     private static extern nint FindWindowEx(nint parent, nint after, string? windowClass, string title);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetPackageFamilyName(nint process, ref uint size, StringBuilder family);
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
 
     // A browser tab can also be called Skydive. Require both the package and the
     // dedicated executable. Never target the ChatGPT or Codex host.
@@ -117,10 +122,4 @@ internal partial class WindowsLaunchMonitor
         return found;
     }
 
-    internal static bool RequestSkydiveClose(SkydiveWindow expected)
-    {
-        if (expected.State is not (SkydiveState.Open or SkydiveState.Task) || expected.Handle == 0 ||
-            ReadSkydive() != expected) return false;
-        return PostMessageW(expected.Handle, 0x0010, 0, 0); // WM_CLOSE, never terminate a process
-    }
 }
