@@ -429,6 +429,11 @@ try{
   await key('history').tap();assert.equal(await current(),'iot:history');
   await send({...live,watch:false});
   await tab('assistant').tap();assert.ok(!await key('watch').isVisible());
+  await send({...live,skydive:false});
+  assert.ok(await key('skydive').isDisabled());
+  assert.match(await page.locator('[data-assist]').innerText(),/앱 실행 별칭/);
+  await send(live);
+  assert.match(await page.locator('[data-assist]').innerText(),/듣기/);
   for(const [name,actions] of [['robot',['ecovacs','vacuum']],['assistant',['watch','house','television','skydive']],['devices',['tuya','covers','phone']]]){
     await tab(name).tap();await send(live);
     for(const k of actions){await key(k).tap();assert.equal(await current(),'iot:'+k)}

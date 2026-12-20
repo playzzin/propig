@@ -18,7 +18,11 @@ sealed class SmartHome : IDisposable
     string? lastKey;
     long lastCommand,powerRequested;
     string TvExe=>Path.Combine(tvDir,"Run","GeuttunTV.exe");
-    static readonly string Skydive=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Skydive (Freefall).lnk");
+    // Activate the registered app identity. Never run a replaceable desktop shortcut
+    // or bind to a version-specific WindowsApps installation path.
+    const string SkydiveId=@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive";
+    static readonly string SkydiveAlias=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Microsoft","WindowsApps","openai-skydive-taskbar.exe");
     long lastLaunch;
     record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,string? GoogleHomeId=null);
     readonly Purifier water=new(Program.DataFolder);
@@ -124,7 +128,7 @@ sealed class SmartHome : IDisposable
             vacuum=vacuum.Status,pending,
             vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
-            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(Skydive),canPower=tvEnabled&&CanPower,tv=latest}));
+            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(SkydiveAlias),canPower=tvEnabled&&CanPower,tv=latest}));
         sendArt=false;
     }
     public void Message(string command)
@@ -211,9 +215,12 @@ sealed class SmartHome : IDisposable
             lastLaunch=now;
             try{
                 if(key is "skydive" or "phone"){
-                    if(key=="skydive"&&!File.Exists(Skydive)){Notice("바탕화면의 Skydive 바로가기를 확인해 주세요.");return;}
-                    using var p=Process.Start(new ProcessStartInfo(key=="phone"?"ms-phone:":Skydive){UseShellExecute=true});
-                    Notice(key=="phone"?"PC에서 휴대폰과 연결을 확인하세요.":"주 모니터에서 직접 연결을 시작하세요.");
+                    if(key=="skydive"&&!File.Exists(SkydiveAlias)){Notice("ChatGPT 설치와 Skydive 앱 실행 별칭을 확인하세요.");return;}
+                    var start=key=="phone"?new ProcessStartInfo("ms-phone:"){UseShellExecute=true}:
+                        new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe")){UseShellExecute=false};
+                    if(key=="skydive")start.ArgumentList.Add(SkydiveId);
+                    using var p=Process.Start(start);
+                    Notice(key=="phone"?"PC에서 휴대폰과 연결을 확인하세요.":"공식 Skydive를 열도록 요청했어요. 듣기 상태를 확인하세요.");
                 }else if(!sensors.OpenOnPrimary(key))Notice("PC에서 Chrome 연결을 확인하세요.");
             }catch(Exception e)when(e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException){
                 Notice("PC에서 앱 설치와 연결 상태를 확인해 주세요.");

@@ -332,8 +332,8 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
   </article>
   <article>
    <div class="lead"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>02　자비스 · Skydive</div>
-   <h2>필요할 때만 연결</h2>
-   <p data-assist>공유할 화면을 확인한 다음 Skydive에서 직접 연결을 시작하세요.</p>
+   <h2>공식 Skydive</h2>
+   <p data-assist>음성 모드에서는 열자마자 듣기가 시작될 수 있어요.</p>
    <p>“유튜브에서 바다 풍경을 찾아 첫 영상을 TV에서 재생해 줘.”<br>“음량 한 칸 줄여 줘.”</p>
    <footer><button data-act="skydive" class="primary">Skydive 열기</button></footer>
   </article>
@@ -620,7 +620,7 @@ function mountSmartHome(container,send){
    act('vacuum').disabled=!data.configured||data.state==='opening';
    act('ecovacs').disabled=!data.configured;
    act('skydive').disabled=!data.skydive;
-   $('[data-assist]').textContent=data.skydive?'공유할 화면을 확인한 다음 Skydive에서 직접 연결을 시작하세요.':'바탕화면의 Skydive (Freefall) 바로가기를 확인해 주세요.';
+   $('[data-assist]').textContent=data.skydive?'음성 모드에서는 열자마자 듣기가 시작될 수 있어요. 마치면 상단의 중지 버튼을 누르세요.':'ChatGPT 설치와 Windows의 Skydive 앱 실행 별칭을 확인하세요.';
    const t=data.tv,v=parseFloat(t?.volume),on=t?.status==='on',sound=on||t?.status==='cast';
    waterStatus(data);
    for(const b of root.querySelectorAll('.find [data-find]:not([data-find=web])'))b.disabled=!data.search||!on||!!data.searching;
