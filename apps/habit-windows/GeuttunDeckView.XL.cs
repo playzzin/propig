@@ -20,6 +20,7 @@ internal sealed partial class GeuttunDeckView
     private readonly GeuttunDeckLauncher launcher;
     private readonly Dictionary<int, GeuttunDeckLiveFace> liveFaces = [];
     private GeuttunDeckLiveSampler? liveSampler;
+    private SkydiveWindow? skydivePress;
     private Window? liveWindow;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
     private readonly DispatcherTimer successTimer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -196,6 +197,11 @@ internal sealed partial class GeuttunDeckView
                 face.Update(store.TimeKeys.Read(store.ActiveProfile(state),page.Id,slot,key,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
             else
             {
+                if (face.Target == GeuttunDeckSkydive.Target && skydivePress is { } tap)
+                {
+                    face.Update(GeuttunDeckLiveFace.Transition(tap.Working));
+                    continue;
+                }
                 var reading = liveSampler?.ReadingFor(face.Target);
                 face.Update(reading);
                 if (face.Target != GeuttunDeckSkydive.Target) continue;
@@ -299,6 +305,11 @@ internal sealed partial class GeuttunDeckView
             {
                 Reuse = !fresh && step == null && !press.Trial && DirectApp(key) && LauncherActivity.Assisted(store.LinkedLauncher)
             };
+            if (!press.Trial && step == null && liveFaces.TryGetValue(press.Slot, out var face) &&
+                face.Target == GeuttunDeckSkydive.Target && GeuttunDeckSkydive.Supports(key))
+            {
+                skydivePress = observation.SkydiveAtPress = liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow);
+            }
             // Only a direct deck press can use the private shelf, never a sequence or remote command.
             var pending = step == null && action == GeuttunDeckActions.Shelf
                 ? ShelfHost.Content is GeuttunShelfPanel panel
@@ -311,9 +322,20 @@ internal sealed partial class GeuttunDeckView
             if (!pending.IsCompleted && SameView())
             {
                 Light(source, "busy");
-                Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
+                if (skydivePress is { } tap)
+                {
+                    PaintXLLiveFaces();
+                    Say(tap.Working ? "… Skydive 중지 확인 중" : "… Skydive 음성 연결 중");
+                }
+                else Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
             }
             var status = await pending;
+            if (skydivePress != null)
+            {
+                skydivePress = null;
+                liveSampler?.RefreshSkydive(observation.SkydiveResult);
+                PaintXLLiveFaces();
+            }
             if (!SameView()) return;
             var latest = store.ReadAfterLaunch(observation);
             var warning = !status.StartsWith('✓');
@@ -350,6 +372,12 @@ internal sealed partial class GeuttunDeckView
         finally
         {
             launching = false;
+            if (skydivePress != null)
+            {
+                skydivePress = null;
+                liveSampler?.RefreshSkydive(null);
+                PaintXLLiveFaces();
+            }
             if (ReferenceEquals(litKey, source) && GetKeyFeedback(source) == "busy") ExtinguishKey();
         }
     }

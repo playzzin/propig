@@ -43,7 +43,49 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
     internal const string CheckStop = "! 종료를 확인하지 못했어요. Skydive 상단의 ■ 정지를 확인해 주세요.";
     internal const string CheckStart = "! 음성 작업 시작을 확인하지 못했어요. Skydive의 마이크를 확인해 주세요.";
+    internal const string Busy = "! Skydive 상태를 확인하고 있어요.";
+    internal const string Changed = "! Skydive 상태가 바뀌었어요. 버튼 표시를 확인한 뒤 다시 눌러 주세요.";
+    internal const string Unavailable = "! Skydive 상태를 확인할 수 없어 실행하지 않았어요.";
     private int pending;
+    private long nextPress;
+    internal Func<long> Now { get; init; } = () => Environment.TickCount64;
+
+    // Only for a direct press on the visible, verified key. Freeze the intent
+    // from the face the user actually pressed. A late press must never invert it.
+    internal async Task<string> Press(SkydiveWindow displayed, Func<bool> current, Func<string> open,
+        Func<SkydiveWindow, Func<bool>, bool> microphone, Action<SkydiveWindow> confirmed,
+        int attempts = 170)
+    {
+        if (displayed.State == SkydiveState.Unknown) return Unavailable;
+        long now = Now();
+        long next = Interlocked.Read(ref nextPress);
+        if (now < next || Interlocked.CompareExchange(ref nextPress, long.MaxValue, next) != next) return Busy;
+        long deadline = now + 14400;
+        int expired = 0;
+        bool Fresh() => Volatile.Read(ref expired) == 0 && Now() <= deadline && current() &&
+            Now() <= deadline && Volatile.Read(ref expired) == 0;
+        try
+        {
+            return await Toggle(Fresh, open, displayed.Working ? Math.Min(attempts, 40) : attempts,
+                requested: !displayed.Working, startVoice: displayed.Working ? null : w => microphone(w, Fresh),
+                expected: displayed, confirmed: confirmed);
+        }
+        finally
+        {
+            Volatile.Write(ref expired, 1);
+            // Also cover the second release of a double click after a fast result.
+            Interlocked.Exchange(ref nextPress, Now() + 500);
+        }
+    }
+
+    internal static string Feedback(string response, int stage) => response != CheckStart ? response : stage switch
+    {
+        19 => Changed,
+        20 => "! 마우스를 사용 중이거나 위치를 확인할 수 없어 클릭하지 않았어요.",
+        21 => "! Windows가 클릭을 전달하지 못했어요. 공식 앱의 마이크를 확인해 주세요.",
+        22 => "! 클릭 완료를 확인할 수 없어요. Skydive의 상태를 확인해 주세요.",
+        _ => response
+    };
 
     internal static bool Supports(GeuttunDeckKey? key) =>
         key is { Action: "hotkey", Target: "Ctrl+Shift+Space", Hold: { Action: "app" } app } &&
@@ -54,14 +96,16 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
     // The deck key toggles. A spoken request always names its desired state.
     internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 40,
-        bool? requested = null, Func<SkydiveWindow, bool>? startVoice = null)
+        bool? requested = null, Func<SkydiveWindow, bool>? startVoice = null,
+        SkydiveWindow? expected = null, Action<SkydiveWindow>? confirmed = null)
     {
-        if (Interlocked.Exchange(ref pending, 1) != 0) return "! Skydive 상태를 확인하고 있어요.";
+        if (Interlocked.Exchange(ref pending, 1) != 0) return Busy;
         try
         {
             var before = await Observe();
             if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
-            if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
+            if (before.State == SkydiveState.Unknown) return Unavailable;
+            if (expected != null && before != expected) return Changed;
             if (requested == true && before.State == SkydiveState.Task) return BusyTask;
             if (requested == false && before.State == SkydiveState.Open && closeInput != null)
                 return await CloseInput(before);
@@ -91,6 +135,9 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
             // Never report a text-only bar as a started voice task, or a transient
             // disappearance of the task host as a stop.
+            // Let the user's button release settle. The mic verifier also rejects
+            // recent physical mouse input. No retries if it declines this gesture.
+            if (direct && expected != null) await Task.Delay(305);
             var previous = direct && before.State == SkydiveState.Open ? before : default;
             bool canPress = direct;
             long voiceSent = 0;
@@ -101,6 +148,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 await Task.Delay(125);
                 var now = await Observe();
                 if (!current()) return "! 키가 바뀌어 확인을 중단했어요.";
+                if (stopping && (now.State == SkydiveState.Unknown ||
+                    now.ProcessId != 0 && now.ProcessId != before.ProcessId)) return CheckStop;
                 // If the taskbar command left the very same session running,
                 // use the documented stop-only gesture outside the input bar.
                 // Never issue a second activation; it could reopen a closed mic.
@@ -129,7 +178,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                     {
                         canPress = false;
                         if (bar == 0 || bar != now.Handle || owner == 0) return CheckStart;
-                        if (!await Task.Run(() => current() && startVoice!(now))
+                        long expires = Environment.TickCount64 + 1450;
+                        if (!await Task.Run(() => current() && Environment.TickCount64 < expires && startVoice!(now))
                             .WaitAsync(TimeSpan.FromMilliseconds(1450))) return CheckStart;
                         voiceSent = Environment.TickCount64;
                     }
@@ -139,15 +189,23 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 {
                     if (requested == false && now.State == SkydiveState.Open && closeInput != null)
                         return now.ProcessId == before.ProcessId ? await CloseInput(now) : CheckStop;
+                    confirmed?.Invoke(now);
                     return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
                 }
                 if (!stopping && now.State == SkydiveState.Listening &&
                     (before.ProcessId == 0 || before.ProcessId == now.ProcessId))
-                    return "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
+                {
+                    confirmed?.Invoke(now);
+                    return now.TaskDuringCapture ? "✓ Skydive가 작업 중이에요. 다시 누르면 중지해요." :
+                        "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
+                }
             }
             return stopping ? CheckStop : CheckStart;
         }
         catch (TimeoutException) { return "! 음성 상태 확인이 늦어지고 있어요. Skydive 상단을 확인해 주세요."; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException or
+            System.ComponentModel.Win32Exception or InvalidOperationException or OperationCanceledException)
+        { return "! Skydive 연결을 확인할 수 없어요. 공식 앱 상태를 확인해 주세요."; }
         finally { Volatile.Write(ref pending, 0); }
 
         // A spoken stop should also dismiss an idle text bar. Never send a

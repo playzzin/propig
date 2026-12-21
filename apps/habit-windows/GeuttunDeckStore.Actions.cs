@@ -34,6 +34,8 @@ internal sealed partial class GeuttunDeckStore
     internal sealed class LaunchObservation
     {
         internal bool Reuse;
+        internal SkydiveWindow? SkydiveAtPress;
+        internal SkydiveWindow? SkydiveResult;
         internal (WindowsLaunchTarget.FileIdentity Identity, GeuttunDeckState State)? Verified;
     }
 
@@ -140,11 +142,29 @@ internal sealed partial class GeuttunDeckStore
                     return "✓ 저장한 위젯 배치를 열었습니다.";
                 case "hotkey" when GeuttunDeckHotkey.Named(key.Target) is {} shortcut && SendHotkey != null:
                     if (step == null && launcher != null && observation != null &&
-                        GeuttunDeckSkydive.Official(key))
+                        (observation.SkydiveAtPress != null || GeuttunDeckSkydive.Official(key)))
                     {
-                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive, WindowsLaunchMonitor.ActivateSkydive, SkydiveEscape);
-                        return await skydive.Toggle(Current, () => SendHotkey(
-                            shortcut with { Target = GeuttunDeckHotkey.Destination.Windows }, Current));
+                        if (observation.SkydiveAtPress is not { } shown)
+                            return "! Skydive는 키 편집을 마친 뒤 버튼을 직접 눌러 주세요.";
+                        if (!GeuttunDeckSkydive.Official(key))
+                            return "! 공식 Skydive 바로가기를 확인할 수 없어요.";
+                        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                        bool OnDeck(Func<bool> test)
+                        {
+                            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return false;
+                            return dispatcher.Invoke(test, System.Windows.Threading.DispatcherPriority.Normal,
+                                CancellationToken.None, TimeSpan.FromMilliseconds(450));
+                        }
+                        bool Valid() => GeuttunSkydiveCommand.Interactive() && OnDeck(Current);
+                        skydive ??= new(WindowsLaunchMonitor.ReadSkydive,
+                            w => WindowsLaunchMonitor.ActivateSkydive(w, w.State == SkydiveState.Closed),
+                            () => OnDeck(() => SkydiveEscape?.Invoke() == true));
+                        int stage = 0;
+                        var response = await GeuttunSkydiveCommand.FromDeck(() =>
+                            skydive.Press(shown, Valid, GeuttunSkydiveCommand.LaunchOfficial,
+                                (window, fresh) => WindowsLaunchMonitor.SkydiveMic(window, fresh, fresh, value => stage = value),
+                                result => observation.SkydiveResult = result));
+                        return GeuttunDeckSkydive.Feedback(response, stage);
                     }
                     return SendHotkey(shortcut, Current);
                 case "audio" when ToggleAudio != null:

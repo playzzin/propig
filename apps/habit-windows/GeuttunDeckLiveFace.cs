@@ -101,6 +101,10 @@ internal sealed class GeuttunDeckLiveFace
         };
     }
 
+    internal static Reading Transition(bool stopping) => stopping
+        ? new("Skydive\n중지 중", "Skydive 종료 확인 중", GeuttunSignal.Stopping)
+        : new("Skydive\n시작 중", "Skydive 음성 연결 확인 중", GeuttunSignal.Starting);
+
     internal static Reading Skydive(SkydiveState state) => state switch
     {
         SkydiveState.Closed => new("Skydive\n꺼짐", "꺼짐, 누르면 음성 작업 시작", GeuttunSignal.Off),
@@ -197,7 +201,17 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private GeuttunDeckLiveFace.Reading? volume;
     private bool volumeVisible;
     private Task<SkydiveWindow>? skydiveRead;
-    private SkydiveState skydive;
+    private long skydiveReadStarted;
+    internal Func<long> SkydiveClock { get; init; } = () => Environment.TickCount64;
+    internal SkydiveWindow SkydiveSnapshot { get; private set; }
+    internal void RefreshSkydive(SkydiveWindow? confirmed)
+    {
+        if (!targets.Contains(GeuttunDeckSkydive.Target)) return;
+        // A query started before the gesture cannot overwrite its confirmed result.
+        SkydiveSnapshot = confirmed ?? default;
+        skydiveReadStarted = SkydiveClock();
+        skydiveRead = Task.Run(() => Guarded(ReadSkydive));
+    }
     internal Func<SkydiveWindow> ReadSkydive { get; init; } = WindowsLaunchMonitor.ReadSkydive;
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
@@ -228,7 +242,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
                 ? new("마이크\n음성 대기", "마이크 켜짐, 스카이다이브 명령 대기 중", GeuttunSignal.Listening)
                 : new("마이크\n마이크만", "마이크 켜짐, 음성 대기 꺼짐", GeuttunSignal.Open),
         "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
-        GeuttunDeckSkydive.Target => GeuttunDeckLiveFace.Skydive(skydive),
+        GeuttunDeckSkydive.Target => GeuttunDeckLiveFace.Skydive(SkydiveSnapshot.DisplayState),
         _ => null
     };
 
@@ -274,7 +288,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             case "todo": todos = null; nextTodos = 0; todoRead = null; break;
             case "usage": ai = null; nextAi = 0; break;
             case "speaker" or "mic": audio.Remove(target); break;
-            case GeuttunDeckSkydive.Target: skydiveRead = null; skydive = SkydiveState.Unknown; break;
+            case GeuttunDeckSkydive.Target: skydiveRead = null; SkydiveSnapshot = default; break;
         }
     }
 
@@ -318,8 +332,12 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         if (sources is not { } read) return;
         if (targets.Contains(GeuttunDeckSkydive.Target))
         {
-            skydive = skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result.DisplayState : SkydiveState.Unknown;
-            if (skydiveRead is not { IsCompleted: false }) skydiveRead = Task.Run(ReadSkydive);
+            // A slow driver must not leave the previous action armed or start a
+            // new background query each tick. Discard late samples on completion.
+            bool stale = skydiveRead != null && SkydiveClock() - skydiveReadStarted >= 1500;
+            if (skydiveRead is not { IsCompleted: false })
+                RefreshSkydive(!stale && skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result : null);
+            else if (stale) SkydiveSnapshot = default;
         }
         if (read.Audio is { } readAudio)
         {

@@ -12,6 +12,7 @@ internal static class GeuttunDeckSignalChecks
         {
             ToggleChecks().GetAwaiter().GetResult();
             VoiceChecks().GetAwaiter().GetResult();
+            ButtonChecks().GetAwaiter().GetResult();
             DesktopLayerChecks.RunSta(FaceChecks);
             return true;
         }
@@ -49,6 +50,105 @@ internal static class GeuttunDeckSignalChecks
     private static void Check(bool ok, string detail)
     {
         if (!ok) throw new InvalidOperationException(detail);
+    }
+
+    // No app launches, SendInput, UI Automation or user profiles here.
+    private static async Task ButtonChecks()
+    {
+        var closed = new SkydiveWindow(SkydiveState.Closed);
+        var resident = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var idle = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
+        var listening = idle.WithCapture(true);
+        var task = idle.WithTaskOverlay(145, 32).WithCapture(true);
+        var observed = idle;
+        SkydiveWindow? shown = null;
+        long now = 5000;
+        int opens = 0, switches = 0, clicks = 0;
+        string Open() { opens++; observed = idle; return "✓"; }
+        bool Activate(SkydiveWindow w) { switches++; observed = idle; return w.Working || w == resident; }
+        bool Start(SkydiveWindow w, Func<bool> fresh)
+        {
+            if (!fresh() || w != idle) return false;
+            clicks++;
+            observed = listening;
+            return true;
+        }
+        var panel = new GeuttunDeckSkydive(() => observed, Activate) { Now = () => now };
+        Task<string> Press(SkydiveWindow face) => panel.Press(face, () => true, Open, Start, w => shown = w, 7);
+        var first = Press(idle);
+        for (int i = 0; i < 1000; i++)
+            Check(await Press(idle) == GeuttunDeckSkydive.Busy, "Suppress duplicate press in flight.");
+        Check((await first).StartsWith('✓') && shown == listening && clicks == 1 && switches == 0 && opens == 0,
+            "Text bar gets one deliberate mic request and requires actual capture.");
+        now += 499;
+        Check(await Press(listening) == GeuttunDeckSkydive.Busy && switches == 0, "No reverse on double release.");
+        now += 2;
+        Check((await Press(listening)).StartsWith('✓') && shown == idle && switches == 1 && clicks == 1,
+            "A distinct second press stops once.");
+        now += 600;
+        observed = task;
+        Check(await Press(idle) == GeuttunDeckSkydive.Changed && switches == 1, "A stale idle face cannot stop a task.");
+        now += 600;
+        observed = idle;
+        Check(await Press(task) == GeuttunDeckSkydive.Changed && clicks == 1, "A stale active face cannot start.");
+        now += 600;
+        observed = resident;
+        Check((await Press(resident)).StartsWith('✓') && switches == 2 && clicks == 2 && opens == 0,
+            "Resident host is restored once.");
+        now += 600;
+        observed = closed;
+        Check((await Press(closed)).StartsWith('✓') && opens == 1 && clicks == 3, "Bare launch then one mic request.");
+        now += 600;
+        observed = task;
+        Check((await Press(task)).StartsWith('✓') && switches == 3 && clicks == 3, "Task overlay stops, no start.");
+        now += 600;
+        Check(await Press(default) == GeuttunDeckSkydive.Unavailable, "Unknown display is inert.");
+        now += 600;
+        observed = idle;
+        shown = null;
+        int sent = 0;
+        string unconfirmed = await panel.Press(idle, () => true, Open, (_, _) => { sent++; return true; },
+            w => shown = w, 3);
+        Check(unconfirmed == GeuttunDeckSkydive.CheckStart && shown == null && sent == 1,
+            "A text-only result remains unconfirmed and is never retried.");
+        now += 600;
+        string declined = await panel.Press(idle, () => true, Open, (_, _) => { sent++; return false; },
+            w => shown = w, 3);
+        Check(declined.StartsWith('!') && shown == null && sent == 2, "No retry of failed input.");
+        var failures = Enumerable.Range(19, 4).Select(stage => GeuttunDeckSkydive.Feedback(declined, stage)).ToArray();
+        Check(failures.All(m => m.StartsWith('!')) && failures.Distinct().Count() == 4 &&
+            GeuttunDeckSkydive.Feedback("✓", 19) == "✓", "Changed target, movement, refusal and partial send are distinct.");
+        now += 600;
+        Func<bool>? previousPress = null;
+        await panel.Press(idle, () => true, Open, (_, fresh) => { previousPress = fresh; return false; },
+            w => shown = w, 3);
+        Check(previousPress != null && !previousPress(), "A finished request cannot deliver a late click.");
+        now += 600;
+        Check((await panel.Press(idle, () => false, Open, Start, w => shown = w, 3)).StartsWith('!') &&
+            clicks == 3 && shown == null, "A replaced key cannot start.");
+        now += 600;
+        var missing = new GeuttunDeckSkydive(() => throw new System.ComponentModel.Win32Exception(), Activate);
+        Check((await missing.Press(idle, () => true, Open, Start, w => shown = w, 2)).StartsWith('!') &&
+            shown == null, "A Windows read failure is a visible error, not a crash.");
+        var replaced = new GeuttunDeckSkydive(() => observed,
+            _ => { observed = idle with { ProcessId = 77 }; return true; });
+        observed = listening;
+        Check(await replaced.Press(listening, () => true, Open, Start, w => shown = w, 4) ==
+            GeuttunDeckSkydive.CheckStop && shown == null, "Never claim a different host stopped.");
+        var gate = @"Local\Geuttun.Test." + Guid.NewGuid();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = GeuttunSkydiveCommand.FromDeck(() => { entered.SetResult(); return finish.Task; }, gate);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        try
+        {
+            Check(await GeuttunSkydiveCommand.FromDeck(() => throw new Exception("Queued duplicate"), gate) ==
+                GeuttunDeckSkydive.Busy, "Never queue a second deck behind the first.");
+            Check(GeuttunSkydiveCommand.Serialize(true, () => 1, gate) == 3, "Voice and deck share the gate.");
+        }
+        finally { finish.SetResult("✓"); }
+        Check(await active == "✓", "Original result survived a second request.");
+        Console.WriteLine("PASS isolated Skydive button start, stop, 1000 duplicate presses, stale state, failed input and mutual exclusion.");
     }
 
     private static async Task VoiceChecks()
@@ -333,6 +433,14 @@ internal static class GeuttunDeckSignalChecks
                 Check(art != null && seen.Add(art) && AutomationProperties.GetName(button).Contains(reading.Spoken),
                     "Each state needs its own portrait and accessible name.");
             }
+            foreach (bool stopping in new[] { false, true })
+            {
+                var pending = GeuttunDeckLiveFace.Transition(stopping);
+                face.Update(pending);
+                var label = (TextBlock)((Border)((Grid)((Border)box.Child).Child).Children[1]).Child;
+                Check(label.Text == (stopping ? "중지 중" : "시작 중") &&
+                    AutomationProperties.GetName(button).Contains(pending.Spoken), "Progress is visible and accessible.");
+            }
             var micSignal = new GeuttunDeckSignal(true, originalArt);
             micSignal.Show(GeuttunSignal.Listening);
             var micGrid = (Grid)((Border)micSignal.Tile).Child;
@@ -352,9 +460,43 @@ internal static class GeuttunDeckSignalChecks
             sampler.Start(false, ["skydive", "skydive"]);
             Check(SpinWait.SpinUntil(() => Volatile.Read(ref reads) > 0, 1500), "Native query scheduled.");
             Check(reads == 1, "Duplicate keys share a single sample.");
+            var capture = new SkydiveWindow(SkydiveState.Listening, 127, 27, TaskDuringCapture: true);
+            sampler.RefreshSkydive(capture);
+            Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Active &&
+                sampler.SkydiveSnapshot == capture, "Confirmed task overrides pre-click idle sample.");
+            sampler.RefreshSkydive(null);
+            Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Unknown, "Never claim an unconfirmed start.");
             sampler.Stop();
             Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Unknown, "Hidden deck clears cached status.");
-            Console.WriteLine("PASS Skydive character states, accessible labels, visible-only shared polling.");
+            long ticks = 10000;
+            int blockedReads = 0;
+            using var pendingRead = new ManualResetEventSlim();
+            using var slow = new GeuttunDeckLiveSampler(() => true, () => { }, sources: new(() => null, () => null, () => null))
+            {
+                SkydiveClock = () => ticks,
+                ReadSkydive = () =>
+                {
+                    Interlocked.Increment(ref blockedReads);
+                    pendingRead.Wait(3500);
+                    return capture;
+                }
+            };
+            try
+            {
+                slow.Start(false, ["skydive"]);
+                Check(SpinWait.SpinUntil(() => Volatile.Read(ref blockedReads) == 1, 1500), "Started one read.");
+                slow.RefreshSkydive(capture);
+                Check(SpinWait.SpinUntil(() => Volatile.Read(ref blockedReads) == 2, 1500), "One fresh read after gesture.");
+                ticks += 1499;
+                slow.SampleNow();
+                Check(slow.SkydiveSnapshot == capture, "Short read delays do not flicker.");
+                ticks++;
+                slow.SampleNow();
+                Check(slow.SkydiveSnapshot == default && blockedReads == 2,
+                    "Stalled read cannot arm an old action or spawn a polling backlog.");
+            }
+            finally { pendingRead.Set(); slow.Stop(); }
+            Console.WriteLine("PASS Skydive character states, accessible labels, read expiry and visible-only shared polling.");
         }
         finally { app.Shutdown(); }
     }

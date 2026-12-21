@@ -349,6 +349,8 @@ internal sealed partial class GeuttunDeckView
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
         if (step == null && (source.Key.Action == "none" || source.Key.MissingTarget() != null)) EditSlot(source.Slot);
+        else if (launching && skydivePress != null && step == null &&
+            GeuttunDeckSkydive.Supports(source.Key)) return;
         else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
         else if (RepeatedOpen(source, step)) return;
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);

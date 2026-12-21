@@ -13,7 +13,7 @@ internal static class GeuttunSkydiveCommand
     [DllImport("user32.dll")]
     private static extern bool CloseDesktop(nint desktop);
 
-    private static bool Interactive()
+    internal static bool Interactive()
     {
         if (!Environment.UserInteractive) return false;
         var desktop = OpenInputDesktop(0, false, 0x0100);
@@ -105,6 +105,39 @@ internal static class GeuttunSkydiveCommand
         Task.Run(() => Console.ReadLine()).WaitAsync(TimeSpan.FromMilliseconds(650))
             .GetAwaiter().GetResult() == expected;
 
+    internal static string LaunchOfficial()
+    {
+        if (!Interactive() || WindowsLaunchMonitor.ReadSkydive() is not
+            { State: SkydiveState.Closed, Taskbar: 0, ProcessId: 0 }) return GeuttunDeckSkydive.CheckStart;
+        var launch = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
+        launch.ArgumentList.Add(@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive");
+        using var app = Process.Start(launch);
+        return app == null ? GeuttunDeckSkydive.CheckStart : "✓";
+    }
+
+    // The command mutex must be taken and released on the same thread.
+    // The dispatcher is never blocked while this worker waits for the app.
+    internal static Task<string> FromDeck(Func<Task<string>> press,
+        string gate = @"Local\Geuttun.Skydive.Command") => Task.Run(() =>
+    {
+        string result = GeuttunDeckSkydive.Busy;
+        try
+        {
+            Serialize(true, () =>
+            {
+                result = press().GetAwaiter().GetResult();
+                return 0;
+            }, gate);
+            return result;
+        }
+        catch (Exception e) when (e is InvalidOperationException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or IOException or OperationCanceledException)
+        {
+            return GeuttunDeckSkydive.Unavailable;
+        }
+    });
+
     private static int Execute(bool start, bool direct = false)
     {
         if (!Interactive()) return 4;
@@ -139,13 +172,7 @@ internal static class GeuttunSkydiveCommand
         }
         var result = controller.Toggle(Current, () =>
         {
-            if (!start || WindowsLaunchMonitor.ReadSkydive().State != SkydiveState.Closed ||
-                !Interactive()) return GeuttunDeckSkydive.CheckStart;
-            var launch = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
-                Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
-            launch.ArgumentList.Add(@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive");
-            using var app = Process.Start(launch);
-            return app == null ? GeuttunDeckSkydive.CheckStart : "✓";
+            return start ? LaunchOfficial() : GeuttunDeckSkydive.CheckStart;
         }, attempts: direct ? 170 : 40, requested: start,
             startVoice: direct ? Speak : null).GetAwaiter().GetResult();
         if (result == GeuttunDeckSkydive.AlreadyListening) return 11;
