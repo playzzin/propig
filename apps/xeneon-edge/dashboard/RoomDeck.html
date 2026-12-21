@@ -174,7 +174,8 @@ function createRoomDeck(container,send,plan,desktop,legacy){
    data=next;
    if(data.art&&!$('.r-mark img')){const host=$('.r-mark');host.replaceChildren();make('img',host).src=data.art}
    put($('.r-head time'),new Date().toTimeString().slice(0,5));
-   const f=data.floor||{},live=f.state==='live'&&fresh(f.updated,15000)&&!!f.sample;
+   const checking=data.server==='checking',offline=data.server==='offline',moved=data.server==='moved';
+   const f=data.floor||{},live=!checking&&!offline&&!moved&&f.state==='live'&&fresh(f.updated,15000)&&!!f.sample;
    const room=live?f.sample:{};
    const sensor=Number.isFinite(room.temp)||Number.isFinite(room.humidity);
    const percent=n=>Number.isFinite(n)?n+'%':'—',degrees=Number.isFinite(room.temp)?room.temp.toFixed(1)+'°':'—';
@@ -186,11 +187,12 @@ function createRoomDeck(container,send,plan,desktop,legacy){
    const v=data.vacuum||{},robot=v.state==='live'&&v.source==='ha'&&fresh(v.observed,22000);
    const water=data.water||{},purifier=['live','shared'].includes(water.state)&&water.sample&&fresh(water.sample.observed,45000);
    const ws=purifier?water.sample:{};
-   const state=live?(sensor?degrees+'  ·  '+humidity:'센서 수신 대기'):{link:'센서 연결 전',authorizing:'PC 승인 대기',offline:'연결 확인 필요'}[f.state]||'상태 확인 중';
+   const state=checking?'서버 확인 중':moved?'센서 주소 변경':offline?'서버 응답 없음':
+     live?(sensor?degrees+'  ·  '+humidity:'센서 수신 대기'):{link:'센서 연결 전',authorizing:'PC 승인 대기',offline:'연결 확인 필요'}[f.state]||'상태 확인 중';
    const top=$('.r-live');put(top,state);top.dataset.good=String(live&&sensor);
-   r('link').hidden=!f.available||live;
-   r('link').disabled=f.state==='authorizing'||!!f.reading;
-   put(r('link'),f.state==='offline'?'다시 연결':'센서 연결');
+   r('link').hidden=live||!f.available&&!offline&&!moved;
+   r('link').disabled=checking||f.state==='authorizing'||!!f.reading;
+   put(r('link'),moved?'새 주소 연결':offline?'다시 찾기':f.state==='offline'?'다시 연결':'센서 연결');
    const badges={desk:'PC · Skydive',window:covers?percent(room.left)+' / '+percent(room.right):'좌우 커튼',tv:'TV · '+status,
      water:purifier?'정수기 연결':'정수기',vacuum:robot?v.activity:'로봇청소기',bath:motion};
    for(const [k,p] of pins){put(p.value,badges[k]);p.pin.setAttribute('aria-pressed',String(k===key));p.dot.setAttribute('aria-pressed',String(k===key));p.line.dataset.on=String(k===key)}
@@ -209,7 +211,8 @@ function createRoomDeck(container,send,plan,desktop,legacy){
     tv:['시청용 TV',[['전원',status],['음량',volume]],'PC용 모니터는 그대로 두고 시청용 TV만 조작합니다.',
        [remote,['재생 · 일시정지','play',!tvOn]], [['YouTube','youtube',!tvOn],['Music','ytmusic',!tvOn],['Netflix','netflix',!tvOn]]],
     water:['SK 정수기',[['냉수',ws.cold||'—'],['온수',ws.hot||'—'],['얼음',ws.ice||'—']],
-       purifier?'SK 앱에서 확인한 상태  ·  '+new Date(ws.observed).toTimeString().slice(0,8):'정수기 앱에서 로그인과 상태표시 화면을 확인하세요. 연결이 끊기면 이전 값은 숨깁니다.',
+       purifier?'SK 앱에서 확인한 상태  ·  '+new Date(ws.observed).toTimeString().slice(0,8):
+       water.state==='stalled'?'정수기 전용 Android가 응답하지 않아요. PC에서 전용 창만 닫고 다시 열어 주세요.':'정수기 앱에서 로그인과 상태표시 화면을 확인하세요. 연결이 끊기면 이전 값은 숨깁니다.',
        desktop?[['SK 앱 열기','water-open',!data.water||water.reading]]:[['정수기 상세','page-water'],['상태 확인','water-open',!data.water||water.reading]],
        [['제품 작동 보기','water-controls',!data.water||water.reading]]],
     vacuum:['에코백스 X1',[['배터리',robot?percent(v.battery):'—'],['필터 수명',robot?percent(v.filter):'—']],

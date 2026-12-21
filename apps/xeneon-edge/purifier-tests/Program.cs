@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using System.Xml.Linq;
 using XeneonDashboard;
 
@@ -87,3 +89,31 @@ Check(RoomMap.Parse("""{"temp":0,"humidity":0,"motion":"off","left":0,"right":10
 Check(RoomMap.Parse("""{"temp":100,"humidity":-1,"motion":"unknown","left":110,"right":-2}""")
     is {temp:null,humidity:null,motion:null,left:null,right:null},"no phantom values");
 Console.WriteLine("PASS room profile shape, zone identity, invalid readings and zero position");
+
+// Captive portals and empty or unrelated pages also return HTTP 200.
+Check(HomeEndpoint.Manifest("""{"name":"Home Assistant"}"""u8.ToArray()),"HA manifest");
+foreach(var text in new[]{"<title>Sign in</title>","[]","{}","{\"name\":null}","{\"name\":\"other\"}"})
+    Check(!HomeEndpoint.Manifest(Encoding.UTF8.GetBytes(text)),"reject non-HA response");
+
+static byte[] Number(int n)=>[(byte)(n>>8),(byte)n];
+static byte[] Record(byte[] owner,int type,byte[] value)=>
+    [..owner,..Number(type),0,1,0,0,0,120,..Number(value.Length),..value];
+var serviceId=Guid.ParseExact("11111111111111111111111111111111","N");
+var peer=IPAddress.Parse("192.168.1.8");
+byte[] question=[15,.."_home-assistant"u8,4,.."_tcp"u8,5,.."local"u8,0,0,12,0,1];
+byte[] instance=[4,.."test"u8,0xc0,12],host=[2,.."ha"u8,5,.."local"u8,0];
+byte[] packet=[0,9,0x84,0,0,1,0,1,0,0,0,3,..question,
+    ..Record([0xc0,12],12,instance),
+    ..Record(instance,16,[37,.."uuid="u8,..Encoding.ASCII.GetBytes(serviceId.ToString("N"))]),
+    ..Record(instance,33,[0,0,0,0,0,80,..host]),
+    ..Record(host,1,peer.GetAddressBytes())];
+bool Match(byte[] bytes)=>HomeEndpoint.Matches(bytes,9,peer,80,serviceId);
+Check(Match(packet),"matched HA service");
+Check(!HomeEndpoint.Matches(packet,9,peer,80,Guid.NewGuid()),"wrong instance");
+Check(!HomeEndpoint.Matches(packet,9,peer,8123,serviceId),"wrong port");
+Check(!HomeEndpoint.Matches(packet,9,IPAddress.Loopback,80,serviceId),"wrong host");
+Check(!HomeEndpoint.Matches(packet,8,peer,80,serviceId),"wrong query");
+for(int length=0;length<packet.Length;length++)Check(!Match(packet[..length]),"truncated reply");
+packet[12]=0xc0;packet[13]=12;
+Check(!Match(packet),"compression loop");
+Console.WriteLine("PASS HA response, matching local service, wrong ID/host/port, truncation and DNS pointers");

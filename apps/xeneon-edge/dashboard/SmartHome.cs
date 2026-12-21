@@ -9,8 +9,12 @@ sealed class SmartHome : IDisposable
 {
     readonly Action<string> send;
     readonly Form dashboard;
-    readonly RoomMap? map;
-    readonly bool desktop;
+    RoomMap? map;
+    readonly bool desktop,startInControls;
+    readonly HomeEndpoint? endpoint;
+    readonly string? household;
+    Uri? boundOrigin;
+    string Server=>endpoint?.State??"unconfigured";
     bool mapped,sendPlan;
     readonly HomeSurface? sensors;
     readonly string tvDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HomeAssistant-9950X","GeuttunTV");
@@ -29,9 +33,10 @@ sealed class SmartHome : IDisposable
     static readonly string VoicePanel=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "HomeAssistant-9950X","PC-Power","VoiceWake","Run","GeuttunVoice.exe");
     long lastLaunch;
-    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,string? GoogleHomeId=null);
+    record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,
+        string? GoogleHomeId=null,string? DiscoveryId=null,bool StartInControls=false);
     readonly Purifier water=new(Program.DataFolder);
-    readonly VacuumMonitor vacuum=new(Program.DataFolder,null,null);
+    VacuumMonitor vacuum=new(Program.DataFolder,null,null);
     CancellationTokenSource? vacuumRead,quick;
     long nextVacuum;
     string? pending;
@@ -51,14 +56,18 @@ sealed class SmartHome : IDisposable
     GeuttunTV.Home? driver;
     long nextPoll;
     const bool CanPower=true;
+    // A newly discovered sensor server cannot inherit a TV command pairing.
+    bool TvRoute=>Server=="online"&&boundOrigin==new Uri(GeuttunTV.Home.Base);
 #else
     const bool CanPower=false;
+    bool TvRoute=>true;
 #endif
-    public object Status=>new { active,clock,mapped,floor=map!=null,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
+    public object Status=>new { active,clock,mapped,floor=map!=null,server=Server,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
         panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,googleView=sensors?.GoogleView??false,
         googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,vacuum=vacuum.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
         vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,phoneTouch=sensors?.Phone.ReceivesTouch??false,
-        purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
+        purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null,
+        tvRoute=tvEnabled&&TvRoute,tvState=Fresh(latest)?latest!.status:null };
     public SmartHome(Form owner,Action<string> send,bool desktop=false)
     {
         this.desktop=desktop;
@@ -70,10 +79,12 @@ sealed class SmartHome : IDisposable
             if(config==null||!ValidOrigin(config.Origin,out var origin))return;
             console=config.Console;
             curtains=config.Curtains;
-            map=RoomMap.Load(Program.DataFolder,origin!);
-            mapped=map!=null;
+            startInControls=!desktop&&config.StartInControls;
+            endpoint=new HomeEndpoint(origin!,config.DiscoveryId);
             sensors=new HomeSurface(owner,origin!,Refresh,console,config.VacuumDevice,config.GoogleHomeId);
-            if(sensors.HasGoogleHome)vacuum=new(Program.DataFolder,origin,config.GoogleHomeId);
+            household=sensors.HasGoogleHome?config.GoogleHomeId:null;
+            Bind(origin!);
+            mapped=map!=null&&!startInControls;
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
             if(tvEnabled&&CanPower&&!string.IsNullOrWhiteSpace(config.SearchAdapter))searchAdapter=config.SearchAdapter;
             art=Artwork(Path.Combine(Program.DataFolder,"smart-home.png"));
@@ -87,6 +98,28 @@ sealed class SmartHome : IDisposable
         if(!Uri.TryCreate(input,UriKind.Absolute,out uri)||uri.Scheme is not ("http" or "https")||
            uri.UserInfo!=""||uri.PathAndQuery!="/"||uri.Fragment!=""||!IPAddress.TryParse(uri.Host,out var ip))return false;
         return ip.GetAddressBytes() is [10,_,_,_] or [192,168,_,_] or [172,>=16 and <=31,_,_];
+    }
+    void Bind(Uri origin){
+        if(origin==boundOrigin)return;
+        // Recreate origin-bound readers. Never transfer a grant to another address.
+        boundOrigin=origin;
+        vacuumRead?.Cancel();
+        vacuum.Dispose();
+        vacuum=new(Program.DataFolder,origin,household);
+        nextVacuum=0;
+        map?.Dispose();
+        map=RoomMap.Load(Program.DataFolder,origin);
+        sendPlan=true;
+        if(map==null)mapped=false;
+    }
+    void Probe(bool retry=false){
+        if(endpoint==null||sensors==null)return;
+        _=endpoint.Poll(retry,(origin,state)=>{
+            if(disposed)return;
+            Bind(origin);
+            sensors.Server(origin,state,retry);
+            if(active&&!clock)Refresh();
+        },lifetime.Token);
     }
     public void Activate(bool enabled)
     {
@@ -123,16 +156,17 @@ sealed class SmartHome : IDisposable
             if(!Fresh(reported)&&!busy&&!Transmitting&&Environment.TickCount64>=nextPoll)_=Operate(null);
 #endif
         }
-        var shown=Fresh(latest)?latest:null;
+        var shown=Fresh(latest)&&TvRoute?latest:null;
         room?.UpdateRemote(shown?.status,shown?.volume,shown?.muted,shown?.updated.ToLocalTime().ToString("HH:mm:ss"),
             Transmitting||busy,searchAdapter!=null);
         if(!active)return;
-        if(VisibleHome&&mapped)map?.Poll(false,Refresh);
+        if(VisibleHome)Probe();
+        if(VisibleHome&&mapped&&Server=="online")map?.Poll(false,Refresh);
         if(!clock&&!history&&!desktop&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
-        if(VisibleHome&&sensors is {HasGoogleHome:true}&&(!history||sensors.GoogleRoutines)&&
+        if(VisibleHome&&Server=="online"&&sensors is {HasGoogleHome:true}&&(!history||sensors.GoogleRoutines)&&
            vacuum.Enabled&&vacuumRead==null&&Environment.TickCount64>=nextVacuum)_=CheckVacuum(false);
         var shared=desktop&&mapped&&waterRead==null?water.LatestShared(DateTimeOffset.Now):null;
-        send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
+        send(JsonSerializer.Serialize(new {type="iot",clock,server=Server,configured=sensors!=null,console,history,curtains,
             mapped,plan=sendPlan?map?.Plan:null,floor=mapped?map?.Status:null,voicePanel=mapped&&File.Exists(VoicePanel),
             water=water.Enabled?new {state=shared!=null?"shared":waterState,pc=water.IsDesktop,sample=shared??water.Last,reading=waterRead!=null}:null,
             search=searchAdapter!=null,searching=Transmitting,watch=tvEnabled&&CanPower,
@@ -140,7 +174,8 @@ sealed class SmartHome : IDisposable
             vacuum=vacuum.Status,pending,
             vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
-            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(SkydiveAlias),canPower=tvEnabled&&CanPower,tv=latest}));
+            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,tvRoute=TvRoute,
+            skydive=File.Exists(SkydiveAlias),canPower=tvEnabled&&CanPower,tv=shown}));
         sendArt=sendPlan=false;
     }
     public void Message(string command)
@@ -156,7 +191,9 @@ sealed class SmartHome : IDisposable
             Refresh();return;
         }
         if(mapped&&command=="iot:map-link"){
-            map?.Poll(true,Refresh);Refresh();return;
+            if(Server!="online")Probe(true);
+            else map?.Poll(true,Refresh);
+            Refresh();return;
         }
         if(mapped&&command=="iot:roomdesk"&&!desktop){RoomDesk.Open();return;}
         if(mapped&&command=="iot:voice-panel"){
@@ -172,7 +209,8 @@ sealed class SmartHome : IDisposable
         }
         if(mapped&&desktop&&command is "iot:house" or "iot:curtains" or "iot:google-routines" or "iot:history"){
             try{
-                if(sensors?.OpenOnPrimary(command[4..])!=true)Notice("연결된 브라우저를 확인해 주세요.");
+                if(command!="iot:google-routines"&&Server!="online")Notice("센서 서버 연결을 먼저 확인해 주세요.");
+                else if(sensors?.OpenOnPrimary(command[4..])!=true)Notice("연결된 브라우저를 확인해 주세요.");
             }catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException){
                 Notice("PC에서 연결 창을 열 수 없어요.");
             }
@@ -189,8 +227,14 @@ sealed class SmartHome : IDisposable
             }
             return;
         }
-        if(command=="iot:refresh"){CancelShortcut();sensors?.Retry();Refresh();return;}
+        if(command=="iot:refresh"){
+            CancelShortcut();
+            if(sensors is {GoogleView:true})sensors.Retry();
+            else if(sensors is {State:not "opening"})Probe(true);
+            Refresh();return;
+        }
         if(command=="iot:vacuum-link"){
+            if(Server!="online"){Notice("센서 서버에 다시 연결한 뒤 시도해 주세요.");return;}
             if(VisibleHome&&!history&&sensors is {HasGoogleHome:true}&&vacuum.Enabled&&vacuumRead==null){
                 _=CheckVacuum(true);Refresh();
             }
@@ -267,7 +311,8 @@ sealed class SmartHome : IDisposable
                     if(key=="skydive")start.ArgumentList.Add(SkydiveId);
                     using var p=Process.Start(start);
                     Notice(key=="phone"?"PC에서 휴대폰과 연결을 확인하세요.":"공식 Skydive를 열도록 요청했어요. 듣기 상태를 확인하세요.");
-                }else if(!sensors.OpenOnPrimary(key))Notice("PC에서 Chrome 연결을 확인하세요.");
+                }else if(Server!="online")Notice("센서 서버에 다시 연결한 뒤 시도해 주세요.");
+                else if(!sensors.OpenOnPrimary(key))Notice("PC에서 Chrome 연결을 확인하세요.");
             }catch(Exception e)when(e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException){
                 Notice("PC에서 앱 설치와 연결 상태를 확인해 주세요.");
             }
@@ -353,7 +398,7 @@ sealed class SmartHome : IDisposable
                 return;
             }
 #if LOCAL_TV
-            if(searchAdapter!=null&&Fresh(latest)&&latest?.status=="on"&&!busy)_=SearchTv(search);
+            if(TvRoute&&searchAdapter!=null&&Fresh(latest)&&latest?.status=="on"&&!busy)_=SearchTv(search);
             else Notice("TV 연결을 확인하거나 PC 검색을 사용하세요.");
 #endif
             return;
@@ -363,6 +408,7 @@ sealed class SmartHome : IDisposable
         if(key=="remote"){OpenCompanion(null);return;}
         if(key is not ("back" or "up" or "home" or "left" or "ok" or "right" or "prev" or "down" or "next" or
             "quieter" or "mute" or "louder" or "play" or "youtube" or "ytmusic" or "netflix" or "power" or "confirm-power"))return;
+        if(!TvRoute){powerRequested=0;Notice("TV가 연결된 서버 주소를 확인해 주세요.");return;}
         if(!Fresh(latest)){Notice("TV 상태를 다시 확인해 주세요.");Refresh();return;}
         bool volume=key is "quieter" or "louder" or "mute";
         if(key is "power" or "confirm-power"){
@@ -392,6 +438,7 @@ sealed class SmartHome : IDisposable
             if(mode!="poll"&&water.IsDesktop)Notice(result switch{
                 "live"=>"PC에서 정수기 상태를 확인했어요.","boot"=>"정수기 전용 Android를 시작하고 있어요.",
                 "open"=>"PC의 SK 앱에서 로그인과 정수기 선택을 확인하세요.",
+                "stalled"=>"정수기 전용 Android가 응답하지 않아요. 창을 닫고 다시 열어 주세요.",
                 "setup"=>"Google Play에서 SK인텔릭스 서비스를 설치하세요.",
                 "detail"=>"PC의 정수기 화면을 확인하세요.","loading"=>"정수기 상태를 불러와요.",
                 _=>"PC의 정수기 연결을 확인하세요."});
@@ -453,6 +500,6 @@ sealed class SmartHome : IDisposable
         if(active&&!clock&&!history)send(JsonSerializer.Serialize(new{type="notice",notice}));
         if(notice.Contains("TV")||notice.Contains("음량")||notice.Contains("검색"))room?.Notice(notice);
     }
-    public void Leave(){clock=false;Activate(false);if(map!=null){mapped=true;sensors?.OverviewHidden();}}
-    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();map?.Dispose();vacuum.Dispose();sensors?.Dispose();}
+    public void Leave(){clock=false;Activate(false);if(map!=null){mapped=!startInControls;sensors?.OverviewHidden();}}
+    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();endpoint?.Dispose();map?.Dispose();vacuum.Dispose();sensors?.Dispose();}
 }

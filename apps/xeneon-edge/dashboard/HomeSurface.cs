@@ -15,6 +15,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     readonly string mark="XeneonSensors-"+Guid.NewGuid().ToString("N");
     nint window;
     bool wanted,opening,disposed,fullFrame;
+    string server="checking";
     HomePage page;
     public bool Expanded=>page!=HomePage.Overview;
     bool curtains=>page==HomePage.Curtains;
@@ -44,6 +45,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     // pages, separate from the owned sensor panel and its lifecycle.
     public bool OpenOnPrimary(string page){
         if(page=="google-routines"&&HasGoogleHome)return OpenOnPrimaryUrl(new Uri("https://home.google.com/home/"+googleHomeId+"/automations"));
+        if(server!="online")return false;
         var path=page switch{
             "house"=>"/home-sensors/ten",
             "history"=>"/home-sensors/ten",
@@ -69,7 +71,15 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     }
     string? error;
     long launched;
-    public string State=>opening?"opening":Bound?(!wanted?"hidden":"attached"):error??"closed";
+    public string State=>wanted&&!GoogleView&&server!="online"?server:
+        opening?"opening":Bound?(!wanted?"hidden":IsWindowVisible(window)?"attached":"window"):error??"closed";
+    public void Server(Uri address,string state,bool reload){
+        bool replace=address!=origin||server!="online"||reload;
+        origin=address;server=state;
+        if(disposed||GoogleView)return;
+        if(state!="online"||replace)CloseWindow();
+        if(wanted&&state=="online"&&replace)Show();
+    }
     public bool CompactApplied=>Bound&&clipped is {} area&&MatchesClip(area);
     public object? PanelBounds {
         get {
@@ -235,6 +245,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     public void Show(){
         if(disposed)return;
         wanted=true;
+        if(!GoogleView&&server!="online")return;
         if(Bound){ShowWindowAsync(window,4);Fit();BindRobot();return;}
         if(!opening)Open();
     }
@@ -297,6 +308,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     async void Open(){
         if(!File.Exists(Browser)){error="browser";return;}
         opening=true;error=null;launched=Environment.TickCount64;
+        var target=Target;
         var tag="EdgeHome-"+Guid.NewGuid().ToString("N");
         var file=Path.Combine(Path.GetTempPath(),tag+".html");
         try{
@@ -305,7 +317,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
             File.WriteAllText(file,$"""
                 <!doctype html><html lang="ko"><meta charset="utf-8"><title>{tag}</title>
                 <meta name="referrer" content="no-referrer">
-                <meta http-equiv="refresh" content="2;url={Target.AbsoluteUri}">
+                <meta http-equiv="refresh" content="2;url={target.AbsoluteUri}">
                 <body style="background:#101c26;color:#a5ebda;display:grid;place-content:center;height:90vh;font:600 24px Malgun Gothic">{(GoogleView?"Google Home을 열고 있어요.":"우리 집 센서를 연결하고 있어요.")}</body>
                 """);
             var box=Surface();
@@ -325,6 +337,7 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
                 dockFailed=false;
                 clipped=null;
                 SetWindowLongPtr(window,-8,owner.Handle);
+                if(!GoogleView&&(server!="online"||Target!=target)){CloseWindow();return;}
                 if(!wanted)Hide();else {Fit();BindRobot();}
                 return;
             }

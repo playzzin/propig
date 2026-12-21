@@ -253,6 +253,8 @@ sealed class Purifier
                 File.Move(cache+".new",cache,true);
             }catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
             return "live";
+        }catch(OperationCanceledException)when(pc!=null&&!cancellation.IsCancellationRequested&&limit.IsCancellationRequested){
+            return "stalled";
         }catch(Exception e)when(e is IOException or InvalidOperationException or OperationCanceledException or
             System.ComponentModel.Win32Exception or UnauthorizedAccessException or XmlException or CryptographicException){
             return "retry";

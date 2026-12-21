@@ -53,6 +53,14 @@ try{
  await page.locator('.rd [data-op="curtains"]').tap();assert.equal(await last(),'iot:curtains');
  await send({...data,floor:{state:'live',updated:new Date().toISOString(),sample:{temp:22.5,humidity:62,left:0,right:100,motion:'off'}}});
  assert.deepEqual(await page.locator('.r-data dd').allTextContents(),['0%','100%']);
+ for(const [server,label] of [['checking','센서 연결'],['offline','다시 찾기'],['moved','새 주소 연결']]){
+   await send({...data,server,floor:{state:'live',available:true,updated:new Date().toISOString(),sample:{left:0,right:100}}});
+   assert.deepEqual(await page.locator('.r-data dd').allTextContents(),['—','—']);
+   assert.equal(await btn('link').innerText(),label);
+   assert.equal(await btn('link').isDisabled(),server==='checking');
+   assert.deepEqual(await layout(),[]);
+   if(server!=='checking'){await btn('link').tap();assert.equal(await last(),'iot:map-link')}
+ }
  await send({...data,floor:{state:'live',updated:new Date(Date.now()-35000).toISOString(),sample:{left:0,right:100}}});
  assert.deepEqual(await page.locator('.r-data dd').allTextContents(),['—','—']);
  await pick('desk').tap();await page.locator('.rd [data-op="skydive"]').tap();assert.equal(await last(),'iot:skydive');

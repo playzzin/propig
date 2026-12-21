@@ -292,7 +292,23 @@ try{
     await key(k).tap();assert.equal(await current(),'iot:'+k);
   }
   assert.deepEqual(await calls(),keys.map(k=>'iot:'+k));
-  await send(withWater);
+  // A successful window attach must not hide a disconnected server.
+  for(const [server,label] of [['checking','확인 중…'],['offline','다시 찾기'],['moved','새 주소 연결']]){
+    await send({...withWater,server,tvRoute:false,tv:null});
+    assert.equal(await page.locator('.space b').isVisible(),true);
+    assert.equal(await key('refresh').innerText(),label);
+    assert.equal(await key('refresh').isEnabled(),server!=='checking');
+    assert.equal(await tab('water').isEnabled(),true);
+    assert.equal(await key('power').isDisabled(),true);
+    if(server!=='checking'){
+      await key('refresh').tap();assert.equal(await current(),'iot:refresh');
+    }
+  }
+  await send({...withWater,server:'offline',history:true,googleHome:true,googleView:true,vacuumView:true});
+  assert.equal(await key('refresh').innerText(),'화면 새로고침');
+  assert.equal(await page.locator('.space b').isVisible(),false);
+  await send({...withWater,server:'online'});
+  assert.equal(await page.locator('.space b').isVisible(),false);
   const search=page.locator('.find input');
   for(const service of ['netflix','ytmusic','youtube']){
     await page.locator('.find select').selectOption(service);
@@ -317,9 +333,10 @@ try{
   assert.equal(await page.locator('.water .live').count(),0);
   await send({...live,water:{state:'live',sample:{...sampleWater,observed:'2020-01-01T00:00:00Z'}}});
   assert.equal(await page.locator('[data-water="cold"]').innerText(),'—');
-  for(const state of ['closed','offline','locked','open','setup','boot','loading','retry','binding','detail']){
+  for(const state of ['closed','offline','locked','open','setup','boot','loading','retry','binding','detail','stalled']){
     await send({...live,water:{pc:true,state,sample:sampleWater}});
     if(state==='boot'||state==='loading')assert.equal(await page.locator('.water .line span').innerText(),state==='boot'?'시작 중':'연결 중');
+    if(state==='stalled')assert.match(await page.locator('.water p').innerText(),/응답하지 않아요/);
     assert.equal(await page.locator('.water .live').count(),0);
     assert.match(await page.locator('.water p').innerText(),/마지막 확인/);
     assert.doesNotMatch(await page.locator('.water').innerText(),/갤럭시/);
