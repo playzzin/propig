@@ -465,6 +465,18 @@ internal sealed partial class ProPigWindow : Window
         Width = bounds.Width;
         Height = bounds.Height;
         SourceInitialized += (_, _) => PositionOnMonitor(monitor, bounds);
+        var initialLauncherSize = launcherOpen;
+        if (HasLauncherDock) ContentRendered += RestoreLauncherFrame;
+
+        // During creation WPF can apply WM_DPICHANGED after Loaded. Restore the
+        // fitted pixel rectangle once the first frame has the destination's DPI.
+        void RestoreLauncherFrame(object? sender, EventArgs args)
+        {
+            ContentRendered -= RestoreLauncherFrame;
+            if (!IsWidgetCollapsed && WindowState == WindowState.Normal && launcherOpen == initialLauncherSize &&
+                GetMonitor(this) == monitor.Handle && VisualTreeHelper.GetDpi(this).DpiScaleX == monitor.Scale)
+                PositionOnMonitor(monitor, bounds);
+        }
     }
 
     internal void MoveToWidgetMonitor(WidgetMonitor monitor, Rect bounds)

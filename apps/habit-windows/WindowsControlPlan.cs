@@ -404,6 +404,10 @@ internal static class WindowsControlPlanning
         placement.Top = rect.Top;
         placement.Width = rect.Width;
         placement.Height = rect.Height;
+        // On restart the launcher can otherwise mistake a pixel-rounded rectangle for
+        // a different historic profile or button count with nearly the same aspect.
+        if (entry.Surface == DesktopSurface.QuickLauncher && placement.LauncherSizing?.For(rect.Width, rect.Height) == null)
+            placement.LauncherSizing = new(rect.Width, rect.Height, ProPigWindow.LauncherPresetScale(rect.Size));
         placement.MonitorAnchor = new(target.Monitor.Device, rect.Left - work.Left, rect.Top - work.Top);
         var ratio = target.Monitor.Scale / primaryScale;
         placement.ControlAbsolute = absolute ? new(rect.Left * ratio, rect.Top * ratio, rect.Width * ratio, rect.Height * ratio) : null;

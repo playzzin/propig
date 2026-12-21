@@ -106,7 +106,7 @@ internal sealed partial class HabitApp
                     continue;
                 }
                 var placement = savedLayout.Placement(id);
-                if (plan.DisplaySignature != null)
+                if (plan.DisplaySignature != null && !window.TryApplyLauncherPlacement(placement))
                 {
                     var (_, work, bounds) = ResolveWidgetPosition(window, entry, placement);
                     var minimized = window.WindowState == WindowState.Minimized;
