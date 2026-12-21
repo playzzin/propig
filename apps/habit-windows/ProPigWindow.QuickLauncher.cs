@@ -167,6 +167,23 @@ internal sealed partial class ProPigWindow
         ApplyLauncherExtent();
     }
 
+    // Control placements have already been fitted and rounded on the target display.
+    // Setting WPF Left/Top/Width first can move the HWND through a different DPI and
+    // rescale the accepted size a second time. Keep the monitor and rectangle together.
+    internal bool TryApplyLauncherPlacement(DesktopWidgetPlacement placement)
+    {
+        if (!HasLauncherDock || IsWidgetCollapsed || WindowState != WindowState.Normal ||
+            placement.Width is not double width || placement.Height is not double height ||
+            WidgetMonitor.Restore(placement, WidgetMonitors(identifyDisplays: placement.MonitorAnchor?.StableId != null))
+                is not { } saved) return false;
+        var requested = new Size(width, height);
+        launcherZoom = placement.LauncherSizing?.For(width, height) ?? LauncherPresetScale(requested);
+        var work = saved.Monitor.Work;
+        var size = launcherOpen == LauncherBaseSize() ? requested : LauncherExpandedFor(work.Size);
+        PositionOnMonitor(saved.Monitor, WidgetMonitor.Fit(work, new Rect(saved.Position, size)));
+        return true;
+    }
+
     internal void SetLauncherScale(int value)
     {
         var next = Math.Clamp(WidgetPresentation.ValidScale(value), 50, 300);

@@ -171,6 +171,10 @@ internal sealed class QuickLauncherArrangement
                 ? 2 * StripRim + TouchDivider + StripCell + (multipleProfiles ? StripCell + TouchSeparation : 0) +
                     (overflow ? TouchDivider + 2 * StripCell + CounterSpan(layout == "horizontal") : 0)
                 : Rail(layout == "horizontal", multipleProfiles, overflow).Length;
+            // The default vertical strip is also the control tower's sizing reference. Keep
+            // its frame stable when touch navigation swaps the header at 128% zoom.
+            if (touch && layout == "vertical" && n == QuickLauncherStore.DefaultButtonCount && !multipleProfiles && !overflow)
+                chrome = Math.Max(chrome, Rail(false, false, false).Length);
             double length = n * StripCell + (n - 1) * StripGap + chrome;
             return layout=="horizontal" ? new(length,StripBreadth) : new(StripBreadth,length);
         }

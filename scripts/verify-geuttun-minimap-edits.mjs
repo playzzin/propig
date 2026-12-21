@@ -2,7 +2,7 @@
 // 입력 경로(키보드·패드·끌기·화면 넘기기·모서리 손잡이) × 바꾼 축 × 화면 배율(100·125·150·혼합) × 다른 작성자가
 // 그 사이에 바꾼 축을 표로 모두 돌리고, 그 위에 무작위 조합을 더 돌린다. 각 경우에 다음을 확인한다.
 //  1. 기록하는 축은 사용자가 실제로 움직인 축뿐이다(같은 화면 끌기는 움직인 축만, 화면을 넘기면 화면·x·y, 손잡이는
-//     바뀐 변만). 키보드와 패드는 한 축이다.
+//     바뀐 변만). 키보드와 패드는 한 축이다. 비율을 고정하는 런처의 크기 조절은 두 변을 함께 검사한다.
 //  2. 저장되는 결과(사본 + 요청)는 최신 대기 요청에 사용자의 축을 얹어 그뚠뎃 계획(WindowsControlPlan.Place의 이식,
 //     windowsPlacement.ts. C# 원본과의 대조는 verify-geuttun-windows-placement-parity.mjs)으로 맞춘 결과와 같다.
 //     그래서 사용자가 바꾸지 않은 축은 다른 작성자의 최신 값을 그대로 따른다.
@@ -81,7 +81,7 @@ function runCase({ screens, kind, copy, seen, input, later }) {
   let edit;
   let expectedAxes;
   if (input.path === 'key' || input.path === 'pad') {
-    edit = edits.keyEdit(shown, input.key, input.shift, input.step);
+    edit = edits.keyEdit(shown, input.key, input.shift, input.step, kind, layout);
     expectedAxes = [input.key === 'ArrowLeft' || input.key === 'ArrowRight' ? (input.shift ? 'width' : 'x') : (input.shift ? 'height' : 'y')];
   } else if (input.path === 'drag') {
     const dropped = { ...startRect, x: startRect.x + input.dx, y: startRect.y + input.dy };
@@ -91,7 +91,7 @@ function runCase({ screens, kind, copy, seen, input, later }) {
       : [...(input.dx ? ['x'] : []), ...(input.dy ? ['y'] : [])];
   } else {
     const dropped = { ...startRect, width: Math.max(1, startRect.width + input.dx), height: Math.max(1, startRect.height + input.dy) };
-    edit = edits.resizeEdit(shown, startRect, dropped, layout);
+    edit = edits.resizeEdit(shown, startRect, dropped, layout, kind);
     expectedAxes = [...(input.dx ? ['width'] : []), ...(input.dy ? ['height'] : [])];
   }
   if (!edit || Object.keys(edit).length === 0) return { skipped: 'no movement' };
@@ -165,6 +165,53 @@ function inputsFor(screens) {
 }
 
 const LATER = [null, { x: 600 }, { y: 320 }, { width: 330 }, { height: 500 }, { x: 520, height: 300 }];
+
+// A launcher resize changes both axes. Ordinary widgets above still edit only the requested axes.
+const launcher = 'quick-launcher';
+const strip = { monitor: 'D1', x: 20, y: 20, width: 44, height: 187 };
+const desktop = SCREEN_SETS['100'];
+const layout = buildMinimapLayout(desktop, [strip]);
+const startRect = placementRect(strip, layout);
+const request = (edit, copy = strip, screens = desktop) => fitMergedPlacement(edit, copy, launcher, screens);
+const step = (key, shift = true) => edits.keyEdit(strip, key, shift, 10, launcher, layout);
+assert.deepEqual(request(step('ArrowRight', false)), { x: 30 });
+assert.deepEqual(request(step('ArrowRight')), { width: 54, height: 230 });
+assert.deepEqual(request(step('ArrowLeft')), { width: 34, height: 144 });
+assert.deepEqual(request(step('ArrowDown')), { width: 46, height: 197 });
+assert.equal(step('Tab'), null);
+assert.deepEqual(request(edits.keyEdit(strip, 'ArrowRight', true, 1, launcher, layout)), { width: 45, height: 191 });
+const handle = (dx, dy) => edits.resizeEdit(strip, startRect, {
+  ...startRect, width: startRect.width + dx, height: startRect.height + dy,
+}, layout, launcher);
+assert.deepEqual(handle(0.1, 0), {});
+assert.deepEqual(request(handle(44, 0)), { width: 88, height: 374 });
+assert.deepEqual(request(handle(1, 187)), { width: 88, height: 374 });
+assert.deepEqual(request(handle(-40, 0)), { width: 22, height: 94 });
+assert.deepEqual(request(handle(200, 0)), { width: 132, height: 561 });
+const pendingSize = { width: 88, height: 374 };
+assert.deepEqual(request(mergePendingChanges(pendingSize, step('ArrowRight', false), strip)), { ...pendingSize, x: 30 });
+
+// DeviceRegistry.Copy rounds each DIP to one decimal. Moving 280 px at 150% must not add a resize.
+const copy150 = { ...strip, height: 186.7 };
+assert.deepEqual(request({ x: 30 }, copy150, SCREEN_SETS['150']), { x: 30 });
+const anchored = { ...copy150, x: 500.7 };
+const resize = request({ width: 34, height: 144.5 }, anchored, SCREEN_SETS['150']);
+assert.deepEqual(resize, { width: 34, height: 144.666667 }, 'a resize does not add a rounded x position');
+const mixed = SCREEN_SETS['100+150(left)'];
+const absolute = { ...strip, monitor: null, x: -800, width: 66, height: 280 };
+const mixedLayout = buildMinimapLayout(mixed, [absolute]);
+const double = edits.keyEdit(absolute, 'ArrowRight', true, 66, launcher, mixedLayout);
+assert.deepEqual(request(double, absolute, mixed), { width: 132, height: 561 });
+const largest = edits.keyEdit(absolute, 'ArrowRight', true, 200, launcher, mixedLayout);
+assert.deepEqual(request(largest, absolute, mixed), { width: 198, height: 842 });
+console.log('PASS launcher keyboard, pad, handle, pending size, rounded copy and mixed DPI');
+
+const retired = await load('src/app/propig/manage/retiredWidgets.ts', { '@/lib/geuttunControl': control });
+const history = [launcher, 'dock', 'habit-stats', 'unknown'].map(widgetId => ({ target: 'widget', widgetId }));
+for (const copies of [null, [], [{ id: launcher, kind: launcher }]]) {
+  assert.deepEqual(retired.shownRequests('windows', history, copies), [history[0], history[2]]);
+}
+console.log('PASS launcher history with and without the current copy, preserving older habit requests');
 
 // The full table.
 for (const [setName, screens] of Object.entries(SCREEN_SETS)) {
