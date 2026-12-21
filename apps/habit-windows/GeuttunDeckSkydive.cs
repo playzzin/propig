@@ -10,8 +10,8 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
     nint Bar = 0, bool TaskDuringCapture = false)
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
-    // The task overlay and live audio can coexist. Keep the actual microphone
-    // bit for command confirmation, but give the task priority on both displays.
+    // Overlay identity is used for the stop guard and the voice bridge protocol.
+    // The deck renders State directly so active capture is never hidden.
     internal SkydiveState DisplayState => TaskDuringCapture && State == SkydiveState.Listening
         ? SkydiveState.Task : State;
 
@@ -113,6 +113,9 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
         if (Interlocked.Exchange(ref pending, 1) != 0) return Busy;
         try
         {
+            // Count host verification against the quiet period. TapMic separately
+            // checks real Windows input age immediately before the single gesture.
+            long quietUntil = Environment.TickCount64 + 310;
             bool deckStop = requested == false && expected is { Working: true };
             bool Matches(SkydiveWindow a, SkydiveWindow b) => deckStop ? a.SameStopTarget(b) : a == b;
             var initial = await Observe();
@@ -149,17 +152,25 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
             // Never report a text-only bar as a started voice task, or a transient
             // disappearance of the task host as a stop.
-            // Let the user's button release settle. The mic verifier also rejects
-            // recent physical mouse input. No retries if it declines this gesture.
-            if (direct && expected != null) await Task.Delay(305);
-            var previous = direct && before.State == SkydiveState.Open ? before : default;
+            // Take two matching samples during the input settle interval instead of
+            // sleeping first and only then starting to check the official input bar.
+            bool deckStart = direct && expected != null;
+            var previous = direct && !deckStart && before.State == SkydiveState.Open ? before : default;
             bool canPress = direct;
             long voiceSent = 0;
             uint owner = before.ProcessId;
             nint bar = before.Bar;
             for (int i = 0; i < attempts; i++)
             {
-                await Task.Delay(125);
+                int interval = deckStart && !canPress && i < 10 ? 80 : 125;
+                if (deckStart && i < 2)
+                {
+                    // Start sampling at ~185ms, keep at least 125ms between the
+                    // first observations, and never invoke before the 310ms guard.
+                    long sampleAt = quietUntil - (i == 0 ? 125 : 0);
+                    interval = (int)Math.Max(i == 0 ? 1 : 125, sampleAt - Environment.TickCount64);
+                }
+                await Task.Delay(interval);
                 var now = await Observe();
                 if (!current()) return KeyChanged;
                 if (stopping && (now.State == SkydiveState.Unknown ||
@@ -188,7 +199,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                     if (canPress && bar != 0 && (now.Bar != bar || now.State != SkydiveState.Open))
                         return CheckStart;
                     if (bar == 0 && now.State == SkydiveState.Open) bar = now.Bar;
-                    if (canPress && now == previous && now.State == SkydiveState.Open)
+                    if (canPress && now == previous && now.State == SkydiveState.Open &&
+                        (!deckStart || Environment.TickCount64 >= quietUntil))
                     {
                         canPress = false;
                         if (bar == 0 || bar != now.Handle || owner == 0) return CheckStart;
@@ -219,8 +231,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                     (before.ProcessId == 0 || before.ProcessId == now.ProcessId))
                 {
                     confirmed?.Invoke(now);
-                    return now.TaskDuringCapture ? "✓ Skydive가 작업 중이에요. 다시 누르면 중지해요." :
-                        "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
+                    return "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
                 }
             }
             return stopping ? CheckStop : CheckStart;

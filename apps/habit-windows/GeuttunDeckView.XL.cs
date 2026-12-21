@@ -357,6 +357,9 @@ internal sealed partial class GeuttunDeckView
             {
                 skydivePress = null;
                 liveSampler?.RefreshSkydive(observation.SkydiveResult);
+                // Capture and background work can change while the footer is still visible.
+                if (status.StartsWith('✓') && observation.SkydiveResult is { Working: true })
+                    status = "✓ Skydive를 시작했어요. 같은 버튼으로 중지해요.";
                 PaintXLLiveFaces();
             }
             if (!SameView()) return;

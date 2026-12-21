@@ -8,10 +8,21 @@ internal static class GeuttunDeckSignalChecks
 {
     internal static bool TryRun(string[] args)
     {
+        if (args is ["--xl-skydive-speed"])
+        {
+            PressTimingChecks().GetAwaiter().GetResult();
+            return true;
+        }
+        if (args is ["--xl-skydive-faces"])
+        {
+            DesktopLayerChecks.RunSta(FaceChecks);
+            return true;
+        }
         if (args is ["--xl-signals"])
         {
             ToggleChecks().GetAwaiter().GetResult();
             VoiceChecks().GetAwaiter().GetResult();
+            PressTimingChecks().GetAwaiter().GetResult();
             TaskWithoutAudioChecks().GetAwaiter().GetResult();
             ButtonChecks().GetAwaiter().GetResult();
             DesktopLayerChecks.RunSta(FaceChecks);
@@ -54,6 +65,40 @@ internal static class GeuttunDeckSignalChecks
     }
 
     // No app launches, SendInput, UI Automation or user profiles here.
+    private static async Task PressTimingChecks()
+    {
+        // Fake official host and mic. No desktop input, audio session or recording.
+        var resident = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var idle = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
+        var task = new SkydiveWindow(SkydiveState.Task, 145, 32, 17, 100);
+        foreach (var mode in new[] { "open", "resident", "self-start" })
+        {
+            var seen = mode == "open" ? idle : resident;
+            var start = seen;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int sent = 0, restores = 0, idleReads = 0;
+            long microphoneAt = -1;
+            var key = new GeuttunDeckSkydive(() =>
+            {
+                if (seen == idle && ++idleReads == 2 && mode == "self-start") seen = task;
+                return seen;
+            }, _ => { restores++; seen = idle; return true; });
+            var result = await key.Press(start, () => true, () => throw new Exception("Unexpected launch"),
+                (w, valid) =>
+                {
+                    microphoneAt = clock.ElapsedMilliseconds;
+                    Check(w == idle && valid() && idleReads >= 2, "Two stable reads required.");
+                    sent++;
+                    seen = idle.WithCapture(true);
+                    return true;
+                }, _ => { }, 8);
+            Check(result.StartsWith('✓') && restores == (mode == "open" ? 0 : 1), "One command.");
+            Check(mode == "self-start" ? sent == 0 : sent == 1 && microphoneAt >= 300,
+                "Keep the input guard and never click over a task.");
+            Console.WriteLine($"PASS mock {mode}: mic-request={microphoneAt}ms, confirmed={clock.ElapsedMilliseconds}ms, requests={sent}.");
+        }
+    }
+
     private static async Task TaskWithoutAudioChecks()
     {
         // 9950X: the task host appeared before any Core Audio capture. A press
@@ -496,9 +541,13 @@ internal static class GeuttunDeckSignalChecks
             attention.Attention && attention.Text.Contains("듣는 중") && attention.Spoken.Contains("정지") &&
             GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStop).Text.Contains("작업 중"),
             "Failed actions must provide guidance without hiding live status.");
+        var both = GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true), GeuttunDeckSkydive.CheckStart);
+        Check(both.Signal == GeuttunSignal.Listening && both.Text == listening.Text && both.AlsoWorking &&
+            both.Spoken.Contains("작업") && !both.Attention && !listening.AlsoWorking &&
+            GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true).WithCapture(false), null) == work,
+            "Mic must immediately take priority and return to work when capture stops.");
         Check(GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStart) == listening &&
             GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStart).Attention &&
-            GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true), GeuttunDeckSkydive.CheckStart) == work &&
             GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.CheckStop) == open &&
             GeuttunDeckLiveFace.SkydiveResult(default, GeuttunDeckSkydive.CheckStop).Attention,
             "Late confirmation clears the warning, a missing reading does not.");
@@ -509,7 +558,7 @@ internal static class GeuttunDeckSignalChecks
         var tones = new HashSet<Color>();
         var marks = new HashSet<Geometry>();
         var readings = new[] { open, listening, work, error, GeuttunDeckLiveFace.Skydive(SkydiveState.Closed),
-            GeuttunDeckLiveFace.Transition(false), GeuttunDeckLiveFace.Transition(true), attention };
+            GeuttunDeckLiveFace.Transition(false), GeuttunDeckLiveFace.Transition(true), both };
         foreach (var reading in readings)
         {
             var box = new Viewbox { Margin = new Thickness(5) };
@@ -529,6 +578,8 @@ internal static class GeuttunDeckSignalChecks
                     badge.Visibility == Visibility.Visible &&
                     marks.Add(((System.Windows.Shapes.Path)badge.Child).Data), "Distinct poses, colours and vector marks.");
             Check(reading.Text.Contains(label.Text), "Title and visual caption agree.");
+            Check(((Border)grid.Children[5]).Visibility == (reading.AlsoWorking ? Visibility.Visible : Visibility.Collapsed),
+                "Show the secondary work mark only while capture and work coexist.");
             label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Check(label.DesiredSize.Width <= 59 && label.DesiredSize.Height <= chip.Height + 1, "Label fits a key.");
             if (reading.Attention)
@@ -571,9 +622,17 @@ internal static class GeuttunDeckSignalChecks
                 face.Update(reading);
                 var grid = (Grid)((Border)box.Child).Child;
                 var art = ((Image)grid.Children[0]).Source;
+                var prop = ((Image)grid.Children[3]).Source;
+                var sticker = ((Image)grid.Children[4]).Source;
                 if (state == SkydiveState.Listening)
-                    Check(ReferenceEquals(art, originalArt) && ((TextBlock)((Border)grid.Children[1]).Child).Text == "듣는 중",
-                        "Voice capture uses the user's original Skydive art with an explicit listening label.");
+                    Check(ReferenceEquals(art, QuickLauncherCompanion.Portrait("geuttun-cheer")) &&
+                        prop is DrawingImage && sticker == null && ((TextBlock)((Border)grid.Children[1]).Child).Text == "듣는 중",
+                        "Listening has a cheerful headset portrait, independent of the saved key icon.");
+                else if (state == SkydiveState.Task)
+                    Check(ReferenceEquals(art, QuickLauncherCompanion.Portrait("geuttun-basic")) &&
+                        prop is DrawingImage && ReferenceEquals(sticker, originalArt),
+                        "Work uses the focused laptop portrait with the saved key art.");
+                else Check(prop == null && sticker == null, "Idle and transition faces clear status accessories.");
                 Check(art != null && seen.Add(art) && AutomationProperties.GetName(button).Contains(reading.Spoken),
                     "Each state needs its own portrait and accessible name.");
             }
@@ -606,13 +665,42 @@ internal static class GeuttunDeckSignalChecks
             Check(reads == 1, "Duplicate keys share a single sample.");
             var capture = new SkydiveWindow(SkydiveState.Listening, 127, 27, TaskDuringCapture: true);
             sampler.RefreshSkydive(capture);
-            Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Active &&
-                sampler.SkydiveSnapshot == capture, "Confirmed task overrides pre-click idle sample.");
+            Check(sampler.ReadingFor("skydive") is { Signal: GeuttunSignal.Listening, AlsoWorking: true } &&
+                sampler.SkydiveSnapshot == capture && sampler.SampleInterval.TotalMilliseconds == 125,
+                "Confirmed live capture overrides pre-click idle sample and uses the short interval.");
             sampler.RefreshSkydive(null);
             Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Unknown, "Never claim an unconfirmed start.");
             sampler.Stop();
-            Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Unknown, "Hidden deck clears cached status.");
+            Check(sampler.ReadingFor("skydive")?.Signal == GeuttunSignal.Unknown && sampler.SampleInterval.TotalMilliseconds == 500,
+                "Hidden deck clears cached status and cancels rapid polling.");
             long ticks = 10000;
+            int audioReads = 0;
+            using var quick = new GeuttunDeckLiveSampler(() => true, () => {}, sources: new(() => null, () => null, () => null,
+                _ => { audioReads++; return Task.FromResult(GeuttunDeckAudioState.On); }))
+            {
+                SkydiveClock = () => ticks,
+                ReadSkydive = () => capture
+            };
+            quick.Start(false, ["skydive", "mic"]);
+            quick.RefreshSkydive(capture.WithCapture(false));
+            Check(quick.ReadingFor("skydive")?.Signal == GeuttunSignal.Active, "No premature mic signal.");
+            ticks += 125;
+            Check(SpinWait.SpinUntil(() =>
+            {
+                quick.SampleNow();
+                return quick.ReadingFor("skydive") is { Signal: GeuttunSignal.Listening, AlsoWorking: true };
+            }, 1500) && audioReads == 1, "Rapid reads update only Skydive, without resampling the PC mic key.");
+            ticks += 375;
+            quick.SampleNow();
+            Check(audioReads == 2, "Regular readings continue every 500ms.");
+            ticks += 4500;
+            quick.SampleNow();
+            Check(quick.SampleInterval.TotalMilliseconds == 500, "Rapid polling expires after five seconds.");
+            quick.RefreshSkydive(capture);
+            quick.Start(false, ["mic"]);
+            Check(quick.SampleInterval.TotalMilliseconds == 500 && quick.SkydiveSnapshot == default,
+                "Leaving the page stops rapid polling and clears the hidden key.");
+            quick.Stop();
             int blockedReads = 0;
             using var pendingRead = new ManualResetEventSlim();
             using var slow = new GeuttunDeckLiveSampler(() => true, () => { }, sources: new(() => null, () => null, () => null))
