@@ -8,6 +8,11 @@ internal static class GeuttunDeckSignalChecks
 {
     internal static bool TryRun(string[] args)
     {
+        if (args is ["--xl-skydive-devices"] or ["--xl-skydive-devices", _])
+        {
+            SkydiveDeviceChecks.Run(args.Length == 2 ? args[1] : null);
+            return true;
+        }
         if (args is ["--xl-skydive-speed"])
         {
             PressTimingChecks().GetAwaiter().GetResult();
