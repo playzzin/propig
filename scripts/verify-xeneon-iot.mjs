@@ -184,6 +184,17 @@ try{
       return [rect('.controls').width/rect('.tv').width,rect('.pad button').height/innerHeight];
     });
     assert.ok(fill[0]>.99&&fill[1]>.16,'the direction pad must fill its column at '+size[0]);
+    for(const tv of [null,{status:'unknown'},{status:'off'}]){
+      await send({...live,googleHome:true,tvRoute:true,tv});
+      assert.equal(await key('tv-check').isVisible(),true);
+      assert.equal(await key('tv-check').isEnabled(),true);
+      assert.equal(await key('quieter').isEnabled(),false);
+      const retryOverlap=await page.locator('.tv .line').evaluate(el=>[el,...el.querySelectorAll('button:not([hidden]),.meter div')].some(node=>{
+        const b=node.getBoundingClientRect();
+        return node.scrollWidth>node.clientWidth+2||node.tagName==='BUTTON'&&!node.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+      }));
+      assert.equal(retryOverlap,false,'TV reconnect hit target '+size[0]);
+    }
     const stamp=new Date().toISOString();
     await send({...withWater,googleHome:true,vacuum:{enabled:true,state:'live',activity:'스테이션 복귀 중',
       battery:100,replace:true,observed:stamp,source:'ha'}});
@@ -292,6 +303,18 @@ try{
     await key(k).tap();assert.equal(await current(),'iot:'+k);
   }
   assert.deepEqual(await calls(),keys.map(k=>'iot:'+k));
+  const sentBeforeRetry=(await calls()).length;
+  await send({...live,tvRoute:true,tv:null,tvChecking:true});
+  assert.equal(await key('tv-check').isDisabled(),true);
+  await send({...live,tvRoute:true,tv:{status:'unknown'}});
+  await key('tv-check').evaluate(b=>b.click());
+  assert.equal((await calls()).length,sentBeforeRetry);
+  await key('tv-check').tap();
+  await send({...live,tvRoute:true,tvChecking:true,tv:{status:'unknown'}});
+  await send({...live,tvRoute:true});
+  assert.deepEqual((await calls()).slice(sentBeforeRetry),['iot:tv-check'],'status only, no TV action');
+  assert.equal(await key('tv-check').isVisible(),false);
+  assert.equal(await key('quieter').isEnabled(),true);
   // A successful window attach must not hide a disconnected server.
   for(const [server,label] of [['checking','확인 중…'],['offline','다시 찾기'],['moved','새 주소 연결']]){
     await send({...withWater,server,tvRoute:false,tv:null});
@@ -300,6 +323,7 @@ try{
     assert.equal(await key('refresh').isEnabled(),server!=='checking');
     assert.equal(await tab('water').isEnabled(),true);
     assert.equal(await key('power').isDisabled(),true);
+    assert.equal(await key('tv-check').isVisible(),false);
     if(server!=='checking'){
       await key('refresh').tap();assert.equal(await current(),'iot:refresh');
     }

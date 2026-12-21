@@ -125,6 +125,7 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 #smart .meter i:after{content:"";display:block;width:var(--level,0%);background:var(--mint);height:100%;border-radius:1vh;transition:width .2s}
 #smart .line button{font-size:3.25vh;border-radius:2.25vh;height:10.8vh}
 #smart [data-act=power],#smart [data-act=confirm-power]{color:#ffabab;border-color:#70414f;background:#362337}
+#smart [data-act=tv-check]{color:var(--mint);border-color:#32645e;background:#123939}
 #smart .controls{display:grid;grid-template-columns:1fr 1.16fr;gap:3.4vh}
 #smart .controls .pad button,#smart .controls .sound button,#smart .controls .media button{min-height:0}
 #smart .pad,#smart .sound,#smart .media,#smart .playback{display:grid;gap:1.85vh;grid-template-columns:repeat(3,1fr)}
@@ -239,6 +240,7 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
    <div class="device"><b>시청용 TV</b><div class="status" role="status"></div></div>
    <div class="meter"><div><span>음량</span><strong>—</strong><time></time></div><i></i></div>
    <button data-act="qr" hidden><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v4m0 3h-4m-3 0h.1"/></svg>갤럭시 QR</button>
+   <button data-act="tv-check" hidden>TV 다시 연결</button>
    <button data-act="remote" hidden>PC 리모컨 열기</button>
    <button data-act="power" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10 M6 5a9 9 0 1 0 12 0"/></svg>TV 전원</button>
   </div>
@@ -647,11 +649,15 @@ function mountSmartHome(container,send){
    for(const b of root.querySelectorAll('.find [data-find]:not([data-find=web])'))b.disabled=!data.search||!on||!!data.searching;
    const volume=sound&&Number.isFinite(v)&&v>=0&&v<=1?Math.round(v*100)+'%':null;
    $('.status').classList.toggle('on',sound);
-   $('.status').textContent=!data.tvEnabled?'연결 전':data.tvRoute===false?'서버 연결 대기':on?'켜짐':sound?'음량 연결됨':t?.status==='off'?'꺼짐':'상태 확인 필요';
+   const retryTv=!!(data.tvEnabled&&data.canPower&&data.tvRoute!==false&&!sound);
+   act('tv-check').hidden=!retryTv;
+   act('tv-check').disabled=!retryTv||!!data.tvChecking||!!data.searching;
+   act('tv-check').textContent=data.tvChecking?'확인 중…':'TV 다시 연결';
+   $('.status').textContent=!data.tvEnabled?'연결 전':data.tvRoute===false?'서버 연결 대기':on?'켜짐':sound?'음량 연결됨':data.tvChecking?'연결 확인 중':t?.status==='off'?'꺼짐':'상태 확인 필요';
    $('.meter span').textContent=sound&&t.muted?'음소거':'음량';
    $('.meter strong').textContent=volume??'—';$('.meter i').style.setProperty('--level',volume??'0%');
    $('.meter time').textContent=sound&&t.updated?new Date(t.updated).toTimeString().slice(0,8):
-     data.tvRoute===false&&data.tvEnabled?'TV 서버 연결을 확인하세요':t?.status==='off'?'TV를 켜면 조작할 수 있어요':t?.status==='unknown'?'TV 전원과 연결을 확인하세요':'';
+     data.tvRoute===false&&data.tvEnabled?'TV 서버 연결을 확인하세요':t?.status==='off'?'TV를 켜면 조작할 수 있어요':retryTv?'자동 재연결 중':'';
    act('mute').setAttribute('aria-pressed',String(!!(sound&&t.muted)));
    for(const b of root.querySelectorAll('.controls button'))b.disabled=!data.tvEnabled||!(b.closest('.sound')?sound:on);
    act('power').hidden=!data.canPower;act('power').disabled=!data.tvEnabled||!['on','off','unknown'].includes(t?.status);

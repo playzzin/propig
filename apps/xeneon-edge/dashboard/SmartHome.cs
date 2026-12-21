@@ -52,9 +52,11 @@ sealed class SmartHome : IDisposable
     bool Transmitting=>searching||room?.Casting==true;
     record TvInfo(bool open,bool ready,string? status,string? volume,bool? muted,DateTimeOffset updated);
     TvInfo? latest;
+    bool tvChecking=false;
 #if LOCAL_TV
     GeuttunTV.Home? driver;
-    long nextPoll;
+    long nextPoll,lastReconnect;
+    int missedReads;
     const bool CanPower=true;
     // A newly discovered sensor server cannot inherit a TV command pairing.
     bool TvRoute=>Server=="online"&&boundOrigin==new Uri(GeuttunTV.Home.Base);
@@ -67,7 +69,7 @@ sealed class SmartHome : IDisposable
         googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,vacuum=vacuum.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
         vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,phoneTouch=sensors?.Phone.ReceivesTouch??false,
         purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null,
-        tvRoute=tvEnabled&&TvRoute,tvState=Fresh(latest)?latest!.status:null };
+        tvRoute=tvEnabled&&TvRoute,tvChecking,tvState=Fresh(latest)?latest!.status:null };
     public SmartHome(Form owner,Action<string> send,bool desktop=false)
     {
         this.desktop=desktop;
@@ -174,7 +176,7 @@ sealed class SmartHome : IDisposable
             vacuum=vacuum.Status,pending,
             vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
-            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,tvRoute=TvRoute,
+            state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,tvRoute=TvRoute,tvChecking,
             skydive=File.Exists(SkydiveAlias),canPower=tvEnabled&&CanPower,tv=shown}));
         sendArt=sendPlan=false;
     }
@@ -406,6 +408,15 @@ sealed class SmartHome : IDisposable
         if(!tvEnabled)return;
         if(key=="cancel"){powerRequested=0;return;}
         if(key=="remote"){OpenCompanion(null);return;}
+#if LOCAL_TV
+        if(key=="tv-check"){
+            if(!VisibleHome||history||!TvRoute||busy||Transmitting||now-lastReconnect<1500)return;
+            if(Fresh(latest)&&latest!.status is "on" or "cast")return;
+            lastReconnect=now;powerRequested=0;missedReads=0;
+            ReleaseDriver();
+            _=Operate(null);Refresh();return;
+        }
+#endif
         if(key is not ("back" or "up" or "home" or "left" or "ok" or "right" or "prev" or "down" or "next" or
             "quieter" or "mute" or "louder" or "play" or "youtube" or "ytmusic" or "netflix" or "power" or "confirm-power"))return;
         if(!TvRoute){powerRequested=0;Notice("TV가 연결된 서버 주소를 확인해 주세요.");return;}
@@ -469,17 +480,26 @@ sealed class SmartHome : IDisposable
     async Task Operate(string? key)
     {
         busy=true;
+        tvChecking=key==null;
+        bool connected=false;
         try{
             driver??=new GeuttunTV.Home();
             var (state,sent)=await driver.Run(key);
             if(disposed)return;
+            connected=state.status is "on" or "cast";
             latest=new(true,true,state.status,state.volume,state.muted,DateTimeOffset.Now);
             if(key!=null)Notice(!sent?"TV 변경을 확인하지 못했어요.":key is "quieter" or "louder" or "mute"?"음량 변경을 확인했어요.":"시청용 TV에 전송했어요.");
         }catch(Exception){if(!disposed&&key!=null)Notice("시청용 TV 연결을 확인해 주세요.");}
         finally{
-            busy=false;nextPoll=Environment.TickCount64+4500;
-            if(disposed||!RemoteVisible)ReleaseDriver();
-            else Refresh();
+            busy=tvChecking=false;
+            // Failed Cast readers keep a stale socket or their own long cooldown.
+            // Reopen only for a fresh status read. A key is never queued or replayed.
+            if(key=="power")missedReads=1;
+            else if(connected)missedReads=0;
+            else if(key==null)missedReads=Math.Min(4,missedReads+1);
+            if(!connected||disposed||!RemoteVisible)ReleaseDriver();
+            nextPoll=Environment.TickCount64+(missedReads is >=1 and <=3?1800:4500);
+            if(!disposed&&RemoteVisible)Refresh();
         }
     }
 #endif
