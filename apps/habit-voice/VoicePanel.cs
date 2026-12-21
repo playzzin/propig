@@ -95,7 +95,7 @@ internal sealed class VoicePanel : Form
         level.Height = meter.Height;
         level.Width = 0;
         meter.Controls.Add(level);
-        Line("“스카이다이브 시작”    ·    “스카이다이브 종료”", 184, 36, 18, Color.White);
+        Line("“자비스”로 시작      ·      “자비스 그만”으로 종료", 184, 36, 18, Color.White);
         Line("명령은 PC에서 인식하며 녹음 파일을 남기지 않아요.", 222, 24, 14, muted);
         Line("화면 공유는 Skydive에서 직접 선택하세요.", 247, 24, 14, muted);
         Line("", 280, 50, 14, mint, hint);
@@ -219,7 +219,7 @@ internal sealed class VoicePanel : Form
         var caption = SkydiveStatus.Describe(observed);
         if ((!busy || ready) && !suspended)
         {
-            state.Text = caption;
+            state.Text = ready && observed is 10 or 13 ? "“자비스”라고 불러 주세요" : caption;
             state.ForeColor = observed is 12 or 14 ? Color.FromArgb(255, 206, 124) :
                 observed == 11 ? mint : Color.White;
         }
@@ -310,7 +310,7 @@ internal sealed class VoicePanel : Form
                     listening.Set();
                     lastSound = Environment.TickCount64;
                     Display();
-                    Hint("‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’라고 말하세요.");
+                    Hint("버튼을 누르지 않아도 돼요. 부른 뒤 잠깐 기다려 주세요.");
                     if (!prefs.Armed) Save(prefs with { Armed = true });
                 }),
                 code =>
@@ -321,7 +321,7 @@ internal sealed class VoicePanel : Form
                 () => Post(() =>
                 {
                     if (Environment.TickCount64 - lastHint > 2200)
-                        Hint("명령 미확인 · ‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’로 말하세요.", true);
+                        Hint("잘 못 들었어요. ‘자비스’ 또는 ‘자비스 그만’이라고 말하세요.", true);
                 })));
         }
         catch (OperationCanceledException) when (!wanted || suspended) { }
@@ -370,6 +370,6 @@ internal sealed class VoicePanel : Form
         if (observed is not (11 or 12 or 14) && now - lastSound > 12000 && now - lastHint > 12000)
             Hint("입력이 작거나 없어요. USB 연결과 음소거를 확인하세요.");
         else if (peak > 120 && hint.Text.StartsWith("입력이 작거나", StringComparison.Ordinal))
-            Hint("‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’라고 말하세요.");
+            Hint("부른 뒤 Skydive가 들을 때 원하는 작업을 말하세요.");
     }
 }

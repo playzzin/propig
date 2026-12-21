@@ -68,7 +68,7 @@ static class Check
     {
         Logic().GetAwaiter().GetResult();
         var names = Directory.GetFiles(Path.Combine(root, "samples"), "*.wav").Order().ToArray();
-        if (names.Length != 96 || names.Select(Path.GetFileNameWithoutExtension).ToHashSet().Count != 96) return 5;
+        if (names.Length != 156 || names.Select(Path.GetFileNameWithoutExtension).ToHashSet().Count != 156) return 5;
         var codes = new List<string>();
         foreach (bool usb in new[] { false, true })
         {
@@ -84,7 +84,7 @@ static class Check
                 w.ReadExactly(b, 3200, (int)w.Length);
                 int expected = Path.GetFileName(path).Split('-')[0] switch
                 {
-                    "2" or "26" => 1, "3" or "27" => 2, _ => 0
+                    "2" or "26" or "32" => 1, "3" or "27" or "33" => 2, _ => 0
                 };
                 var got = new List<int>();
                 for (int i = 0; i < b.Length; i += 3200)
