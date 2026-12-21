@@ -10,7 +10,7 @@ internal sealed class VoicePanel : Form
     int observed = 4;
     readonly ComboBox selector = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     readonly Button refresh = new(), run = new();
-    readonly CheckBox resume = new(), follow = new();
+    readonly CheckBox resume = new(), follow = new(), direct = new();
     readonly EventWaitHandle micOn;
     readonly EventWaitHandle listening = new(false, EventResetMode.ManualReset, ProPig.Habits.GeuttunVoiceLink.ReadyName);
     Task<InputSource.Status>? probe;
@@ -23,7 +23,7 @@ internal sealed class VoicePanel : Form
     Settings prefs;
     Capture? capture;
     bool wanted, ready, closing, busy, populating;
-    long nextCheck, lastSound, lastHint;
+    long nextCheck, lastSound, lastHint, holdUntil;
     int failures;
 
     public VoicePanel(string root, EventWaitHandle signal, Settings prefs, bool login, EventWaitHandle micOn)
@@ -33,9 +33,15 @@ internal sealed class VoicePanel : Form
         this.signal = signal;
         this.prefs = prefs;
         status = new(root);
-        actions = new(code => VoiceActions.Send(root, code),
+        actions = new(SendCommand,
             () => { if (wanted && !closing) VoiceActions.ShowDesk(); },
-            text => { if (wanted && !closing) Hint(text, true); });
+            text =>
+            {
+                if (!wanted || closing) return;
+                holdUntil = Environment.TickCount64 + 60000;
+                Hint(text, true);
+            },
+            () => { if (ready && wanted && !closing) ReadyCue.Play(); });
         Text = "그뚠뎃 · PC 음성 대기";
         BackColor = Color.FromArgb(13, 25, 40);
         ForeColor = Color.White;
@@ -96,8 +102,14 @@ internal sealed class VoicePanel : Form
         level.Width = 0;
         meter.Controls.Add(level);
         Line("“자비스”로 시작      ·      “자비스 그만”으로 종료", 184, 36, 18, Color.White);
-        Line("명령은 PC에서 인식하며 녹음 파일을 남기지 않아요.", 222, 24, 14, muted);
-        Line("화면 공유는 Skydive에서 직접 선택하세요.", 247, 24, 14, muted);
+        direct.Text = "“자비스”로 Skydive 음성·화면 공유 바로 시작";
+        direct.Checked = prefs.DirectVoice;
+        Add(direct, 24, 220, 440, 25);
+        Line("켜면 OpenAI에 화면과 음성이 전달되고 사용량이 차감돼요.", 247, 24, 13, muted);
+        direct.CheckedChanged += (_, _) =>
+        {
+            if (!populating) Save(prefs with { DirectVoice = direct.Checked });
+        };
         Line("", 280, 50, 14, mint, hint);
         follow.Text = "그뚠뎃 마이크 키로 음성 대기 켜고 끄기";
         follow.Checked = prefs.FollowMic;
@@ -173,6 +185,15 @@ internal sealed class VoicePanel : Form
         FormClosed += (_, _) => { watch.Dispose(); status.Dispose(); listening.Dispose(); };
     }
 
+    Task<int> SendCommand(int code)
+    {
+        var session = capture;
+        bool Current() => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
+            actions.CanContinue && session != null && capture == session &&
+            InputSource.Check(prefs.Device) == InputSource.Status.Live;
+        return VoiceActions.Send(root, code, Current);
+    }
+
     void Reload()
     {
         var devices = InputSource.List();
@@ -195,6 +216,7 @@ internal sealed class VoicePanel : Form
             populating = true;
             resume.Checked = prefs.Resume;
             follow.Checked = prefs.FollowMic;
+            direct.Checked = prefs.DirectVoice;
             populating = false;
             Hint("설정을 저장하지 못했어요. 자동 대기 등록을 확인하세요.", true);
         }
@@ -310,17 +332,25 @@ internal sealed class VoicePanel : Form
                     listening.Set();
                     lastSound = Environment.TickCount64;
                     Display();
-                    Hint("버튼을 누르지 않아도 돼요. 부른 뒤 잠깐 기다려 주세요.");
+                    Hint(prefs.DirectVoice ? "짧은 준비음이 들리면 바로 원하는 일을 말하세요." :
+                        "입력창이 열리면 Skydive 마이크를 눌러 말하세요.");
                     if (!prefs.Armed) Save(prefs with { Armed = true });
                 }),
                 code =>
                 {
                     if (!prefs.FollowMic || InputSource.Check(id) == InputSource.Status.Live)
-                        Post(() => _ = actions.Submit(code));
+                    {
+                        long at = Environment.TickCount64;
+                        Post(() =>
+                        {
+                            if (code != 2 && Environment.TickCount64 - at > 850) return;
+                            _ = actions.Submit(code == Command.Call && !prefs.DirectVoice ? 1 : code);
+                        });
+                    }
                 },
                 () => Post(() =>
                 {
-                    if (Environment.TickCount64 - lastHint > 2200)
+                    if (Environment.TickCount64 >= holdUntil && Environment.TickCount64 - lastHint > 2200)
                         Hint("잘 못 들었어요. ‘자비스’ 또는 ‘자비스 그만’이라고 말하세요.", true);
                 })));
         }
@@ -367,7 +397,7 @@ internal sealed class VoicePanel : Form
         var peak = Volatile.Read(ref capture.Level);
         level.Width = (int)(meter.Width * Math.Clamp(Math.Sqrt(peak / 32767d) * 1.45, 0, 1));
         if (peak > 120) { lastSound = now; failures = 0; }
-        if (observed is not (11 or 12 or 14) && now - lastSound > 12000 && now - lastHint > 12000)
+        if (now >= holdUntil && observed is not (11 or 12 or 14) && now - lastSound > 12000 && now - lastHint > 12000)
             Hint("입력이 작거나 없어요. USB 연결과 음소거를 확인하세요.");
         else if (peak > 120 && hint.Text.StartsWith("입력이 작거나", StringComparison.Ordinal))
             Hint("부른 뒤 Skydive가 들을 때 원하는 작업을 말하세요.");

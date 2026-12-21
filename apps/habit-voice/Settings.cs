@@ -49,7 +49,8 @@ internal sealed record InputSource(string Id, string Name)
         id is null ? devices.FirstOrDefault() : devices.Find(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 }
 
-internal sealed record Settings(string? Device = null, bool Resume = false, bool Armed = false, bool FollowMic = false)
+internal sealed record Settings(string? Device = null, bool Resume = false, bool Armed = false, bool FollowMic = false,
+    bool DirectVoice = false)
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Label = "GeuttunVoiceWake";

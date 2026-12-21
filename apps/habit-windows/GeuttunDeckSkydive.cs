@@ -39,6 +39,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 {
     internal const string Target = "skydive";
     internal const string BusyTask = "! Skydive에서 이미 작업을 진행 중이에요.";
+    internal const string AlreadyListening = "✓ 이미 듣고 있어요.";
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
     internal const string CheckStop = "! 종료를 확인하지 못했어요. Skydive 상단의 ■ 정지를 확인해 주세요.";
     internal const string CheckStart = "! 음성 작업 시작을 확인하지 못했어요. Skydive의 마이크를 확인해 주세요.";
@@ -53,7 +54,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
     // The deck key toggles. A spoken request always names its desired state.
     internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 40,
-        bool? requested = null)
+        bool? requested = null, Func<SkydiveWindow, bool>? startVoice = null)
     {
         if (Interlocked.Exchange(ref pending, 1) != 0) return "! Skydive 상태를 확인하고 있어요.";
         try
@@ -64,6 +65,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             if (requested == true && before.State == SkydiveState.Task) return BusyTask;
             if (requested == false && before.State == SkydiveState.Open && closeInput != null)
                 return await CloseInput(before);
+            bool direct = requested == true && startVoice != null;
+            if (direct && before.State == SkydiveState.Listening) return AlreadyListening;
             if (requested == before.Working)
                 return before.Working ? "✓ Skydive가 이미 실행 중이에요." : "✓ 이미 음성 작업이 중지됐어요.";
             bool stopping = before.Working;
@@ -77,7 +80,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 var result = coldStart();
                 if (!result.StartsWith('✓')) return result;
             }
-            else
+            else if (!direct || before.State != SkydiveState.Open)
             {
                 long expires = Environment.TickCount64 + 500;
                 bool delivered = before.Taskbar != 0 && await Task.Run(() =>
@@ -88,7 +91,10 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
 
             // Never report a text-only bar as a started voice task, or a transient
             // disappearance of the task host as a stop.
-            SkydiveWindow previous = default;
+            var previous = direct && before.State == SkydiveState.Open ? before : default;
+            bool canPress = direct;
+            uint owner = before.ProcessId;
+            nint bar = before.Bar;
             for (int i = 0; i < attempts; i++)
             {
                 await Task.Delay(125);
@@ -105,6 +111,25 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                     if (same == before && current() && Environment.TickCount64 - first < 900) deckEscape();
                     previous = default;
                     continue;
+                }
+                if (direct)
+                {
+                    if (now.State == SkydiveState.Unknown ||
+                        (owner != 0 && owner != now.ProcessId)) return CheckStart;
+                    if (owner == 0) owner = now.ProcessId;
+                    // Any hint of a live task, even for one reading, permanently
+                    // consumes this gesture. A closed or replaced bar cancels it.
+                    if (now.Working) canPress = false;
+                    if (canPress && bar != 0 && (now.Bar != bar || now.State != SkydiveState.Open))
+                        return CheckStart;
+                    if (bar == 0 && now.State == SkydiveState.Open) bar = now.Bar;
+                    if (canPress && now == previous && now.State == SkydiveState.Open)
+                    {
+                        canPress = false;
+                        if (bar == 0 || bar != now.Handle || owner == 0) return CheckStart;
+                        if (!await Task.Run(() => current() && startVoice!(now))
+                            .WaitAsync(TimeSpan.FromMilliseconds(1450))) return CheckStart;
+                    }
                 }
                 if (now != previous) { previous = now; continue; }
                 if (stopping && now.State is SkydiveState.Open or SkydiveState.Closed)
@@ -127,9 +152,10 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
         async Task<string> CloseInput(SkydiveWindow bar)
         {
             if (closeInput == null || bar != await Observe() || !current()) return CheckStop;
-            if (!await Task.Run(() => closeInput(bar)).WaitAsync(TimeSpan.FromSeconds(1))) return CheckStop;
+            // A timed-out WM_CLOSE can still take effect. Observe without repeating it.
+            await Task.Run(() => closeInput(bar)).WaitAsync(TimeSpan.FromSeconds(1));
             bool hidden = false;
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 20; i++)
             {
                 await Task.Delay(100);
                 var reading = await Observe();

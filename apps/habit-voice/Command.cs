@@ -13,6 +13,8 @@ sealed class Command:IDisposable
      "스카이 시작","스카이 종료","컴퓨터","텔레비전","오늘 날씨","우리 집","음성 비서",
      "자비스","자비스 그만","그만","자비","자비스 처럼","자비스 말고","하지 마","취소","지금 안 돼","<UNK>"]
     """;
+    // A bare local call has its own intent. Never promote a legacy or remote start to a voice gesture.
+    internal const int Call = 3;
     readonly Speech full, wake;
     readonly byte[] ring=new byte[128000];
     int offset;
@@ -51,6 +53,7 @@ sealed class Command:IDisposable
         if(shortText!=null){quietSamples=0;loudest=0;}
         int named=Match(wake,shortText,true,unclear);
         int legacy=Match(full,text,false,unclear);
+        if (named == 1) return legacy == 0 ? Call : 0;
         return named==0 ? legacy : legacy==0 || named==legacy ? named : 0;
     }
 

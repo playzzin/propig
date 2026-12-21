@@ -13,6 +13,9 @@ static class Check
         {
             var inputs = new List<InputSource> { new("camera", "USB"), new("USB2", "USB") };
             var prefs = new Settings("usb2", true, FollowMic: true);
+            Expect(!prefs.DirectVoice && !Settings.Load(directory.FullName).DirectVoice);
+            (prefs with { DirectVoice = true }).Save(directory.FullName, false);
+            Expect(Settings.Load(directory.FullName).DirectVoice);
             Expect(prefs.CanListen(InputSource.Status.Live));
             Expect(!prefs.CanListen(InputSource.Status.Muted) && !prefs.CanListen(InputSource.Status.Different));
             Expect(!prefs.CanListen(InputSource.Status.Missing) && !new Settings().CanListen(InputSource.Status.Live));
@@ -62,6 +65,32 @@ static class Check
         await actions.Submit(1);
         await actions.Submit(2);
         Expect(sent.SequenceEqual([1, 2]) && desk == 1);
+        int cues = 0;
+        sent.Clear();
+        foreach (int result in new[] { 0, 2, 3, 4, 11, 12 })
+        {
+            actions = new VoiceActions(code => { sent.Add(code); return Task.FromResult(result); },
+                () => desk++, _ => { }, () => cues++);
+            await actions.Submit(Command.Call);
+            await actions.Submit(1);
+        }
+        Expect(cues == 1 && desk == 1 && sent.Count == 6 && sent.All(c => c == Command.Call));
+        var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sent.Clear();
+        actions = new VoiceActions(c =>
+        {
+            sent.Add(c);
+            return c == Command.Call ? pending.Task : Task.FromResult(0);
+        }, () => desk++, _ => { }, () => cues++);
+        var call = actions.Submit(Command.Call);
+        Expect(actions.CanContinue);
+        await actions.Submit(2);
+        Expect(!actions.CanContinue);
+        pending.SetResult(0);
+        await call;
+        Expect(sent.SequenceEqual([Command.Call, 2]) && desk == 1 && cues == 1);
+        using var cue = new WaveFileReader(ReadyCue.Build());
+        Expect(cue.TotalTime.TotalMilliseconds == 170);
     }
 
     public static int Verify(string root)
@@ -84,7 +113,7 @@ static class Check
                 w.ReadExactly(b, 3200, (int)w.Length);
                 int expected = Path.GetFileName(path).Split('-')[0] switch
                 {
-                    "2" or "26" or "32" => 1, "3" or "27" or "33" => 2, _ => 0
+                    "32" => Command.Call, "2" or "26" => 1, "3" or "27" or "33" => 2, _ => 0
                 };
                 var got = new List<int>();
                 for (int i = 0; i < b.Length; i += 3200)

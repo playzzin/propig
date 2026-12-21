@@ -11,6 +11,7 @@ internal static class GeuttunDeckSignalChecks
         if (args is ["--xl-signals"])
         {
             ToggleChecks().GetAwaiter().GetResult();
+            VoiceChecks().GetAwaiter().GetResult();
             DesktopLayerChecks.RunSta(FaceChecks);
             return true;
         }
@@ -32,6 +33,13 @@ internal static class GeuttunDeckSignalChecks
             Console.WriteLine("PASS 100 concurrent Skydive and PC microphone status reads.");
             return true;
         }
+        if (args is ["--xl-skydive-mic-capability"])
+        {
+            // Only check the official app's idle bar. Never send input or start a session.
+            Console.WriteLine("Verified idle Skydive mic: " + Task.Run(() => WindowsLaunchMonitor.SkydiveMic(
+                WindowsLaunchMonitor.ReadSkydive())).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult());
+            return true;
+        }
         if (args is not ["--xl-skydive-status"]) return false;
         var current = Task.Run(WindowsLaunchMonitor.ReadSkydive).GetAwaiter().GetResult();
         Console.WriteLine($"Skydive: {current.State}; verified native identity: {current.ProcessId != 0}; taskbar: {current.Taskbar != 0}");
@@ -41,6 +49,76 @@ internal static class GeuttunDeckSignalChecks
     private static void Check(bool ok, string detail)
     {
         if (!ok) throw new InvalidOperationException(detail);
+    }
+
+    private static async Task VoiceChecks()
+    {
+        var idle = new SkydiveWindow(SkydiveState.Closed, 0, 42, 120);
+        var input = new SkydiveWindow(SkydiveState.Open, 123, 42, 120, 123);
+        var live = input.WithCapture(true);
+        var observed = input;
+        int presses = 0, opens = 0;
+        string Open() { opens++; observed = input; return "✓"; }
+        bool Press(SkydiveWindow w) { presses++; observed = live; return w == input; }
+        var controller = new GeuttunDeckSkydive(() => observed, _ => Open() == "✓");
+        Task<string> Call() => controller.Toggle(() => true, Open, 6, true, Press);
+        Check((await Call()).StartsWith('✓') && opens == 0 && presses == 1, "Idle input goes straight to one mic gesture.");
+        Check(await Call() == GeuttunDeckSkydive.AlreadyListening && presses == 1, "Already live must not toggle.");
+        observed = idle;
+        Check((await Call()).StartsWith('✓') && opens == 1 && presses == 2, "Resident host opens then listens once.");
+        observed = new(SkydiveState.Closed);
+        Check((await Call()).StartsWith('✓') && opens == 2 && presses == 3, "Fresh host can start from a verified input.");
+        observed = input;
+        foreach (bool accepted in new[] { false, true })
+        {
+            int count = 0;
+            string result = await controller.Toggle(() => true, Open, 3, true, _ => { count++; return accepted; });
+            Check(result == GeuttunDeckSkydive.CheckStart && count == 1, "No retry after an unconfirmed mic gesture.");
+        }
+        foreach (var changed in new[] { default, idle, live, input with { ProcessId = 21 },
+            input with { Handle = 700, Bar = 700 }, input with { State = SkydiveState.Task } })
+        {
+            int reads = 0;
+            var transient = new GeuttunDeckSkydive(() => ++reads == 3 ? changed : input, _ => true);
+            var result = await transient.Toggle(() => true, Open, 5, true, Press);
+            Check(result == GeuttunDeckSkydive.CheckStart && presses == 3, "Never reuse a changed or interrupted gesture.");
+        }
+        var active = new GeuttunDeckSkydive(() => observed, _ => { observed = live; return true; });
+        observed = idle;
+        Check((await active.Toggle(() => true, Open, 4, true, Press)).StartsWith('✓') && presses == 3,
+            "If the app starts listening itself, leave its microphone alone.");
+        var frames = new List<uint>();
+        bool Frame(uint flags) { frames.Add(flags); return true; }
+        bool current = true;
+        Check(WindowsLaunchMonitor.SingleContact(() => current, Frame, () => { }) &&
+            frames.SequenceEqual([0x10006u, 0x40000u]), "Exactly one contact.");
+        frames.Clear();
+        Check(!WindowsLaunchMonitor.SingleContact(() => current, Frame, () => current = false) &&
+            frames.SequenceEqual([0x10006u, 0x48000u]), "Lost the verified control, cancel contact.");
+        frames.Clear();
+        Check(!WindowsLaunchMonitor.SingleContact(() => current, Frame, () => { }) && frames.Count == 0,
+            "No contact when the controller is not ready.");
+        Check(!WindowsLaunchMonitor.SingleContact(() => true, f => { frames.Add(f); return false; }, () => { }) &&
+            frames.SequenceEqual([0x10006u]), "Never repeat a failed contact.");
+        var icon = new int[30, 30];
+        Check(!WindowsLaunchMonitor.IdleMicShape(icon), "No icon.");
+        for (int i = 5; i <= 24; i++)
+            for (int j = 7; j <= 22; j++)
+                icon[i, j] = 230;
+        Check(!WindowsLaunchMonitor.IdleMicShape(icon), "Never press a stop button.");
+        Array.Clear(icon);
+        for (int i = 5; i <= 24; i++)
+            for (int j = 7; j <= 22; j++)
+                if ((j is 11 or 12 or 17 or 18 && i < 17) ||
+                    (i is 5 or 6 or 16 or 17 && j >= 11 && j <= 18) ||
+                    (i is >= 15 and <= 20 && j is 7 or 8 or 21 or 22) ||
+                    (i is 19 or 20 && j >= 9 && j <= 20) ||
+                    (j is 14 or 15 && i > 20)) icon[i, j] = 230;
+        Check(WindowsLaunchMonitor.IdleMicShape(icon), "Outlined mic with a stem.");
+        icon[3, 3] = 255;
+        Check(!WindowsLaunchMonitor.IdleMicShape(icon), "Unexpected content or coverage near the icon.");
+        Check(!WindowsLaunchMonitor.SkydiveMic(default) && !WindowsLaunchMonitor.SkydiveMic(live),
+            "Never search an unverified, absent or live surface.");
     }
 
     private static async Task ToggleChecks()

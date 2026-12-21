@@ -58,12 +58,20 @@ internal static class GeuttunSkydiveCommand
                     _ => 4
                 };
 
+            if (verb == "--skydive-voice")
+            {
+                // Only the local voice companion speaks this request/response.
+                // No desktop shortcuts, paired phone or watch command opt in.
+                if (!Console.IsInputRedirected || !Console.IsOutputRedirected ||
+                    !ReadGesture("call") || GeuttunVoiceLink.Ready() != true) return 4;
+                return Serialize(true, () => Execute(true, direct: true));
+            }
             if (verb is not ("--skydive-start" or "--skydive-stop")) return 4;
             bool start = verb == "--skydive-start";
             return Serialize(start, () => Execute(start));
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or
-            UnauthorizedAccessException or System.ComponentModel.Win32Exception or COMException)
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or COMException or TimeoutException)
         {
             return 4;
         }
@@ -80,12 +88,35 @@ internal static class GeuttunSkydiveCommand
         finally { guard.ReleaseMutex(); }
     }
 
-    private static int Execute(bool start)
+    private static bool ReadGesture(string expected) =>
+        Task.Run(() => Console.ReadLine()).WaitAsync(TimeSpan.FromMilliseconds(650))
+            .GetAwaiter().GetResult() == expected;
+
+    private static int Execute(bool start, bool direct = false)
     {
         if (!Interactive()) return 4;
+        long deadline = Environment.TickCount64 + 3900;
+        int progress = 15;
+        bool Confirm()
+        {
+            progress = 16;
+            if (!Interactive() || Environment.TickCount64 > deadline) return false;
+            Console.Out.WriteLine("mic?");
+            Console.Out.Flush();
+            return ReadGesture("yes") && Environment.TickCount64 <= deadline &&
+                Interactive() && GeuttunVoiceLink.Ready() == true;
+        }
         var controller = new GeuttunDeckSkydive(WindowsLaunchMonitor.ReadSkydive,
             w => Interactive() && WindowsLaunchMonitor.ActivateSkydive(w),
             closeInput: w => Interactive() && WindowsLaunchMonitor.CloseSkydiveInput(w));
+        bool Speak(SkydiveWindow w)
+        {
+            progress = 17;
+            bool sent = Interactive() && WindowsLaunchMonitor.SkydiveMic(w, Confirm,
+                () => Interactive() && GeuttunVoiceLink.Ready() == true && Environment.TickCount64 < deadline);
+            if (sent) progress = 18;
+            return sent;
+        }
         var result = controller.Toggle(Interactive, () =>
         {
             if (!start || WindowsLaunchMonitor.ReadSkydive().State != SkydiveState.Closed ||
@@ -95,8 +126,9 @@ internal static class GeuttunSkydiveCommand
             launch.ArgumentList.Add(@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive");
             using var app = Process.Start(launch);
             return app == null ? GeuttunDeckSkydive.CheckStart : "✓";
-        }, requested: start).GetAwaiter().GetResult();
+        }, requested: start, startVoice: direct ? Speak : null).GetAwaiter().GetResult();
+        if (result == GeuttunDeckSkydive.AlreadyListening) return 11;
         if (result == GeuttunDeckSkydive.BusyTask) return 12;
-        return result.StartsWith('✓') ? 0 : 2;
+        return result.StartsWith('✓') ? 0 : direct ? progress : 2;
     }
 }
