@@ -35,7 +35,7 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
 // The local key is a single hotkey with the official app shortcut on long press.
 // Do not reinterpret unrelated Ctrl+Shift+Space keys, sequences or other apps.
 internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveWindow, bool> activate,
-    Func<bool>? deckEscape = null)
+    Func<bool>? deckEscape = null, Func<SkydiveWindow, bool>? closeInput = null)
 {
     internal const string Target = "skydive";
     internal const string BusyTask = "! Skydive에서 이미 작업을 진행 중이에요.";
@@ -62,6 +62,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
             if (requested == true && before.State == SkydiveState.Task) return BusyTask;
+            if (requested == false && before.State == SkydiveState.Open && closeInput != null)
+                return await CloseInput(before);
             if (requested == before.Working)
                 return before.Working ? "✓ Skydive가 이미 실행 중이에요." : "✓ 이미 음성 작업이 중지됐어요.";
             bool stopping = before.Working;
@@ -106,7 +108,11 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 }
                 if (now != previous) { previous = now; continue; }
                 if (stopping && now.State is SkydiveState.Open or SkydiveState.Closed)
+                {
+                    if (requested == false && now.State == SkydiveState.Open && closeInput != null)
+                        return now.ProcessId == before.ProcessId ? await CloseInput(now) : CheckStop;
                     return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
+                }
                 if (!stopping && now.State == SkydiveState.Listening &&
                     (before.ProcessId == 0 || before.ProcessId == now.ProcessId))
                     return "✓ Skydive가 듣고 있어요. 다시 누르면 중지해요.";
@@ -115,6 +121,25 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
         }
         catch (TimeoutException) { return "! 음성 상태 확인이 늦어지고 있어요. Skydive 상단을 확인해 주세요."; }
         finally { Volatile.Write(ref pending, 0); }
+
+        // A spoken stop should also dismiss an idle text bar. Never send a
+        // restore to an idle host, nor close a different or newly active session.
+        async Task<string> CloseInput(SkydiveWindow bar)
+        {
+            if (closeInput == null || bar != await Observe() || !current()) return CheckStop;
+            if (!await Task.Run(() => closeInput(bar)).WaitAsync(TimeSpan.FromSeconds(1))) return CheckStop;
+            bool hidden = false;
+            for (int i = 0; i < 12; i++)
+            {
+                await Task.Delay(100);
+                var reading = await Observe();
+                if (!current() || reading.Working || reading.State == SkydiveState.Unknown ||
+                    reading.ProcessId != 0 && reading.ProcessId != bar.ProcessId) return CheckStop;
+                if (reading.State == SkydiveState.Closed && hidden) return "✓ Skydive 입력창까지 닫았어요.";
+                hidden = reading.State == SkydiveState.Closed;
+            }
+            return CheckStop;
+        }
 
         Task<SkydiveWindow> Observe() => Task.Run(read).WaitAsync(TimeSpan.FromMilliseconds(900));
     }
@@ -157,6 +182,19 @@ internal partial class WindowsLaunchMonitor
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
     private static extern nint SkydiveSystemCommand(nint window, uint message, nuint command, nint data,
         uint flags, uint milliseconds, out nuint result);
+
+    internal static bool CloseSkydiveInput(SkydiveWindow expected)
+    {
+        if (expected is not { State: SkydiveState.Open, Bar: not 0, ProcessId: not 0 } ||
+            expected.Bar != expected.Handle || expected.Bar == expected.Taskbar || expected != ReadSkydive())
+            return false;
+        GetWindowThreadProcessId(expected.Bar, out uint owner);
+        if (owner != expected.ProcessId || SkydiveOwner(owner) != true || !IsWindowVisible(expected.Bar) ||
+            IsIconic(expected.Bar)) return false;
+        // Ordinary window close. No key simulation, process termination or consent handling.
+        const uint wmClose = 0x0010, abortIfHung = 2;
+        return SkydiveSystemCommand(expected.Bar, wmClose, 0, 0, abortIfHung, 350, out _) != 0;
+    }
 
     internal static bool ActivateSkydive(SkydiveWindow expected)
     {

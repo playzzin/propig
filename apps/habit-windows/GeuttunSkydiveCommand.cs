@@ -84,7 +84,8 @@ internal static class GeuttunSkydiveCommand
     {
         if (!Interactive()) return 4;
         var controller = new GeuttunDeckSkydive(WindowsLaunchMonitor.ReadSkydive,
-            w => Interactive() && WindowsLaunchMonitor.ActivateSkydive(w));
+            w => Interactive() && WindowsLaunchMonitor.ActivateSkydive(w),
+            closeInput: w => Interactive() && WindowsLaunchMonitor.CloseSkydiveInput(w));
         var result = controller.Toggle(Interactive, () =>
         {
             if (!start || WindowsLaunchMonitor.ReadSkydive().State != SkydiveState.Closed ||

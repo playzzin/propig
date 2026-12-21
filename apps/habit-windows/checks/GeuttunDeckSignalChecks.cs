@@ -113,6 +113,24 @@ internal static class GeuttunDeckSignalChecks
         Check((await controller.Toggle(() => true, Open, requested: false)).StartsWith('!') &&
             opened == 0 && activated == 0, "Unknown voice state never becomes a click.");
         observed = idle;
+        var input = bar with { Bar = bar.Handle };
+        int dismissals = 0, transitions = 0;
+        var spoken = new GeuttunDeckSkydive(() => observed,
+            _ => { transitions++; observed = input; return true; },
+            closeInput: w => { dismissals++; observed = idle; return w == input; });
+        observed = input;
+        Check((await spoken.Toggle(() => true, Open, requested: false)).StartsWith('✓') &&
+            dismissals == 1 && transitions == 0 && observed == idle, "Voice stop closes idle bar without reopening.");
+        observed = task;
+        Check((await spoken.Toggle(() => true, Open, requested: false)).StartsWith('✓') &&
+            dismissals == 2 && transitions == 1 && observed == idle, "Voice stop also dismisses the remaining input.");
+        observed = input;
+        var refused = new GeuttunDeckSkydive(() => observed, _ => true, closeInput: _ => false);
+        Check(await refused.Toggle(() => true, Open, requested: false) == GeuttunDeckSkydive.CheckStop,
+            "Never claim an unconfirmed close.");
+        Check(!WindowsLaunchMonitor.CloseSkydiveInput(default) && !WindowsLaunchMonitor.CloseSkydiveInput(task),
+            "Unknown or active windows cannot be dismissed as idle input.");
+        observed = idle;
         int restored = 0;
         var resident = new GeuttunDeckSkydive(() => observed, w =>
         {
