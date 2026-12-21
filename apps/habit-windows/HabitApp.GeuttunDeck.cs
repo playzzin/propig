@@ -4,7 +4,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
-    private readonly GeuttunDeckAudio deckAudio = new();
+    private readonly GeuttunDeckAudio deckAudio = new() { MicEnabled = GeuttunVoiceLink.OnUnmute };
 
     private GeuttunDeckView CreateIndependentDeck(ProPigWindow owner, string directory, string? uid,
         GeuttunDeckKind kind, Func<bool> current)
@@ -94,7 +94,7 @@ internal sealed partial class HabitApp
             var name = tightest.Name switch { "Claude Code" => "Claude", "Antigravity" => "Gemini", var other => other };
             return GeuttunDeckLiveFace.AiUsage(name, tightest.Remaining);
         }
-        return new(Habits, Todos, Usage, deckAudio.ReadAsync);
+        return new(Habits, Todos, Usage, deckAudio.ReadAsync, GeuttunVoiceLink.Ready);
     }
 
     internal static string PlaceDeckWidget(ProPigWindow target, string? selected, nint host, bool useHostWhenAutomatic = false)

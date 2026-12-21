@@ -1,0 +1,81 @@
+using System.Diagnostics;
+
+// Accessed from the UI context only. A stop supersedes a start, never the reverse.
+internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, Action<string> feedback)
+{
+    int current;
+    long last;
+    int lastCode;
+    bool stopPending;
+
+    public async Task Submit(int code)
+    {
+        if (code is not (1 or 2)) return;
+        if (current != 0)
+        {
+            if (code == 2 && current == 1)
+            {
+                stopPending = true;
+                feedback("시작 확인 후 바로 중지할게요.");
+            }
+            return;
+        }
+        if (lastCode == code && Environment.TickCount64 - last < 1600) return;
+        try
+        {
+            do
+            {
+                current = code;
+                stopPending = false;
+                feedback(code == 1 ? "Skydive 시작 확인 중" : "Skydive 중지 확인 중");
+                int result;
+                try { result = await send(code); }
+                catch (Exception) { result = 4; }
+                lastCode = code;
+                last = Environment.TickCount64;
+                if (stopPending) { code = 2; continue; }
+                feedback(result switch
+                {
+                    0 when code == 1 => "Skydive가 듣고 있어요.",
+                    0 => "Skydive 음성 작업이 멈췄어요.",
+                    3 => "다른 명령을 처리 중이에요. 잠시 후 다시 말씀하세요.",
+                    12 => "이미 진행 중인 Skydive 작업이 있어요.",
+                    2 when code == 2 => "중지 미확인 · Skydive 상단의 정지를 확인하세요.",
+                    2 => "시작 미확인 · Skydive의 마이크를 확인하세요.",
+                    _ => "연결 실패 · Windows 잠금과 그뚠뎃 연결을 확인하세요."
+                });
+                if (code == 1 && result == 0)
+                {
+                    try { showDesk(); }
+                    catch (Exception) { feedback("Skydive 듣는 중 · 제논엣지 창을 열 수 없어요."); }
+                }
+                break;
+            } while (stopPending);
+        }
+        finally { current = 0; }
+    }
+
+    public static async Task<int> Send(string root, int code)
+    {
+        var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
+        string verb = code switch
+        {
+            1 => "--skydive-start", 2 => "--skydive-stop", _ => throw new ArgumentOutOfRangeException(nameof(code))
+        };
+        using var p = Process.Start(new ProcessStartInfo(exe, verb) { UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(exe)! }) ?? throw new IOException();
+        await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(code == 2 ? 17 : 10));
+        return p.ExitCode;
+    }
+
+    public static void ShowDesk()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "XeneonPage56", "Dashboard", "Run", "XeneonDashboard.exe");
+        if (File.Exists(path))
+        {
+            using var hub = Process.Start(new ProcessStartInfo(path, "--roomdesk") { UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(path)! });
+        }
+    }
+}

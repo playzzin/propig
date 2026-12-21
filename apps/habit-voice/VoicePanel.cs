@@ -1,107 +1,375 @@
-using NAudio.Wave;
-using System.Diagnostics;
+using System.Runtime.InteropServices;
 
-sealed class VoicePanel : Form
+internal sealed class VoicePanel : Form
 {
     readonly string root;
-    readonly Label state=new(),hint=new();
-    readonly Button run=new();
-    readonly System.Windows.Forms.Timer watch=new(){Interval=650};
-    WaveInEvent? capture;
-    volatile bool listening;
-    bool transition,executing;
-    long last;
-    public VoicePanel(string root,EventWaitHandle signal){
-        this.root=root;
-        Text="그뚠뎃 · PC 음성 대기";
-        AutoScaleMode=AutoScaleMode.None;
-        float scale=Math.Clamp(DeviceDpi/96f,1.0f,2.0f);
-        int S(int n)=>(int)Math.Round(n*scale);
-        BackColor=Color.FromArgb(13,25,40);ForeColor=Color.White;
-        Font=new Font("Malgun Gothic",11);
-        ClientSize=new Size(S(500),S(466));MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedSingle;
-        StartPosition=FormStartPosition.CenterScreen;
-        var green=Color.FromArgb(129,234,206);var faint=Color.FromArgb(185,205,223);
-        Label Line(int y,string txt,float size,Color c,int height=43,Label? source=null){
-            var label=source??new Label();
-            label.SetBounds(S(20),S(y),S(460),S(height));
-            label.TextAlign=ContentAlignment.MiddleCenter;label.Text=txt;label.Font=new Font("Malgun Gothic",size*1.34f*scale,FontStyle.Bold,GraphicsUnit.Pixel);
-            label.ForeColor=c;Controls.Add(label);return label;
+    readonly EventWaitHandle signal;
+    readonly VoiceActions actions;
+    readonly Label state = new(), hint = new(), micState = new();
+    readonly SkydiveStatus status;
+    int observed = 4;
+    readonly ComboBox selector = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly Button refresh = new(), run = new();
+    readonly CheckBox resume = new(), follow = new();
+    readonly EventWaitHandle micOn;
+    readonly EventWaitHandle listening = new(false, EventResetMode.ManualReset, ProPig.Habits.GeuttunVoiceLink.ReadyName);
+    Task<InputSource.Status>? probe;
+    InputSource.Status? input;
+    long nextProbe;
+    bool suspended;
+    readonly Panel meter = new(), level = new();
+    readonly System.Windows.Forms.Timer watch = new() { Interval = 125 };
+    readonly Color mint = Color.FromArgb(102, 235, 197), muted = Color.FromArgb(175, 194, 212);
+    Settings prefs;
+    Capture? capture;
+    bool wanted, ready, closing, busy, populating;
+    long nextCheck, lastSound, lastHint;
+    int failures;
+
+    public VoicePanel(string root, EventWaitHandle signal, Settings prefs, bool login, EventWaitHandle micOn)
+    {
+        this.root = root;
+        this.micOn = micOn;
+        this.signal = signal;
+        this.prefs = prefs;
+        status = new(root);
+        actions = new(code => VoiceActions.Send(root, code),
+            () => { if (wanted && !closing) VoiceActions.ShowDesk(); },
+            text => { if (wanted && !closing) Hint(text, true); });
+        Text = "그뚠뎃 · PC 음성 대기";
+        BackColor = Color.FromArgb(13, 25, 40);
+        ForeColor = Color.White;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        float scale = Math.Clamp(DeviceDpi / 96f, 1f, 3f);
+        if (Screen.PrimaryScreen is { } screen)
+            scale = Math.Min(scale, Math.Max(.8f, (screen.WorkingArea.Height - 80) / 516f));
+        int S(int n) => (int)Math.Round(n * scale);
+        ClientSize = new(S(488), S(516));
+        Font Face(int n, bool bold = false) => new("Malgun Gothic", S(n),
+            bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        Font = Face(14);
+        void Add(Control c, int x, int y, int w, int h)
+        {
+            c.SetBounds(S(x), S(y), S(w), S(h));
+            Controls.Add(c);
         }
-        Line(15,"그뚠뎃   /   SKYDIVE",11,green);
-        Line(57,"PC 음성 대기 꺼짐",19,Color.White,50,state);
-        Line(112,"“스카이다이브 시작”\n“스카이다이브 종료”",16,green,88);
-        Line(205,"PC에서 기본 마이크로 두 명령을 구분합니다.\n이 대기 창은 음성을 저장하거나 보내지 않습니다.",10.5f,faint,62);
-        Line(269,"화면 공유는 Skydive에서 직접 선택합니다.",10,Color.White,46,hint);
-        run.SetBounds(S(43),S(327),S(414),S(60));run.FlatStyle=FlatStyle.Flat;run.FlatAppearance.BorderSize=0;
-        run.Font=new Font("Malgun Gothic",17*scale,FontStyle.Bold,GraphicsUnit.Pixel);run.BackColor=green;run.ForeColor=BackColor;
-        run.Text="마이크 켜고 명령 듣기";run.Click+=(_,_)=>{if(listening)Stop();else Start();};Controls.Add(run);
-        Line(399,"최소화하면 계속 듣고, 이 창을 닫으면 멈춥니다.",10,faint);
-        watch.Tick+=(_,_)=>{if(signal.WaitOne(0)){WindowState=FormWindowState.Normal;Activate();}};
-        watch.Start();
-        FormClosing+=(_,_)=>Stop();
-        FormClosed+=(_,_)=>watch.Dispose();
+        void Line(string value, int y, int h, int size, Color color, Label? item = null)
+        {
+            var l = item ?? new Label();
+            l.Text = value;
+            l.ForeColor = color;
+            l.Font = Face(size, size > 14);
+            l.TextAlign = ContentAlignment.MiddleLeft;
+            Add(l, 24, y, 440, h);
+        }
+        void ButtonStyle(Button b, string title, Color color)
+        {
+            b.Text = title;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = color;
+            b.Font = Face(b == run ? 17 : 13, true);
+        }
+        Line("그뚠뎃    /    SKYDIVE", 15, 24, 14, mint);
+        micState.TextAlign = ContentAlignment.MiddleRight;
+        micState.ForeColor = muted;
+        micState.Text = "PC 음성 대기 꺼짐";
+        Add(micState, 180, 15, 284, 24);
+        micState.BringToFront();
+        Line("PC 음성 대기 꺼짐", 42, 40, 24, Color.White, state);
+        Line("입력 마이크", 91, 23, 13, muted);
+        selector.AccessibleName = "입력 마이크";
+        selector.BackColor = Color.FromArgb(33, 51, 71);
+        selector.ForeColor = ForeColor;
+        selector.FlatStyle = FlatStyle.Flat;
+        selector.Font = Face(16);
+        Add(selector, 24, 119, 346, 32);
+        ButtonStyle(refresh, "새로고침", Color.FromArgb(39, 60, 79));
+        Add(refresh, 380, 118, 84, 30);
+        meter.BackColor = Color.FromArgb(48, 67, 85);
+        Add(meter, 24, 161, 440, 5);
+        level.BackColor = mint;
+        level.Height = meter.Height;
+        level.Width = 0;
+        meter.Controls.Add(level);
+        Line("“스카이다이브 시작”    ·    “스카이다이브 종료”", 184, 36, 18, Color.White);
+        Line("명령은 PC에서 인식하며 녹음 파일을 남기지 않아요.", 222, 24, 14, muted);
+        Line("화면 공유는 Skydive에서 직접 선택하세요.", 247, 24, 14, muted);
+        Line("", 280, 50, 14, mint, hint);
+        follow.Text = "그뚠뎃 마이크 키로 음성 대기 켜고 끄기";
+        follow.Checked = prefs.FollowMic;
+        Add(follow, 24, 325, 440, 25);
+        follow.CheckedChanged += (_, _) =>
+        {
+            if (!populating) Save(prefs with { FollowMic = follow.Checked });
+        };
+        resume.Text = "처음 켠 뒤 Windows 로그인 시 자동으로 대기";
+        resume.Checked = prefs.Resume;
+        Add(resume, 24, 352, 440, 25);
+        ButtonStyle(run, "PC 마이크 켜기", mint);
+        run.ForeColor = BackColor;
+        Add(run, 24, 383, 440, 52);
+        Line("최소화하면 계속 듣고, 창을 닫으면 지금 대기만 멈춰요.", 447, 24, 13, muted);
+        Line("‘대기 끄기’를 누르면 다음 로그인 때도 켜지지 않아요.", 471, 24, 13, muted);
+        refresh.Click += (_, _) => Reload();
+        selector.SelectionChangeCommitted += (_, _) =>
+        {
+            if (populating || selector.SelectedItem is not InputSource device) return;
+            Save(prefs with { Device = device.Id, Armed = false });
+            UpdateControls();
+        };
+        resume.CheckedChanged += (_, _) =>
+        {
+            if (!populating) Save(prefs with { Resume = resume.Checked, Armed = ready || prefs.Armed });
+        };
+        run.Click += (_, _) =>
+        {
+            if (wanted)
+            {
+                wanted = false;
+                listening.Reset();
+                suspended = false;
+                capture?.Stop();
+                Save(prefs with { Armed = false });
+                if (!prefs.Armed) Hint(prefs.FollowMic ? "대기를 껐어요. 그뚠뎃에서 마이크를 다시 켜면 명령을 들어요." :
+                    "대기와 자동 실행이 꺼졌어요. 다시 켜려면 아래 버튼을 누르세요.");
+                if (capture == null) Idle();
+                UpdateControls();
+            }
+            else if (selector.SelectedItem is InputSource mic)
+            {
+                prefs = prefs with { Device = mic.Id };
+                Arm();
+            }
+        };
+        Shown += (_, _) =>
+        {
+            Reload();
+            if (login)
+            {
+                WindowState = FormWindowState.Minimized;
+                Arm();
+            }
+            watch.Start();
+            _ = Task.Run(() => status.Observe(code =>
+            {
+                if (!IsHandleCreated) return;
+                try { BeginInvoke(() => { if (!closing) { observed = code; Display(); } }); }
+                catch (InvalidOperationException) { }
+            }));
+        };
+        watch.Tick += (_, _) => Tick();
+        FormClosing += (_, _) =>
+        {
+            closing = true;
+            wanted = false;
+            listening.Reset();
+            watch.Stop();
+            capture?.Stop();
+        };
+        FormClosed += (_, _) => { watch.Dispose(); status.Dispose(); listening.Dispose(); };
     }
-    void Stop(){
-        listening=false;
-        if(capture==null)return;
-        run.Enabled=false;
-        try{capture.StopRecording();}catch(Exception){capture.Dispose();capture=null;}
+
+    void Reload()
+    {
+        var devices = InputSource.List();
+        populating = true;
+        selector.Items.Clear();
+        selector.Items.AddRange(devices.ToArray());
+        selector.SelectedItem = InputSource.Pick(devices, prefs.Device);
+        populating = false;
+        Hint(selector.SelectedIndex >= 0 ? "마이크를 켠 뒤 말하면 위의 입력 막대가 움직여요." :
+            "선택한 마이크가 없어요. 연결한 뒤 새로고침하세요.");
+        UpdateControls();
     }
-    async void Start(){
-        if(transition||listening||capture!=null)return;
-        transition=true;run.Enabled=false;state.Text="한국어 인식 준비 중";
-        hint.Text="잠시 기다려 주세요.";
-        Command? model=null;
-        try{
-            model=await Task.Run(()=>new Command(root));
-            if(IsDisposed){model.Dispose();return;}
-            var engine=model;
-            var device=new WaveInEvent{WaveFormat=new WaveFormat(16000,16,1),BufferMilliseconds=100,NumberOfBuffers=8};
-            capture=device;
-            device.DataAvailable+=(_,e)=>{
-                if(!listening)return;
-                try{
-                    long stamp=Environment.TickCount64;
-                    int result=engine.Push(e.Buffer,e.BytesRecorded);
-                    if(result!=0&&listening&&!IsDisposed)
-                        BeginInvoke(()=>{if(capture==device&&Environment.TickCount64-stamp<3000)Execute(result);});
-                }catch(Exception){
-                    listening=false;if(!IsDisposed&&IsHandleCreated)BeginInvoke(Stop);
-                }finally{Array.Clear(e.Buffer);}
-            };
-            device.RecordingStopped+=(_,e)=>{
-                listening=false;device.Dispose();engine.Dispose();
-                if(IsDisposed)return;
-                capture=null;run.Text="마이크 켜고 명령 듣기";run.Enabled=true;
-                Text="그뚠뎃 · PC 음성 대기";state.Text="PC 음성 대기 꺼짐";
-                hint.Text=e.Exception==null?"화면 공유는 Skydive에서 직접 선택합니다.":"기본 마이크를 확인해 주세요.";
-            };
-            listening=true;
-            device.StartRecording();
-            state.Text="PC 음성 대기 중";run.Text="마이크 대기 중지";
-            Text="그뚠뎃 · 마이크 사용 중";hint.Text="다른 소리가 멈춘 뒤 명령을 한 번 말씀하세요.";
-        }catch(Exception){
-            listening=false;capture?.Dispose();capture=null;model?.Dispose();
-            if(!IsDisposed){state.Text="마이크를 열 수 없어요";hint.Text="기본 입력 장치와 한국어 모델을 확인하세요.";}
-        }finally{transition=false;if(!IsDisposed)run.Enabled=true;}
+
+    void Save(Settings next)
+    {
+        try { next.Save(root); prefs = next; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            prefs = Settings.Load(root);
+            populating = true;
+            resume.Checked = prefs.Resume;
+            follow.Checked = prefs.FollowMic;
+            populating = false;
+            Hint("설정을 저장하지 못했어요. 자동 대기 등록을 확인하세요.", true);
+        }
     }
-    async void Execute(int code){
-        long now=Environment.TickCount64;
-        if(!listening||executing||now-last<1600||code is not (1 or 2))return;
-        executing=true;last=now;
-        try{
-            string exe=Path.GetFullPath(Path.Combine(root,"..","VoiceBridge","ProPig.Habits.exe"));
-            string desk=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"XeneonPage56","Dashboard","Run","XeneonDashboard.exe");
-            hint.Text=code==1?"스카이다이브를 여는 중":"스카이다이브 작업을 멈추는 중";
-            using var p=Process.Start(new ProcessStartInfo(exe,code==1?"--skydive-start":"--skydive-stop"){UseShellExecute=false});
-            if(p==null)throw new IOException();
-            await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            if(IsDisposed||!listening)return;
-            if(p.ExitCode!=0){hint.Text="작업 상태를 확인할 수 없어요. Skydive를 확인하세요.";return;}
-            hint.Text=code==1?"Skydive 음성 작업 중":"Skydive 음성 작업이 중지됐어요.";
-            if(code==1&&File.Exists(desk)){using var hub=Process.Start(new ProcessStartInfo(desk,"--roomdesk"){UseShellExecute=false});}
-        }catch(Exception){if(!IsDisposed)hint.Text="그뚠뎃 음성 연결을 확인해 주세요.";}
-        finally{executing=false;}
+
+    void Hint(string text, bool stamp = false)
+    {
+        hint.Text = stamp ? $"{DateTime.Now:HH:mm:ss}   {text}" : text;
+        lastHint = Environment.TickCount64;
+    }
+
+    void UpdateControls()
+    {
+        follow.Enabled = refresh.Enabled = selector.Enabled = !wanted && !busy;
+        run.Enabled = wanted || (!busy && selector.SelectedIndex >= 0);
+        run.Text = wanted ? "대기 끄기" : "음성 대기 켜기";
+        run.BackColor = wanted ? Color.FromArgb(247, 198, 128) : mint;
+    }
+
+    void Display()
+    {
+        var caption = SkydiveStatus.Describe(observed);
+        if ((!busy || ready) && !suspended)
+        {
+            state.Text = caption;
+            state.ForeColor = observed is 12 or 14 ? Color.FromArgb(255, 206, 124) :
+                observed == 11 ? mint : Color.White;
+        }
+        micState.ForeColor = ready ? mint : muted;
+        micState.Text = (ready ? "● PC 대기 켜짐" : "PC 대기 꺼짐") +
+            (observed is 11 or 14 ? "    ·    Skydive 마이크 켜짐" : "");
+        Text = "그뚠뎃 · " + caption + (ready ? " · PC 대기 켜짐" : " · PC 대기 꺼짐");
+    }
+
+    void Idle()
+    {
+        ready = false;
+        level.Width = 0;
+        Display();
+    }
+
+    void Arm()
+    {
+        wanted = true;
+        failures = 0;
+        input = null;
+        probe = null;
+        nextProbe = nextCheck = 0;
+        UpdateControls();
+        if (prefs.FollowMic) CheckMic(Environment.TickCount64);
+        else Start();
+    }
+
+    void CheckMic(long now)
+    {
+        if (probe is { IsCompleted: true } result)
+        {
+            probe = null;
+            var next = result.IsCompletedSuccessfully ? result.Result : InputSource.Status.Missing;
+            if (next != input)
+            {
+                input = next;
+                suspended = !prefs.CanListen(next);
+                if (suspended)
+                {
+                    listening.Reset();
+                    capture?.Stop();
+                    Idle();
+                    state.Text = next == InputSource.Status.Muted ? "마이크 음소거" : "지정 마이크 연결 대기";
+                    Hint(next == InputSource.Status.Muted ? "그뚠뎃 마이크를 켜면 다시 명령을 들어요." :
+                        "선택한 마이크를 Windows 기본 입력으로 연결해 주세요.");
+                }
+                else nextCheck = 0;
+            }
+        }
+        if (probe == null && now >= nextProbe)
+        {
+            var id = prefs.Device;
+            probe = Task.Run(() => InputSource.Check(id));
+            nextProbe = now + 500;
+        }
+    }
+
+    async void Start()
+    {
+        if (closing || !wanted || busy || prefs.Device is not string id) return;
+        if (selector.SelectedIndex < 0) Reload();
+        if (selector.SelectedIndex < 0)
+        {
+            state.Text = "지정 마이크 연결 대기";
+            Hint("같은 마이크를 연결하면 다시 시작해요.");
+            nextCheck = Environment.TickCount64 + 5000;
+            UpdateControls();
+            return;
+        }
+        busy = true;
+        state.Text = "음성 인식 준비 중";
+        UpdateControls();
+        Hint("지정 마이크와 한국어 인식기를 확인하고 있어요.");
+        var session = capture = new Capture();
+        void Post(Action action)
+        {
+            if (!IsHandleCreated) return;
+            try { BeginInvoke(() => { if (!closing && wanted && !suspended && capture == session) action(); }); }
+            catch (InvalidOperationException) { }
+        }
+        try
+        {
+            await Task.Run(() => session.Listen(root, id,
+                () => Post(() =>
+                {
+                    ready = true;
+                    listening.Set();
+                    lastSound = Environment.TickCount64;
+                    Display();
+                    Hint("‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’라고 말하세요.");
+                    if (!prefs.Armed) Save(prefs with { Armed = true });
+                }),
+                code =>
+                {
+                    if (!prefs.FollowMic || InputSource.Check(id) == InputSource.Status.Live)
+                        Post(() => _ = actions.Submit(code));
+                },
+                () => Post(() =>
+                {
+                    if (Environment.TickCount64 - lastHint > 2200)
+                        Hint("명령 미확인 · ‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’로 말하세요.", true);
+                })));
+        }
+        catch (OperationCanceledException) when (!wanted || suspended) { }
+        catch (Exception e)
+        {
+            if (wanted && !closing && !suspended)
+            {
+                Idle();
+                Reload();
+                bool missing = selector.SelectedIndex < 0;
+                bool recoverable = e is COMException or IOException or TimeoutException or
+                    System.Threading.Channels.ChannelClosedException;
+                wanted = missing || (recoverable && ++failures <= 2);
+                state.Text = wanted ? "마이크 재연결 대기" : "음성 대기를 시작할 수 없어요";
+                Hint(missing ? "같은 마이크를 연결하면 다시 시작해요." :
+                    wanted ? "입력이 끊겼어요. 같은 장치만 다시 확인해요." :
+                    "Windows 마이크 권한과 한국어 모델을 확인하세요.", true);
+                nextCheck = Environment.TickCount64 + 5000;
+            }
+        }
+        finally
+        {
+            busy = ready = false;
+            capture = null;
+            if (!closing)
+            {
+                listening.Reset();
+                if (!wanted) Idle();
+                UpdateControls();
+            }
+        }
+    }
+
+    void Tick()
+    {
+        if (signal.WaitOne(0)) { WindowState = FormWindowState.Normal; Activate(); }
+        long now = Environment.TickCount64;
+        if (micOn.WaitOne(0) && !wanted && prefs.FollowMic && prefs.Device != null) Arm();
+        if (wanted && prefs.FollowMic) CheckMic(now);
+        if (wanted && !busy && now >= nextCheck &&
+            (!prefs.FollowMic || input == InputSource.Status.Live)) Start();
+        if (!ready || capture == null) return;
+        var peak = Volatile.Read(ref capture.Level);
+        level.Width = (int)(meter.Width * Math.Clamp(Math.Sqrt(peak / 32767d) * 1.45, 0, 1));
+        if (peak > 120) { lastSound = now; failures = 0; }
+        if (observed is not (11 or 12 or 14) && now - lastSound > 12000 && now - lastHint > 12000)
+            Hint("입력이 작거나 없어요. USB 연결과 음소거를 확인하세요.");
+        else if (peak > 120 && hint.Text.StartsWith("입력이 작거나", StringComparison.Ordinal))
+            Hint("‘스카이다이브 시작’ 또는 ‘스카이다이브 종료’라고 말하세요.");
     }
 }

@@ -60,6 +60,12 @@ internal static class GeuttunDeckSignalChecks
             host.WithTaskOverlay(500, 43).State == SkydiveState.Unknown,
             "Multiple same-owner monitor overlays must be stable in either order. Reject a different owner.");
         var task = host.WithCapture(true);
+        Check(task.DisplayState == SkydiveState.Task && task.State == SkydiveState.Listening &&
+            GeuttunSkydiveCommand.Reading(task) == 14 && GeuttunSkydiveCommand.Reading(task.WithCapture(false)) == 12 &&
+            GeuttunSkydiveCommand.Reading(bar.WithCapture(true)) == 11 &&
+            GeuttunSkydiveCommand.Reading(bar) == 13 && GeuttunSkydiveCommand.Reading(idle) == 10 &&
+            GeuttunSkydiveCommand.Reading(default) == 4,
+            "A live mic never hides visible work, nor does an idle input bar imply work.");
         Check(bar.WithCapture(true).Working && idle.WithCapture(true).Working &&
             bar.WithCapture(null).State == SkydiveState.Unknown, "An open mic must never look idle.");
         var observed = idle;
@@ -78,9 +84,49 @@ internal static class GeuttunDeckSignalChecks
         observed = task;
         Check((await controller.Toggle(() => true, Open, requested: true)).StartsWith('✓') &&
             opened == 0 && activated == 0, "A repeated voice start must leave the task alone.");
+        observed = host;
+        Check(await controller.Toggle(() => true, Open, requested: true) == GeuttunDeckSkydive.BusyTask &&
+            opened == 0 && activated == 0, "A task overlay without a live microphone is not listening.");
+        var gateName = @"Local\Geuttun.Check." + Guid.NewGuid();
+        using (var entered = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        {
+            var starting = Task.Run(() => GeuttunSkydiveCommand.Serialize(true, () =>
+            {
+                entered.Set();
+                return release.Wait(5000) ? 0 : 4;
+            }, gateName));
+            Check(entered.Wait(3000), "Start acquires the command lock.");
+            try
+            {
+                Check(GeuttunSkydiveCommand.Serialize(true, () => 1, gateName) == 3,
+                    "A concurrent start must not queue.");
+                var stopping = Task.Run(() => GeuttunSkydiveCommand.Serialize(false, () => 2, gateName));
+                await Task.Delay(80);
+                Check(!stopping.IsCompleted, "A concurrent stop waits for the start.");
+                release.Set();
+                Check(await starting == 0 && await stopping == 2, "A queued stop runs once.");
+            }
+            finally { release.Set(); }
+        }
         observed = default;
         Check((await controller.Toggle(() => true, Open, requested: false)).StartsWith('!') &&
             opened == 0 && activated == 0, "Unknown voice state never becomes a click.");
+        observed = idle;
+        int restored = 0;
+        var resident = new GeuttunDeckSkydive(() => observed, w =>
+        {
+            restored++;
+            if (w != idle) return false;
+            observed = task;
+            return true;
+        });
+        Check((await resident.Toggle(() => true, Open, requested: true)).StartsWith('✓') &&
+            restored == 1 && opened == 0, "A closed bar with a verified resident host uses Restore once.");
+        observed = idle;
+        var blocked = new GeuttunDeckSkydive(() => observed, _ => false);
+        Check(await blocked.Toggle(() => true, Open, requested: true) == GeuttunDeckSkydive.CheckStart &&
+            opened == 0, "Do not fall through to a second launch after an unconfirmed restore.");
         observed = idle;
         var first = controller.Toggle(() => true, Open);
         Check((await controller.Toggle(() => true, Open)).StartsWith('!'), "Ignore simultaneous taps.");
@@ -170,6 +216,14 @@ internal static class GeuttunDeckSignalChecks
                 Check(art != null && seen.Add(art) && AutomationProperties.GetName(button).Contains(reading.Spoken),
                     "Each state needs its own portrait and accessible name.");
             }
+            var micSignal = new GeuttunDeckSignal(true, originalArt);
+            micSignal.Show(GeuttunSignal.Listening);
+            var micGrid = (Grid)((Border)micSignal.Tile).Child;
+            Check(((TextBlock)((Border)micGrid.Children[1]).Child).Text == "음성 대기",
+                "The mic key separates speech readiness from hardware unmute.");
+            micSignal.Show(GeuttunSignal.Open);
+            Check(((TextBlock)((Border)micGrid.Children[1]).Child).Text == "마이크만",
+                "An unmuted microphone without the voice companion must not claim readiness.");
             int reads = 0;
             using var sampler = new GeuttunDeckLiveSampler(() => true, () => {}, sources: new(() => null, () => null, () => null))
             {

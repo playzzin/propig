@@ -8,7 +8,13 @@ sealed class Speech:IDisposable
     [DllImport(D)] static extern IntPtr vosk_model_new([MarshalAs(UnmanagedType.LPUTF8Str)]string file);
     [DllImport(D)] static extern IntPtr vosk_recognizer_new_grm(IntPtr model,float rate,[MarshalAs(UnmanagedType.LPUTF8Str)]string words);
     [DllImport(D)] static extern void vosk_model_free(IntPtr model);
-    [DllImport(D)] static extern IntPtr vosk_recognizer_new(IntPtr model,float rate);
+    // Give the verification pass acoustic competitors for both the product
+    // and the verb. Only an exact match to the first pass can trigger an action.
+    const string VerificationGrammar = """
+    ["SKYDIVE 시작","SKYDIVE 종료","스카이다이빙 시작","스카이다이빙 종료","스카이","하이파이브","아이",
+     "시작","종료","정지","시작 하지 마","종료 하지 마","시작 말고","종료 말고","컴퓨터","열어",
+     "꺼 줘","켜 줘","취소","실행","중지","음성 비서","<UNK>"]
+    """;
     [DllImport(D)] static extern void vosk_recognizer_free(IntPtr rec);
     [DllImport(D)] static extern int vosk_recognizer_accept_waveform(IntPtr rec,byte[] buf,int size);
     [DllImport(D)] static extern IntPtr vosk_recognizer_final_result(IntPtr rec);
@@ -23,13 +29,12 @@ sealed class Speech:IDisposable
         if(rec==0){Dispose();throw new InvalidDataException();}
         vosk_recognizer_set_words(rec,1);
     }
-    internal bool ConfirmPrefix(byte[] buffer,int len){
-        if(verifier==0)verifier=vosk_recognizer_new(m,16000);
+    internal bool Confirm(byte[] buffer,int len,string expected){
+        if(verifier==0)verifier=vosk_recognizer_new_grm(m,16000,VerificationGrammar);
         if(verifier==0||vosk_recognizer_accept_waveform(verifier,buffer,len)<0)return false;
         using var doc=JsonDocument.Parse(Marshal.PtrToStringUTF8(vosk_recognizer_final_result(verifier))!);
         string? text=doc.RootElement.GetProperty("text").GetString();
-        return text!=null&&(text.StartsWith("SKYDIVE ",StringComparison.Ordinal)||
-            text.StartsWith("스카이 다이브 ",StringComparison.Ordinal)||text.StartsWith("SKY DIVE ",StringComparison.Ordinal));
+        return string.Equals(text, expected, StringComparison.Ordinal);
     }
     internal string? Read(byte[] data,int len,bool final=false){
         var status=vosk_recognizer_accept_waveform(rec,data,len);

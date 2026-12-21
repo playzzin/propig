@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><RuntimeIdentifier>win-x64</RuntimeIdentifier>
  <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><UseWindowsForms>true</UseWindowsForms><OutputType>WinExe</OutputType><NuGetAudit>false</NuGetAudit><DefaultItemExcludes>$(DefaultItemExcludes);Run/**;vosk-model-small-ko-0.22/**</DefaultItemExcludes></PropertyGroup>
- <ItemGroup><PackageReference Include="Vosk" Version="0.3.38"/><PackageReference Include="NAudio.WinMM" Version="2.2.1"/></ItemGroup>
+ <ItemGroup>
+   <Compile Include="../habit-windows/GeuttunVoiceLink.cs" Link="GeuttunVoiceLink.cs" Condition="Exists('../habit-windows/GeuttunVoiceLink.cs')" />
+   <PackageReference Include="Vosk" Version="0.3.38" />
+   <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
+ </ItemGroup>
 </Project>

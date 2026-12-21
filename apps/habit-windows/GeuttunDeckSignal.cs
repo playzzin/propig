@@ -49,8 +49,8 @@ internal sealed class GeuttunDeckSignal
         var (art, label, accent) = value switch
         {
             GeuttunSignal.Active => ("geuttun-cheer", microphone ? "켜짐" : "작업 중", Mint),
-            GeuttunSignal.Listening => ("geuttun-cheer", "듣는 중", Mint),
-            GeuttunSignal.Open => ("geuttun-wave", "대기", Lilac),
+            GeuttunSignal.Listening => ("geuttun-cheer", microphone ? "음성 대기" : "듣는 중", Mint),
+            GeuttunSignal.Open => ("geuttun-wave", microphone ? "마이크만" : "대기", Lilac),
             GeuttunSignal.Off => ("geuttun-rest", "꺼짐", microphone ? Coral : Silver),
             _ => ("geuttun-think", "미확인", Silver)
         };

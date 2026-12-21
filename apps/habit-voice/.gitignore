@@ -4,4 +4,5 @@
 /samples/
 /vosk-model-*/
 /verified.txt
+/voice-settings.json*
 *.zip

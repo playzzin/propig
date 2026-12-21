@@ -19,6 +19,7 @@ internal sealed partial class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEnd
     // Only one operation per target may have a native call in flight, even after a timeout.
     private readonly SemaphoreSlim speaker = new(1, 1), mic = new(1, 1);
 
+    internal Action? MicEnabled { get; init; }
     internal GeuttunDeckAudio() : this(CoreAudioEndpoint.Open) { }
 
     internal static string? Name(string target) => target switch
@@ -112,7 +113,9 @@ internal sealed partial class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEnd
                 failure = $"! {name} 상태를 바꾸지 못했습니다.";
                 endpoint.SetMute(muted);
                 failure = $"! {name} 상태 변경을 확인하지 못했습니다.";
-                return endpoint.GetMute() == muted ? $"✓ {name}를 {(muted ? "껐습니다" : "켰습니다")}." : failure;
+                if (endpoint.GetMute() != muted) return failure;
+                if (target == "mic" && !muted) MicEnabled?.Invoke();
+                return $"✓ {name}를 {(muted ? "껐습니다" : "켰습니다")}.";
             }
             catch (Exception error) when (EndpointError(error)) { return failure; }
             finally { gate.Release(); }

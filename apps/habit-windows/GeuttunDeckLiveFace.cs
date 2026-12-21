@@ -223,6 +223,10 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         "volume-up" or "volume-down" => volume ?? new("미확인","음량 미확인"),
         "clock" => clock, "calendar" => calendar, "system" => usage,
         "habit-daily" => habits, "todo" => todos, "usage" => ai,
+        "mic" when targets.Contains(target) && audio.GetValueOrDefault(target).State == GeuttunDeckAudioState.On
+            && sources?.VoiceReady?.Invoke() is bool ready => ready
+                ? new("마이크\n음성 대기", "마이크 켜짐, 스카이다이브 명령 대기 중", GeuttunSignal.Listening)
+                : new("마이크\n마이크만", "마이크 켜짐, 음성 대기 꺼짐", GeuttunSignal.Open),
         "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
         GeuttunDeckSkydive.Target => GeuttunDeckLiveFace.Skydive(skydive),
         _ => null
@@ -314,7 +318,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         if (sources is not { } read) return;
         if (targets.Contains(GeuttunDeckSkydive.Target))
         {
-            skydive = skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result.State : SkydiveState.Unknown;
+            skydive = skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result.DisplayState : SkydiveState.Unknown;
             if (skydiveRead is not { IsCompleted: false }) skydiveRead = Task.Run(ReadSkydive);
         }
         if (read.Audio is { } readAudio)
@@ -359,4 +363,4 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 // Audio schedules an endpoint read on the MTA and returns Unavailable when it cannot confirm the state.
 internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
     Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage,
-    Func<string, Task<GeuttunDeckAudioState>>? Audio = null);
+    Func<string, Task<GeuttunDeckAudioState>>? Audio = null, Func<bool?>? VoiceReady = null);

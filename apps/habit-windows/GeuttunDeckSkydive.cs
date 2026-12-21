@@ -7,9 +7,13 @@ namespace ProPig.Habits;
 internal enum SkydiveState { Unknown, Closed, Open, Task, Listening }
 
 internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 0, uint ProcessId = 0, nint Taskbar = 0,
-    nint Bar = 0)
+    nint Bar = 0, bool TaskDuringCapture = false)
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
+    // The task overlay and live audio can coexist. Keep the actual microphone
+    // bit for command confirmation, but give the task priority on both displays.
+    internal SkydiveState DisplayState => TaskDuringCapture && State == SkydiveState.Listening
+        ? SkydiveState.Task : State;
 
     // A single Skydive session can put an overlay on each monitor. Their
     // z-order changes with focus. Never use an overlay as an action target.
@@ -20,7 +24,9 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
 
     internal SkydiveWindow WithCapture(bool? active) => active switch
     {
-        true when ProcessId != 0 => this with { State = SkydiveState.Listening },
+        true when ProcessId != 0 => this with { State = SkydiveState.Listening,
+            TaskDuringCapture = State == SkydiveState.Task || TaskDuringCapture },
+        false when TaskDuringCapture => this with { State = SkydiveState.Task, TaskDuringCapture = false },
         false => this,
         _ => default
     };
@@ -32,6 +38,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     Func<bool>? deckEscape = null)
 {
     internal const string Target = "skydive";
+    internal const string BusyTask = "! Skydive에서 이미 작업을 진행 중이에요.";
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
     internal const string CheckStop = "! 종료를 확인하지 못했어요. Skydive 상단의 ■ 정지를 확인해 주세요.";
     internal const string CheckStart = "! 음성 작업 시작을 확인하지 못했어요. Skydive의 마이크를 확인해 주세요.";
@@ -54,12 +61,16 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             var before = await Observe();
             if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
+            if (requested == true && before.State == SkydiveState.Task) return BusyTask;
             if (requested == before.Working)
                 return before.Working ? "✓ Skydive가 이미 실행 중이에요." : "✓ 이미 음성 작업이 중지됐어요.";
             bool stopping = before.Working;
             // The global shortcut opens a closed bar but switches focus to the
             // text field if it is already open. Never send a second toggle.
-            if (before.State == SkydiveState.Closed)
+            // With a resident Windows host the AppsFolder launcher may simply
+            // hand off and exit. Use the verified taskbar control once instead.
+            bool resident = requested == true && before.Taskbar != 0 && before.ProcessId != 0;
+            if (before.State == SkydiveState.Closed && !resident)
             {
                 var result = coldStart();
                 if (!result.StartsWith('✓')) return result;
@@ -149,12 +160,13 @@ internal partial class WindowsLaunchMonitor
 
     internal static bool ActivateSkydive(SkydiveWindow expected)
     {
-        if (expected is not { Taskbar: not 0, ProcessId: not 0, Bar: not 0 } || !IsIconic(expected.Taskbar)) return false;
+        if (expected is not { Taskbar: not 0, ProcessId: not 0 } || !IsIconic(expected.Taskbar)) return false;
+        if (expected.Bar == 0 && expected.State != SkydiveState.Closed) return false;
         // Invoke the system menu's Restore command once. Do not set foreground
         // on the minimized host or launch a second process.
         var host = ReadSkydive();
         if (host != expected) return false;
-        if (!IsWindowVisible(host.Bar) || !IsIconic(host.Taskbar)) return false;
+        if ((host.Bar != 0 && !IsWindowVisible(host.Bar)) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;
         const uint wmSysCommand = 0x0112, scRestore = 0xf120, abortIfHung = 2;

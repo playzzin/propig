@@ -34,13 +34,23 @@ internal static class GeuttunDeckAudioKeysChecks
     {
         var speaker = new Endpoint();
         var mic = new Endpoint { Muted = true };
-        var audio = new GeuttunDeckAudio(target => target == "speaker" ? speaker : mic);
+        int unmuteEvents = 0;
+        var audio = new GeuttunDeckAudio(target => target == "speaker" ? speaker : mic)
+        {
+            MicEnabled = () => unmuteEvents++
+        };
         Check(audio.Toggle("speaker", () => true) == "✓ 스피커를 껐습니다." && speaker.Muted && speaker.Reads == 2 && speaker.Writes == 1,
             "Turning off a speaker reads both before and after writing.");
         Check(audio.Toggle("mic", () => true) == "✓ 마이크를 켰습니다." && !mic.Muted && mic.Reads == 2 && mic.Writes == 1,
             "Turning on a microphone reads back the unmuted state.");
         Check(Read(audio, "speaker") == GeuttunDeckAudioState.Muted && Read(audio, "mic") == GeuttunDeckAudioState.On,
             "Endpoint reads report both confirmed states.");
+        Check(unmuteEvents == 1, "Only a confirmed mic unmute notifies the opt-in companion.");
+        audio.Toggle("mic", () => true);
+        audio.Toggle("mic", () => false);
+        Check(mic.Muted && unmuteEvents == 1, "A mute or cancelled key must never start a listener.");
+        audio.Toggle("mic", () => true);
+        Check(!mic.Muted && unmuteEvents == 2, "The next explicit unmute enables listening again.");
 
         var missing = new GeuttunDeckAudio(_ => null);
         Check(Read(missing, "mic") == GeuttunDeckAudioState.Unavailable &&
