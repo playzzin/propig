@@ -5,6 +5,8 @@ static class Program
     {
         string root = Directory.GetParent(AppContext.BaseDirectory.TrimEnd('\\'))!.FullName;
         if (args is ["--verify"]) return Check.Verify(root);
+        if (args is ["--check-jarvis"]) return Check.VerifyLocal(root);
+        if (args is ["--check-link"]) return VoiceActions.Probe(root).GetAwaiter().GetResult();
         var settings = Settings.Load(root);
         if (args is ["--check-input"])
             return settings.Device != null && InputSource.Pick(InputSource.List(), settings.Device) != null ? 0 : 5;

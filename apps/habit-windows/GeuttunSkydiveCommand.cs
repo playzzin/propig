@@ -58,6 +58,19 @@ internal static class GeuttunSkydiveCommand
                     _ => 4
                 };
 
+            if (verb == "--skydive-probe")
+            {
+                // Separate wire words and no Execute() call. No activation, tap,
+                // opening the mic, or changing desktop focus in a diagnostic.
+                if (!Console.IsInputRedirected || !Console.IsOutputRedirected || !ReadGesture("probe")) return 40;
+                var reply = Task.Run(() => Console.ReadLine());
+                var idle = WindowsLaunchMonitor.ReadSkydive();
+                if (!WindowsLaunchMonitor.SkydiveMic(idle)) return 41;
+                Console.Out.WriteLine("probe?");
+                Console.Out.Flush();
+                if (reply.WaitAsync(TimeSpan.FromMilliseconds(650)).GetAwaiter().GetResult() != "present") return 42;
+                return WindowsLaunchMonitor.SkydiveMic(idle) ? 0 : 43;
+            }
             if (verb == "--skydive-voice")
             {
                 // Only the local voice companion speaks this request/response.
@@ -119,7 +132,8 @@ internal static class GeuttunSkydiveCommand
         {
             progress = 17;
             bool sent = Interactive() && WindowsLaunchMonitor.SkydiveMic(w, Confirm,
-                () => Interactive() && GeuttunVoiceLink.Ready() == true && Environment.TickCount64 < deadline);
+                () => Interactive() && GeuttunVoiceLink.Ready() == true && Environment.TickCount64 < deadline,
+                stage => progress = stage);
             if (sent) progress = 18;
             return sent;
         }

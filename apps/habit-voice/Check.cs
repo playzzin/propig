@@ -5,6 +5,20 @@ static class Check
     static async Task Logic()
     {
         static void Expect(bool ok) { if (!ok) throw new InvalidDataException(); }
+        var local = new Settings(LocalJarvis: true, DirectVoice: true);
+        Expect(JarvisRoute.Resolve(Command.Call, local, false) == JarvisRoute.Local);
+        Expect(JarvisRoute.Resolve(1, local, false) == Command.Call);
+        Expect(JarvisRoute.Resolve(1, local with { DirectVoice = false }, false) == 1);
+        Expect(JarvisRoute.Resolve(Command.Call, new Settings(), false) == 1);
+        Expect(JarvisRoute.Resolve(1, local, true) == 0 && JarvisRoute.Resolve(2, local, true) == 2);
+        Expect(JarvisRoute.Resolve(Command.Call, local, true) == 0);
+        Expect(JarvisConversation.ForPlayback("네.") == "네.");
+        Expect(!JarvisConversation.ForPlayback("스카이 다이브 시작").Contains("시작"));
+        Expect(!JarvisConversation.ForPlayback("자비스 그만").Contains("그만"));
+        Expect(!JarvisConversation.ForPlayback("SkyDive 시작").Contains("시작"));
+        using var silence = new JarvisTurn();
+        for (int i = 0; i < 81; i++) Expect(silence.Add(new byte[3200]) == null);
+        Expect(silence.Finished);
         Expect(SkydiveStatus.Describe(12) == SkydiveStatus.Describe(14));
         Expect(SkydiveStatus.Describe(14).Contains("작업 중"));
         Expect(new[] { 4, 10, 11, 12, 13 }.Select(SkydiveStatus.Describe).Distinct().Count() == 5);
@@ -67,14 +81,14 @@ static class Check
         Expect(sent.SequenceEqual([1, 2]) && desk == 1);
         int cues = 0;
         sent.Clear();
-        foreach (int result in new[] { 0, 2, 3, 4, 11, 12 })
+        foreach (int result in new[] { 0, 2, 3, 4, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22 })
         {
             actions = new VoiceActions(code => { sent.Add(code); return Task.FromResult(result); },
                 () => desk++, _ => { }, () => cues++);
             await actions.Submit(Command.Call);
             await actions.Submit(1);
         }
-        Expect(cues == 1 && desk == 1 && sent.Count == 6 && sent.All(c => c == Command.Call));
+        Expect(cues == 1 && desk == 1 && sent.Count == 14 && sent.All(c => c == Command.Call));
         var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         sent.Clear();
         actions = new VoiceActions(c =>
@@ -104,8 +118,49 @@ static class Check
         output.GetStringBuilder().Clear();
         await VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 - 1);
         Expect(output.ToString().Trim() == "no");
+        output.GetStringBuilder().Clear();
+        await VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 + 4000, true);
+        Expect(output.ToString().Length == 0);
+        await VoiceActions.AnswerGesture(Task.FromResult<string?>("probe?"), output, () => true,
+            Environment.TickCount64 + 4000);
+        Expect(output.ToString().Length == 0);
+        await VoiceActions.AnswerGesture(Task.FromResult<string?>("probe?"), output, () => true,
+            Environment.TickCount64 + 4000, true);
+        Expect(output.ToString().Trim() == "present");
         using var cue = new WaveFileReader(ReadyCue.Build());
         Expect(cue.TotalTime.TotalMilliseconds == 170);
+    }
+
+    // Fixed synthetic question, no speaker playback, microphone, or screen actions.
+    public static int VerifyLocal(string root)
+    {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+        dynamic output = Activator.CreateInstance(Type.GetTypeFromProgID("SAPI.SpMemoryStream")!)!;
+        output.Format.Type = 18;
+        dynamic voice = JarvisConversation.KoreanVoice();
+        voice.AudioOutputStream = output;
+        voice.Speak("네.", 16);
+        if (((byte[])output.GetData()).Length < 2000) return 51;
+
+        dynamic stream = Activator.CreateInstance(Type.GetTypeFromProgID("SAPI.SpMemoryStream")!)!;
+        stream.Format.Type = 18;
+        voice.AudioOutputStream = stream;
+        voice.Speak("십육 더하기 이십오의 답을 숫자로만 말해 주세요.", 16);
+        byte[] pcm = stream.GetData();
+        using var turn = new JarvisTurn();
+        byte[]? data = null;
+        var padded = new byte[pcm.Length + 48000];
+        pcm.CopyTo(padded, 0);
+        for (int pos = 0; pos + 3200 <= padded.Length && !turn.Finished; pos += 3200)
+            data = turn.Add(padded.AsSpan(pos, 3200));
+        if (data == null) return 52;
+        using var worker = new JarvisWorker(root);
+        var reply = worker.Request(new { pcm = Convert.ToBase64String(data), reset = true }).GetAwaiter().GetResult();
+        Console.WriteLine(reply.State + " | " + reply.Heard + " | " + reply.Answer);
+        if (reply.State != "ok" || reply.Answer?.Contains("41") != true) return 53;
+        var next = worker.Request(new { text = "그 값에 5를 더한 값을 숫자로만 말해 줘." }).GetAwaiter().GetResult();
+        Console.WriteLine(next.State + " | " + next.Answer);
+        return next.State == "ok" && next.Answer?.Contains("46") == true ? 0 : 54;
     }
 
     public static int Verify(string root)

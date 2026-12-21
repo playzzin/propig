@@ -205,7 +205,7 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
-        if (args is ["--skydive-start" or "--skydive-voice" or "--skydive-stop" or "--skydive-state" or "--skydive-watch"])
+        if (args is ["--skydive-start" or "--skydive-voice" or "--skydive-probe" or "--skydive-stop" or "--skydive-state" or "--skydive-watch"])
         {
             Environment.ExitCode = GeuttunSkydiveCommand.Run(args[0]);
             return;

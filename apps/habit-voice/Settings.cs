@@ -50,7 +50,7 @@ internal sealed record InputSource(string Id, string Name)
 }
 
 internal sealed record Settings(string? Device = null, bool Resume = false, bool Armed = false, bool FollowMic = false,
-    bool DirectVoice = false)
+    bool DirectVoice = false, bool LocalJarvis = false)
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Label = "GeuttunVoiceWake";

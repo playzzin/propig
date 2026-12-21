@@ -101,19 +101,26 @@ internal static class GeuttunDeckSignalChecks
         late.Restart();
         Check((await slow.Toggle(() => late.ElapsedMilliseconds < 400, Open, 120, true, Press)).StartsWith('!') &&
             posted == 2 && presses == 3, "Cancellation during startup cannot deliver a pending gesture.");
-        var frames = new List<uint>();
-        bool Frame(uint flags) { frames.Add(flags); return true; }
-        bool current = true;
-        Check(WindowsLaunchMonitor.SingleContact(() => current, Frame, () => { }) &&
-            frames.SequenceEqual([0x10006u, 0x40000u]), "Exactly one contact.");
-        frames.Clear();
-        Check(!WindowsLaunchMonitor.SingleContact(() => current, Frame, () => current = false) &&
-            frames.SequenceEqual([0x10006u, 0x48000u]), "Lost the verified control, cancel contact.");
-        frames.Clear();
-        Check(!WindowsLaunchMonitor.SingleContact(() => current, Frame, () => { }) && frames.Count == 0,
-            "No contact when the controller is not ready.");
-        Check(!WindowsLaunchMonitor.SingleContact(() => true, f => { frames.Add(f); return false; }, () => { }) &&
-            frames.SequenceEqual([0x10006u]), "Never repeat a failed contact.");
+        var origin = new System.Drawing.Point(-2040, 271);
+        var target = new System.Drawing.Point(935, -413);
+        var cursor = origin;
+        int pairs = 0, releases = 0, moves = 0;
+        bool Place(System.Drawing.Point p) { moves++; cursor = p; return true; }
+        int TryClick(Func<bool> same, Func<uint> send, Func<System.Drawing.Point, bool>? place = null) =>
+            WindowsLaunchMonitor.SingleMicClick(target, () => cursor, place ?? Place, same,
+                () => { pairs++; return send(); }, () => releases++);
+        Check(TryClick(() => true, () => 2) == 18 && pairs == 1 && cursor == origin && moves == 2,
+            "One mouse pair across monitors, original position restored.");
+        Check(TryClick(() => false, () => 2) == 19 && pairs == 1 && moves == 2, "No move if busy.");
+        Check(TryClick(() => cursor != target, () => 2) == 19 && cursor == origin && pairs == 1,
+            "Changed mic or dialog after pointer placement cancels.");
+        Check(TryClick(() => true, () => 2, _ => false) == 20 && pairs == 1, "No click if cursor is clipped.");
+        Check(TryClick(() => true, () => 0) == 21 && pairs == 2 && releases == 0, "No retry.");
+        Check(TryClick(() => true, () => 1) == 22 && pairs == 3 && releases == 1, "Release only on partial send.");
+        Check(TryClick(() => true, () => { cursor = new(55, 25); return 2; }) == 18 &&
+            cursor == new System.Drawing.Point(55, 25) && pairs == 4, "Preserve user motion.");
+        Check(TryClick(() => { if (cursor == target) cursor = origin; return true; }, () => 2) == 19 &&
+            pairs == 4, "No click after concurrent user motion.");
         var icon = new int[30, 30];
         Check(!WindowsLaunchMonitor.IdleMicShape(icon), "No icon.");
         for (int i = 5; i <= 24; i++)

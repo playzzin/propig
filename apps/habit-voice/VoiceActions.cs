@@ -50,6 +50,10 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
                     16 => "시작이 취소됐어요. 마이크와 대기 상태를 확인하세요.",
                     17 => "마이크 버튼을 찾지 못했어요. 입력창을 확인하세요.",
                     18 => "버튼을 눌렀지만 듣기를 확인하지 못했어요.",
+                    19 => "입력창이나 대기 상태가 바뀌어 중단했어요.",
+                    20 => "마우스를 사용 중이거나 이동할 수 없어 화면 작업을 멈췄어요.",
+                    21 => "Windows가 클릭을 전달하지 못했어요. Skydive 마이크를 확인하세요.",
+                    22 => "클릭 종료를 확인하지 못했어요. Skydive 상태를 확인하세요.",
                     2 when code == 2 => "중지 미확인 · Skydive 상단의 정지를 확인하세요.",
                     2 => "시작 미확인 · Skydive의 마이크를 확인하세요.",
                     _ => "연결 실패 · Windows 잠금과 그뚠뎃 연결을 확인하세요."
@@ -66,13 +70,18 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
         finally { current = 0; }
     }
 
-    public static async Task<int> Send(string root, int code, Func<bool> current)
+    public static Task<int> Send(string root, int code, Func<bool> current) =>
+        Exchange(root, code, current, false);
+
+    internal static Task<int> Probe(string root) => Exchange(root, 0, () => true, true);
+
+    private static async Task<int> Exchange(string root, int code, Func<bool> current, bool probe)
     {
         var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
-        bool direct = code == Command.Call;
+        bool direct = probe || code == Command.Call;
         if (direct && !current()) return 4;
         long deadline = Environment.TickCount64 + 14800;
-        string verb = code switch
+        string verb = probe ? "--skydive-probe" : code switch
         {
             Command.Call => "--skydive-voice",
             1 => "--skydive-start", 2 => "--skydive-stop", _ => throw new ArgumentOutOfRangeException(nameof(code))
@@ -86,15 +95,15 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             // no audio, no user text. Closing the panel revokes an outstanding call.
             using var writer = p.StandardInput;
             writer.AutoFlush = true;
-            await writer.WriteLineAsync("call");
-            await AnswerGesture(p.StandardOutput.ReadLineAsync(), writer, current, deadline);
+            await writer.WriteLineAsync(probe ? "probe" : "call");
+            await AnswerGesture(p.StandardOutput.ReadLineAsync(), writer, current, deadline, probe);
         }
         await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(code == 2 ? 17 : 10));
         return p.ExitCode;
     }
 
     internal static async Task AnswerGesture(Task<string?> question, TextWriter writer,
-        Func<bool> current, long deadline)
+        Func<bool> current, long deadline, bool probe = false)
     {
         while (!question.IsCompleted)
         {
@@ -104,8 +113,9 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             await writer.WriteLineAsync("no");
             return;
         }
-        if (await question == "mic?")
-            await writer.WriteLineAsync(Environment.TickCount64 < deadline && current() ? "yes" : "no");
+        if (await question == (probe ? "probe?" : "mic?"))
+            await writer.WriteLineAsync(Environment.TickCount64 < deadline && current() ?
+                (probe ? "present" : "yes") : "no");
     }
 
     public static void ShowDesk()

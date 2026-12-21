@@ -12,61 +12,80 @@ internal partial class WindowsLaunchMonitor
 {
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
-    [DllImport("user32.dll")] private static extern bool InitializeTouchInjection(uint contacts, uint mode);
-    [DllImport("user32.dll")] private static extern bool InjectTouchInput(uint count, ref SkyContact contact);
+    [DllImport("user32.dll")] private static extern bool GetPhysicalCursorPos(out Point position);
+    [DllImport("user32.dll")] private static extern bool SetPhysicalCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern uint SendInput(uint count, [In] MicInput[] input, int size);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SkyPointer
+    private struct MouseData
     {
-        public uint Type, Id, Frame, Flags;
-        public nint Device, Target;
-        public Point Pixel, Himetric, PixelRaw, HimetricRaw;
-        public uint Time, History;
-        public int Input;
-        public uint Keys;
-        public ulong Counter;
-        public uint Button;
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public nuint Extra;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SkyContact
+    private struct MicInput
     {
-        public SkyPointer Pointer;
-        public uint Flags, Mask;
-        public Rect Contact, Raw;
-        public uint Orientation, Pressure;
+        public uint Type;
+        public MouseData Mouse;
     }
 
-    // WinUI handles actual pointer contacts on the compositor surface. A
-    // WM_LBUTTONDOWN sent to its child can succeed without reaching a button.
-    // A single contact keeps the user's mouse in place. Recheck the hit target
-    // immediately before contact and cancel on change instead of clicking again.
-    internal static bool SingleContact(Func<bool> same, Func<uint, bool> emit, Action pause)
+    // Never follow a failed touch with a click. A fresh, explicit voice request
+    // may send one mouse pair only. Keep user motion and partial sends distinct.
+    internal static int SingleMicClick(Point target, Func<Point?> read, Func<Point, bool> place,
+        Func<bool> same, Func<uint> pair, Action release)
     {
-        const uint down = 0x10000 | 2 | 4, up = 0x40000, cancelled = 0x8000;
-        if (!same() || !emit(down)) return false;
-        bool release = false;
-        bool delivered;
+        if (read() is not { } origin || !same() || read() != origin) return 19;
+        bool moved = origin != target;
+        if (moved && !place(target)) return 20;
         try
         {
-            pause();
-            release = same();
+            if (read() != target || !same() || read() != target) return 19;
+            uint count = pair();
+            if (count == 1)
+            {
+                // Release the existing button only. Never send another down.
+                release();
+                return 22;
+            }
+            return count == 2 ? 18 : 21;
         }
-        finally { delivered = emit(release ? up : up | cancelled); }
-        return release && delivered;
+        finally
+        {
+            // Do not take back the cursor if the user moved it.
+            if (moved && read() == target) place(origin);
+        }
     }
 
-    private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current)
+    private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage)
     {
-        if (!InitializeTouchInjection(1, 1)) return false;
-        var tap = new SkyContact { Pointer = new() { Type = 2, Id = 1, Pixel = site.Location } };
-        bool Emit(uint flags)
+        stage?.Invoke(20);
+        var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref last) || unchecked((uint)Environment.TickCount - last.Tick) < 300)
+            return false;
+        int size = Marshal.SizeOf<MicInput>();
+        if (size != (IntPtr.Size == 8 ? 40 : 28)) return false;
+        bool swapped = GetSystemMetrics(23) != 0;
+        MicInput down = new() { Mouse = new() { Flags = swapped ? 8u : 2u } };
+        MicInput up = new() { Mouse = new() { Flags = swapped ? 16u : 4u } };
+        static Point? Read() => GetPhysicalCursorPos(out var point) ? point : null;
+        static bool Place(Point pt) => SetPhysicalCursorPos(pt.X, pt.Y);
+        bool Same() => current() && w == ReadSkydive() && IdleSite(w) == site &&
+            IdleMicShape(SampleMic(site)) && WindowFromPoint(site.Location) == site.Child &&
+            GetSystemMetrics(23) == (swapped ? 1 : 0) &&
+            !new[] { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(key => GetAsyncKeyState(key) < 0);
+        uint Pair()
         {
-            tap.Pointer.Flags = flags;
-            return InjectTouchInput(1, ref tap);
+            var count = SendInput(2, [down, up], size);
+            if (count == 2) Thread.Sleep(45);
+            return count;
         }
-        bool Same() => current() && IdleSite(w) == site && WindowFromPoint(site.Location) == site.Child;
-        return SingleContact(Same, Emit, () => Thread.Sleep(40));
+        var result = SingleMicClick(site.Location, Read, Place, Same, Pair, () => SendInput(1, [up], size));
+        stage?.Invoke(result);
+        return result == 18;
     }
 
     private static string SkyClass(nint h)
@@ -182,7 +201,8 @@ internal partial class WindowsLaunchMonitor
 
     // The same checks run for the read-only capability diagnostic. Only
     // the private response to a fresh local wake word can authorize one press.
-    internal static bool SkydiveMic(SkydiveWindow w, Func<bool>? voiceGesture = null, Func<bool>? current = null)
+    internal static bool SkydiveMic(SkydiveWindow w, Func<bool>? voiceGesture = null, Func<bool>? current = null,
+        Action<int>? stage = null)
     {
         var dpi = SetThreadDpiAwarenessContext(-4);
         try
@@ -190,9 +210,10 @@ internal partial class WindowsLaunchMonitor
             if (w != ReadSkydive() || IdleSite(w) is not { } site || !IdleMicShape(SampleMic(site)))
                 return false;
             if (voiceGesture == null) return true;
-            if (!voiceGesture() || w != ReadSkydive() || IdleSite(w) != site ||
-                !IdleMicShape(SampleMic(site))) return false;
-            return current != null && TapMic(w, site, current);
+            if (!voiceGesture()) return false;
+            stage?.Invoke(19);
+            if (w != ReadSkydive() || IdleSite(w) != site || !IdleMicShape(SampleMic(site))) return false;
+            return current != null && TapMic(w, site, current, stage);
         }
         catch (Exception e) when (e is Win32Exception or ExternalException or ArgumentException) { return false; }
         finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
