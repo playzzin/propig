@@ -39,6 +39,7 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if(args is ["--roomdesk"]){ApplicationConfiguration.Initialize();RoomDesk.Run();return;}
         if(args is ["--check-layout"]){
             var check=new DeckHub(DataFolder);
             int p=1;var forward=new List<int>();var back=new List<int>();
@@ -379,7 +380,7 @@ sealed class DashboardWindow:Form
             using var extras=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.Extras.html")!);
             using var smartReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.SmartHome.html")!);
             using var cyReader=new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("XeneonDashboard.CyBoard.html")!);
-            web.NavigateToString(reader.ReadToEnd().Replace("<!-- CY -->",cyReader.ReadToEnd()).Replace("<!-- EXTRAS -->",extras.ReadToEnd()).Replace("<!-- HOME -->",homeReader.ReadToEnd()).Replace("<!-- ALBUM -->",albumReader.ReadToEnd()).Replace("<!-- SMART HOME -->",smartReader.ReadToEnd()));
+            web.NavigateToString(reader.ReadToEnd().Replace("<!-- CY -->",cyReader.ReadToEnd()).Replace("<!-- EXTRAS -->",extras.ReadToEnd()).Replace("<!-- HOME -->",homeReader.ReadToEnd()).Replace("<!-- ALBUM -->",albumReader.ReadToEnd()).Replace("<!-- SMART HOME -->",smartReader.ReadToEnd()+RoomDesk.Surface()));
             report.Start();
             Report();
         }

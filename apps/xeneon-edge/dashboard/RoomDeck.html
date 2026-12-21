@@ -1,0 +1,268 @@
+<style>
+.rd-wrap{height:100%;width:100%;container-type:size;overflow:hidden;background:#0d1724}
+.rd{--u:min(1cqh,.33cqw);--a:#80efd1;--line:#31465b;--sub:#b4c7d9;color:#f1f6ff;font:500 calc(3.2 * var(--u))/1.36 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.035em;height:100%;display:grid;grid-template-rows:11% minmax(0,1fr);gap:3%;padding:1.05% 1.45%;background:radial-gradient(ellipse at 40% 40%,#182c3e,transparent 72%),#0a131f;user-select:none;font-variant-numeric:tabular-nums}
+.rd *,.rd{box-sizing:border-box;min-width:0}
+.rd [hidden]{display:none!important}
+.rd .r-head,.rd .r-row,.rd .r-top,.rd .r-label,.rd .r-data,.rd .r-action,.rd .r-extra,.rd .r-mode{display:flex;align-items:center;gap:calc(1.5 * var(--u))}
+.rd b,.rd strong{font-weight:650}
+.rd .r-head strong{font-size:1.46em;letter-spacing:-.065em}
+.rd .r-head{gap:calc(2.3 * var(--u))}
+.rd .r-head time{font-size:1.34em;font-weight:600;letter-spacing:-.02em}
+.rd .r-row{justify-content:space-between}
+.rd .r-mark{height:94%;aspect-ratio:1;border-radius:34%;background:#1b423e;color:var(--a);display:grid;place-items:center;overflow:hidden}
+.rd .r-mark img{height:100%;width:100%;object-fit:cover;object-position:top}
+.rd svg{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.rd button{border:1px solid var(--line);background:#192b3f;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:.4em;width:auto;height:auto;min-height:calc(8.5 * var(--u));border-radius:.58em;padding:.3em .8em;font:600 1em/1.25 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.045em;color:#e4effd;touch-action:manipulation;white-space:nowrap;cursor:pointer;transition:background .13s,border-color .13s}
+.rd button:enabled:hover{background:#27435c;border-color:#60859b;color:white}
+.rd button:enabled:active{filter:brightness(1.25)}
+.rd button:focus-visible{outline:3px solid #89f7e2;outline-offset:2px}
+.rd button:disabled{opacity:.45;cursor:default}
+.rd button.r-go,.rd button[aria-pressed=true]{background:#163f3e;color:var(--a);border-color:#3b8078}
+.rd .r-caption{color:var(--sub);font-size:.9em}
+.rd .r-live{margin-left:auto;display:flex;align-items:center;gap:.54em;font-size:.92em;color:#f0c58b}
+.rd .r-live:before{content:'';width:.45em;height:.45em;border-radius:50%;background:currentColor}
+.rd .r-live[data-good=true]{color:var(--a)}
+.rd .r-body{display:grid;grid-template-columns:minmax(0,2.08fr) minmax(0,1fr);gap:1.2%;min-height:0}
+.rd .r-board,.rd .r-tools{border-radius:calc(3 * var(--u));border:1px solid var(--line);position:relative;overflow:hidden}
+.rd .r-board{background:radial-gradient(ellipse at center,#2e495e70,transparent 66%),radial-gradient(#718aa331 1px,transparent 1.5px) center/calc(3 * var(--u)) calc(3 * var(--u)),#102135}
+.rd .r-board .r-top{position:absolute;inset:3% 1.8% auto;justify-content:space-between;z-index:2;pointer-events:none}
+.rd .r-top>*{pointer-events:auto}
+.rd .r-mode{gap:.3em}
+.rd .r-mode button,.rd .r-top button{min-height:calc(7.6 * var(--u));font-size:.92em;padding:.4em .7em;background:#102033}
+.rd .r-view{position:absolute;inset:1.5% 0 .5%;touch-action:none}
+.rd .r-view img{position:absolute;pointer-events:none;filter:drop-shadow(2px 16px 12px #050b1366)}
+.rd .r-trace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rd .r-line{stroke:#c8e2ff;opacity:.7;stroke-width:1.6;paint-order:stroke}
+.rd .r-line[data-on=true]{stroke:var(--a);opacity:1;stroke-width:3}
+.rd button.r-dot{position:absolute;width:calc(7 * var(--u));height:calc(7 * var(--u));min-height:0;transform:translate(-50%,-50%);padding:0;border:0;background:transparent;border-radius:50%}
+.rd .r-dot:before{content:"";width:31%;height:31%;border:2px solid #fff;border-radius:50%;background:#4d7593;box-shadow:0 0 0 .27em #10243c80,0 2px 6px #0006}
+.rd .r-dot[aria-pressed=true]:before{background:var(--a);box-shadow:0 0 0 .32em #0b514bd9,0 0 0 .65em #69e8cc55}
+.rd button.r-pin{position:absolute;transform:translateY(-50%);width:17%;height:18%;padding:0 1%;text-align:left;justify-content:flex-start;gap:.58em;box-shadow:0 5px 14px #01070f33;background:#172b41f7}
+.rd .r-pin svg{flex-shrink:0;color:#9dc7f0}
+.rd .r-pin span{display:grid;gap:.18em}
+.rd .r-pin small{font-size:.84em;font-weight:500;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
+.rd .r-pin b{font-size:1.08em}
+.rd .r-pin[aria-pressed=true]{background:#153f40;border-color:var(--a);color:var(--a)}
+.rd .r-pin[aria-pressed=true] svg{color:inherit}
+.rd .r-scale{position:absolute;bottom:2.5%;right:2%;color:#a4bdcf;font-size:.82em}
+.rd .r-tools{background:linear-gradient(140deg,#1a2b41,#121f31);display:flex;flex-direction:column;gap:3%;padding:3.6%}
+.rd .r-label{color:var(--a);gap:.5em;font-size:.97em}
+.rd .r-label button{margin-left:auto;background:transparent;color:var(--sub);border:0;font-size:.95em;padding:.2em;min-height:1.8em}
+.rd .r-name{font-size:1.58em;letter-spacing:-.06em;line-height:1.2}
+.rd .r-data{margin:0;gap:2%;min-height:21%;align-items:stretch}
+.rd .r-data div{flex:1;padding:.55em .72em;background:#0a1727ba;border:1px solid #314459;border-radius:.76em;display:flex;flex-direction:column;justify-content:center;gap:.08em}
+.rd .r-data dt{color:var(--sub);font-size:.86em}
+.rd .r-data dd{font-size:1.3em;font-weight:650;margin:0;white-space:nowrap}
+.rd .r-note{font-size:.91em;line-height:1.46;color:var(--sub);margin:0;word-break:keep-all}
+.rd .r-extra,.rd .r-action{gap:2%}
+.rd .r-action{margin-top:auto}
+.rd .r-action button,.rd .r-extra button{flex:1;min-height:calc(9.8 * var(--u));padding:.25em}
+.rd .r-action button:first-child{background:#83ead0;color:#0c302c;border-color:#83ead0}
+.rd .r-extra button{background:#21364d;font-size:.96em}
+.rd .r-list{height:100%;overflow-y:auto;scrollbar-color:#618299 transparent;overscroll-behavior:contain;touch-action:pan-y;padding-right:.6em}
+.rd .r-list div{display:grid;gap:.15em;border-top:1px solid var(--line);padding:.6em 0}
+.rd .r-list small{font-size:.87em;color:var(--sub)}
+.rd .r-toast{position:absolute;bottom:3%;left:50%;transform:translateX(-50%);color:#a0f7e4;background:#0d222df5;border:1px solid #67bba6;padding:.66em 1em;border-radius:.7em;box-shadow:0 5px 20px #0006;pointer-events:none}
+@container (max-aspect-ratio: 5/2){
+ .rd{--u:min(1cqh,.42cqw);padding:2%;gap:2.3%;grid-template-rows:10% minmax(0,1fr)}
+ .rd .r-body{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+ .rd .r-caption,.rd button.r-pin svg,.rd .r-scale{display:none}
+ .rd button.r-pin{justify-content:center;text-align:center;width:20%;height:14%;font-size:.9em}
+ .rd .r-tools{gap:2.5%}
+ .rd .r-head{gap:.65em}
+ .rd .r-name{font-size:1.4em}
+ .rd .r-live{font-size:.85em}
+}
+@container (max-aspect-ratio: 3/2){
+ .rd{--u:min(.85cqh,.54cqw);grid-template-rows:8% minmax(0,1fr)}
+ .rd .r-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1.32fr) minmax(0,1fr)}
+ .rd .r-tools{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);padding:2%;gap:3%}
+ .rd .r-tools .r-data,.rd .r-tools .r-list{grid-row:span 2}
+ .rd .r-tools .r-list{grid-column:span 2}
+ .rd .r-live,.rd .r-note{display:none}
+ .rd .r-head strong{font-size:1.17em}
+}
+.rd .r-label button,.rd button,.rd .r-mode button,.rd .r-top button{min-height:max(42px,calc(7.5 * var(--u)))}
+.rd .r-action button,.rd .r-extra button{min-height:max(44px,calc(9.5 * var(--u)))}
+</style>
+<template id="rd-template">
+<div class="rd-wrap">
+ <div class="rd">
+  <div class="r-head">
+   <div class="r-mark"></div><strong></strong><span class="r-caption"></span>
+   <span class="r-live"></span><button class="r-go" data-r="link">센서 연결</button>
+   <button data-r="return">기기 제어</button><button data-r="desk">PC에서 열기</button><time></time>
+  </div>
+  <div class="r-body">
+   <div class="r-board">
+    <div class="r-top">
+     <div class="r-mode"><button data-r="iso">3D</button><button data-r="flat">평면</button></div>
+     <div class="r-mode"><button data-r="prev" aria-label="왼쪽 회전"></button><button data-r="reset">원래 시점</button><button data-r="next" aria-label="오른쪽 회전"></button></div>
+    </div>
+    <div class="r-view"><img draggable="false" alt="가구와 기기 배치"><svg class="r-trace" aria-hidden="true"></svg></div>
+    <span class="r-scale">옆으로 밀어 회전</span>
+   </div>
+   <div class="r-tools" aria-label="선택한 공간">
+    <div class="r-label"><span></span><button data-r="list"></button></div>
+    <strong class="r-name"></strong>
+    <dl class="r-data"></dl>
+    <p class="r-note"></p>
+    <div class="r-action"></div><div class="r-extra"></div><div class="r-list" hidden></div>
+   </div>
+  </div>
+  <div class="r-toast" role="status" hidden></div>
+ </div>
+</div>
+</template>
+<script>
+function createRoomDeck(container,send,plan,desktop,legacy){
+ const wrap=document.querySelector('#rd-template').content.firstElementChild.cloneNode(true);
+ container.replaceChildren(wrap);
+ const $=s=>wrap.querySelector(s),r=k=>$('[data-r="'+k+'"]');
+ const put=(el,text)=>{if(el.textContent!==text)el.textContent=text};
+ const paths={desk:'M3 4h18v12H3zM12 16v4m-5 0h10',window:'M2 4h20M4 4v16h5l-2-8 3-8m10 0v16h-5l2-8-3-8',tv:'M3 5h18v13H3zM8 21h8M10 9l5 3-5 3z',water:'M12 2c3 5 8 9 8 13a8 8 0 0 1-16 0c0-4 5-8 8-13M8 15a4 4 0 0 0 4 4',vacuum:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M5 15h14M10 8h4',bath:'M12 12h.1M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14',house:'M3 10l9-7 9 7v10h-7v-6h-4v6H3Z',prev:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7'};
+ const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>';
+ const make=(tag,parent,txt)=>{const el=document.createElement(tag);if(txt!=null)el.textContent=txt;parent.append(el);return el};
+ let view=0,key='window',list=false,data={},gesture,toastTimer,signature='',lastView=0;
+ const photo=$('.r-view img'),stage=$('.r-view'),pins=new Map(),trace=$('.r-trace');
+ $('.r-head strong').textContent=plan.name;
+ $('.r-caption').textContent='가구 '+plan.furniture.length+'개  ·  기기 '+plan.zones.reduce((n,z)=>n+z.items.length,0)+'종';
+ $('.r-mark').innerHTML=icon('house');
+ r('prev').innerHTML=icon('prev');r('next').innerHTML=icon('next');
+ r('desk').hidden=desktop;
+ if(desktop)r('return').textContent='센서 기록';
+ for(const z of plan.zones){
+   const line=document.createElementNS('http://www.w3.org/2000/svg','line');line.setAttribute('class','r-line');trace.append(line);
+   const dot=make('button',stage);dot.className='r-dot';dot.dataset.zone=z.key;dot.setAttribute('aria-label',z.title+' 위치');
+   const pin=make('button',stage);pin.className='r-pin';pin.dataset.zone=z.key;pin.innerHTML=icon(z.key);
+   const text=make('span',pin);make('b',text,z.title);const value=make('small',text);
+   pins.set(z.key,{pin,dot,line,value});
+ }
+ function arrange(){
+   const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+   const aspect=1780/726,iw=Math.min(w*.97,h*.91*aspect),ih=iw/aspect;
+   photo.style.cssText='width:'+iw+'px;height:'+ih+'px;left:'+(w-iw)/2+'px;top:'+(h-ih)/2+'px';
+   const sorted=[...plan.views[view].pins].sort((a,b)=>a.x-b.x);
+   for(let side=0;side<2;side++){
+     const group=sorted.slice(side*3,side*3+3).sort((a,b)=>a.y-b.y);
+     group.forEach((p,i)=>{
+       const {pin,dot,line}=pins.get(p.key);
+       const x=w/2+(p.x-50)*iw/100,y=h/2+(p.y-50)*ih/100,cy=h*(.265+.265*i);
+       dot.style.left=x+'px';dot.style.top=y+'px';pin.style.top=cy+'px';
+       pin.style.left=side?'auto':'1.7%';pin.style.right=side?'1.7%':'auto';
+       line.setAttribute('x1',side?w*.84:w*.16);line.setAttribute('y1',cy);
+       line.setAttribute('x2',x);line.setAttribute('y2',y);
+     });
+   }
+ }
+ const ro=new ResizeObserver(arrange);ro.observe(stage);
+ function rotate(n){
+   if(n===1&&view!==1)lastView=view;
+   view=n;photo.src=plan.images[n];
+   r('iso').setAttribute('aria-pressed',String(n!==1));r('flat').setAttribute('aria-pressed',String(n===1));
+   r('prev').hidden=r('next').hidden=plan.views.length<3;
+   arrange();
+ }
+ function step(dir){const n=plan.views.length-2;if(n>0)rotate(2+(((view<2?2:view-2)+dir+n)%n))}
+ stage.onpointerdown=e=>{if(e.isPrimary&&e.button===0&&!e.target.closest('button')){gesture={id:e.pointerId,x:e.clientX};stage.setPointerCapture(e.pointerId)}};
+ stage.onpointermove=e=>{if(gesture?.id!==e.pointerId)return;const dx=e.clientX-gesture.x;if(Math.abs(dx)>stage.clientWidth*.075){step(dx>0?1:-1);gesture.x=e.clientX}};
+ stage.onlostpointercapture=stage.onpointercancel=()=>gesture=null;
+ function notice(text){const toast=$('.r-toast');toast.textContent=text;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,3500)}
+
+ const fresh=(at,ms)=>{const age=Date.now()-Date.parse(at);return age>=-1500&&age<=ms};
+ function update(next){
+   data=next;
+   if(data.art&&!$('.r-mark img')){const host=$('.r-mark');host.replaceChildren();make('img',host).src=data.art}
+   put($('.r-head time'),new Date().toTimeString().slice(0,5));
+   const f=data.floor||{},live=f.state==='live'&&fresh(f.updated,15000)&&!!f.sample;
+   const room=live?f.sample:{};
+   const sensor=Number.isFinite(room.temp)||Number.isFinite(room.humidity);
+   const percent=n=>Number.isFinite(n)?n+'%':'—',degrees=Number.isFinite(room.temp)?room.temp.toFixed(1)+'°':'—';
+   const humidity=percent(room.humidity),motion=room.motion==='on'?'감지됨':room.motion==='off'?'움직임 없음':'수신 대기';
+   const covers=Number.isFinite(room.left)||Number.isFinite(room.right);
+   const t=data.tv,tvLive=t&&fresh(t.updated,15000),tvOn=tvLive&&t.status==='on',sound=tvOn||tvLive&&t.status==='cast';
+   const status=tvOn?'켜짐':tvLive&&t.status==='off'?'꺼짐':sound?'음량 연결':'확인 필요';
+   const volume=sound&&t.muted?'음소거':sound&&Number.isFinite(parseFloat(t.volume))?percent(Math.round(parseFloat(t.volume)*100)):'—';
+   const v=data.vacuum||{},robot=v.state==='live'&&v.source==='ha'&&fresh(v.observed,22000);
+   const water=data.water||{},purifier=['live','shared'].includes(water.state)&&water.sample&&fresh(water.sample.observed,45000);
+   const ws=purifier?water.sample:{};
+   const state=live?(sensor?degrees+'  ·  '+humidity:'센서 수신 대기'):{link:'센서 연결 전',authorizing:'PC 승인 대기',offline:'연결 확인 필요'}[f.state]||'상태 확인 중';
+   const top=$('.r-live');put(top,state);top.dataset.good=String(live&&sensor);
+   r('link').hidden=!f.available||live;
+   r('link').disabled=f.state==='authorizing'||!!f.reading;
+   put(r('link'),f.state==='offline'?'다시 연결':'센서 연결');
+   const badges={desk:'PC · Skydive',window:covers?percent(room.left)+' / '+percent(room.right):'좌우 커튼',tv:'TV · '+status,
+     water:purifier?'정수기 연결':'정수기',vacuum:robot?v.activity:'로봇청소기',bath:motion};
+   for(const [k,p] of pins){put(p.value,badges[k]);p.pin.setAttribute('aria-pressed',String(k===key));p.dot.setAttribute('aria-pressed',String(k===key));p.line.dataset.on=String(k===key)}
+   const zone=plan.zones.find(z=>z.key===key);
+   const title=$('.r-label span');put(title,zone.title+'   /   '+(list?'기기 목록':'빠른 제어'));
+   put(r('list'),list?'제어로 돌아가기':'기기 '+zone.items.length+'종  ›');
+   const remote=desktop?['시청용 TV 리모컨',data.watch?'watch':'remote',!data.tvEnabled]:['TV 리모컨','page-tv'];
+   const items={
+    window:['스마트 커튼',[['왼쪽 열림',percent(room.left)],['오른쪽 열림',percent(room.right)]],
+       covers?'열림 비율을 표시합니다. 좌우를 따로 움직이거나 양쪽을 함께 조작할 수 있어요.':'커튼 제어에서 열기 · 정지 · 닫기를 선택하세요. 수신되지 않은 비율은 비워 둡니다.',
+       [['좌우 커튼 제어','curtains',!data.curtains],['센서 기록','history']], [remote,['청소기',desktop?'google-routines':'page-robot',desktop&&!data.googleHome]]],
+    desk:['PC와 Skydive',[['PC','이 컴퓨터'],['Skydive',data.skydive?'설치됨':'설치 확인']],
+       data.voicePanel?'PC 음성 대기를 켜고 “스카이다이브 시작” 또는 “스카이다이브 종료”라고 말하세요. 화면 공유는 직접 시작합니다.':'공식 앱에서 PC를 조작하거나 이 창의 기기를 선택하세요. 화면 공유는 직접 시작합니다.',
+       [['Skydive 열기','skydive',!data.skydive],data.voicePanel?['PC 음성 대기','voice-panel']:desktop?['집 상태','house']:['PC에서 열기','roomdesk']],
+       [remote,['좌우 커튼','curtains',!data.curtains]]],
+    tv:['시청용 TV',[['전원',status],['음량',volume]],'PC용 모니터는 그대로 두고 시청용 TV만 조작합니다.',
+       [remote,['재생 · 일시정지','play',!tvOn]], [['YouTube','youtube',!tvOn],['Music','ytmusic',!tvOn],['Netflix','netflix',!tvOn]]],
+    water:['SK 정수기',[['냉수',ws.cold||'—'],['온수',ws.hot||'—'],['얼음',ws.ice||'—']],
+       purifier?'SK 앱에서 확인한 상태  ·  '+new Date(ws.observed).toTimeString().slice(0,8):'정수기 앱에서 로그인과 상태표시 화면을 확인하세요. 연결이 끊기면 이전 값은 숨깁니다.',
+       desktop?[['SK 앱 열기','water-open',!data.water||water.reading]]:[['정수기 상세','page-water'],['상태 확인','water-open',!data.water||water.reading]],
+       [['제품 작동 보기','water-controls',!data.water||water.reading]]],
+    vacuum:['에코백스 X1',[['배터리',robot?percent(v.battery):'—'],['필터 수명',robot?percent(v.filter):'—']],
+       robot?v.activity:'Google Home에서 청소를 조작할 수 있어요. 연결한 기기가 제공하는 상태만 표시합니다.',
+       desktop?[['Google Home에서 조작','google-routines',!data.googleHome]]:
+        [['청소 시작','quick-start',!data.googleHome],['일시정지','quick-pause',!data.googleHome],['충전 복귀','quick-dock',!data.googleHome]],
+       [desktop?['집 상태','house']:['연결 · 상태 확인','page-robot']]],
+    bath:['움직임 센서',[['욕실',motion],['실내 온습도',sensor?degrees+'  '+humidity:'—']],
+       room.motion?'마지막 확인  '+new Date(f.updated).toTimeString().slice(0,8):'센서 기록에서 감지 내역을 확인하세요. 상태가 들어오면 이곳에 표시됩니다.',
+       [['센서 기록','history'],['집 상태','house']], [['좌우 커튼','curtains',!data.curtains],remote]]
+   };
+   const [name,stats,note,primary,secondary]=items[key];
+   const sig=JSON.stringify([key,list,primary,secondary]);
+   if(signature!==sig){
+     signature=sig;
+     for(const part of ['.r-name','.r-note','.r-data','.r-action','.r-extra'])$(part).hidden=list;
+     const group=$('.r-list');group.hidden=!list;group.replaceChildren();
+     if(list){
+       for(const i of zone.items){
+        const el=make('div',group);make('b',el,i.name);make('small',el,i.info);make('small',el,'룸덱 등록 정보  ·  '+i.status);
+       }
+       group.scrollTop=0;
+     }else{
+       const dl=$('.r-data');dl.replaceChildren();
+       for(const [label,value] of stats){const el=make('div',dl);make('dt',el,label);make('dd',el,value)}
+       for(const [node,actions] of [[$('.r-action'),primary],[$('.r-extra'),secondary]]){
+         node.replaceChildren();
+         for(const [label,k,blocked] of actions){
+           const b=make('button',node,label);b.dataset.op=k;b.disabled=!!blocked;
+         }
+       }
+     }
+   }
+   if(!list){
+     put($('.r-name'),name);put($('.r-note'),note);
+     $('.r-data').querySelectorAll('dd').forEach((el,i)=>put(el,stats[i][1]));
+   }
+ }
+ wrap.onclick=e=>{
+   const b=e.target.closest('button');if(!e.isTrusted||!b||b.disabled||b.hidden||!b.isConnected)return;
+   const {op,zone,r:cmd}=b.dataset;
+   if(zone){key=zone;list=false;update(data);return}
+   if(cmd==='list'){list=!list;update(data);return}
+   if(cmd==='prev'||cmd==='next'){step(cmd==='prev'?-1:1);return}
+   if(cmd==='reset'||cmd==='flat'||cmd==='iso'){rotate(cmd==='flat'?1:cmd==='iso'&&view===1?lastView:0);return}
+   if(cmd==='link'){send('iot:map-link');return}
+   if(cmd==='desk'){send('iot:roomdesk');return}
+   if(cmd==='return'){if(desktop)send('iot:history');else legacy('tv');return}
+   if(!op)return;
+   if(op.startsWith('page-')){legacy?.(op.slice(5));return}
+   send('iot:'+op);
+ };
+ rotate(0);
+ return {update,notice,dispose(){clearTimeout(toastTimer);ro.disconnect();wrap.remove()}};
+}
+</script>

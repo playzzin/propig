@@ -9,6 +9,9 @@ sealed class SmartHome : IDisposable
 {
     readonly Action<string> send;
     readonly Form dashboard;
+    readonly RoomMap? map;
+    readonly bool desktop;
+    bool mapped,sendPlan;
     readonly HomeSurface? sensors;
     readonly string tvDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HomeAssistant-9950X","GeuttunTV");
     readonly string? art,qr;
@@ -23,6 +26,8 @@ sealed class SmartHome : IDisposable
     const string SkydiveId=@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive";
     static readonly string SkydiveAlias=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Microsoft","WindowsApps","openai-skydive-taskbar.exe");
+    static readonly string VoicePanel=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "HomeAssistant-9950X","PC-Power","VoiceWake","Run","GeuttunVoice.exe");
     long lastLaunch;
     record Config(string? Origin,bool EnableTV,bool Console=false,bool Curtains=false,string? SearchAdapter=null,string? VacuumDevice=null,string? GoogleHomeId=null);
     readonly Purifier water=new(Program.DataFolder);
@@ -49,13 +54,14 @@ sealed class SmartHome : IDisposable
 #else
     const bool CanPower=false;
 #endif
-    public object Status=>new { active,clock,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
+    public object Status=>new { active,clock,mapped,floor=map!=null,view=sensors?.State??"unconfigured",console,compact=sensors?.CompactApplied??false,
         panel=sensors?.PanelBounds,curtainView=sensors?.Curtains??false,googleView=sensors?.GoogleView??false,
         googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,vacuum=vacuum.Status,history,tv=tvEnabled,integrated=tvEnabled&&CanPower,
         vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,phoneTouch=sensors?.Phone.ReceivesTouch??false,
         purifier=water.Enabled?waterState:null,waterPc=water.IsDesktop,waterUpdated=water.Last?.observed,search=searchAdapter!=null };
-    public SmartHome(Form owner,Action<string> send)
+    public SmartHome(Form owner,Action<string> send,bool desktop=false)
     {
+        this.desktop=desktop;
         this.send=send;dashboard=owner;
         string path=Path.Combine(Program.DataFolder,"smart-home.json");
         if(!File.Exists(path))return;
@@ -64,6 +70,8 @@ sealed class SmartHome : IDisposable
             if(config==null||!ValidOrigin(config.Origin,out var origin))return;
             console=config.Console;
             curtains=config.Curtains;
+            map=RoomMap.Load(Program.DataFolder,origin!);
+            mapped=map!=null;
             sensors=new HomeSurface(owner,origin!,Refresh,console,config.VacuumDevice,config.GoogleHomeId);
             if(sensors.HasGoogleHome)vacuum=new(Program.DataFolder,origin,config.GoogleHomeId);
             tvEnabled=config.EnableTV&&File.Exists(TvExe);
@@ -84,6 +92,7 @@ sealed class SmartHome : IDisposable
     {
         if(disposed)return;
         if(!enabled){
+            map?.Stop();
             StopVacuum();
             active=false;powerRequested=0;sensors?.Hide();waterRead?.Cancel();
 #if LOCAL_TV
@@ -92,16 +101,16 @@ sealed class SmartHome : IDisposable
             return;
         }
         if(active)return;
-        active=true;sendArt=true;
+        active=true;sendArt=sendPlan=true;
         if(sensors==null)clock=true;
-        if(!clock)sensors?.Show();
+        if(!clock&&!mapped&&!desktop)sensors?.Show();
         Refresh();
     }
     static bool Fresh(TvInfo? info)=>info is {open:true,ready:true}&&(DateTimeOffset.Now-info.updated).TotalSeconds is >=-2 and <15;
     public void Refresh()
     {
         if(disposed)return;
-        if(active&&!clock)sensors?.Fit();
+        if(active&&!clock&&!mapped&&!desktop)sensors?.Fit();
         if(tvEnabled&&RemoteVisible){
             TvInfo? reported=null;
             try{
@@ -118,25 +127,62 @@ sealed class SmartHome : IDisposable
         room?.UpdateRemote(shown?.status,shown?.volume,shown?.muted,shown?.updated.ToLocalTime().ToString("HH:mm:ss"),
             Transmitting||busy,searchAdapter!=null);
         if(!active)return;
-        if(!clock&&!history&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
+        if(VisibleHome&&mapped)map?.Poll(false,Refresh);
+        if(!clock&&!history&&!desktop&&water.Enabled&&waterRead==null&&Environment.TickCount64>=nextWater)_=CheckWater("poll");
         if(VisibleHome&&sensors is {HasGoogleHome:true}&&(!history||sensors.GoogleRoutines)&&
            vacuum.Enabled&&vacuumRead==null&&Environment.TickCount64>=nextVacuum)_=CheckVacuum(false);
+        var shared=desktop&&mapped&&waterRead==null?water.LatestShared(DateTimeOffset.Now):null;
         send(JsonSerializer.Serialize(new {type="iot",clock,configured=sensors!=null,console,history,curtains,
-            water=water.Enabled?new {state=waterState,pc=water.IsDesktop,sample=water.Last,reading=waterRead!=null}:null,
+            mapped,plan=sendPlan?map?.Plan:null,floor=mapped?map?.Status:null,voicePanel=mapped&&File.Exists(VoicePanel),
+            water=water.Enabled?new {state=shared!=null?"shared":waterState,pc=water.IsDesktop,sample=shared??water.Last,reading=waterRead!=null}:null,
             search=searchAdapter!=null,searching=Transmitting,watch=tvEnabled&&CanPower,
             googleHome=sensors?.HasGoogleHome??false,googleView=sensors?.GoogleView??false,googleDevices=sensors?.GoogleDevices??false,robot=sensors?.Robot.Status,
             vacuum=vacuum.Status,pending,
             vacuumPhone=sensors?.Phone.Visible??false,phoneCheck=sensors?.Phone.Hint,
             curtainView=sensors?.Curtains??false,vacuumView=sensors?.Vacuum??false,fullFrame=sensors?.FullFrame??false,compact=sensors?.CompactApplied??false,
             state=sensors?.State,art=sendArt?art:null,qr=sendArt?qr:null,tvEnabled,skydive=File.Exists(SkydiveAlias),canPower=tvEnabled&&CanPower,tv=latest}));
-        sendArt=false;
+        sendArt=sendPlan=false;
     }
     public void Message(string command)
     {
         if(!active||disposed)return;
-        if(command=="iot:clock"){StopVacuum();powerRequested=0;clock=true;sensors?.Hide();waterRead?.Cancel();Refresh();return;}
-        if(command=="iot:panel"){clock=false;sensors?.Show();Refresh();return;}
+        if(command=="iot:clock"){StopVacuum();powerRequested=0;map?.Stop();clock=true;sensors?.Hide();waterRead?.Cancel();Refresh();return;}
+        if(command=="iot:panel"){clock=false;sendPlan=true;if(!mapped)sensors?.Show();Refresh();return;}
         if(clock)return;
+        if(command=="iot:map"&&map!=null&&sensors!=null){
+            if(sensors.State=="opening"||quick!=null)return;
+            powerRequested=0;mapped=sendPlan=true;sensors.Hide();
+            if(sensors.Expanded)sensors.OverviewHidden();
+            Refresh();return;
+        }
+        if(mapped&&command=="iot:map-link"){
+            map?.Poll(true,Refresh);Refresh();return;
+        }
+        if(mapped&&command=="iot:roomdesk"&&!desktop){RoomDesk.Open();return;}
+        if(mapped&&command=="iot:voice-panel"){
+            if(!VisibleHome||!File.Exists(VoicePanel)||Environment.TickCount64-lastLaunch<1000)return;
+            lastLaunch=Environment.TickCount64;
+            try{
+                // The panel starts with the local microphone off. Only the user can enable it there.
+                using var app=Process.Start(new ProcessStartInfo(VoicePanel){UseShellExecute=false});
+            }catch(Exception e)when(e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException){
+                Notice("PC 음성 대기 창을 열지 못했어요.");
+            }
+            return;
+        }
+        if(mapped&&desktop&&command is "iot:house" or "iot:curtains" or "iot:google-routines" or "iot:history"){
+            try{
+                if(sensors?.OpenOnPrimary(command[4..])!=true)Notice("연결된 브라우저를 확인해 주세요.");
+            }catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException){
+                Notice("PC에서 연결 창을 열 수 없어요.");
+            }
+            return;
+        }
+        if(mapped&&!desktop&&command is "iot:classic" or "iot:history" or "iot:curtains" or
+            "iot:google-routines" or "iot:quick-start" or "iot:quick-pause" or "iot:quick-dock"){
+            mapped=false;map?.Stop();
+            if(command=="iot:classic"){sensors?.Show();Refresh();return;}
+        }
         if(command=="iot:frame"||command=="iot:records"){
             if(sensors is {Curtains:true}&&sensors.FullFrame==(command=="iot:frame")){
                 sensors.ToggleFrame();Refresh();
@@ -407,6 +453,6 @@ sealed class SmartHome : IDisposable
         if(active&&!clock&&!history)send(JsonSerializer.Serialize(new{type="notice",notice}));
         if(notice.Contains("TV")||notice.Contains("음량")||notice.Contains("검색"))room?.Notice(notice);
     }
-    public void Leave(){clock=false;Activate(false);}
-    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();vacuum.Dispose();sensors?.Dispose();}
+    public void Leave(){clock=false;Activate(false);if(map!=null){mapped=true;sensors?.OverviewHidden();}}
+    public void Dispose(){if(disposed)return;room?.Close();Activate(false);disposed=true;lifetime.Cancel();lifetime.Dispose();map?.Dispose();vacuum.Dispose();sensors?.Dispose();}
 }

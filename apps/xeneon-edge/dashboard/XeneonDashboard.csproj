@@ -36,7 +36,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
     <PackageReference Include="Google.Apis.Auth" Version="1.73.0" />
-    <EmbeddedResource Include="Album.html;SmartHome.html;TvRemote.html;TvResults.js;TvCast.py" />
+    <EmbeddedResource Include="Album.html;SmartHome.html;RoomDeck.html;TvRemote.html;TvResults.js;TvCast.py" />
     <EmbeddedResource Include="NaverReader.js;NaverWriter.js" />
     <EmbeddedResource Include="$(SurfaceDir)/Home.html;$(SurfaceDir)/Extras.html;$(SurfaceDir)/Dashboard.html;$(SurfaceDir)/CyBoard.html"
                       LogicalName="XeneonDashboard.%(Filename)%(Extension)" />

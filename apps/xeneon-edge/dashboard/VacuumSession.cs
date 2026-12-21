@@ -8,10 +8,10 @@ namespace XeneonDashboard;
 
 // Authorization is separate from the TV webhook and the Android/Phone Link sessions.
 // No bearer, refresh token, callback, house id or account name is sent to the WebView.
-sealed class VacuumSession(string path,Uri origin) : IDisposable
+sealed class VacuumSession(string path,Uri origin,bool forRoom=false) : IDisposable
 {
-    const string Client="http://127.0.0.1:18762/xeneon-robot/";
-    readonly byte[] purpose=Encoding.UTF8.GetBytes("Xeneon.X1.v1 "+origin.AbsoluteUri);
+    string Client=>forRoom?"http://127.0.0.1:18763/xeneon-room/":"http://127.0.0.1:18762/xeneon-robot/";
+    readonly byte[] purpose=Encoding.UTF8.GetBytes((forRoom?"Xeneon.Room.v1 ":"Xeneon.X1.v1 ")+origin.AbsoluteUri);
     readonly HttpClient client=new(new HttpClientHandler{
         AllowAutoRedirect=false,UseCookies=false,UseProxy=false
     }){BaseAddress=origin,Timeout=TimeSpan.FromSeconds(6),MaxResponseContentBufferSize=16_384};
@@ -74,7 +74,9 @@ sealed class VacuumSession(string path,Uri origin) : IDisposable
             if(!Valid(code)){result.StatusCode=400;throw new UnauthorizedAccessException();}
             await Exchange(new(){["grant_type"]="authorization_code",["code"]=code!,["code_verifier"]=verifier},true,ct);
             result.ContentType="text/plain; charset=utf-8";
-            await result.OutputStream.WriteAsync(Encoding.UTF8.GetBytes("제논엣지에 Home Assistant를 연결했어요. 10번에서 X1 상태를 확인하세요."),ct);
+            await result.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(forRoom?
+                "제논엣지 10번에서 우리 집 상태를 확인하세요. 이 창은 닫아도 됩니다.":
+                "제논엣지에 Home Assistant를 연결했어요. 10번에서 X1 상태를 확인하세요."),ct);
             return;
         }
     }

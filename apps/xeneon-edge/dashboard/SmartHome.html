@@ -349,7 +349,7 @@ main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3v
 </template>
 <script>
 function mountSmartHome(container,send){
- let clock,art,qr,root,timeout,pane='tv';
+ let clock,art,qr,root,timeout,pane='tv',board,holder,plan;
  function selectPane(name,history=false){
    pane=name;
    $('.pageTabs').hidden=history;
@@ -460,7 +460,7 @@ function mountSmartHome(container,send){
    for(const button of root.querySelectorAll('.water [data-act]'))button.disabled=!w||w.reading;
  }
  function showClock(){
-   clearTimeout(timeout);root=null;container.replaceChildren();clock=mountExtra(container,10);
+   clearTimeout(timeout);board?.dispose();board=holder=null;root=null;container.replaceChildren();clock=mountExtra(container,10);
    const back=document.createElement('button');back.className='iot-back';back.textContent='← 우리 집';
    back.onclick=()=>send('iot:panel');container.querySelector('#more header small').replaceWith(back);
  }
@@ -546,13 +546,26 @@ function mountSmartHome(container,send){
    };
  }
  showHome();
- return {dispose(){clearTimeout(timeout);clock?.dispose();root=null},receive(data){
+ return {dispose(){clearTimeout(timeout);board?.dispose();clock?.dispose();root=null},receive(data){
    if(data.art)art=data.art;if(data.qr)qr=data.qr;
    if(data.clock){if(!clock)showClock();return}
    if(clock)showHome();
+   if(data.plan)plan=data.plan;
+   if(plan&&typeof createRoomDeck==='function'){
+     if(!holder){
+       holder=document.createElement('div');holder.style.flex='1';holder.style.minWidth='0';container.append(holder);
+       board=createRoomDeck(holder,send,plan,false,name=>{selectPane(name);send('iot:classic')});
+       const back=document.createElement('button');back.textContent='3D 도면';back.dataset.act='map';
+       $('.stamp').replaceWith(back);
+     }
+     holder.hidden=!data.mapped;
+     root.style.display=data.mapped?'none':'';
+     act('map').disabled=data.state==='opening'||!!data.pending;
+     if(data.mapped){board.update(data);return}
+   }
    const now=new Date();
    $('.space').setAttribute('aria-hidden',String(data.state==='attached'));
-   $('.stamp b').textContent=time.format(now);$('.stamp span').textContent=date.format(now);
+   if($('.stamp')){$('.stamp b').textContent=time.format(now);$('.stamp span').textContent=date.format(now)}
    if(art&&$('.portrait img').hidden){$('.portrait img').src=art;$('.portrait img').hidden=false;$('.portrait svg').setAttribute('hidden','')}
    const curtainView=!!(data.history&&data.curtainView);
    const vacuumView=!!(data.history&&data.vacuumView);

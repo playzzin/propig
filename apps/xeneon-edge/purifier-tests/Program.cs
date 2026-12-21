@@ -74,3 +74,16 @@ Check(VacuumMonitor.Parse("""{"count":1,"mode":"docked","battery":103,"filter":"
 Check(VacuumMonitor.Parse("""{"count":1,"mode":"cleaning","battery":91,"filter":"unknown"}""",now).Sample is {battery:91,filter:null},"independent sensors");
 Check(VacuumMonitor.Parse("""{"count":1,"mode":"cleaning","filter":10.6}""",now).Sample is {battery:null,filter:11},"rounded percentage");
 Console.WriteLine("PASS X1 PC readings, freshness, invalid/duplicate devices, stale app snapshots and partial responses");
+
+var zones=new[]{"window","desk","water","tv","bath","vacuum"}.Select(k=>new RoomMap.Zone(k,k,[])).ToArray();
+var pins=zones.Select(z=>new RoomMap.Pin(z.key,50,30)).ToArray();
+var profile=new RoomMap.Profile(1,"Home",zones,[new(pins),new(pins)],[]);
+Check(RoomMap.Valid(profile),"local profile");
+Check(!RoomMap.Valid(profile with { zones=[..zones[..5],zones[2]] }),"repeated zone");
+Check(!RoomMap.Valid(profile with { views=[new(pins),new([..pins[..5],pins[0]])] }),"wrong marker");
+Check(!RoomMap.Valid(profile with { views=[new(pins),new([..pins[..5],pins[5] with {x=101}])] }),"outside map");
+Check(RoomMap.Parse("""{"temp":0,"humidity":0,"motion":"off","left":0,"right":100}""")
+    is {temp:0,humidity:0,motion:"off",left:0,right:100},"valid zeroes");
+Check(RoomMap.Parse("""{"temp":100,"humidity":-1,"motion":"unknown","left":110,"right":-2}""")
+    is {temp:null,humidity:null,motion:null,left:null,right:null},"no phantom values");
+Console.WriteLine("PASS room profile shape, zone identity, invalid readings and zero position");

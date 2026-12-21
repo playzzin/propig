@@ -43,19 +43,25 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
     // Skydive can see the primary monitor only. These are ordinary user-facing
     // pages, separate from the owned sensor panel and its lifecycle.
     public bool OpenOnPrimary(string page){
+        if(page=="google-routines"&&HasGoogleHome)return OpenOnPrimaryUrl(new Uri("https://home.google.com/home/"+googleHomeId+"/automations"));
         var path=page switch{
             "house"=>"/home-sensors/ten",
+            "history"=>"/home-sensors/ten",
+            "curtains"=>"/home-sensors/curtains",
             "television"=>"/geuttun-tv/edge",
             "tuya"=>"/config/integrations/dashboard/add?domain=tuya",
             "covers"=>"/config/integrations/integration/tuya",
             "ecovacs"=>"/config/integrations/dashboard/add?domain=ecovacs",
             _=>null
         };
-        if(path==null||!File.Exists(Browser)||Screen.PrimaryScreen is not {} screen)return false;
+        return path!=null&&OpenOnPrimaryUrl(new Uri(origin,path));
+    }
+    bool OpenOnPrimaryUrl(Uri url){
+        if(!File.Exists(Browser)||Screen.PrimaryScreen is not {} screen)return false;
         var b=screen.WorkingArea;
         int w=Math.Min(b.Width,1580),h=Math.Min(b.Height,960);
         var start=new ProcessStartInfo(Browser){UseShellExecute=false};
-        start.ArgumentList.Add("--app="+new Uri(origin,path).AbsoluteUri);
+        start.ArgumentList.Add("--app="+url.AbsoluteUri);
         start.ArgumentList.Add($"--window-position={b.X+(b.Width-w)/2},{b.Y+(b.Height-h)/2}");
         start.ArgumentList.Add($"--window-size={w},{h}");
         using var p=Process.Start(start);
@@ -244,6 +250,13 @@ sealed class HomeSurface(Form owner,Uri origin,Action changed,bool console,strin
         wanted=false;
         viewport?.Hide();
         if(Bound)ShowWindowAsync(window,0);
+    }
+    public void OverviewHidden(){
+        Hide();
+        if(page==HomePage.Overview)return;
+        page=HomePage.Overview;
+        fullFrame=false;
+        CloseWindow();
     }
     public void Retry(){
         if(opening||disposed||Environment.TickCount64-launched<3000)return;

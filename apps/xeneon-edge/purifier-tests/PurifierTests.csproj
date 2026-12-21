@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="../dashboard/Purifier.cs;../dashboard/PurifierDesktop.cs" />
     <Compile Include="../dashboard/VacuumMonitor.cs;../dashboard/VacuumSession.cs" />
+    <Compile Include="../dashboard/RoomMap.cs" />
   </ItemGroup>
 </Project>

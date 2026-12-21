@@ -30,6 +30,17 @@ sealed class Purifier
     Step progress;
     int busyPolls,menuPolls;
     internal Sample? Last {get;private set;}
+    // A second, read-only display can reuse a fresh sample without automating the
+    // same Android window from two processes. Never extend the observation time.
+    internal Sample? LatestShared(DateTimeOffset now){
+        try{
+            if(Enabled&&new FileInfo(cache) is {Exists:true,Length:>0 and <1024}&&
+                JsonSerializer.Deserialize<Sample>(File.ReadAllText(cache)) is
+                    {cold.Length:>0 and <=32,hot.Length:>0 and <=32,ice.Length:>0 and <=32} s&&
+                (now-s.observed).TotalSeconds is >=-2 and <45)return s;
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
+        return null;
+    }
     internal bool Enabled=>binding!=null;
     void RestartNavigation()
     {
