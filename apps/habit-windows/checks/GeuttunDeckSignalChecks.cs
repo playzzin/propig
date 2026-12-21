@@ -73,6 +73,15 @@ internal static class GeuttunDeckSignalChecks
             return true;
         }
         var controller = new GeuttunDeckSkydive(() => observed, Activate);
+        Check((await controller.Toggle(() => true, Open, requested: false)).StartsWith('✓') &&
+            opened == 0 && activated == 0, "Stopping an idle session must not launch the mic.");
+        observed = task;
+        Check((await controller.Toggle(() => true, Open, requested: true)).StartsWith('✓') &&
+            opened == 0 && activated == 0, "A repeated voice start must leave the task alone.");
+        observed = default;
+        Check((await controller.Toggle(() => true, Open, requested: false)).StartsWith('!') &&
+            opened == 0 && activated == 0, "Unknown voice state never becomes a click.");
+        observed = idle;
         var first = controller.Toggle(() => true, Open);
         Check((await controller.Toggle(() => true, Open)).StartsWith('!'), "Ignore simultaneous taps.");
         Check((await first).StartsWith('✓') && opened == 1 && activated == 0, "Single launch from a hidden bar.");

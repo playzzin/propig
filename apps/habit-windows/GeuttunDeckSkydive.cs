@@ -44,7 +44,9 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     internal static bool Official(GeuttunDeckKey key) => Supports(key) &&
         WindowsLaunchTarget.ResolveDeckPath(key.Hold!.Target) is { Packaged:true, AppId: AppId };
 
-    internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 40)
+    // The deck key toggles. A spoken request always names its desired state.
+    internal async Task<string> Toggle(Func<bool> current, Func<string> coldStart, int attempts = 40,
+        bool? requested = null)
     {
         if (Interlocked.Exchange(ref pending, 1) != 0) return "! Skydive 상태를 확인하고 있어요.";
         try
@@ -52,6 +54,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             var before = await Observe();
             if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return "! Skydive 창을 확인할 수 없어요.";
+            if (requested == before.Working)
+                return before.Working ? "✓ Skydive가 이미 실행 중이에요." : "✓ 이미 음성 작업이 중지됐어요.";
             bool stopping = before.Working;
             // The global shortcut opens a closed bar but switches focus to the
             // text field if it is already open. Never send a second toggle.

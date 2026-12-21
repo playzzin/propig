@@ -1,0 +1,46 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+sealed class Speech:IDisposable
+{
+    const string D="libvosk";
+    [DllImport(D)] static extern void vosk_set_log_level(int n);
+    [DllImport(D)] static extern IntPtr vosk_model_new([MarshalAs(UnmanagedType.LPUTF8Str)]string file);
+    [DllImport(D)] static extern IntPtr vosk_recognizer_new_grm(IntPtr model,float rate,[MarshalAs(UnmanagedType.LPUTF8Str)]string words);
+    [DllImport(D)] static extern void vosk_model_free(IntPtr model);
+    [DllImport(D)] static extern IntPtr vosk_recognizer_new(IntPtr model,float rate);
+    [DllImport(D)] static extern void vosk_recognizer_free(IntPtr rec);
+    [DllImport(D)] static extern int vosk_recognizer_accept_waveform(IntPtr rec,byte[] buf,int size);
+    [DllImport(D)] static extern IntPtr vosk_recognizer_final_result(IntPtr rec);
+    [DllImport(D)] static extern IntPtr vosk_recognizer_result(IntPtr rec);
+    [DllImport(D)] static extern void vosk_recognizer_set_words(IntPtr rec,int yes);
+    IntPtr m,rec,verifier;
+    internal Speech(string dir,string grammar){
+        vosk_set_log_level(-1);
+        m=vosk_model_new(dir);
+        if(m==0)throw new InvalidDataException();
+        rec=vosk_recognizer_new_grm(m,16000,grammar);
+        if(rec==0){Dispose();throw new InvalidDataException();}
+        vosk_recognizer_set_words(rec,1);
+    }
+    internal bool ConfirmPrefix(byte[] buffer,int len){
+        if(verifier==0)verifier=vosk_recognizer_new(m,16000);
+        if(verifier==0||vosk_recognizer_accept_waveform(verifier,buffer,len)<0)return false;
+        using var doc=JsonDocument.Parse(Marshal.PtrToStringUTF8(vosk_recognizer_final_result(verifier))!);
+        string? text=doc.RootElement.GetProperty("text").GetString();
+        return text!=null&&(text.StartsWith("SKYDIVE ",StringComparison.Ordinal)||
+            text.StartsWith("스카이 다이브 ",StringComparison.Ordinal)||text.StartsWith("SKY DIVE ",StringComparison.Ordinal));
+    }
+    internal string? Read(byte[] data,int len,bool final=false){
+        var status=vosk_recognizer_accept_waveform(rec,data,len);
+        if(status<0)throw new IOException();
+        if(!final&&status==0)return null;
+        return Marshal.PtrToStringUTF8(final?vosk_recognizer_final_result(rec):vosk_recognizer_result(rec));
+    }
+    public void Dispose(){
+        if(verifier!=0)vosk_recognizer_free(verifier);
+        if(rec!=0)vosk_recognizer_free(rec);
+        if(m!=0)vosk_model_free(m);
+        rec=0;m=0;verifier=0;
+    }
+}
