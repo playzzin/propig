@@ -4,6 +4,12 @@ static class Program
     static int Main(string[] args)
     {
         string root = Directory.GetParent(AppContext.BaseDirectory.TrimEnd('\\'))!.FullName;
+        if (args is ["--verify-panel"])
+        {
+            ApplicationConfiguration.Initialize();
+            VoicePanel.CheckLayout();
+            return 0;
+        }
         if (args is ["--verify"]) return Check.Verify(root);
         if (args is ["--check-jarvis"]) return Check.VerifyLocal(root);
         if (args is ["--check-link"]) return VoiceActions.Probe(root).GetAwaiter().GetResult();
@@ -26,7 +32,8 @@ static class Program
             return 0;
         }
         ApplicationConfiguration.Initialize();
-        Application.Run(new VoicePanel(root, activation, settings, login || fromDeck, micOn));
+        using var listening = new EventWaitHandle(false, EventResetMode.ManualReset, ProPig.Habits.GeuttunVoiceLink.ReadyName);
+        Application.Run(new VoicePanel(root, activation, settings, login || fromDeck, micOn, listening));
         return 0;
     }
 }

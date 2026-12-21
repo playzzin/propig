@@ -53,8 +53,7 @@ internal sealed class Capture
 
     public void Stop() => cancel.Cancel();
 
-    public async Task Listen(string root, string id, Action ready, Action<int> command, Action unclear,
-        Action<byte[], int>? localAudio = null)
+    public async Task Listen(string root, string id, Action ready, Action<int> command, Action unclear)
     {
         var token = cancel.Token;
         using var model = new Command(root);
@@ -92,7 +91,6 @@ internal sealed class Capture
 
                         Interlocked.Exchange(ref Level, peak);
                         if (first) { first = false; ready(); }
-                        localAudio?.Invoke(pcm, size);
                         int code = model.Push(pcm, size, unclear);
                         if (code != 0 && !token.IsCancellationRequested && Environment.TickCount64 - frame.Time < 1500)
                             command(code);

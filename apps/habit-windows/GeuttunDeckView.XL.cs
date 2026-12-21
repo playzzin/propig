@@ -21,6 +21,7 @@ internal sealed partial class GeuttunDeckView
     private readonly Dictionary<int, GeuttunDeckLiveFace> liveFaces = [];
     private GeuttunDeckLiveSampler? liveSampler;
     private SkydiveWindow? skydivePress;
+    private (GeuttunDeckLiveFace Face, string Message)? skydiveWarning;
     private Window? liveWindow;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
     private readonly DispatcherTimer successTimer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -202,12 +203,17 @@ internal sealed partial class GeuttunDeckView
                     face.Update(GeuttunDeckLiveFace.Transition(tap.Working));
                     continue;
                 }
-                var reading = liveSampler?.ReadingFor(face.Target);
+                if (face.Target != GeuttunDeckSkydive.Target)
+                {
+                    face.Update(liveSampler?.ReadingFor(face.Target));
+                    continue;
+                }
+                var snapshot = liveSampler?.SkydiveSnapshot ?? default;
+                string? problem = skydiveWarning is { } warning && warning.Face == face ? warning.Message : null;
+                var reading = GeuttunDeckLiveFace.SkydiveResult(snapshot, problem);
+                if (problem != null && !reading.Attention) skydiveWarning = null;
                 face.Update(reading);
-                if (face.Target != GeuttunDeckSkydive.Target) continue;
-                if (Feedback.Text == GeuttunDeckSkydive.CheckStop && reading?.Signal is GeuttunSignal.Off or GeuttunSignal.Open ||
-                    Feedback.Text == GeuttunDeckSkydive.CheckStart && reading?.Signal == GeuttunSignal.Listening)
-                    Say("", announce: false);
+                if (GeuttunDeckLiveFace.Resolved(Feedback.Text, snapshot)) Say("", announce: false);
             }
         }
     }
@@ -263,6 +269,11 @@ internal sealed partial class GeuttunDeckView
     private void ExtinguishKey()
     {
         keyLight.Stop();
+        if (skydiveWarning is { } warning)
+        {
+            skydiveWarning = null;
+            warning.Face.Update(liveSampler?.ReadingFor(GeuttunDeckSkydive.Target));
+        }
         if (litKey != null) SetKeyFeedback(litKey, null);
         litKey = null;
     }
@@ -295,6 +306,16 @@ internal sealed partial class GeuttunDeckView
             ? GeuttunDeckStore.CyclePage(state, press.Page, action == "next-page" ? 1 : -1) : press.Page;
         var source = buttons[press.Slot];
         bool SameView() => generation == revision && SamePressSource(press);
+        GeuttunDeckLiveFace? pressedFace = null;
+        void ShowResult(string status, bool warning)
+        {
+            Light(source, warning ? "warning" : "ok");
+            if (!warning || pressedFace == null || litKey != source) return;
+            var result = GeuttunDeckLiveFace.SkydiveResult(liveSampler?.SkydiveSnapshot ?? default, status);
+            if (!result.Attention) return;
+            skydiveWarning = (pressedFace, status);
+            pressedFace.Update(result);
+        }
         string Caption(string status, bool warning) => variant == null ? status :
             $"{(warning ? "!" : "✓")} {variant}: {ResultDetail(status, GeuttunDeckEditor.StepName(step!, state?.Pages ?? []))}";
         launching = true;
@@ -308,6 +329,7 @@ internal sealed partial class GeuttunDeckView
             if (!press.Trial && step == null && liveFaces.TryGetValue(press.Slot, out var face) &&
                 face.Target == GeuttunDeckSkydive.Target && GeuttunDeckSkydive.Supports(key))
             {
+                pressedFace = face;
                 skydivePress = observation.SkydiveAtPress = liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow);
             }
             // Only a direct deck press can use the private shelf, never a sequence or remote command.
@@ -358,15 +380,16 @@ internal sealed partial class GeuttunDeckView
             if (!warning && !press.Trial && step == null) DuoUseHistory.Mark(store.LinkedLauncher.FilePath,key);
             if (turn && !warning && !closed) { state = latest; Display(); }
             if (!closed && (!turn || warning || variant != null && Page?.Id == press.Page))
-                Light(source, warning ? "warning" : "ok");
+                ShowResult(status, warning);
             Say(Caption(status, warning), warning);
         }
         catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
         {
             if (SameView())
             {
-                Light(source, "warning");
-                Say(Caption("! " + ErrorText(error), warning: true), warning: true);
+                string message = "! " + ErrorText(error);
+                ShowResult(message, true);
+                Say(Caption(message, warning: true), warning: true);
             }
         }
         finally

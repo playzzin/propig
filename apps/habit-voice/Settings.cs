@@ -68,6 +68,19 @@ internal sealed record Settings(string? Device = null, bool Resume = false, bool
         return new();
     }
 
+    // Older profiles reserved the short name for local use. Removing that mode
+    // must never turn the same utterance into consent to share the screen.
+    internal string StartPhrase => LocalJarvis ? "스카이다이브 시작" : "자비스";
+    internal string StopPhrase => LocalJarvis ? "스카이다이브 종료" : "자비스 그만";
+    internal int Route(int recognized) => recognized switch
+    {
+        2 => 2,
+        Command.Call when LocalJarvis => 0,
+        Command.Call => DirectVoice ? Command.Call : 1,
+        1 => LocalJarvis && DirectVoice ? Command.Call : 1,
+        _ => 0
+    };
+
     public bool Auto => Resume && Armed && !string.IsNullOrWhiteSpace(Device);
     public bool CanListen(InputSource.Status status) =>
         !string.IsNullOrWhiteSpace(Device) && (!FollowMic || status == InputSource.Status.Live);

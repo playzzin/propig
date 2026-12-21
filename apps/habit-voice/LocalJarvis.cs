@@ -118,22 +118,3 @@ internal sealed class JarvisTurn : IDisposable
 
     public void Dispose() { Array.Clear(buffer); Finished = true; }
 }
-
-internal static class JarvisRoute
-{
-    public const int Local = 4;
-    public static int Resolve(int recognized, Settings prefs, bool speaking)
-    {
-        if (recognized == 2) return 2;
-        if (speaking) return 0;
-        if (prefs.LocalJarvis)
-            return recognized switch
-            {
-                Command.Call => Local,
-                1 when prefs.DirectVoice => Command.Call,
-                1 => 1,
-                _ => 0
-            };
-        return recognized == Command.Call && !prefs.DirectVoice ? 1 : recognized;
-    }
-}

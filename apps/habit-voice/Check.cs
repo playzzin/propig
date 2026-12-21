@@ -5,13 +5,15 @@ static class Check
     static async Task Logic()
     {
         static void Expect(bool ok) { if (!ok) throw new InvalidDataException(); }
-        var local = new Settings(LocalJarvis: true, DirectVoice: true);
-        Expect(JarvisRoute.Resolve(Command.Call, local, false) == JarvisRoute.Local);
-        Expect(JarvisRoute.Resolve(1, local, false) == Command.Call);
-        Expect(JarvisRoute.Resolve(1, local with { DirectVoice = false }, false) == 1);
-        Expect(JarvisRoute.Resolve(Command.Call, new Settings(), false) == 1);
-        Expect(JarvisRoute.Resolve(1, local, true) == 0 && JarvisRoute.Resolve(2, local, true) == 2);
-        Expect(JarvisRoute.Resolve(Command.Call, local, true) == 0);
+        foreach (var legacy in new[] { false, true })
+        foreach (var share in new[] { false, true })
+        {
+            var options = new Settings(LocalJarvis: legacy, DirectVoice: share);
+            Expect(options.StartPhrase == (legacy ? "스카이다이브 시작" : "자비스"));
+            Expect(options.Route(Command.Call) == (legacy ? 0 : share ? Command.Call : 1));
+            Expect(options.Route(1) == (legacy && share ? Command.Call : 1));
+            Expect(options.Route(2) == 2 && options.Route(0) == 0 && options.Route(42) == 0);
+        }
         Expect(JarvisConversation.ForPlayback("네.") == "네.");
         Expect(!JarvisConversation.ForPlayback("스카이 다이브 시작").Contains("시작"));
         Expect(!JarvisConversation.ForPlayback("자비스 그만").Contains("그만"));
@@ -45,6 +47,12 @@ static class Check
             Expect(!Settings.Load(directory.FullName).Auto);
             (prefs with { FollowMic = false }).Save(directory.FullName, false);
             Expect(!ProPig.Habits.GeuttunVoiceLink.Enabled(Settings.FileAt(directory.FullName)));
+            var original = new Settings("usb2", true, true, true, true, true);
+            original.Save(directory.FullName, false);
+            var saved = Settings.Load(directory.FullName);
+            Expect(saved == original && saved.Route(Command.Call) == 0);
+            (saved with { Resume = false }).Save(directory.FullName, false);
+            Expect(Settings.Load(directory.FullName) == original with { Resume = false });
             File.WriteAllText(Settings.FileAt(directory.FullName), "{");
             Expect(!ProPig.Habits.GeuttunVoiceLink.Enabled(Settings.FileAt(directory.FullName)));
             Expect(!Settings.Load(directory.FullName).Auto);
@@ -209,5 +217,124 @@ static class Check
         }
         File.WriteAllLines(Path.Combine(root, "verified.txt"), codes);
         return codes.Any(s => s.Split(' ')[1] != s.Split(' ')[2]) ? 3 : 0;
+    }
+}
+
+internal sealed partial class VoicePanel
+{
+    // No named events, microphone, user profile, window activation or login registration.
+    internal static void CheckLayout()
+    {
+        var directory = Directory.CreateTempSubdirectory("Geuttun-voice-view-");
+        try { CheckLayout(directory.FullName); }
+        finally
+        {
+            File.Delete(Settings.FileAt(directory.FullName));
+            directory.Delete();
+        }
+    }
+
+    static void CheckLayout(string folder)
+    {
+        static void Expect(bool ok, string reason)
+        {
+            if (!ok) throw new InvalidDataException(reason);
+        }
+        using var trigger = new EventWaitHandle(false, EventResetMode.AutoReset);
+        using var enable = new EventWaitHandle(false, EventResetMode.AutoReset);
+        using var listening = new EventWaitHandle(false, EventResetMode.ManualReset);
+        var output = Environment.GetEnvironmentVariable("GEUTTUN_VOICE_PREVIEW");
+        foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+        foreach (bool legacy in new[] { true, false })
+        {
+            var profile = new Settings("usb", true, false, true, legacy, legacy);
+            profile.Save(folder, updateLogin: false);
+            using var panel = new VoicePanel(folder, trigger, Settings.Load(folder), false, enable, listening, scale);
+            using var timer = panel.watch;
+            using var status = panel.status;
+            void Snapshot(string name)
+            {
+                if (!legacy || scale != 1.5f || string.IsNullOrEmpty(output)) return;
+                static void Prepare(Control parent)
+                {
+                    _ = parent.Handle;
+                    foreach (Control child in parent.Controls) Prepare(child);
+                }
+                Prepare(panel);
+                using var bitmap = new Bitmap(panel.Width, panel.Height);
+                panel.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                bitmap.Save(Path.Combine(output, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            panel.Populate([new("other", "다른 장치")]);
+            Expect(!panel.run.Enabled && panel.selected == null && !panel.expanded,
+                "Must not fall back to another device or expand advanced settings.");
+            List<InputSource> choices = [new("usb", "마이크 (USB Audio Device)"), new("backup", "마이크 2")];
+            panel.Populate(choices);
+            panel.FillMenu(choices);
+            panel.FillMenu(choices);
+            Expect(panel.devicesMenu.Items.Count == 2 && panel.devicesMenu.Items[0] is ToolStripMenuItem { Checked: true }
+                && panel.deviceName.Text == choices[0].Name, "A single selection survives repeated refreshes.");
+            panel.observed = 13;
+            panel.Display();
+            Expect(panel.run.Enabled && panel.commands.Text.Contains(profile.StartPhrase) &&
+                panel.commands.Text.Contains(profile.StopPhrase) && panel.privacy.Text.Contains("OpenAI") &&
+                panel.direct.Checked == profile.DirectVoice && panel.micState.Text.Contains("입력 대기"),
+                "The compact form separates standby and sharing and names both commands.");
+            int height = panel.ClientSize.Height;
+            Snapshot("voice");
+            panel.ToggleOptions();
+            Expect(panel.options.Bottom == panel.ClientSize.Height && panel.expanded && panel.follow.Checked &&
+                panel.resume.Checked && panel.prefs == profile, "Expanding options never changes the settings.");
+            panel.ready = panel.wanted = panel.busy = true;
+            panel.observed = 14;
+            panel.UpdateControls();
+            panel.Display();
+            panel.Hint(panel.ReadyHint());
+            Expect(panel.micState.Text.Contains("작업 중") && panel.state.Text.Contains("켜짐") &&
+                panel.direct.Enabled == profile.DirectVoice && !panel.follow.Enabled && panel.run.Enabled,
+                "Revocation available while listening, opt-in requires standby off.");
+            Snapshot("voice-options");
+            foreach (Control parent in new Control[] { panel, panel.options })
+            {
+                foreach (Control c in parent.Controls)
+                {
+                    Expect(parent.ClientRectangle.Contains(c.Bounds), $"Clipped {c.GetType().Name} at {scale}");
+                    if (c is Label label && label != panel.hint)
+                    {
+                        var size = TextRenderer.MeasureText(label.Text, label.Font);
+                        Expect(size.Width <= label.Width && size.Height <= label.Height, $"Clipped {label.Text} at {scale}");
+                    }
+                }
+            }
+            panel.ToggleOptions();
+            Expect(height == panel.ClientSize.Height && panel.prefs == profile && !timer.Enabled &&
+                !panel.Visible && !listening.WaitOne(0), "Preview must remain inert.");
+            panel.devicesMenu.Items[1].PerformClick();
+            Expect(panel.selected == choices[0], "A delayed menu choice must not switch an armed microphone.");
+            if (legacy)
+            {
+                panel.direct.Checked = false;
+                Expect(!panel.direct.Enabled && Settings.Load(folder).Route(1) == 1,
+                    "Revoking sharing leaves the explicit start in text-only mode.");
+            }
+            panel.ready = panel.wanted = panel.busy = false;
+            panel.UpdateControls();
+            panel.ToggleOptions();
+            panel.resume.Checked = panel.follow.Checked = false;
+            panel.devicesMenu.Items[1].PerformClick();
+            panel.ToggleOptions();
+            var saved = Settings.Load(folder);
+            Expect(saved == new Settings("backup", false, false, false, false, legacy) &&
+                panel.deviceName.Text == choices[1].Name && panel.summary.Text.Contains("자동 시작 꺼짐"),
+                "Options and device persist without widening a legacy voice trigger.");
+            using var reopened = new VoicePanel(folder, trigger, saved, false, enable, listening, scale);
+            using var watchAgain = reopened.watch;
+            using var statusAgain = reopened.status;
+            reopened.Populate(choices);
+            Expect(reopened.selected == choices[1] && !reopened.expanded && !reopened.resume.Checked &&
+                !reopened.follow.Checked && !reopened.direct.Checked && reopened.commands.Text == panel.commands.Text,
+                "Opening a new panel must show the saved selection and preserve the command scope.");
+        }
     }
 }

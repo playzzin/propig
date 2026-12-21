@@ -410,11 +410,86 @@ internal static class GeuttunDeckSignalChecks
         Console.WriteLine("PASS Skydive taskbar tap, idle, cold start, duplicate, stale key, text-only bar, denied and unconfirmed stop. No real input.");
     }
 
+    private static void SignalPresentationChecks()
+    {
+        var idle = new SkydiveWindow(SkydiveState.Open, 127, 27);
+        var mic = idle.WithCapture(true);
+        var task = idle.WithTaskOverlay(145, 27);
+        var open = GeuttunDeckLiveFace.Skydive(SkydiveState.Open);
+        var listening = GeuttunDeckLiveFace.Skydive(SkydiveState.Listening);
+        var work = GeuttunDeckLiveFace.Skydive(SkydiveState.Task);
+        var error = GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.CheckStart);
+        var attention = GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStop);
+        Check(!GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.Busy).Attention &&
+            !GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.Changed).Attention,
+            "A duplicate or stale tap is not a failed start.");
+        Check(error.Attention && error.Text.Contains("확인 필요") && error.Spoken.Contains("마이크") &&
+            attention.Attention && attention.Text.Contains("듣는 중") && attention.Spoken.Contains("정지") &&
+            GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStop).Text.Contains("작업 중"),
+            "Failed actions must provide guidance without hiding live status.");
+        Check(GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStart) == listening &&
+            GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStart).Attention &&
+            GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true), GeuttunDeckSkydive.CheckStart) == work &&
+            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.CheckStop) == open &&
+            GeuttunDeckLiveFace.SkydiveResult(default, GeuttunDeckSkydive.CheckStop).Attention,
+            "Late confirmation clears the warning, a missing reading does not.");
+
+        var panel = new System.Windows.Controls.Primitives.UniformGrid
+            { Columns = 4, Background = new SolidColorBrush(Color.FromRgb(14, 16, 30)) };
+        var poses = new HashSet<ImageSource>();
+        var tones = new HashSet<Color>();
+        var marks = new HashSet<Geometry>();
+        var readings = new[] { open, listening, work, error, GeuttunDeckLiveFace.Skydive(SkydiveState.Closed),
+            GeuttunDeckLiveFace.Transition(false), GeuttunDeckLiveFace.Transition(true), attention };
+        foreach (var reading in readings)
+        {
+            var box = new Viewbox { Margin = new Thickness(5) };
+            var button = new Button();
+            var signal = new GeuttunDeckSignal(false, null);
+            var face = new GeuttunDeckLiveFace("skydive", button, box, 1, 1, null, signal:signal);
+            face.Update(reading);
+            var tile = (Border)box.Child;
+            var grid = (Grid)tile.Child;
+            var art = ((Image)grid.Children[0]).Source;
+            var chip = (Border)grid.Children[1];
+            var label = (TextBlock)chip.Child;
+            var badge = (Border)grid.Children[2];
+            Check(AutomationProperties.GetName(button).Contains(reading.Spoken), "Announce the state and any warning.");
+            if (panel.Children.Count < 4)
+                Check(art != null && poses.Add(art) && tones.Add(((SolidColorBrush)chip.Background).Color) &&
+                    badge.Visibility == Visibility.Visible &&
+                    marks.Add(((System.Windows.Shapes.Path)badge.Child).Data), "Distinct poses, colours and vector marks.");
+            Check(reading.Text.Contains(label.Text), "Title and visual caption agree.");
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Check(label.DesiredSize.Width <= 59 && label.DesiredSize.Height <= chip.Height + 1, "Label fits a key.");
+            if (reading.Attention)
+            {
+                face.Update(open);
+                Check(label.Text == "대기" && !AutomationProperties.GetName(button).Contains("확인 필요"),
+                    "Do not keep a stale warning when feedback expires.");
+                face.Update(reading);
+            }
+            panel.Children.Add(box);
+        }
+        var output = Environment.GetEnvironmentVariable("GEUTTUN_SIGNAL_PREVIEW");
+        if (string.IsNullOrEmpty(output)) return;
+        panel.Measure(new Size(296, 148));
+        panel.Arrange(new Rect(0, 0, 296, 148));
+        panel.UpdateLayout();
+        var preview = new System.Windows.Media.Imaging.RenderTargetBitmap(888, 444, 288, 288, PixelFormats.Pbgra32);
+        preview.Render(panel);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(preview));
+        using var file = System.IO.File.Create(output);
+        encoder.Save(file);
+    }
+
     private static void FaceChecks()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
         {
+            SignalPresentationChecks();
             var button = new Button();
             var box = new Viewbox();
             var originalArt = new DrawingImage();

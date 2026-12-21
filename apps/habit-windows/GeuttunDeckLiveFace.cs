@@ -10,7 +10,7 @@ namespace ProPig.Habits;
 
 internal sealed class GeuttunDeckLiveFace
 {
-    internal readonly record struct Reading(string Text, string Spoken, GeuttunSignal Signal = GeuttunSignal.Unknown);
+    internal readonly record struct Reading(string Text, string Spoken, GeuttunSignal Signal = GeuttunSignal.Unknown, bool Attention = false);
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
 
     private readonly Button button;
@@ -111,8 +111,32 @@ internal sealed class GeuttunDeckLiveFace
         SkydiveState.Open => new("Skydive\n대기", "입력 대기, 누르면 음성 작업 시작", GeuttunSignal.Open),
         SkydiveState.Listening => new("Skydive\n듣는 중", "음성을 듣는 중, 누르면 중지", GeuttunSignal.Listening),
         SkydiveState.Task => new("Skydive\n작업 중", "작업 중, 누르면 중지", GeuttunSignal.Active),
-        _ => new("Skydive\n확인 중", "Skydive 상태를 확인할 수 없음")
+        _ => new("Skydive\n미확인", "Skydive 상태를 확인할 수 없음")
     };
+
+    // A task overlay may exist without any microphone capture. Use the observed
+    // state to clear confirmation errors, not the higher-priority task portrait.
+    internal static bool Resolved(string? message, SkydiveWindow snapshot) => message switch
+    {
+        GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
+        GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
+        _ => false
+    };
+
+    // Feedback is presentation only. Presses continue to use the verified snapshot.
+    internal static Reading SkydiveResult(SkydiveWindow snapshot, string? warning)
+    {
+        var value = Skydive(snapshot.DisplayState);
+        if (warning is null or "" or GeuttunDeckSkydive.Busy or GeuttunDeckSkydive.Changed ||
+            Resolved(warning, snapshot)) return value;
+        bool working = value.Signal is GeuttunSignal.Listening or GeuttunSignal.Active;
+        return value with
+        {
+            Attention = true,
+            Text = working ? value.Text + " !" : "Skydive\n확인 필요",
+            Spoken = $"{(working ? value.Spoken : "Skydive 확인 필요")}. {warning.TrimStart('!', ' ')}"
+        };
+    }
 
     internal void Update(Reading? value)
     {
@@ -125,7 +149,7 @@ internal sealed class GeuttunDeckLiveFace
             text.Text = reading.Text;
             if (signal != null)
             {
-                signal.Show(reading.Signal);
+                signal.Show(reading.Signal, reading.Attention);
                 box.MaxWidth = box.MaxHeight = textSize;
                 box.Child = signal.Tile;
             }
