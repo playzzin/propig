@@ -330,7 +330,8 @@ internal sealed partial class GeuttunDeckView
                 face.Target == GeuttunDeckSkydive.Target && GeuttunDeckSkydive.Supports(key))
             {
                 pressedFace = face;
-                skydivePress = observation.SkydiveAtPress = liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow);
+                // Never reverse a stop into a start if the host idles between down and up.
+                skydivePress = observation.SkydiveAtPress = press.SkydiveAtDown ?? default(SkydiveWindow);
             }
             // Only a direct deck press can use the private shelf, never a sequence or remote command.
             var pending = step == null && action == GeuttunDeckActions.Shelf

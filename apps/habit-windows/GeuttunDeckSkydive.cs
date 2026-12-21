@@ -15,6 +15,13 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
     internal SkydiveState DisplayState => TaskDuringCapture && State == SkydiveState.Listening
         ? SkydiveState.Task : State;
 
+    // Capture may start or pause while the user is already pressing Stop.
+    // Tolerate only that signal changing on the exact same verified task.
+    internal bool SameStopTarget(SkydiveWindow other) => this == other ||
+        DisplayState == SkydiveState.Task && other.DisplayState == SkydiveState.Task &&
+        ProcessId != 0 && ProcessId == other.ProcessId && Handle != 0 && Handle == other.Handle &&
+        Taskbar != 0 && Taskbar == other.Taskbar && Bar == other.Bar;
+
     // A single Skydive session can put an overlay on each monitor. Their
     // z-order changes with focus. Never use an overlay as an action target.
     internal SkydiveWindow WithTaskOverlay(nint overlay, uint owner) =>
@@ -43,6 +50,8 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
     private const string AppId = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
     internal const string CheckStop = "! 종료를 확인하지 못했어요. Skydive 상단의 ■ 정지를 확인해 주세요.";
     internal const string CheckStart = "! 음성 작업 시작을 확인하지 못했어요. Skydive의 마이크를 확인해 주세요.";
+    private const string KeyChanged = "! 키가 바뀌어 확인을 중단했어요.";
+    internal const string StartTimeout = "! 시작 확인 시간이 지났어요. Skydive에서 상태를 확인해 주세요.";
     internal const string Busy = "! Skydive 상태를 확인하고 있어요.";
     internal const string Changed = "! Skydive 상태가 바뀌었어요. 버튼 표시를 확인한 뒤 다시 눌러 주세요.";
     internal const string Unavailable = "! Skydive 상태를 확인할 수 없어 실행하지 않았어요.";
@@ -66,9 +75,11 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             Now() <= deadline && Volatile.Read(ref expired) == 0;
         try
         {
-            return await Toggle(Fresh, open, displayed.Working ? Math.Min(attempts, 40) : attempts,
+            var result = await Toggle(Fresh, open, displayed.Working ? Math.Min(attempts, 40) : attempts,
                 requested: !displayed.Working, startVoice: displayed.Working ? null : w => microphone(w, Fresh),
                 expected: displayed, confirmed: confirmed);
+            if (result == KeyChanged && Now() > deadline) return displayed.Working ? CheckStop : StartTimeout;
+            return result;
         }
         finally
         {
@@ -102,10 +113,13 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
         if (Interlocked.Exchange(ref pending, 1) != 0) return Busy;
         try
         {
+            bool deckStop = requested == false && expected is { Working: true };
+            bool Matches(SkydiveWindow a, SkydiveWindow b) => deckStop ? a.SameStopTarget(b) : a == b;
+            var initial = await Observe();
             var before = await Observe();
-            if (before != await Observe() || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
+            if (!Matches(initial, before) || !current()) return "! 상태가 바뀌어 실행을 취소했어요.";
             if (before.State == SkydiveState.Unknown) return Unavailable;
-            if (expected != null && before != expected) return Changed;
+            if (expected is { } displayed && !Matches(displayed, before)) return Changed;
             if (requested == true && before.State == SkydiveState.Task) return BusyTask;
             if (requested == false && before.State == SkydiveState.Open && closeInput != null)
                 return await CloseInput(before);
@@ -147,18 +161,18 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             {
                 await Task.Delay(125);
                 var now = await Observe();
-                if (!current()) return "! 키가 바뀌어 확인을 중단했어요.";
+                if (!current()) return KeyChanged;
                 if (stopping && (now.State == SkydiveState.Unknown ||
                     now.ProcessId != 0 && now.ProcessId != before.ProcessId)) return CheckStop;
                 // If the taskbar command left the very same session running,
                 // use the documented stop-only gesture outside the input bar.
                 // Never issue a second activation; it could reopen a closed mic.
-                if (i == 5 && stopping && now == before && previous == now && deckEscape?.Invoke() == true)
+                if (i == 5 && stopping && Matches(now, before) && Matches(previous, now) && deckEscape?.Invoke() == true)
                 {
                     long first = Environment.TickCount64;
                     await Task.Delay(160);
                     var same = await Observe();
-                    if (same == before && current() && Environment.TickCount64 - first < 900) deckEscape();
+                    if (Matches(same, before) && current() && Environment.TickCount64 - first < 900) deckEscape();
                     previous = default;
                     continue;
                 }
@@ -191,6 +205,15 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                         return now.ProcessId == before.ProcessId ? await CloseInput(now) : CheckStop;
                     confirmed?.Invoke(now);
                     return now.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요." : "✓ Skydive 작업을 종료했어요.";
+                }
+                // The official task overlay can remain active without a microphone.
+                // Two identical verified observations complete a deck tap and free
+                // the key for stop. A voice request still requires real capture.
+                if (direct && expected != null && now.State == SkydiveState.Task &&
+                    now.ProcessId != 0 && now.ProcessId == owner && now.Handle != 0)
+                {
+                    confirmed?.Invoke(now);
+                    return "✓ Skydive 작업 중이에요. 다시 누르면 중지해요.";
                 }
                 if (!stopping && now.State == SkydiveState.Listening &&
                     (before.ProcessId == 0 || before.ProcessId == now.ProcessId))
@@ -295,7 +318,7 @@ internal partial class WindowsLaunchMonitor
         // Invoke the system menu's Restore command once. Do not set foreground
         // on the minimized host or launch a second process.
         var host = ReadSkydive();
-        if (host != expected) return false;
+        if (direct ? host != expected : !expected.SameStopTarget(host)) return false;
         if ((host.Bar != 0 && !IsWindowVisible(host.Bar)) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;

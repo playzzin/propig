@@ -120,6 +120,7 @@ internal sealed class GeuttunDeckLiveFace
     {
         GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
         GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
+        GeuttunDeckSkydive.StartTimeout => snapshot.Working,
         _ => false
     };
 

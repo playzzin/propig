@@ -8,7 +8,8 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
-    private sealed record PressSource(string Profile, string Page, int Slot, GeuttunDeckKey Key, bool Trial);
+    private sealed record PressSource(string Profile, string Page, int Slot, GeuttunDeckKey Key, bool Trial,
+        SkydiveWindow? SkydiveAtDown = null);
     private sealed record Tap(PressSource Source, long Timestamp, TimeSpan Window);
 
     private sealed class PressContact(PressSource source, Tap? firstTap, bool consumed)
@@ -44,14 +45,17 @@ internal sealed partial class GeuttunDeckView
 
     private PressSource? PressSourceAt(int slot, bool trial = false) => (uint)slot < (uint)buttons.Count && CanLaunchKey && trial == editing &&
         state is { } layout && Page is { } page && page.Keys.TryGetValue(slot, out var key)
-            ? new(store.ActiveProfile(layout), page.Id, slot, key, trial) : null;
+            ? new(store.ActiveProfile(layout), page.Id, slot, key, trial,
+                !trial && liveFaces.TryGetValue(slot, out var face) && face.Target == GeuttunDeckSkydive.Target
+                    ? liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow) : null) : null;
 
     private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanLaunchKey && source.Trial == editing && state != null &&
         (!requireActivePage || state.ActivePageId == source.Page) &&
         store.SourceKeyMatches(state, source.Profile, source.Page, source.Slot, source.Key);
 
     private bool TrackContact(PressSource source, bool pointer) =>
-        (pointer && (source.Key.Hold != null || DirectApp(source.Key))) || source.Key.Double != null || sequenceRun?.Source == source;
+        source.SkydiveAtDown != null || (pointer && (source.Key.Hold != null || DirectApp(source.Key))) ||
+        source.Key.Double != null || sequenceRun?.Source == source;
 
     private void WirePressLogic(Button button, int slot)
     {
@@ -200,7 +204,8 @@ internal sealed partial class GeuttunDeckView
 
     private PressContact BeginContact(PressSource source, bool pointer)
     {
-        var canceled = CancelSequenceFrom(source);
+        // A press that began during a transition cannot become a new tap on release.
+        var canceled = (source.SkydiveAtDown != null && skydivePress != null) || CancelSequenceFrom(source);
         var firstTap = canceled ? null : TakeDoubleTap(source);
         var contact = new PressContact(source, firstTap, canceled || !SamePressSource(source));
         if (!contact.Consumed && pointer && (source.Key.Hold != null || DirectApp(source.Key))) _ = WaitForHold(contact, source.Key.Hold);

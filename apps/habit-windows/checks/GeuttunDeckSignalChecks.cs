@@ -12,6 +12,7 @@ internal static class GeuttunDeckSignalChecks
         {
             ToggleChecks().GetAwaiter().GetResult();
             VoiceChecks().GetAwaiter().GetResult();
+            TaskWithoutAudioChecks().GetAwaiter().GetResult();
             ButtonChecks().GetAwaiter().GetResult();
             DesktopLayerChecks.RunSta(FaceChecks);
             return true;
@@ -53,6 +54,74 @@ internal static class GeuttunDeckSignalChecks
     }
 
     // No app launches, SendInput, UI Automation or user profiles here.
+    private static async Task TaskWithoutAudioChecks()
+    {
+        // 9950X: the task host appeared before any Core Audio capture. A press
+        // must release its gate on that observation so the next tap can stop it.
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var open = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
+        var running = closed.WithTaskOverlay(145, 32);
+        var seen = closed;
+        SkydiveWindow? confirmed = null;
+        int reads = 0, restores = 0, taps = 0;
+        long clock = 1000;
+        var panel = new GeuttunDeckSkydive(() => { reads++; return seen; }, w =>
+        {
+            restores++;
+            seen = w == closed ? running : open;
+            return true;
+        }) { Now = () => clock };
+        Task<string> Press(SkydiveWindow face) => panel.Press(face, () => true,
+            () => throw new Exception("Second instance"), (_, _) => { taps++; return false; }, s => confirmed = s, 5);
+        string first = await Press(closed);
+        Check(first.StartsWith('✓') && first.Contains("작업 중") && !first.Contains("듣") &&
+            confirmed == running && reads == 4 && restores == 1 && taps == 0,
+            "A stable task without a mic must release the button after two readings and report work, not voice.");
+        Check(await Press(running) == GeuttunDeckSkydive.Busy && restores == 1, "No stop on bounce.");
+        clock += 501;
+        Check((await Press(running)).StartsWith('✓') && confirmed == open && restores == 2 && taps == 0,
+            "Second press stops the confirmed task and returns to the bar.");
+        clock += 501;
+        Check(await Press(running) == GeuttunDeckSkydive.Changed && taps == 0,
+            "A stop pressed before the task disappears cannot become a start on release.");
+        int sample = 0;
+        var flash = new GeuttunDeckSkydive(() => ++sample <= 2 ? closed : sample == 3 ? running : open, _ => true);
+        Check(await flash.Press(closed, () => true, () => "✓", (_, _) => { taps++; return true; },
+            _ => throw new Exception("Transient task"), 4) == GeuttunDeckSkydive.CheckStart && taps == 0,
+            "One task frame must not confirm work or allow a subsequent mic press.");
+        var late = new GeuttunDeckSkydive(() => closed, _ => { clock += 15000; return true; }) { Now = () => clock };
+        string timeout = await late.Press(closed, () => true, () => "✓", (_, _) => { taps++; return true; },
+            _ => throw new Exception("Expired"), 3);
+        Check(timeout.StartsWith('!') && timeout.Contains("시간") && !timeout.Contains("키가") && taps == 0,
+            "An expired request is not a changed key and cannot activate the microphone.");
+        // Only the capture flag changes while the same task overlay stays visible.
+        // A stop should survive that change, both during a press and between reads.
+        var visible = running with { Bar = open.Bar };
+        var audible = visible.WithCapture(true);
+        int stops = 0;
+        foreach (var (face, firstRead, secondRead) in new[] {
+            (visible, audible, audible), (audible, audible, visible), (visible, visible, audible)
+        })
+        {
+            int count = 0;
+            confirmed = null;
+            var shifting = new GeuttunDeckSkydive(() => ++count switch { 1 => firstRead, 2 => secondRead, _ => open },
+                target => { stops++; return target == secondRead; });
+            string stopped = await shifting.Press(face, () => true, () => throw new Exception("No launch on stop"),
+                (_, _) => throw new Exception("No mic on stop"), s => confirmed = s, 4);
+            Check(stopped.StartsWith('✓') && confirmed == open, "Late microphone transitions must not lose a stop on the same task.");
+        }
+        Check(stops == 3, "Exactly one stop for each distinct press.");
+        foreach (var different in new[] { audible with { ProcessId = 99 }, audible with { Handle = 33 },
+            audible with { Taskbar = 34 }, audible with { Bar = 35 }, open.WithCapture(true) })
+        {
+            var replaced = new GeuttunDeckSkydive(() => different, _ => { stops++; return true; });
+            Check(await replaced.Press(visible, () => true, () => "✓", (_, _) => true, _ => { }, 3)
+                == GeuttunDeckSkydive.Changed && stops == 3, "Do not stop a replaced task or a different host.");
+        }
+        Console.WriteLine("PASS task-only start, bounce, stop, late release, capture transitions, replacement guards and expiry.");
+    }
+
     private static async Task ButtonChecks()
     {
         var closed = new SkydiveWindow(SkydiveState.Closed);
