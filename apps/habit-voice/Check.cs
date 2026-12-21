@@ -89,6 +89,21 @@ static class Check
         pending.SetResult(0);
         await call;
         Expect(sent.SequenceEqual([Command.Call, 2]) && desk == 1 && cues == 1);
+        using var output = new StringWriter();
+        var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 + 4000);
+        await Task.Delay(550);
+        Expect(!answer.IsCompleted && output.ToString().Length == 0);
+        late.SetResult("mic?");
+        await answer;
+        Expect(output.ToString().Trim() == "yes");
+        output.GetStringBuilder().Clear();
+        await VoiceActions.AnswerGesture(new TaskCompletionSource<string?>().Task, output,
+            () => false, Environment.TickCount64 + 4000);
+        Expect(output.ToString().Trim() == "no");
+        output.GetStringBuilder().Clear();
+        await VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 - 1);
+        Expect(output.ToString().Trim() == "no");
         using var cue = new WaveFileReader(ReadyCue.Build());
         Expect(cue.TotalTime.TotalMilliseconds == 170);
     }

@@ -93,6 +93,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
             // disappearance of the task host as a stop.
             var previous = direct && before.State == SkydiveState.Open ? before : default;
             bool canPress = direct;
+            long voiceSent = 0;
             uint owner = before.ProcessId;
             nint bar = before.Bar;
             for (int i = 0; i < attempts; i++)
@@ -114,6 +115,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                 }
                 if (direct)
                 {
+                    if (voiceSent != 0 && Environment.TickCount64 - voiceSent > 6200) return CheckStart;
                     if (now.State == SkydiveState.Unknown ||
                         (owner != 0 && owner != now.ProcessId)) return CheckStart;
                     if (owner == 0) owner = now.ProcessId;
@@ -129,6 +131,7 @@ internal sealed class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<SkydiveW
                         if (bar == 0 || bar != now.Handle || owner == 0) return CheckStart;
                         if (!await Task.Run(() => current() && startVoice!(now))
                             .WaitAsync(TimeSpan.FromMilliseconds(1450))) return CheckStart;
+                        voiceSent = Environment.TickCount64;
                     }
                 }
                 if (now != previous) { previous = now; continue; }
@@ -222,7 +225,12 @@ internal partial class WindowsLaunchMonitor
         return SkydiveSystemCommand(expected.Bar, wmClose, 0, 0, abortIfHung, 350, out _) != 0;
     }
 
-    internal static bool ActivateSkydive(SkydiveWindow expected)
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostSkyOpen(nint window, uint message, nuint command, nint data);
+
+    internal static bool ActivateSkydive(SkydiveWindow expected) => ActivateSkydive(expected, false);
+
+    internal static bool ActivateSkydive(SkydiveWindow expected, bool direct)
     {
         if (expected is not { Taskbar: not 0, ProcessId: not 0 } || !IsIconic(expected.Taskbar)) return false;
         if (expected.Bar == 0 && expected.State != SkydiveState.Closed) return false;
@@ -234,6 +242,11 @@ internal partial class WindowsLaunchMonitor
         GetWindowThreadProcessId(host.Taskbar, out var current);
         if (current != expected.ProcessId) return false;
         const uint wmSysCommand = 0x0112, scRestore = 0xf120, abortIfHung = 2;
+        // Opening the resident app can occupy its UI thread for seconds. Queue
+        // only the open request and let the caller verify the resulting window.
+        // Never queue a toggle on an active task, or issue a second request.
+        if (direct) return host.State == SkydiveState.Closed && SingleOverlay(host, out var extra) &&
+            extra.IsEmpty && PostSkyOpen(host.Taskbar, wmSysCommand, scRestore, 0);
         return SkydiveSystemCommand(host.Taskbar, wmSysCommand, scRestore, 0, abortIfHung, 350, out _) != 0;
     }
 

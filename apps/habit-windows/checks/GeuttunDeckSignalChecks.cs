@@ -87,6 +87,20 @@ internal static class GeuttunDeckSignalChecks
         observed = idle;
         Check((await active.Toggle(() => true, Open, 4, true, Press)).StartsWith('✓') && presses == 3,
             "If the app starts listening itself, leave its microphone alone.");
+        // A cold resident host took over ten seconds to present a bar on Windows.
+        var late = System.Diagnostics.Stopwatch.StartNew();
+        int posted = 0, gestures = 0;
+        observed = idle;
+        var slow = new GeuttunDeckSkydive(() =>
+            observed == idle && late.ElapsedMilliseconds > 10400 ? input : observed,
+            _ => { posted++; return true; });
+        Check((await slow.Toggle(() => true, Open, 120, true, w =>
+            { gestures++; observed = live; return w == input; })).StartsWith('✓') &&
+            posted == 1 && gestures == 1, "Slow taskbar handoff still yields one confirmed gesture.");
+        observed = idle;
+        late.Restart();
+        Check((await slow.Toggle(() => late.ElapsedMilliseconds < 400, Open, 120, true, Press)).StartsWith('!') &&
+            posted == 2 && presses == 3, "Cancellation during startup cannot deliver a pending gesture.");
         var frames = new List<uint>();
         bool Frame(uint flags) { frames.Add(flags); return true; }
         bool current = true;

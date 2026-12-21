@@ -95,19 +95,25 @@ internal static class GeuttunSkydiveCommand
     private static int Execute(bool start, bool direct = false)
     {
         if (!Interactive()) return 4;
-        long deadline = Environment.TickCount64 + 3900;
+        long deadline = Environment.TickCount64 + 14400;
         int progress = 15;
+        // EOF or cancellation from the listening app revokes the pending
+        // gesture while the official UI is still opening. Never reopen it.
+        var response = direct ? Task.Run(() => Console.ReadLine()) : null;
+        bool Current() => Interactive() && (!direct || progress == 18 ||
+            (response?.IsCompleted == false && Environment.TickCount64 < deadline));
         bool Confirm()
         {
             progress = 16;
-            if (!Interactive() || Environment.TickCount64 > deadline) return false;
+            if (response == null || !Current()) return false;
             Console.Out.WriteLine("mic?");
             Console.Out.Flush();
-            return ReadGesture("yes") && Environment.TickCount64 <= deadline &&
+            return response.WaitAsync(TimeSpan.FromMilliseconds(650)).GetAwaiter().GetResult() == "yes" &&
+                Environment.TickCount64 <= deadline &&
                 Interactive() && GeuttunVoiceLink.Ready() == true;
         }
         var controller = new GeuttunDeckSkydive(WindowsLaunchMonitor.ReadSkydive,
-            w => Interactive() && WindowsLaunchMonitor.ActivateSkydive(w),
+            w => Current() && WindowsLaunchMonitor.ActivateSkydive(w, direct),
             closeInput: w => Interactive() && WindowsLaunchMonitor.CloseSkydiveInput(w));
         bool Speak(SkydiveWindow w)
         {
@@ -117,7 +123,7 @@ internal static class GeuttunSkydiveCommand
             if (sent) progress = 18;
             return sent;
         }
-        var result = controller.Toggle(Interactive, () =>
+        var result = controller.Toggle(Current, () =>
         {
             if (!start || WindowsLaunchMonitor.ReadSkydive().State != SkydiveState.Closed ||
                 !Interactive()) return GeuttunDeckSkydive.CheckStart;
@@ -126,7 +132,8 @@ internal static class GeuttunSkydiveCommand
             launch.ArgumentList.Add(@"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive");
             using var app = Process.Start(launch);
             return app == null ? GeuttunDeckSkydive.CheckStart : "✓";
-        }, requested: start, startVoice: direct ? Speak : null).GetAwaiter().GetResult();
+        }, attempts: direct ? 170 : 40, requested: start,
+            startVoice: direct ? Speak : null).GetAwaiter().GetResult();
         if (result == GeuttunDeckSkydive.AlreadyListening) return 11;
         if (result == GeuttunDeckSkydive.BusyTask) return 12;
         return result.StartsWith('✓') ? 0 : direct ? progress : 2;

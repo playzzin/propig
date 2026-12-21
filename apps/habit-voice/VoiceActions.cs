@@ -21,7 +21,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             if (code == 2 && current == 1)
             {
                 stopPending = true;
-                feedback("시작 확인 후 바로 중지할게요.");
+                feedback("진행 중인 호출을 취소하고 있어요.");
             }
             return;
         }
@@ -71,7 +71,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
         var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
         bool direct = code == Command.Call;
         if (direct && !current()) return 4;
-        long deadline = Environment.TickCount64 + 4200;
+        long deadline = Environment.TickCount64 + 14800;
         string verb = code switch
         {
             Command.Call => "--skydive-voice",
@@ -87,12 +87,25 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             using var writer = p.StandardInput;
             writer.AutoFlush = true;
             await writer.WriteLineAsync("call");
-            string? request = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(7));
-            if (request == "mic?")
-                await writer.WriteLineAsync(Environment.TickCount64 < deadline && current() ? "yes" : "no");
+            await AnswerGesture(p.StandardOutput.ReadLineAsync(), writer, current, deadline);
         }
         await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(code == 2 ? 17 : 10));
         return p.ExitCode;
+    }
+
+    internal static async Task AnswerGesture(Task<string?> question, TextWriter writer,
+        Func<bool> current, long deadline)
+    {
+        while (!question.IsCompleted)
+        {
+            await Task.WhenAny(question, Task.Delay(180));
+            if (question.IsCompleted) break;
+            if (Environment.TickCount64 < deadline && current()) continue;
+            await writer.WriteLineAsync("no");
+            return;
+        }
+        if (await question == "mic?")
+            await writer.WriteLineAsync(Environment.TickCount64 < deadline && current() ? "yes" : "no");
     }
 
     public static void ShowDesk()
