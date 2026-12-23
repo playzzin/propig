@@ -443,6 +443,33 @@ internal static class GeuttunDeckSignalChecks
                     (i is 19 or 20 && j >= 9 && j <= 20) ||
                     (j is 14 or 15 && i > 20)) icon[i, j] = 230;
         Check(WindowsLaunchMonitor.IdleMicShape(icon), "Outlined mic with a stem.");
+        // A bright page behind the translucent dark bar can lift the background above
+        // middle grey, without inverting the white microphone. No captured pixels.
+        int[,] Repaint(int background, int ink)
+        {
+            var painted = new int[30, 30];
+            for (int y = 0; y < 30; y++)
+                for (int x = 0; x < 30; x++) painted[y, x] = icon[y, x] == 0 ? background : ink;
+            return painted;
+        }
+        foreach (var (bg, ink) in new[] { (142, 230), (110, 22), (128, 200), (127, 55) })
+        {
+            var painted = Repaint(bg, ink);
+            Check(WindowsLaunchMonitor.IdleMicShape(painted), $"Translucent mic {bg} to {ink}.");
+            painted[15, 15] = ink > bg ? 0 : 255;
+            Check(!WindowsLaunchMonitor.IdleMicShape(painted), "Conflicting strokes are not a microphone.");
+            painted = Repaint(bg, ink);
+            for (int y = 20; y < 30; y++)
+                for (int x = 0; x < 30; x++) painted[y, x] = bg;
+            Check(!WindowsLaunchMonitor.IdleMicShape(painted), "Refuse a covered stem.");
+            var send = Repaint(bg, bg);
+            for (int y = 5; y < 25; y++)
+                for (int x = 7; x < 23; x++)
+                    if (x is 14 or 15 || Math.Abs(x - 14) == y - 5) send[y, x] = ink;
+            Check(!WindowsLaunchMonitor.IdleMicShape(send), "Do not click a send arrow.");
+        }
+        Check(!WindowsLaunchMonitor.IdleMicShape(Repaint(142, 213)), "Low contrast still fails closed.");
+        Console.WriteLine("PASS translucent mic contrast, both polarities, obscured stem and send arrow.");
         // The light theme draws it dark on light. The other shapes stay refused there too.
         static int[,] Inverted(int[,] shape)
         {

@@ -327,23 +327,26 @@ internal partial class WindowsLaunchMonitor
         int n = s.GetLength(0);
         if (n != s.GetLength(1) || n is < 20 or > 60) return false;
         int bg = (s[0, 0] + s[0, n - 1] + s[n - 1, 0] + s[n - 1, n - 1]) / 4;
-        if (bg > 127)
+        // This is a translucent panel. Over a white page even the dark panel can be
+        // brighter than mid-grey while the mic stays white. Measure the strokes against
+        // the background, and refuse ambiguous (both dark and bright) marks.
+        int low = 255, high = 0;
+        foreach (int value in s)
         {
-            // The light theme draws the same icon dark on light.
-            var dark = new int[n, n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++) dark[y, x] = 255 - s[y, x];
-            s = dark;
-            bg = 255 - bg;
+            low = Math.Min(low, value);
+            high = Math.Max(high, value);
         }
-        int high = s.Cast<int>().Max();
-        if (high - bg < 72) return false;
-        int threshold = bg + (high - bg) * 42 / 100;
+        int lighter = high - bg, darker = bg - low;
+        int contrast = Math.Max(lighter, darker);
+        if (contrast < 72 || Math.Min(lighter, darker) >= contrast * .42) return false;
+        int direction = lighter > darker ? 1 : -1;
+        int threshold = contrast * 42 / 100;
+        bool Stroke(int x, int y) => direction * (s[y, x] - bg) >= threshold;
         int left = n, right = -1, top = n, bottom = -1, ink = 0;
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++)
             {
-                if (s[y, x] < threshold) continue;
+                if (!Stroke(x, y)) continue;
                 left = Math.Min(left, x);
                 top = Math.Min(top, y);
                 right = Math.Max(right, x);
@@ -361,7 +364,7 @@ internal partial class WindowsLaunchMonitor
                 for (int x = left; x <= right; x++)
                 {
                     double u = (x - left + .5) / width, v = (y - top + .5) / height;
-                    if (u >= x1 && u <= x2 && v >= y1 && v <= y2 && s[y, x] >= threshold) return true;
+                    if (u >= x1 && u <= x2 && v >= y1 && v <= y2 && Stroke(x, y)) return true;
                 }
             return false;
         }

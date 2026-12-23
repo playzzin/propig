@@ -92,6 +92,7 @@ internal static class SkydiveMicDeliveryChecks
         catch (OperationCanceledException) { }
         Require(lifted == 1, "Release even when interrupted.");
         Require(GeuttunDeckLiveFace.SkydiveResult(Idle, GeuttunDeckSkydive.MicFocus) is { Attention: true, Text: "Skydive\n창 확인" } &&
+                GeuttunDeckLiveFace.SkydiveResult(Idle, GeuttunDeckSkydive.MicHidden).Text == "Skydive\n마이크 확인" &&
                 GeuttunDeckLiveFace.SkydiveResult(Idle, GeuttunDeckSkydive.MicIgnored).Text == "Skydive\n마이크 확인" &&
                 !GeuttunDeckLiveFace.SkydiveResult(Live, GeuttunDeckSkydive.MicFocus).Attention,
                 "Keep the warning until real capture, then show the real character.");

@@ -20,7 +20,7 @@ internal sealed partial class GeuttunDeckSkydive
     internal const string AlreadyWorking = "✓ Skydive가 이미 작업 중이에요. 다시 누르면 중지해요.";
     internal const string AlreadyStopped = "✓ Skydive 음성 작업이 이미 끝났어요.";
     internal const string NotOpened = "! Skydive가 제때 열리지 않았어요. 잠시 뒤 다시 눌러 주세요.";
-    internal const string MicHidden = "! Skydive 마이크가 가려졌거나 입력 중이에요. 입력창을 확인해 주세요.";
+    internal const string MicHidden = "! Skydive 입력창에서 마이크 모양을 확인할 수 없어 누르지 않았어요. 입력 중이거나 창이 가려졌는지 확인해 주세요.";
     internal const string MicInUse = "! 마우스 버튼이나 키를 누르고 있어 시작하지 않았어요. 다시 눌러 주세요.";
     internal const string MicFailed = "! Windows가 클릭을 전달하지 못했어요. Skydive의 마이크를 눌러 주세요.";
     internal const string MicIgnored = "! 마이크가 아직 대기 중이에요. Skydive 입력창에서 마이크를 확인해 주세요.";
