@@ -22,7 +22,7 @@ function Offers({ sold }: { sold: boolean }) {
     <div className={styles.offers}>
       {lots.map((name, i) => (
         <div key={name} style={order(sold ? i : lots.length - 1 - i)}>
-          {name}
+          <span data-new-product>{name}</span>
           <strong>{sold ? 'SOLD' : '매각 불가'}</strong>
           <Prop name="stamp" className={styles.stamp} />
           {sold && <Prop name={i % 2 ? 'cash' : 'coin'} className={styles.payout} />}
@@ -56,6 +56,11 @@ function Trip() {
 function Effects({ id }: { id: Scene['id'] }) {
   switch (id) {
     case 'fork': return <Prop name="coin" className={styles.flip} />;
+    case 'build': return (
+      <div className={styles.batch}>
+        {['앱', '위젯', '키트', '굿즈'].map((label, i) => <span key={label} style={order(i)}>{label}</span>)}
+      </div>
+    );
     case 'sold':
     case 'unsold': return <Offers sold={id === 'sold'} />;
     case 'deal': return <div className={styles.notice}><Prop name="cash" /> 매각 대금 입금</div>;
@@ -146,6 +151,14 @@ function Film({ goal }: { goal: Goal }) {
           <strong>예상 성공률</strong><small>그뚠이의 뇌피셜</small>
           <div>그뚠이 <b>99%</b><span />통장 잔고 <b>1%</b></div>
         </div>
+        <aside className={styles.keep} aria-label="이건 안 팝니다">
+          <strong>이건 안 팝니다</strong>
+          <ul>
+            <li><b>청연 ERP</b>는 고객이 의뢰한 프로젝트라 팔 수 없어요.</li>
+            <li><b>전국시스템</b>은 투자를 받아도 지분 25%까지만 내놓습니다.</li>
+            <li><b>그뚠앱 · 그뚠뎃 · 그뚠스토리</b>는 그뚠이의 평생 소장품입니다.</li>
+          </ul>
+        </aside>
         <div className={styles.choices} role="group" aria-label="루트 선택">
           {routes.map(item => (
             <button key={item.id} type="button" aria-pressed={item.id === scene.route}
@@ -171,7 +184,7 @@ function Film({ goal }: { goal: Goal }) {
                     style={{ '--duration': (art.ms || 1800) + 'ms' } as CSSProperties}>
                     <Image unoptimized fill loading="eager" className={styles.picture} src={picture(art.id)}
                       alt={art.alt} onLoad={() => setLoaded(last => Math.max(last, layer.take))} />
-                    <div aria-hidden="true"><Effects id={art.id} /></div>
+                    <div aria-hidden={art.id !== 'sold' && art.id !== 'unsold'}><Effects id={art.id} /></div>
                   </div>
                 );
               })}
