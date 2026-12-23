@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace ProPig.Habits;
 
 // What one look at the official microphone led to. NotReady and InUse mean that nothing was sent, so
-// the same press may look again. Sent and Failed use up the click of this press.
-internal enum MicTap { NotReady, InUse, Sent, Failed }
+// the same press may look again. A lost foreground ends the gesture. Sent and Failed consume it.
+internal enum MicTap { NotReady, InUse, Sent, Failed, FocusLost }
 
 // One press of the Skydive key on the deck or on a hardware key. The face the user pressed decides only the
 // intent, start or stop. Everything else is read again, because the official app keeps changing under the
@@ -23,7 +23,8 @@ internal sealed partial class GeuttunDeckSkydive
     internal const string MicHidden = "! Skydive 마이크가 가려졌거나 입력 중이에요. 입력창을 확인해 주세요.";
     internal const string MicInUse = "! 마우스 버튼이나 키를 누르고 있어 시작하지 않았어요. 다시 눌러 주세요.";
     internal const string MicFailed = "! Windows가 클릭을 전달하지 못했어요. Skydive의 마이크를 눌러 주세요.";
-    internal const string MicIgnored = "! 마이크를 눌렀지만 시작되지 않았어요. 다시 눌러 주세요.";
+    internal const string MicIgnored = "! 마이크가 아직 대기 중이에요. Skydive 입력창에서 마이크를 확인해 주세요.";
+    internal const string MicFocus = "! Skydive 입력창이 활성화되지 않아 마이크를 누르지 않았어요. 입력창을 확인해 주세요.";
     internal const string DeckLate = "! PC가 바빠 마이크를 제때 누르지 못했어요. 잠시 뒤 다시 눌러 주세요.";
 
     // Milliseconds. Unreadable: no state before anything was sent. Ended: closed for this long means that a
@@ -114,6 +115,7 @@ internal sealed partial class GeuttunDeckSkydive
         CheckStart => "start-unconfirmed", StartTimeout => "start-timeout", CheckStop => "stop-unconfirmed",
         KeyChanged => "key-changed", Changed => "changed", Unavailable => "unreadable", NotOpened => "not-opened", DeckLate => "deck-late",
         MicHidden => "mic-hidden", MicInUse => "mic-in-use", MicFailed => "mic-failed", MicIgnored => "mic-ignored",
+        MicFocus => "mic-focus",
         _ => "error"
     };
 
@@ -127,6 +129,7 @@ internal sealed partial class GeuttunDeckSkydive
         long? unreadSince = null, workedAt = null, closedSince = null;
         int refused = 0;
         uint host = 0;
+        nint taskbar = 0, input = 0;
         MicTap? blocked = null;
         // before: the reading just before this one. known: the last state, which a missing reading does not change.
         SkydiveWindow before = default, known = default;
@@ -152,8 +155,18 @@ internal sealed partial class GeuttunDeckSkydive
                 continue;
             }
             unreadSince = null;
-            if (spent && seen.ProcessId != 0 && seen.ProcessId != host) return CheckStart;
+            // The face can be stale, but a gesture must never migrate to a replacement host or idle bar.
+            // Once the bar has been seen open, closing it is cancellation, not a request to open it again.
+            if ((seen.ProcessId != 0 && host != 0 && seen.ProcessId != host) ||
+                (seen.Taskbar != 0 && taskbar != 0 && seen.Taskbar != taskbar))
+                return spent ? CheckStart : Changed;
             if (seen.ProcessId != 0) host = seen.ProcessId;
+            if (seen.Taskbar != 0) taskbar = seen.Taskbar;
+            if (!spent && !seen.Working)
+            {
+                if (input != 0 && (seen.State != SkydiveState.Open || seen.Bar != input)) return Changed;
+                if (seen.State == SkydiveState.Open) input = seen.Bar;
+            }
             if (seen.Working)
             {
                 // Two readings in a row, so a window that flashes by is not reported as a session.
@@ -215,6 +228,7 @@ internal sealed partial class GeuttunDeckSkydive
                     int late = press.Busy;
                     var tap = await Tap(seen, press, microphone, Until);
                     if (tap == MicTap.Failed) return MicFailed;
+                    if (tap == MicTap.FocusLost) return MicFocus;
                     if (tap == MicTap.Sent)
                     {
                         press.Clicked = Now();
@@ -233,8 +247,9 @@ internal sealed partial class GeuttunDeckSkydive
     private async Task<string> Stop(SkydiveWindow displayed, Attempt press, Action<SkydiveWindow> confirmed)
     {
         long deadline = Now() + Limits.Stop;
-        long? unreadSince = null, askedAt = null;
-        int refused = 0;
+        long? unreadSince = null, askedAt = null, idleSince = null;
+        long lastIdle = 0;
+        int idleReads = 0, refused = 0;
         SkydiveWindow before = default;
         while (true)
         {
@@ -254,9 +269,21 @@ internal sealed partial class GeuttunDeckSkydive
             // Never stop, or claim to have stopped, another host than the one on the pressed face.
             if (seen.Working ? !displayed.SameStopTarget(seen)
                 : seen.ProcessId != 0 && seen.ProcessId != displayed.ProcessId) return askedAt == null ? Changed : CheckStop;
+            // One overlay can disappear several frames before the mic starts. Wait for a short
+            // idle span, without delaying the stop request itself or resending it during that gap.
+            if (now >= deadline) return CheckStop;
+            if (seen.Working) idleSince = null;
             if (!seen.Working)
             {
-                if (before.State != SkydiveState.Unknown && !before.Working)
+                // A slow but readable PC must still be able to stop. Only a gap with a missing
+                // sample breaks continuity. A single slow read must not count as the entire span.
+                if (idleSince == null || before.State == SkydiveState.Unknown && now - lastIdle > 240)
+                {
+                    idleSince = now;
+                    idleReads = 0;
+                }
+                lastIdle = now;
+                if (++idleReads >= 3 && now - idleSince >= 300)
                 {
                     confirmed(seen);
                     // It may have ended by itself under the finger. Never answer that with a new start.
@@ -265,7 +292,6 @@ internal sealed partial class GeuttunDeckSkydive
                         : "✓ Skydive 작업을 종료했어요.";
                 }
             }
-            else if (now >= deadline) return CheckStop;
             else if (before.Working && askedAt == null)
             {
                 // Stopping is safe and was asked for on a verified face: a busy deck does not hold it back.

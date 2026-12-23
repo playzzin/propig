@@ -38,10 +38,11 @@ internal partial class WindowsLaunchMonitor
     internal sealed record MicPointer(Func<Point?> Read, Func<Point, bool> Place, Func<bool> Held, Func<uint> Rest,
         Action<int> Wait, Func<uint> Click, Action Release);
 
-    // One verified click on the microphone and never a second one. The pointer is borrowed for well under a
-    // tenth of a second. Results: 18 sent, 19 the target changed, 20 the hand or pointer is not free (nothing
+    // One verified click on the microphone and never a second one.
+    // Results: 18 sent, 19 the target changed, 20 the hand or pointer is not free (nothing
     // was sent in either case), 21 Windows took no click, 22 only a part of it.
-    internal static int SingleMicClick(Point target, MicPointer hand, Func<bool> same, int patience = 1200)
+    internal static int SingleMicClick(Point target, MicPointer hand, Func<bool> same, int patience = 1200,
+        Func<bool>? readyAtTarget = null)
     {
         // Let the user's own click or drag finish. A mouse that never quite rests must not block the key, so
         // after about a second only a held button or modifier key does.
@@ -56,6 +57,8 @@ internal partial class WindowsLaunchMonitor
         int dx = 0, dy = 0; // what the user's hand adds meanwhile
         try
         {
+            // Let the input panel see the pointer before testing the hovered icon.
+            if (borrowed && readyAtTarget != null) hand.Wait(24);
             // Check everything once more with the pointer in place. This takes a few frames, so a moving
             // hand can carry the pointer away. Put it back immediately before the click.
             if (!same()) return 19;
@@ -64,12 +67,16 @@ internal partial class WindowsLaunchMonitor
                 if (hand.Held()) return 20;
                 if (hand.Read() is not { } now) return 19;
                 if (now == target) break;
+                // A large relocation is a different contact (pen, touch, KVM). Do not pull it back.
+                if (Math.Abs(now.X - target.X) > 400 || Math.Abs(now.Y - target.Y) > 400) return 20;
                 confined = i == 3; // a game or another app keeps the pointer inside its window
                 if (confined) return 20;
                 dx += now.X - target.X;
                 dy += now.Y - target.Y;
                 if (!hand.Place(target)) return 20;
             }
+            // A late move, menu or mouse capture can change the recipient even though the icon is visible.
+            if (readyAtTarget != null && (!readyAtTarget() || hand.Held() || hand.Read() != target)) return 19;
             uint count = hand.Click();
             if (count == 1)
             {
@@ -93,7 +100,46 @@ internal partial class WindowsLaunchMonitor
         }
     }
 
-    private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage, int patience)
+    // One instance per direct press in the desktop deck. A focus hand-off must never turn into
+    // repeated focus requests when the user switches away. Other input surfaces keep their own flow.
+    internal sealed class DeckMicDelivery
+    {
+        private bool claimed;
+
+        internal MicTap Tap(SkydiveWindow w, Func<bool> current) => TapSkydive(w, current, this);
+
+        internal MicTap? Prepare(Func<bool> current, Func<bool> busy, Func<bool> focused,
+            Func<bool> activate, Action<int> wait)
+        {
+            if (busy()) return MicTap.InUse;
+            if (!current()) return MicTap.NotReady;
+            if (!focused())
+            {
+                if (claimed) return MicTap.FocusLost;
+                claimed = true;
+                if (!activate()) return MicTap.FocusLost;
+                for (int i = 0; i < 12 && !focused(); i++) wait(15);
+                if (!focused()) return MicTap.FocusLost;
+            }
+            claimed = true;
+            return busy() ? MicTap.InUse : null;
+        }
+
+        // A down and up sent in the same input batch need not leave a pressed frame on the
+        // custom surface. Give it a short press. Always lift, even on interruption. A partial
+        // send is handled by SingleMicClick's release-only cleanup, never another down.
+        internal static uint Click(Func<bool> down, Func<bool> up, Action<int> wait)
+        {
+            if (!down()) return 0;
+            bool lifted;
+            try { wait(45); }
+            finally { lifted = up(); }
+            return lifted ? 2u : 1u;
+        }
+    }
+
+    private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage, int patience,
+        bool directDeck = false)
     {
         int size = Marshal.SizeOf<MicInput>();
         if (size != (IntPtr.Size == 8 ? 40 : 28)) return false;
@@ -110,25 +156,31 @@ internal partial class WindowsLaunchMonitor
             var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
             return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
         }
-        bool Same() => current() && w == ReadSkydive() && IdleSite(w) == site &&
+        bool Routed() => GetForegroundWindow() == w.Bar && !DesktopWidgetLayer.IsInputInProgress() &&
+            WindowFromPoint(site.Location) == site.Child && GetSystemMetrics(23) == (swapped ? 1 : 0);
+        bool Same() => current() && (!directDeck || Routed()) && w == ReadSkydive() && IdleSite(w) == site &&
             IdleMicShape(SampleMic(site)) && WindowFromPoint(site.Location) == site.Child &&
             GetSystemMetrics(23) == (swapped ? 1 : 0);
         uint Pair()
         {
             // From here on the click may have reached the app, whatever happens next.
             stage?.Invoke(22);
-            var count = SendInput(2, [down, up], size);
+            var count = directDeck
+                ? DeckMicDelivery.Click(() => SendInput(1, [down], size) == 1, () => SendInput(1, [up], size) == 1, Thread.Sleep)
+                : SendInput(2, [down, up], size);
             if (count == 2) Thread.Sleep(45);
             return count;
         }
         var result = SingleMicClick(site.Location, new(Read, Place, Held, Rest, Thread.Sleep, Pair,
-            () => SendInput(1, [up], size)), Same, patience);
+            () => SendInput(1, [up], size)), Same, patience, directDeck ? Routed : null);
         stage?.Invoke(result);
         return result == 18;
     }
 
     // One attempt for a press of the deck or device key. Anything but a verified idle microphone is NotReady.
-    internal static MicTap TapSkydive(SkydiveWindow w, Func<bool> current)
+    internal static MicTap TapSkydive(SkydiveWindow w, Func<bool> current) => TapSkydive(w, current, null);
+
+    private static MicTap TapSkydive(SkydiveWindow w, Func<bool> current, DeckMicDelivery? deck)
     {
         int stage = 19;
         var dpi = SetThreadDpiAwarenessContext(-4);
@@ -137,7 +189,24 @@ internal partial class WindowsLaunchMonitor
             if (w != ReadSkydive()) return MicTap.NotReady;
             if (IdleSite(w) is { } site)
             {
-                if (IdleMicShape(SampleMic(site))) TapMic(w, site, current, value => stage = value, patience: 1200);
+                if (!IdleMicShape(SampleMic(site))) return MicTap.NotReady;
+                if (deck != null)
+                {
+                    bool ActivateBar()
+                    {
+                        // Hand off only from our own window. Never force another app or a dialog out of focus.
+                        var foreground = GetForegroundWindow();
+                        if (foreground == w.Bar) return true;
+                        if (foreground == 0 || GetWindowThreadProcessId(foreground, out var owner) == 0 ||
+                            owner != Environment.ProcessId || w != ReadSkydive() || IdleSite(w) != site ||
+                            GetForegroundWindow() != foreground) return false;
+                        return FocusWorkspace(w.Bar);
+                    }
+                    var blocked = deck.Prepare(current, () => DesktopWidgetLayer.IsInputInProgress(),
+                        () => GetForegroundWindow() == w.Bar, ActivateBar, Thread.Sleep);
+                    if (blocked != null) return blocked.Value;
+                }
+                TapMic(w, site, current, value => stage = value, patience: 1200, directDeck: deck != null);
             }
             else if (MicPoint(w) is { } spot && current()) StepBehind(spot, w.Bar);
         }

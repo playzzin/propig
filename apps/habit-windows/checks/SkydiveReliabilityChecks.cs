@@ -11,6 +11,7 @@ internal static class SkydiveReliabilityChecks
     internal static void Run()
     {
         var spent = Stopwatch.StartNew();
+        SkydiveMicDeliveryChecks.Run().GetAwaiter().GetResult();
         Causes().GetAwaiter().GetResult();
         Stops().GetAwaiter().GetResult();
         Refusals().GetAwaiter().GetResult();
