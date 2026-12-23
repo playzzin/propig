@@ -112,9 +112,10 @@ async function inspectJobs(browser, viewport) {
   assert.deepEqual(evidence.tooSmall, [], `${viewport.width}px careers jobs has undersized controls`);
   await apply.click();
   await page.waitForURL('**/corp/careers/apply?job=girlfriend');
-  await page.locator('[data-step="fate"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('[data-step="fate"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
+  await inspectInterview(main);
   await page.goBack();
   await main.locator('#poster-girlfriend[aria-pressed="true"]').waitFor();
   await main.getByRole('group', { name: '공고 사진 넘기기' })
@@ -124,12 +125,59 @@ async function inspectJobs(browser, viewport) {
   return evidence;
 }
 
+async function inspectInterview(main) {
+  const steps = main.getByRole('navigation', { name: '지원 단계', exact: true });
+  assert.equal(await steps.locator('li').count(), 7);
+  const next = main.getByRole('button', { name: /^다음 ·/ });
+  assert.ok(await next.isDisabled());
+  await main.getByRole('button', { name: /^아니요/ }).click();
+  await next.click();
+  const docs = main.locator('[data-step="docs"]');
+  const individual = docs.getByRole('button', { name: '제출하기', exact: true });
+  assert.equal(await individual.count(), 20);
+  assert.equal(await docs.locator('input[type="file"]:visible').count(), 0);
+  await individual.first().click();
+  await docs.getByText('제출 1 / 20', { exact: true }).waitFor();
+  assert.ok(await next.isDisabled());
+  await docs.getByRole('button', { name: /한 번에 다 제출/ }).click();
+  await docs.getByText('제출 20 / 20', { exact: true }).waitFor();
+  assert.equal(await docs.getByRole('button', { name: '제출 완료', exact: true }).count(), 20);
+  await next.click();
+  const law = main.locator('[data-covenant="girlfriend"]');
+  await law.getByText('전 7장 · 33조 · 부칙').waitFor();
+  await law.getByRole('button', { name: /전 조항 해당/ }).click();
+  assert.equal(await law.getAttribute('data-done'), 'true');
+  await law.locator('[data-epilogue]').click();
+  await law.locator('blockquote').waitFor();
+  await main.getByRole('button', { name: '← 이전' }).click();
+  await docs.getByText('제출 20 / 20', { exact: true }).waitFor();
+  await main.getByRole('button', { name: '← 이전' }).click();
+  await main.getByRole('button', { name: /^네, 이쁩니다/ }).click();
+  await main.locator('input[type="file"]').setInputFiles('public/images/corp/careers/fate/cheer.webp');
+  await main.getByRole('button', { name: /확실히 이쁩니다/ }).click();
+  await main.getByRole('button', { name: /^프리패스 ·/ }).click();
+  await main.locator('[data-step="form"]').waitFor();
+  assert.equal(await steps.locator('[data-exempt]').count(), 4);
+  assert.equal(await main.locator('form input[type="file"]').count(), 0);
+  await main.getByRole('button', { name: '← 이전' }).click();
+  await main.locator('[data-step="interview"]').waitFor();
+}
+
 async function openApplicationForm(main, play) {
   const wizard = main.locator('#apply-wizard');
   await main.locator('[data-step="job"]').waitFor();
-  assert.equal(await main.getByRole('navigation', { name: '지원 단계', exact: true }).locator('li').count(), 3);
+  assert.equal(await main.getByRole('navigation', { name: '지원 단계', exact: true }).locator('li').count(), 5);
   if (play) {
     await wizard.getByRole('button', { name: /^다음 ·/ }).click();
+    const book = main.locator('[data-covenant="career"]');
+    await book.getByText('경력 눈치 서약서', { exact: true }).waitFor();
+    await book.locator('ol button').first().click();
+    assert.equal(await book.locator('ol [data-on]').count(), 1);
+    await book.getByRole('button', { name: '다시 읽기' }).click();
+    assert.equal(await book.locator('ol [data-on]').count(), 0);
+    await book.getByRole('button', { name: /전 조항 서약/ }).click();
+    assert.equal(await book.getAttribute('data-done'), 'true');
+    await wizard.getByRole('button', { name: /다음 · .*입사 운명 뽑기/ }).click();
     await main.locator('[data-step="fate"]').waitFor();
     const game = main.locator('[data-fate="career"]');
     assert.equal(await game.locator('[data-machine]').count(), 3);
@@ -155,6 +203,14 @@ async function openApplicationForm(main, play) {
     assert.ok(landed[0] && landed.every(src => src === landed[0]), 'fixed reels must retain matching symbols');
     await card.getByText(/위 조건은 그뚠이식 풍자예요/).waitFor();
     await game.getByRole('button', { name: /이 조건으로 지원하기/ }).click();
+    const checklist = main.locator('[data-step="pledge"]');
+    await checklist.waitFor();
+    const marks = checklist.getByRole('checkbox');
+    assert.equal(await marks.count(), 5);
+    await marks.first().check();
+    await checklist.getByText('각오 지수 20%', { exact: true }).waitFor();
+    await checklist.getByRole('button', { name: /한 번에 다 체크하기/ }).click();
+    await checklist.getByRole('button', { name: /다음 · .*지원서 작성/ }).click();
     const line = main.locator('#career-fate');
     assert.match(await line.inputValue(), /경력 연봉 슬롯.*팀장 복지 뽑기.*승진 커리어 룰렛/);
     const pledge = main.getByRole('group', { name: /그뚠이 사장 각서/ });
@@ -235,6 +291,12 @@ async function inspectApply(browser, viewport) {
   await otherJob.goto(`${baseUrl}/corp/careers/apply?job=tech`, { waitUntil: 'domcontentloaded' });
   const tech = otherJob.locator('main:visible input[name="job"][value="tech"]:checked');
   await tech.waitFor({ state: 'attached' });
+  await otherJob.locator('[data-step="covenant"] header').getByText(/^기술직 ·/).waitFor();
+  await otherJob.evaluate(() => { window.location.hash = 'fate'; });
+  await otherJob.locator('[data-step="fate"]').waitFor();
+  await otherJob.evaluate(() => { window.location.hash = 'covenant'; });
+  await otherJob.locator('[data-covenant="tech"]').waitFor();
+  await otherJob.getByRole('button', { name: /다음 · .*입사 운명 뽑기/ }).click();
   await otherJob.locator('[data-step="fate"] header').getByText(/^기술직 ·/).waitFor();
   for (const [job, title, sheet] of [
     ['tech', '기술직', '기술직 업무 명세서(풍자)'],
@@ -252,6 +314,8 @@ async function inspectApply(browser, viewport) {
     assert.equal(await game.locator('[data-verdict]').count(), 3);
   }
   await otherJob.getByRole('group', { name: '뽑기 공고 변경' }).getByRole('button', { name: /기술직/ }).click();
+  await otherJob.getByRole('button', { name: '← 이전', exact: true }).click();
+  await otherJob.locator('[data-covenant="tech"]').waitFor();
   await otherJob.getByRole('button', { name: '← 이전', exact: true }).click();
   await openApplicationForm(otherJob.locator('main:visible'), false);
   assert.equal(await otherJob.locator('form:visible #career-name').inputValue(), '', 'An unrelated role must not adopt another draft');

@@ -45,7 +45,7 @@ type Floor = {
 const FLOORS: Floor[] = [
   { id: 'ceo', floor: '7F', name: '대표실', href: '/corp/company/ceo-intro', image: '/images/corp/ceo-show/ceo-office.webp', line: '대표 한 명이 개발·디자인·영업·CS를 혼자 다 하는 원맨쇼 무대.', joke: '노크하면 대표가 직접 문 열어 줌 (비서도 본인)', accent: '#ffd84d' },
   { id: 'jobs', floor: '6F', name: '채용정보', href: '/corp/careers/jobs', image: '/images/corp/careers/gddooni/apply-wow.webp', line: '신입·경력·기술직, 그리고 여자친구 공고까지. 조건은 솔직하게.', joke: '우대사항이 좀 특이함 주의', accent: '#ff6fae' },
-  { id: 'apply', floor: '5F', name: '지원하기', href: '/corp/careers/apply', image: '/images/corp/careers/gddooni/apply-desk.webp', line: '공고를 고르고 운명 뽑기 한 번! 바로 지원서를 써도 돼요.', joke: '사장님 저금통만 배부름 주의', accent: '#c084fc' },
+  { id: 'apply', floor: '5F', name: '지원하기', href: '/corp/careers/apply', image: '/images/corp/careers/gddooni/apply-desk.webp', line: '공고별 각서에 도장 쾅! 운명 뽑기와 각오 체크는 건너뛰어도 돼요.', joke: '사장님 저금통만 배부름 주의', accent: '#c084fc' },
   { id: 'partner', floor: '4F', name: '제휴 게시판', href: '/corp/partnership/business', image: '/images/corp/partnership/gddooni/partner-meeting.webp', line: '사업·광고·투자·후원 제휴 구함. 궁합 테스트부터 해 보세요.', joke: '농담 MOU 도장 상시 대기', accent: '#6edfff' },
   { id: 'product', floor: '3F', name: '제품구매', href: '/corp/company/product-introduction', image: '/images/corp/products/dev/dev-deliver.webp', line: '웹·앱, 자동화, 영상, 파트너, IoT까지 구매 후 진행 5단계.', joke: '납품은 그뚠이가 직접 들고 감', accent: '#4ade80' },
   { id: 'staff', floor: '2F', name: '직원소개', href: '/corp/company/staff-intro', image: '/images/corp/staff/gddooni/staff-clone.webp', line: '직원 101명 공개. 알고 보니 전원 그뚠이 얼굴.', joke: '복제 버튼 누르지 마세요 (누르세요)', accent: '#60a5fa' },
