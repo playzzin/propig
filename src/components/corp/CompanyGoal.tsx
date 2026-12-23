@@ -220,8 +220,24 @@ function Film({ goal }: { goal: Goal }) {
 }
 
 export default function CompanyGoal() {
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const target = section.current;
+    if (!target || location.hash !== '#company-goals') return;
+    // On a direct link the public layout can still be hidden during fragment navigation.
+    const observer = new ResizeObserver(() => {
+      if (!target.clientWidth) return;
+      observer.disconnect();
+      if (location.hash !== '#company-goals') return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <section id="company-goals" tabIndex={-1} className={styles.section} aria-labelledby="company-goals-title">
+    <section ref={section} id="company-goals" tabIndex={-1} className={styles.section} aria-labelledby="company-goals-title">
       <h2 id="company-goals-title">{SITE_MODE_NAMES.corp}의 목표</h2>
       {companyGoals.map(goal => <Film key={goal.number} goal={goal} />)}
     </section>

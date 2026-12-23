@@ -1161,7 +1161,7 @@ async function verifyCompanyRouteNavigation(context, viewport) {
   });
 
   try {
-    await page.goto(new URL('/corp/company/introduction', baseUrl).toString(), {
+    await page.goto(new URL('/corp/company/introduction#company-goals', baseUrl).toString(), {
       waitUntil: 'domcontentloaded',
       timeout: 30_000,
     });
@@ -1170,6 +1170,12 @@ async function verifyCompanyRouteNavigation(context, viewport) {
       requiredTexts: ['SIMPLYPIG'],
     });
 
+    await page.waitForFunction(() => {
+      const section = document.activeElement;
+      if (section?.id !== 'company-goals') return false;
+      const bounds = section.getBoundingClientRect();
+      return bounds.width > 0 && bounds.top >= 0 && bounds.top < innerHeight / 2;
+    }, undefined, { timeout: 10_000 });
     assert.equal(await page.locator('#sidebar').count(), 1, `${viewport.name} company routes must preserve the site navigation`);
     await page.getByRole('button', { name: '로그인', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
     assert.equal(await page.locator('#sidebar').getByText('프로젝트', { exact: true }).count(), 0, 'Removed project menu must not return');
