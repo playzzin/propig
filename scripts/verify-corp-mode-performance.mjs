@@ -103,7 +103,7 @@ try {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         await page.goto(`${baseUrl}/blog`, { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '블로그 작업 대시보드', exact: true }).waitFor();
+        await page.getByRole('heading', { name: '그뚠스토리 작업 대시보드', exact: true }).waitFor();
         for (let run = 0; run <= warmRuns; run += 1) {
           const measurement = await switchMode(page, mobile, '그뚠엔터', '/corp', '그뚠엔터 홈');
           const result = { viewport: mobile ? 'mobile' : 'desktop', sample: sample + 1, cache: run === 0 ? 'cold' : 'warm', ...measurement };
@@ -121,7 +121,7 @@ try {
           assert.ok(await main.evaluate(element =>
             Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2
           ), 'home scroll owner must reach its endpoint');
-          if (run < warmRuns) await switchMode(page, mobile, '블로그', '/blog', '블로그 작업 대시보드');
+          if (run < warmRuns) await switchMode(page, mobile, '그뚠스토리', '/blog', '그뚠스토리 작업 대시보드');
         }
         assert.deepEqual(errors, [], 'browser runtime errors');
       } finally { await context.close(); }

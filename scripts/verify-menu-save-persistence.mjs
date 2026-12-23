@@ -145,6 +145,33 @@ function assertBucketListMenuCompatibility(sites) {
   assert.ok(!sites.shop.menu.some(item => item.id === customShopLink.id));
 }
 const { getSiteMenuPlacement, MENU_SETTINGS_VERSION } = load(path.join(root, 'src/constants/menuSettingsContract.ts'));
+const names = sites => [sites.corp.name, sites.blog.name, sites.shop.name];
+const expected = ['그뚠엔터', '그뚠스토리', '그뚠앱'];
+assert.deepEqual(names(baseline), expected);
+const previous = clone(baseline);
+previous.blog.name = '블로그';
+previous.blog.menu[0].text = '블로그 대시보드';
+previous.custom = site('블로그');
+const requestsBeforeRead = requestCount;
+for (const [company, shop] of [['기업 관리', 'propig'], ['그냥돼지', 'ProPig'], ['그냥되지', '프로피그']]) {
+  previous.corp.name = company;
+  previous.shop.name = shop;
+  const current = service.parseRemoteSnapshot({ sites: previous, version: MENU_SETTINGS_VERSION });
+  assert.deepEqual(names(current), expected);
+  assert.equal(current.blog.menu[0].text, '그뚠스토리 대시보드');
+  assert.equal(current.blog.menu[0].path, '/blog');
+  assert.equal(current.shop.menu[0].path, '/propig');
+  assert.equal(current.custom.name, '블로그');
+  assert.equal(current.admin.name, baseline.admin.name);
+  assert.equal(current['account-menu'].name, baseline['account-menu'].name);
+  assert.deepEqual(names(service.parseRemoteSnapshot({ sites: current, version: MENU_SETTINGS_VERSION })), expected);
+}
+const renamed = clone(baseline);
+renamed.shop.name = '개인 업무';
+renamed.blog.name = '블로그 실험실';
+renamed.corp.name = '기업 홍보관';
+assert.deepEqual(names(service.parseRemoteSnapshot({ sites: renamed, version: MENU_SETTINGS_VERSION })), names(renamed));
+assert.equal(requestCount, requestsBeforeRead, 'reading old labels must not save the menu remotely');
 const reloaded = service.parseRemoteSnapshot({ sites: candidate, version: MENU_SETTINGS_VERSION });
 assert.equal(getSiteMenuPlacement('corp', baseline.corp), 'top');
 assert.equal(getSiteMenuPlacement('corp', reloaded.corp), 'left');

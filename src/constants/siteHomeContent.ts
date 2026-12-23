@@ -1,5 +1,5 @@
 import { CORP_PAGE_DEFINITIONS } from '@/constants/corpPages';
-import { DEFAULT_SITE_HOME_PATHS } from '@/constants/siteHome';
+import { DEFAULT_SITE_HOME_PATHS, SITE_MODE_NAMES } from '@/constants/siteHome';
 import { COMPANY_MENU_ITEMS } from '@/constants/companyMenu';
 import type { SiteHomePageProps } from '@/components/site-home/SiteHomePage';
 
@@ -11,7 +11,7 @@ export const ADMIN_HOME_CONTENT: SiteHomePageProps = {
   accentAlt: '#38bdf8',
   icon: 'shield-halved',
   metrics: [
-    { label: '기본 사이트 모드', value: String(Object.keys(DEFAULT_SITE_HOME_PATHS).length), caption: '관리, 기업, 블로그, propig' },
+    { label: '기본 사이트 모드', value: String(Object.keys(DEFAULT_SITE_HOME_PATHS).length), caption: `관리, ${SITE_MODE_NAMES.corp}, ${SITE_MODE_NAMES.blog}, ${SITE_MODE_NAMES.shop}` },
     { label: '핵심 도구', value: '6', caption: '메뉴와 운영 기능' },
     { label: '진입 방식', value: '홈', caption: '모드 전환 시 이동' },
   ],
@@ -94,7 +94,7 @@ const corpOperationLinks = CORP_PAGE_DEFINITIONS
 
 export const CORP_HOME_CONTENT: SiteHomePageProps = {
   eyebrow: 'CORPORATE SITE',
-  title: '기업 사이트 홈',
+  title: `${SITE_MODE_NAMES.corp} 홈`,
   description: '회사소개, 제휴, 채용 콘텐츠를 방문자 관점의 기업 사이트처럼 구성합니다.',
   accent: '#60a5fa',
   accentAlt: '#a78bfa',
@@ -126,8 +126,8 @@ export const CORP_HOME_CONTENT: SiteHomePageProps = {
 };
 
 export const PROPIG_HOME_CONTENT: SiteHomePageProps = {
-  eyebrow: 'PROPIG SELF MANAGEMENT',
-  title: 'propig 자기관리 대시보드',
+  eyebrow: 'SELF MANAGEMENT',
+  title: `${SITE_MODE_NAMES.shop} 자기관리 대시보드`,
   description: '목표 설계, 습관 기록, 일정 관리, 메모장을 한 화면에서 이어가는 개인 성장 워크스페이스입니다.',
   accent: '#22c55e',
   accentAlt: '#38bdf8',
@@ -141,7 +141,7 @@ export const PROPIG_HOME_CONTENT: SiteHomePageProps = {
   sections: [
     {
       title: '자기관리 흐름',
-      description: 'propig에서 목표, 습관, 일정, 메모, 장기 목표를 관리하는 핵심 진입점입니다.',
+      description: `${SITE_MODE_NAMES.shop}에서 목표, 습관, 일정, 메모, 장기 목표를 관리하는 핵심 진입점입니다.`,
       links: [
         {
           label: '메모장',
@@ -168,7 +168,7 @@ export const PROPIG_HOME_CONTENT: SiteHomePageProps = {
 
 export const BLOG_HOME_CONTENT: SiteHomePageProps = {
   eyebrow: 'BLOG WORKSPACE',
-  title: '블로그 작업 대시보드',
+  title: `${SITE_MODE_NAMES.blog} 작업 대시보드`,
   description: '글감 수집, 구성 설계, 시각 자료 준비를 하나의 흐름으로 연결해 콘텐츠 작업을 빠르게 시작하세요.',
   accent: '#f59e0b',
   accentAlt: '#fb7185',

@@ -2,7 +2,7 @@ import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { SiteDataType, SiteData, MenuItem, MenuServiceInterface } from '@/types/menu';
 import { validateAllSites, validateSiteData } from '@/schemas/menuSchema';
 import { ACCOUNT_MENU_SITE_ID, createDefaultAccountMenuSite } from '@/constants/accountMenu';
-import { DEFAULT_SITE_HOME_MENU_ITEMS } from '@/constants/siteHome';
+import { DEFAULT_SITE_HOME_MENU_ITEMS, resolveSiteModeName, SITE_MODE_NAMES } from '@/constants/siteHome';
 import { COMPANY_MENU_ITEMS } from '@/constants/companyMenu';
 import { PROPIG_STORE_MENU_ITEMS, PROPIG_STORE_PAGE_MENU_ITEM } from '@/constants/propigStore';
 import { auth, db } from '@/firebase/config';
@@ -138,7 +138,7 @@ class MenuService implements MenuServiceInterface {
 
   async saveSite(siteId: string, data: SiteData): Promise<void> {
     try {
-      const normalizedSite = this.normalizeSiteData(data);
+      const normalizedSite = this.normalizeSiteData(siteId, data);
       const cleanedSite = this.cleanupRetiredMenuItems({
         [siteId]: normalizedSite,
       }).data[siteId];
@@ -379,19 +379,19 @@ class MenuService implements MenuServiceInterface {
     for (const [siteId, siteData] of Object.entries(data)) {
       const normalizedSiteId = siteId.trim();
       if (!normalizedSiteId || !siteData) continue;
-      normalized[normalizedSiteId] = this.normalizeSiteData(siteData);
+      normalized[normalizedSiteId] = this.normalizeSiteData(normalizedSiteId, siteData);
     }
 
     return normalized;
   }
 
-  private normalizeSiteData(siteData: SiteData): SiteData {
+  private normalizeSiteData(siteId: string, siteData: SiteData): SiteData {
     const positions = Array.isArray(siteData.positions)
       ? this.sanitizeStringArray(siteData.positions, USER_POSITION_OPTIONS) as SiteData['positions'] | undefined
       : undefined;
 
     return {
-      name: siteData.name.trim(),
+      name: resolveSiteModeName(siteId, siteData.name),
       icon: siteData.icon.trim() || 'globe',
       ...(typeof siteData.color === 'string' && siteData.color.trim() ? { color: siteData.color.trim() } : {}),
       ...(isMenuPlacement(siteData.menuPlacement) ? { menuPlacement: siteData.menuPlacement } : {}),
@@ -754,7 +754,7 @@ class MenuService implements MenuServiceInterface {
 
   private createDefaultBlogSite(): SiteData {
     return {
-      name: '블로그',
+      name: SITE_MODE_NAMES.blog,
       icon: 'pen-nib',
       color: '#f59e0b',
       positions: ['ceo', 'manager', 'staff'],
@@ -928,7 +928,6 @@ class MenuService implements MenuServiceInterface {
     ];
     const nextSite: SiteData = {
       ...shopSite,
-      name: 'propig',
       icon: 'bullseye',
       color: '#22c55e',
       positions: ['ceo', 'manager', 'staff'],
@@ -2366,7 +2365,7 @@ class MenuService implements MenuServiceInterface {
       },
       blog: this.createDefaultBlogSite(),
       corp: {
-        name: '기업 관리',
+        name: SITE_MODE_NAMES.corp,
         icon: 'building',
         color: '#6366f1',
         positions: ['ceo', 'manager', 'staff'],
@@ -2374,7 +2373,7 @@ class MenuService implements MenuServiceInterface {
         trash: [],
       },
       shop: {
-        name: 'propig',
+        name: SITE_MODE_NAMES.shop,
         icon: 'bullseye',
         color: '#22c55e',
         positions: ['ceo', 'manager', 'staff'],

@@ -370,7 +370,7 @@ async function verifyKeyboardFlow(page, viewportName) {
   const recentCommandStrip = page.locator('[aria-label="최근 실행 명령"]').first();
   await recentCommandStrip.waitFor({ state: 'visible', timeout: 5_000 });
   assert.ok(
-    ((await recentCommandStrip.textContent()) || '').includes('propig'),
+    ((await recentCommandStrip.textContent()) || '').includes('그뚠앱 대시보드'),
     `${viewportName} command launcher does not render the saved recent command`,
   );
   await recentCommandStrip.locator('button[aria-label="최근 실행 명령 지우기"]').waitFor({

@@ -155,7 +155,7 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
           </Eyebrow>
           <HeroTitle>상점</HeroTitle>
           <HeroText>
-            프로그램은 개인별로 등록하고, 등록된 프로그램의 위젯은 propig 대시보드에서 배치해 사용합니다.
+            프로그램은 개인별로 등록하고, 등록된 프로그램의 위젯은 내 대시보드에서 배치해 사용합니다.
             관리자가 등록한 좌측 메뉴는 고정으로 유지됩니다.
           </HeroText>
         </HeroCopy>
@@ -317,7 +317,7 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
                 </PreviewWidgetCard>
                 <PreviewNote>
                   {previewApp.widgetId
-                    ? 'propig 대시보드에서 표시 여부와 위젯 순서를 따로 관리합니다.'
+                    ? '내 대시보드에서 표시 여부와 위젯 순서를 따로 관리합니다.'
                     : '등록 후 좌측 메뉴에서 바로 열고 사용할 수 있습니다.'}
                 </PreviewNote>
               </PreviewPanel>

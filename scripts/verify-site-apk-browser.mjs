@@ -13,9 +13,10 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     for (const [mode, app] of Object.entries(manifest)) {
       await page.goto(base + new URL(app.home).pathname, { waitUntil: 'domcontentloaded' });
-      const card = page.getByRole('complementary', { name: `${app.label} Android 앱`, exact: true });
+      const siteName = { corp: '그뚠엔터', blog: '그뚠스토리', shop: '그뚠앱' }[mode] ?? app.label;
+      const card = page.getByRole('complementary', { name: `${siteName} Android 앱`, exact: true });
       await card.waitFor();
-      const link = card.getByRole('link', { name: `${app.label} APK 다운로드`, exact: true });
+      const link = card.getByRole('link', { name: `${siteName} APK 다운로드`, exact: true });
       assert.equal(await link.getAttribute('href'), `/downloads/android/${app.file}`);
       const image = card.locator('img');
       await image.evaluate(img => img.decode());
@@ -31,6 +32,7 @@ try {
       assert.equal(createHash('sha256').update(bytes).digest('hex'), app.sha256);
       assert.equal(bytes.subarray(0, 2).toString(), 'PK');
       await card.locator('summary').click();
+      if (siteName !== app.label) assert.ok(await card.getByText(app.label, { exact: false }).isVisible());
       assert(await card.getByText('독립 WebView 앱이나 오프라인 앱이 아닙니다.', { exact: false }).isVisible());
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1));
       await page.screenshot({ path: `/tmp/propig-apk-${mode}-${width}.png` });
