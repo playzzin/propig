@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>제논 엣지 · AI 실시간 작업</title>
+<style>
+*{box-sizing:border-box}
+:root{background:#000;color:#f5f8ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{margin:0;height:100dvh;overflow:hidden}
+main{width:100%;height:100%;container-type:size}
+#list,#detail,#toast{--u:min(1cqw,1.135cqh);letter-spacing:-.035em;line-height:1.25}
+button{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid var(--accent,#b2ccff);outline-offset:-3px}
+button:active{background:#121a22}
+[hidden]{display:none!important}
+#list{display:grid;grid-template-rows:repeat(3,minmax(0,1fr));height:100%}
+.card{position:relative;min-width:0;white-space:nowrap}
+.card+.card,.task+.task{border-top:max(1px,.17cqw) solid #282f38}
+.jump,.task{display:flex;flex-direction:column;align-items:stretch;justify-content:space-evenly;gap:.5cqh;width:100%;height:100%;padding:1cqh 3.4cqw}
+.top,.meta,.tag,.project,.action,.more,header,footer,.brand,.name{display:flex;align-items:center;gap:1.5cqw;min-width:0}
+.top,.meta,header,footer{justify-content:space-between}
+.brand{color:var(--accent);font-size:calc(5.8 * var(--u));line-height:1.36;letter-spacing:-.04em;font-weight:700}
+.mark{width:calc(6 * var(--u));height:calc(6 * var(--u));fill:currentColor;flex:none}
+[data-state]{--dot:#aabbcd;--shade:#17202b}
+[data-state=working]{--dot:#64e6b2;--shade:#09251b}
+[data-state=approval],[data-state=input],[data-state=stale]{--dot:#ffd485;--shade:#32240e}
+[data-state=done]{--dot:#94cfff;--shade:#102538}
+[data-state=error],[data-state=stopped]{--dot:#ff9e90;--shade:#351816}
+.tag{margin-left:auto;gap:1.1cqw;font-size:calc(3.6 * var(--u));font-weight:650;color:var(--dot);background:var(--shade);border-radius:1.2cqw;padding:.65cqh 1.45cqw}
+.tag:before{content:"";height:1.25cqw;width:1.25cqw;border-radius:100%;background:currentColor}
+[data-state=working] .tag:before{animation:pulse 1.9s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.4}}
+.stamp{font-size:calc(3.5 * var(--u));font-weight:550;color:#b5c2d2;letter-spacing:-.02em}
+.name{font-size:calc(4.55 * var(--u));font-weight:640;line-height:1.36;letter-spacing:-.04em}
+.name small{color:#adbed2;font-size:calc(3.45 * var(--u));font-weight:550;flex:none}
+.name span,.project span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta,.action,footer{color:#b6c6d9;font-size:calc(3.65 * var(--u));font-weight:550}
+.jump .meta{padding-right:23.5cqw}
+.project,.action{gap:1.1cqw}
+.project svg,.action svg,.more svg{width:calc(3.95 * var(--u));height:calc(3.95 * var(--u));fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.action{color:var(--accent);flex:none;font-weight:630}
+.more{position:absolute;right:2.65cqw;bottom:2.2cqh;justify-content:center;gap:.8cqw;height:7.75cqh;width:21.2cqw;font-size:calc(3.55 * var(--u));color:#d9e4f2;border-radius:1.5cqw;background:#131b25;font-weight:600}
+.more:active,#back:active{background:#263343}
+.more svg{width:calc(3.1 * var(--u))}
+#detail{height:100%;display:flex;flex-direction:column;padding:0 2.5cqw}
+header,footer{padding:2.1cqh 1cqw;flex:none}
+header{border-bottom:1px solid #2a333e}
+#back{font-size:calc(3.85 * var(--u));font-weight:620;background:#19232f;border-radius:1.7cqw;padding:1.8cqh 3cqw}
+#counts{font-size:calc(3.55 * var(--u));color:#bac9dc}
+#records{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#40586c #0b1017;touch-action:pan-y}
+.task{padding:2.4cqh 1cqw;gap:1.1cqh;white-space:nowrap;height:auto}
+.task .tag{margin:0}
+.task .name{display:block;white-space:normal;overflow-wrap:anywhere;font-size:calc(4.3 * var(--u))}
+.task:active{background:#151d26}
+.task[data-picked=true]{background:color-mix(in srgb,var(--accent) 9%,black);box-shadow:inset .5cqw 0 var(--accent);padding-inline:2cqw}
+.empty{margin:6cqh 2.7cqw;color:#b2c1d3;font-size:calc(4.1 * var(--u))}
+footer{font-size:calc(3.25 * var(--u));border-top:1px solid #2a333e}
+#toast{position:fixed;bottom:3cqh;left:50%;transform:translateX(-50%);background:#162331f7;color:#fff;max-width:94cqw;width:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(3.95 * var(--u));font-weight:630;padding:1.8cqh 3.1cqw;border-radius:1.7cqw;box-shadow:0 0 0 1px #405468,0 0 3cqh #0009;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.tag:before{animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+<div id="list" aria-label="AI 실시간 작업"></div>
+<section id="detail" hidden>
+<header><strong class="brand"></strong><span id="counts"></span><button id="back">‹ 전체</button></header>
+<div id="records"></div>
+<footer><span id="hint"></span><span id="check"></span></footer>
+</section>
+<div id="toast" role="status" hidden></div>
+</main>
+<script>
+const services=[
+ {id:'codex',label:'Codex',accent:'#47dfbb',
+  logo:'<g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round"><path d="m5 6 5.5 6-5.5 6M12 18h7"/></g>'},
+ {id:'claude',label:'Claude',accent:'#ff9b74',
+  logo:Array.from({length:12},(_,n)=>'<path d="M11.4 12 10.6 1.6 13 .9l-.2 11.1Z" transform="rotate('+(n*30+13)+' 12 12)"/>').join('')+'<circle cx="12" cy="12" r="2.5"/>'},
+ {id:'gemini',label:'Antigravity',accent:'#8eb7ff',
+  logo:'<defs><linearGradient id="star" x2="1" y2="1"><stop stop-color="#d5b1fc"/><stop offset=".5" stop-color="#80baff"/><stop offset="1" stop-color="#5285ff"/></linearGradient></defs><path fill="url(#star)" d="M12 0Q13.7 10.3 24 12Q13.7 13.7 12 24Q10.3 13.7 0 12Q10.3 10.3 12 0"/>'}
+];
+const $=s=>document.querySelector(s),list=$('#list'),detail=$('#detail');
+const names={working:'작업 중',approval:'승인 대기',input:'입력 대기',idle:'대기 중',done:'완료',stopped:'중단됨',error:'오류',stale:'확인 필요',unknown:'확인 불가',offline:'연결 대기',starting:'확인 중'};
+const pad=v=>String(v).padStart(2,'0');
+const time=(stamp,seconds=false)=>{
+ if(!stamp)return '–';
+ const d=new Date(stamp+32400000);
+ const date=d.toISOString().slice(0,10)===new Date(Date.now()+32400000).toISOString().slice(0,10)?'':pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+' ';
+ return date+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+(seconds?':'+pad(d.getUTCSeconds()):'');
+};
+const bridge=window.chrome?.webview,rows=$('#records');
+const phases={edit:'코드 수정 중',analysis:'분석 중',review:'확인 중',tool:'도구 실행 중',build:'빌드 중',test:'테스트 중'};
+const active=t=>['working','approval','input'].includes(t?.state);
+const label=t=>t.state==='working'&&phases[t.phase]||names[t.state]||names.unknown;
+function stamp(t){
+ if(!t)return '';
+ if(!active(t)||!t.since)return t.at?time(t.at):'';
+ const sec=Math.max(0,Math.floor((Date.now()-t.since)/1000));
+ return (sec>=3600?Math.floor(sec/3600)+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
+}
+const folder='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm1 3h16"/></svg>';
+const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>';
+const chevron='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+const bottom='<span class="meta"><span class="project">'+folder+'<span></span></span><span class="action"><span></span>'+arrow+'</span></span>';
+const badge='<span class="tag"></span><span class="stamp"></span>';
+let data,failed=false,selected,chooser,pending,backTimer,timeout,toastTimer,lastList='',pressed=false;
+const targets=new Map(),picked=new Map();
+const linked=(s,t)=>bridge&&(s.id==='codex'||s.id==='claude')&&/^[0-9A-F]{32}$/.test(t?.chatKey||'');
+const sameTask=(a,b)=>a?.chatKey||b?.chatKey?a?.chatKey===b?.chatKey:
+ a?.project===b?.project&&a?.title===b?.title&&a?.since===b?.since;
+const fresh=()=>data&&Math.abs(Date.now()-data.now)<12000;
+const board=s=>fresh()?data[s.id]:{status:{state:failed||data?'offline':'starting'},tasks:[]};
+const action=(s,t)=>{
+ const w=targets.get(s.id);
+ if(!w)return bridge?'창 확인 중':'작업 보기';
+ if(linked(s,t)&&(w.count||w.canOpen))return '대화 열기';
+ return w.count?w.active?'보고 있는 창':w.count>1?'창 선택':'창 이동':w.canOpen?'앱 열기':'열린 창 없음';
+};
+function notice(text,ms=2700){
+ clearTimeout(toastTimer);
+ const box=$('#toast');box.textContent=text;box.hidden=false;
+ toastTimer=setTimeout(()=>box.hidden=true,ms);
+}
+function set(node,selector,value){
+ const el=node.querySelector(selector);
+ if(el.textContent!==value)el.textContent=value;
+}
+function probe(){bridge?.postMessage({action:'probe'})}
+function finish(){clearTimeout(timeout);pending=null;probe()}
+function go(e,s,t,choice){
+ if(!e.isTrusted||pending)return;
+ const w=targets.get(s.id);
+ if(!w||(!w.count&&!w.canOpen)){
+  if(!bridge&&!selected)show(s);
+  else notice(!bridge?'제논엣지에서 창을 열 수 있어요':w?'열린 창을 찾지 못했어요':'창을 확인하고 있어요');
+  probe();return;
+ }
+ const method=choice?'choose':linked(s,t)?'conversation':w.count?'focus':'open';
+ if(method==='conversation'&&!board(s).tasks.some(row=>row.chatKey===t.chatKey)){
+  notice('목록이 갱신됐어요. 작업을 다시 선택해 주세요');return;
+ }
+ pending={s,t,method};
+ bridge.postMessage(method==='conversation'?{action:method,app:s.id,chatKey:t.chatKey}:
+  {action:method,app:s.id,project:t?.project||'',title:t?.title||'',choice});
+ notice(s.label+(method==='conversation'?' 대화 여는 중…':method==='open'?' 여는 중…':' 창으로 이동 중…'),10500);
+ timeout=setTimeout(()=>{finish();notice('창 전환을 확인하지 못했어요')},11000);
+}
+bridge?.addEventListener('message',e=>{
+ const m=e.data;
+ if(m?.type==='windows'){
+  for(const w of m.apps)targets.set(w.app,w);
+  render();return;
+ }
+ if(!pending||m?.app&&m.app!==pending.s.id)return;
+ const {s,t,method}=pending;
+ if(m.type==='choices'){
+  finish();$('#toast').hidden=true;show(s,{t,options:m.options});return;
+ }
+ if(m.type!=='result')return;
+ finish();
+ if(method==='conversation'){
+  if(m.status==='routed'){
+   picked.set(s.id,t.chatKey);
+   if(selected)delayBack();
+   notice(s.label+' 대화 열기 · '+(t.title||t.project||'선택한 작업'),1900);
+   render();
+  }else{
+   notice(m.status==='expired'?'대화 연결이 만료됐어요. 목록을 다시 확인해 주세요':
+    m.status==='inactive'?'화면을 다시 눌러 주세요':s.label+' 대화를 열지 못했어요');
+  }
+  return;
+ }
+ if(m.status==='focused'){back();notice(s.label+' 창으로 이동했어요',2300)}
+ else{
+  if(chooser)show(s);
+  notice(m.status==='changed'?'열린 창이 바뀌었어요. 다시 눌러 주세요':m.status==='missing'?'앱 설치를 확인해 주세요':'창 전환을 확인하지 못했어요');
+ }
+});
+for(const s of services){
+ const card=document.createElement('article');
+ s.card=card;card.className='card';card.dataset.provider=s.id;card.style.setProperty('--accent',s.accent);
+ // Only static artwork and product names go into HTML. Task labels are always text nodes.
+ card.innerHTML='<button class="jump"><span class="top"><strong class="brand"><svg aria-hidden="true" class="mark" viewBox="0 0 24 24">'+s.logo+'</svg>'+s.label+'</strong>'+badge+'</span><span class="name"><small>최근</small><span></span></span>'+bottom+'</button><button class="more"><span></span>'+chevron+'</button>';
+ const jump=card.querySelector('.jump'),more=card.querySelector('.more');
+ jump.onclick=e=>go(e,s,s.current);
+ more.onclick=()=>show(s);
+ list.append(card);
+}
+function fill(node,s,t){
+ set(node,'.tag',label(t));set(node,'.stamp',stamp(t));
+ set(node,'.project span',t.project||'프로젝트 미지정');
+ set(node,'.action span',action(s,t));
+ node.querySelector('.action svg').toggleAttribute('hidden',!bridge||action(s,t)==='열린 창 없음');
+ if(node.classList.contains('task'))node.dataset.picked=String(!!t.chatKey&&picked.get(s.id)===t.chatKey);
+}
+function primary(s,b){
+ // Keep the same running project visible as other sessions post updates.
+ const same=b.tasks.find(t=>active(t)&&t.state===b.status.state&&sameTask(t,s.current));
+ if(same)return same;
+ if(b.status.state==='idle')return b.tasks.find(t=>t.title)||b.tasks[0];
+ return b.tasks.find(t=>t.state===b.status.state)||b.tasks[0];
+}
+function paint(s){
+ const b=board(s),x=b.status;
+ const card=s.card,shown=primary(s,b);
+ const t=shown?{...shown,state:x.state}:{state:x.state};
+ s.current=shown;
+ const count=b.tasks.filter(active).length;
+ const title=t.title||(active(t)?'이름 없는 작업':shown?'이름 없는 기록':x.state==='starting'?'작업 확인 중':x.state==='offline'?'모니터 연결 대기':x.state==='unknown'?'상태를 확인할 수 없어요':'최근 작업 없음');
+ card.dataset.state=t.state;
+ fill(card,s,t);
+ card.querySelector('.name small').hidden=!shown||x.state!=='idle';
+ if(b.openProject&&targets.get(s.id)?.count===1&&(x.state==='idle'||!t.project))
+  set(card,'.project span','열린 폴더 · '+b.openProject);
+ else if(!shown)set(card,'.project span',x.state==='offline'?'다시 연결하는 중':'이 PC');
+ set(card,'.name span',title);
+ set(card,'.more span',count?'작업 '+count:b.tasks.length?'기록 '+b.tasks.length:'상세');
+ const location=card.querySelector('.project span').textContent;
+ card.querySelector('.jump').setAttribute('aria-label',[s.label,action(s,t),label(t),location,t.title].filter(Boolean).join(' · '));
+ card.querySelector('.more').setAttribute('aria-label',s.label+' 작업 목록 '+count+'개 · 기록 '+(b.tasks.length-count)+'개');
+}
+function paintDetail(s){
+ const b=board(s),tasks=b.tasks,options=chooser?.options;
+ const count=tasks.filter(active).length;
+ set(detail,'#counts',options?'창 선택':count?'진행·대기 '+count+'개':'최근 기록');
+ set(detail,'#hint',options?'이동할 창을 선택하세요':tasks.some(t=>linked(s,t))?'누르면 대화 열기 · 강조는 최근 선택':'누르면 앱 창으로 이동');
+ set(detail,'#check',fresh()?'갱신 '+time(data.now,true):'연결 대기');
+ const key=JSON.stringify([s.id,options||tasks.map(t=>[t.chatKey,t.state,t.title,t.project,t.since,active(t)?0:t.at])]);
+ if(lastList!==key){
+  lastList=key;
+  const top=rows.scrollTop;
+  rows.replaceChildren();
+  for(const r of (options||tasks)){
+   const node=document.createElement('button');
+   node.className='task';
+   if(options){
+    node.innerHTML='<span class="name"></span><span class="meta"></span>';
+    set(node,'.name',s.label+' · 창 '+r.index);
+    set(node,'.meta',[r.title?'작업명 일치':r.project?'프로젝트 일치':'',r.minimized?'최소화됨':'열려 있음'].filter(Boolean).join(' · '));
+    node.onclick=e=>go(e,s,chooser.t,r.key);
+   }else{
+    node.innerHTML='<span class="top">'+badge+'</span><span class="name"></span>'+bottom;
+    node.dataset.state=r.state;
+    set(node,'.name',r.title||'이름 없는 작업');
+    node.onclick=e=>go(e,s,r);
+   }
+   rows.append(node);
+  }
+  if(!rows.children.length){
+   const empty=document.createElement('p');empty.className='empty';empty.textContent=fresh()?'표시할 작업이 없습니다.':'작업 기록을 확인하고 있습니다.';rows.append(empty);
+  }
+  rows.scrollTop=top;
+ }
+ if(!options)tasks.forEach((t,i)=>fill(rows.children[i],s,t));
+}
+function render(){
+ if(pressed)return;
+ for(const s of services)paint(s);
+ if(selected)paintDetail(selected);
+}
+function delayBack(){clearTimeout(backTimer);backTimer=setTimeout(back,30000)}
+function show(s,choice=null){
+ selected=s;chooser=choice;list.hidden=true;detail.hidden=false;
+ detail.style.setProperty('--accent',s.accent);set(detail,'.brand',s.label);
+ lastList='';rows.scrollTop=0;delayBack();render();
+}
+function back(){clearTimeout(backTimer);selected=null;chooser=null;detail.hidden=true;list.hidden=false;render()}
+$('#back').onclick=back;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
+document.addEventListener('pointerdown',()=>{pressed=true;if(selected)delayBack()});
+for(const k of ['pointerup','pointercancel','blur'])window.addEventListener(k,()=>{pressed=false});
+rows.addEventListener('scroll',()=>{if(selected)delayBack()},{passive:true});
+function receive(next){
+ if(!Number.isFinite(next.now)||Math.abs(Date.now()-next.now)>10000||services.some(s=>!next[s.id]?.status||!Array.isArray(next[s.id].tasks)))throw Error();
+ if(fresh()&&!pending){
+  for(const s of services){
+   const before=data[s.id].tasks;
+   const done=next[s.id].tasks.find(t=>['done','error'].includes(t.state)&&t.at>=data.now-4000&&before.some(p=>active(p)&&
+    (p.chatKey||t.chatKey?sameTask(p,t):p.title===t.title&&p.project===t.project)));
+   if(done){notice([s.label,done.title||done.project, label(done)].filter(Boolean).join(' · '));break}
+  }
+ }
+ data=next;failed=false;
+}
+async function poll(){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
+ try{
+  const res=await fetch('/activity/tasks',{headers:{'X-Edge-Widget':'tasks'},cache:'no-store',signal:controller.signal});
+  if(!res.ok)throw Error();
+  receive(await res.json());
+ }catch{failed=true}
+ finally{clearTimeout(timer);setTimeout(poll,3000);render();probe()}
+}
+render();poll();probe();setInterval(render,1000);
+</script>
+</body>
+</html>
