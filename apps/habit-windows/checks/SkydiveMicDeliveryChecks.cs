@@ -99,8 +99,55 @@ internal static class SkydiveMicDeliveryChecks
         Console.WriteLine("PASS deck foreground routing, delayed focus, lost focus, short press, partial delivery, cancellation and late audio.");
     }
 
+    private static void NonActivatingBar()
+    {
+        // Flags from the floating Windows bar, not a permission or a signal to click.
+        const int passive = 0x08000108;
+        nint deck = 70, panel = 71, other = 72;
+        foreach (var mode in new[] { "deck", "panel", "new app", "same app dialog", "disabled deck",
+            "no source", "focus lost on hover", "style change", "covered mic", "held button" })
+        {
+            var route = new WindowsLaunchMonitor.DeckMicDelivery(mode == "no source" ? 0 : deck);
+            nint front = mode switch { "panel" => panel, "new app" or "same app dialog" => other, _ => deck };
+            int style = passive, attempts = 0, clicks = 0;
+            bool covered = false, held = false;
+            bool Routed() => route.Route(panel, style, front, mode != "disabled deck");
+            var first = route.Prepare(() => true, () => false, Routed, () => { attempts++; return false; }, _ => { });
+            var cursor = new System.Drawing.Point(42, 15);
+            var origin = cursor;
+            var target = SkydiveWorld.Mic;
+            if (first is null)
+            {
+                bool Place(System.Drawing.Point point)
+                {
+                    cursor = point;
+                    if (point == target)
+                    {
+                        if (mode == "focus lost on hover") front = other;
+                        if (mode == "style change") style &= ~WindowsLaunchMonitor.DeckMicDelivery.NoActivate;
+                        covered = mode == "covered mic";
+                        held = mode == "held button";
+                    }
+                    return true;
+                }
+                bool Ready() => Routed() && !covered;
+                var hand = new WindowsLaunchMonitor.MicPointer(() => cursor, Place, () => held, () => 200,
+                    _ => { }, () => { clicks++; return 2; }, () => throw new Exception("No partial press"));
+                WindowsLaunchMonitor.SingleMicClick(target, hand, Ready, readyAtTarget: Ready);
+            }
+            bool accepted = mode is "deck" or "panel";
+            Require(clicks == (accepted ? 1 : 0) && cursor == origin && (!accepted || attempts == 0),
+                $"Passive bar {mode}: {clicks} clicks, {attempts} focus requests.");
+        }
+        var regular = new WindowsLaunchMonitor.DeckMicDelivery(deck);
+        Require(!regular.Route(panel, 0x108, deck, true) && regular.Route(panel, 0x108, panel, false) &&
+            !regular.Route(panel, passive, 0, true), "An ordinary window still needs activation.");
+        Console.WriteLine("PASS non-activating mic on the original deck, other windows, lost focus, coverage, style and held input.");
+    }
+
     internal static async Task Run()
     {
+        NonActivatingBar();
         await DirectPress();
         var failures = new List<string>();
         foreach (var scenario in new[] { "dismissed", "new process", "new panel", "new taskbar" })

@@ -102,9 +102,31 @@ internal partial class WindowsLaunchMonitor
 
     // One instance per direct press in the desktop deck. A focus hand-off must never turn into
     // repeated focus requests when the user switches away. Other input surfaces keep their own flow.
-    internal sealed class DeckMicDelivery
+    internal sealed class DeckMicDelivery(nint source = 0)
     {
         private bool claimed;
+        private nint passiveForeground;
+        internal const int NoActivate = 0x08000000; // WS_EX_NOACTIVATE
+
+        // The official floating bar can accept pointer input while intentionally leaving
+        // keyboard focus on the deck. Pin that foreground window for this press. The actual
+        // pointer recipient must still be the verified, fully visible idle microphone.
+        internal bool Route(nint bar, int style, nint foreground, bool sourceValid)
+        {
+            if (bar == 0 || foreground == 0) return false;
+            if ((style & NoActivate) == 0) return passiveForeground == 0 && foreground == bar;
+            if (foreground != bar && (foreground != source || !sourceValid)) return false;
+            if (passiveForeground == 0) passiveForeground = foreground;
+            return foreground == passiveForeground;
+        }
+
+        internal bool Route(nint bar)
+        {
+            var front = GetForegroundWindow();
+            bool valid = source != 0 && front == source && IsWindowVisible(source) && IsWindowEnabled(source) &&
+                !IsIconic(source) && GetWindowThreadProcessId(source, out var owner) != 0 && owner == Environment.ProcessId;
+            return Route(bar, GetWindowLongW(bar, -20), front, valid);
+        }
 
         internal MicTap Tap(SkydiveWindow w, Func<bool> current) => TapSkydive(w, current, this);
 
@@ -139,8 +161,9 @@ internal partial class WindowsLaunchMonitor
     }
 
     private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage, int patience,
-        bool directDeck = false)
+        DeckMicDelivery? deck = null)
     {
+        bool directDeck = deck != null;
         int size = Marshal.SizeOf<MicInput>();
         if (size != (IntPtr.Size == 8 ? 40 : 28)) return false;
         stage?.Invoke(20);
@@ -156,7 +179,7 @@ internal partial class WindowsLaunchMonitor
             var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
             return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
         }
-        bool Routed() => GetForegroundWindow() == w.Bar && !DesktopWidgetLayer.IsInputInProgress() &&
+        bool Routed() => deck?.Route(w.Bar) == true && !DesktopWidgetLayer.IsInputInProgress() &&
             WindowFromPoint(site.Location) == site.Child && GetSystemMetrics(23) == (swapped ? 1 : 0);
         bool Same() => current() && (!directDeck || Routed()) && w == ReadSkydive() && IdleSite(w) == site &&
             IdleMicShape(SampleMic(site)) && WindowFromPoint(site.Location) == site.Child &&
@@ -194,7 +217,8 @@ internal partial class WindowsLaunchMonitor
                 {
                     bool ActivateBar()
                     {
-                        // Hand off only from our own window. Never force another app or a dialog out of focus.
+                        // Never activate a non-activating surface, or take focus from a different app.
+                        if ((GetWindowLongW(w.Bar, -20) & DeckMicDelivery.NoActivate) != 0) return false;
                         var foreground = GetForegroundWindow();
                         if (foreground == w.Bar) return true;
                         if (foreground == 0 || GetWindowThreadProcessId(foreground, out var owner) == 0 ||
@@ -203,10 +227,10 @@ internal partial class WindowsLaunchMonitor
                         return FocusWorkspace(w.Bar);
                     }
                     var blocked = deck.Prepare(current, () => DesktopWidgetLayer.IsInputInProgress(),
-                        () => GetForegroundWindow() == w.Bar, ActivateBar, Thread.Sleep);
+                        () => deck.Route(w.Bar), ActivateBar, Thread.Sleep);
                     if (blocked != null) return blocked.Value;
                 }
-                TapMic(w, site, current, value => stage = value, patience: 1200, directDeck: deck != null);
+                TapMic(w, site, current, value => stage = value, patience: 1200, deck: deck);
             }
             else if (MicPoint(w) is { } spot && current()) StepBehind(spot, w.Bar);
         }

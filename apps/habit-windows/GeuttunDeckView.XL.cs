@@ -431,7 +431,11 @@ internal sealed partial class GeuttunDeckView
         // Never reverse a stop into a start if the host idles between down and up.
         var shown = press.SkydiveAtDown ?? default;
         var observation = new GeuttunDeckStore.LaunchObservation
-            { SkydiveAtPress = shown, SkydiveMayStart = liveSampler?.SkydiveWasWorking != true };
+        {
+            SkydiveAtPress = shown,
+            SkydiveMayStart = liveSampler?.SkydiveWasWorking != true,
+            SkydiveSource = (PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.Handle ?? 0
+        };
         skydivePress = shown;
         string progress = shown.State == SkydiveState.Unknown ? "… Skydive 상태 확인 중"
             : shown.Working ? "… Skydive 중지 확인 중" : "… Skydive 음성 연결 중";

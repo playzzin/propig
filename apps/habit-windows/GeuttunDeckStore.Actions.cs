@@ -38,6 +38,7 @@ internal sealed partial class GeuttunDeckStore
     {
         internal bool Reuse;
         internal SkydiveWindow? SkydiveAtPress;
+        internal nint SkydiveSource; // The WPF window that received this specific key press.
         internal bool SkydiveMayStart = true; // see GeuttunDeckSkydive.Press
         internal SkydiveWindow? SkydiveResult;
         internal (WindowsLaunchTarget.FileIdentity Identity, GeuttunDeckState State)? Verified;
@@ -199,7 +200,8 @@ internal sealed partial class GeuttunDeckStore
         };
         var shown = observation.SkydiveAtPress!.Value;
         return GeuttunSkydiveCommand.FromDeck(() => skydive.Press(shown, Valid, GeuttunSkydiveCommand.LaunchOfficial,
-            new WindowsLaunchMonitor.DeckMicDelivery().Tap, result => observation.SkydiveResult = result, observation.SkydiveMayStart),
+            new WindowsLaunchMonitor.DeckMicDelivery(observation.SkydiveSource).Tap,
+            result => observation.SkydiveResult = result, observation.SkydiveMayStart),
             stop: shown.Working);
     }
 }

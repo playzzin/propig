@@ -24,7 +24,7 @@ internal sealed partial class GeuttunDeckSkydive
     internal const string MicInUse = "! 마우스 버튼이나 키를 누르고 있어 시작하지 않았어요. 다시 눌러 주세요.";
     internal const string MicFailed = "! Windows가 클릭을 전달하지 못했어요. Skydive의 마이크를 눌러 주세요.";
     internal const string MicIgnored = "! 마이크가 아직 대기 중이에요. Skydive 입력창에서 마이크를 확인해 주세요.";
-    internal const string MicFocus = "! Skydive 입력창이 활성화되지 않아 마이크를 누르지 않았어요. 입력창을 확인해 주세요.";
+    internal const string MicFocus = "! 입력을 받을 창을 확인하지 못해 마이크를 누르지 않았어요. 그뚠뎃과 Skydive 위에 열린 창을 확인해 주세요.";
     internal const string DeckLate = "! PC가 바빠 마이크를 제때 누르지 못했어요. 잠시 뒤 다시 눌러 주세요.";
 
     // Milliseconds. Unreadable: no state before anything was sent. Ended: closed for this long means that a
