@@ -56,17 +56,6 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
         return $"{status} {Code(current)}";
     }
 
-    // A hardware key displays the last reply, so it can lag behind a dismissed
-    // input bar. A closed, replaced or already active bar revokes that start.
-    internal static Task<string> StartMiraBox(GeuttunDeckSkydive controller, SkydiveWindow expected,
-        Func<bool> live, Func<SkydiveWindow> read, Func<string> launch,
-        Func<SkydiveWindow, Func<bool>, MicTap> tap, Func<SkydiveWindow, Func<bool>, MicTap> idle)
-    {
-        if (expected.State is not (SkydiveState.Open or SkydiveState.Closed) || !live() || read() != expected)
-            return Task.FromResult(GeuttunDeckSkydive.Changed);
-        return controller.Press(expected, live, launch, tap, _ => { }, idleCommand: idle);
-    }
-
     // The host closes the streams when its key goes away. Never retain a gesture
     // after EOF, process exit, desktop lock, or an unexpected queued command.
     internal static int Run(string client)
@@ -82,23 +71,15 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
                 w => WindowsLaunchMonitor.ActivateSkydive(w, w.State == SkydiveState.Closed, ended: true))
             {
                 Limits = GeuttunDeckSkydive.DeviceKey,
-                MicIdle = w => WindowsLaunchMonitor.SkydiveMic(w),
+                MicIdle = WindowsLaunchMonitor.SkydiveIdle,
                 SessionLeft = WindowsLaunchMonitor.SessionWindows,
                 Report = line => GeuttunSkydiveLog.Append(client, line)
             };
-            Task<string> Press(SkydiveWindow expected, Func<bool> live)
-            {
-                if (client == "mirabox" && !expected.Working)
-                {
-                    var delivery = new WindowsLaunchMonitor.DeckMicDelivery(
-                        hardware: WindowsLaunchMonitor.MiraBoxFocus.Read());
-                    return GeuttunSkydiveCommand.FromDeck(() => StartMiraBox(controller, expected, live, Read,
-                        GeuttunSkydiveCommand.LaunchOfficial, delivery.Tap, delivery.RequestIdle));
-                }
-                return GeuttunSkydiveCommand.FromDeck(() => controller.Press(expected, live,
-                    GeuttunSkydiveCommand.LaunchOfficial, WindowsLaunchMonitor.TapSkydive, _ => { }), stop: expected.Working);
-            }
-            var key = new GeuttunSkydiveKey(Read, Press, () => Environment.TickCount64);
+            // The commands need neither the pointer nor the foreground, so a hardware key works like the one on the deck.
+            var key = new GeuttunSkydiveKey(Read, (expected, live) =>
+                GeuttunSkydiveCommand.FromDeck(() => controller.Press(expected, live,
+                    GeuttunSkydiveCommand.LaunchOfficial, _ => { }), stop: expected.Working),
+                () => Environment.TickCount64);
             return Serve(key, ReadRequest, s => { Console.WriteLine(s); Console.Out.Flush(); },
                 () => !owner.HasExited && GeuttunSkydiveCommand.Interactive());
         }

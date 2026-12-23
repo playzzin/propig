@@ -121,8 +121,7 @@ internal sealed class GeuttunDeckLiveFace
         GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
         GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
         GeuttunDeckSkydive.NotOpened => snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
-        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicInUse or
-            GeuttunDeckSkydive.MicFailed or GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.MicFocus or
+        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicIgnored or
             GeuttunDeckSkydive.DeckLate => snapshot.Working,
         _ => false
     };
@@ -143,8 +142,8 @@ internal sealed class GeuttunDeckLiveFace
             Attention = true,
             Text = working ? value.Text + " !" : warning switch
             {
-                GeuttunDeckSkydive.MicFocus => "Skydive\n창 확인",
-                GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.MicFailed => "Skydive\n마이크 확인",
+                GeuttunDeckSkydive.MicHidden => "Skydive\n창 확인",
+                GeuttunDeckSkydive.MicIgnored => "Skydive\n마이크 확인",
                 _ => "Skydive\n확인 필요"
             },
             Spoken = $"{(working ? value.Spoken : "Skydive 확인 필요")}. {warning.TrimStart('!', ' ')}"
