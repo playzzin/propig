@@ -112,9 +112,9 @@ async function inspectJobs(browser, viewport) {
   assert.deepEqual(evidence.tooSmall, [], `${viewport.width}px careers jobs has undersized controls`);
   await apply.click();
   await page.waitForURL('**/corp/careers/apply?job=girlfriend');
-  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.locator('[data-step="fate"] > header').getByText(/^여자친구 ·/).waitFor();
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.locator('[data-step="fate"] > header').getByText(/^여자친구 ·/).waitFor();
   await page.goBack();
   await main.locator('#poster-girlfriend[aria-pressed="true"]').waitFor();
   await main.getByRole('group', { name: '공고 사진 넘기기' })
@@ -124,25 +124,45 @@ async function inspectJobs(browser, viewport) {
   return evidence;
 }
 
-async function openApplicationForm(main, playSlot) {
+async function openApplicationForm(main, play) {
   const wizard = main.locator('#apply-wizard');
-  const next = wizard.getByRole('button', { name: /^다음 ·/ });
-  const skip = wizard.getByRole('button', { name: '건너뛰기', exact: true });
   await main.locator('[data-step="job"]').waitFor();
-  await next.click();
-  await main.locator('[data-step="covenant"]').waitFor();
-  await next.click();
-  await main.locator('[data-step="slot"]').waitFor();
-  assert.ok(await next.isDisabled(), 'The salary game must gate its next button until completed');
-  if (playSlot) {
-    await wizard.getByRole('button', { name: '연봉 슬롯 레버 당기기' }).click();
-    await next.click();
+  assert.equal(await main.getByRole('navigation', { name: '지원 단계', exact: true }).locator('li').count(), 3);
+  if (play) {
+    await wizard.getByRole('button', { name: /^다음 ·/ }).click();
+    await main.locator('[data-step="fate"]').waitFor();
+    const game = main.locator('[data-fate="career"]');
+    assert.equal(await game.locator('[data-machine]').count(), 3);
+    const lever = game.getByRole('button', { name: '운명 한 번에 돌리기' });
+    await lever.click();
+    const card = game.locator('[data-contract]');
+    await card.getByText('경력 처우 협의서(풍자)').waitFor();
+    const fixed = game.locator('[data-machine="pay"] [data-verdict], [data-machine="path"] [data-verdict]');
+    const initial = await fixed.allTextContents();
+    await game.getByRole('button', { name: /팀장 복지 뽑기 다시/ }).click();
+    await card.waitFor();
+    assert.deepEqual(await fixed.allTextContents(), initial);
+    const reels = game.locator('[data-machine="pay"] [data-filled=true]');
+    const landed = await reels.evaluateAll(strips => strips.map(strip => {
+      const slot = strip.parentElement.getBoundingClientRect();
+      const image = Array.from(strip.children).find(img => {
+        const y = img.getBoundingClientRect().top + img.clientHeight / 2;
+        return y > slot.top && y < slot.bottom;
+      });
+      return image?.getAttribute('src');
+    }));
+    assert.equal(landed.length, 3);
+    assert.ok(landed[0] && landed.every(src => src === landed[0]), 'fixed reels must retain matching symbols');
+    await card.getByText(/위 조건은 그뚠이식 풍자예요/).waitFor();
+    await game.getByRole('button', { name: /이 조건으로 지원하기/ }).click();
+    const line = main.locator('#career-fate');
+    assert.match(await line.inputValue(), /경력 연봉 슬롯.*팀장 복지 뽑기.*승진 커리어 룰렛/);
+    const pledge = main.getByRole('group', { name: /그뚠이 사장 각서/ });
+    for (const mark of await pledge.getByRole('checkbox').all()) await mark.check();
+    await pledge.getByText(/도장 쾅/).waitFor();
+    assert.equal(await main.locator('#career-consent').isChecked(), false);
   } else {
-    await skip.click();
-  }
-  for (const step of ['gacha', 'roulette', 'pledge']) {
-    await main.locator(`[data-step="${step}"]`).waitFor();
-    await skip.click();
+    await main.getByRole('button', { name: /바로 지원서 쓰기/ }).click();
   }
   await main.locator('[data-step="form"]').waitFor();
 }
@@ -160,6 +180,7 @@ async function inspectApply(browser, viewport) {
       window.validCareerMail = mail.pathname === 'playzzin@gmail.com'
         && mail.searchParams.get('subject')?.startsWith('[지원-경력직] 그뚠상사 · ')
         && mail.searchParams.get('body')?.includes('지원 공고: 경력직');
+      window.careerMailHasFate = mail.searchParams.get('body')?.includes('[입사 운명 뽑기 · 풍자]');
     };
   });
   const response = await page.goto(`${baseUrl}/corp/careers/apply?track=creative`, {
@@ -199,6 +220,12 @@ async function inspectApply(browser, viewport) {
   await form.getByRole('status').filter({ hasText: '이메일 앱 열기를 요청했습니다. 아직 접수되지 않았습니다.' }).waitFor();
   assert.equal(await page.evaluate(() => window.validCareerMail), true, 'The application must prepare the selected role for the correct recipient');
 
+  assert.equal(await page.evaluate(() => window.careerMailHasFate), true, 'selected results should appear in the email');
+  await form.getByRole('button', { name: '결과 지우기' }).click();
+  assert.equal(await form.locator('#career-fate').inputValue(), '');
+  await openEmailDraft.click();
+  assert.equal(await page.evaluate(() => window.validCareerMail), true);
+  assert.equal(await page.evaluate(() => window.careerMailHasFate), false, 'cleared result should be omitted');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.equal(overflow, 0, `${viewport.width}px careers apply overflowed horizontally`);
 
@@ -208,7 +235,23 @@ async function inspectApply(browser, viewport) {
   await otherJob.goto(`${baseUrl}/corp/careers/apply?job=tech`, { waitUntil: 'domcontentloaded' });
   const tech = otherJob.locator('main:visible input[name="job"][value="tech"]:checked');
   await tech.waitFor({ state: 'attached' });
-  await otherJob.locator('[data-step="covenant"] header').getByText(/^기술직 ·/).waitFor();
+  await otherJob.locator('[data-step="fate"] header').getByText(/^기술직 ·/).waitFor();
+  for (const [job, title, sheet] of [
+    ['tech', '기술직', '기술직 업무 명세서(풍자)'],
+    ['girlfriend', '여자친구', '연애 계약서(풍자)'],
+    ['rookie', '신입직', '신입 근로계약서(풍자)'],
+  ]) {
+    const switcher = otherJob.getByRole('group', { name: '뽑기 공고 변경' });
+    await switcher.getByRole('button', { name: new RegExp(title) }).click();
+    const game = otherJob.locator(`[data-fate="${job}"]`);
+    await game.waitFor();
+    assert.equal(await game.locator('[data-verdict]').count(), 0);
+    assert.equal(await game.locator('[data-contract]').count(), 0);
+    await game.getByRole('button', { name: '운명 한 번에 돌리기' }).click();
+    await game.getByText(sheet, { exact: true }).waitFor();
+    assert.equal(await game.locator('[data-verdict]').count(), 3);
+  }
+  await otherJob.getByRole('group', { name: '뽑기 공고 변경' }).getByRole('button', { name: /기술직/ }).click();
   await otherJob.getByRole('button', { name: '← 이전', exact: true }).click();
   await openApplicationForm(otherJob.locator('main:visible'), false);
   assert.equal(await otherJob.locator('form:visible #career-name').inputValue(), '', 'An unrelated role must not adopt another draft');

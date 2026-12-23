@@ -80,7 +80,7 @@ export async function compareBusiness({ page, go, act, first, found, walk, check
       await act(photo.nth(3));
       await act('[data-apply-sheet]');
       await page.waitForURL('**/corp/careers/apply?job=' + id);
-      await first(id === 'girlfriend' ? '[data-step="interview"]' : '[data-step="covenant"]').waitFor();
+      await first('[data-step="fate"]').waitFor();
       const label = await first('[data-tour-hero="11"] strong').innerText();
       await act(skip);
       await form.waitFor();
@@ -99,7 +99,7 @@ export async function compareBusiness({ page, go, act, first, found, walk, check
     }
     await openPoster('tech');
     await act('[data-apply-sheet]');
-    await first('[data-step="covenant"]').waitFor();
+    await first('[data-step="fate"]').waitFor();
     await act(skip);
     await form.waitFor();
     assert.equal(await form.locator('#career-name').inputValue(), '가상 초안');
@@ -135,7 +135,7 @@ export async function compareBusiness({ page, go, act, first, found, walk, check
     snapshot.consent = await consent.isChecked();
     snapshot.draft = draft;
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await first('[data-step="covenant"]').waitFor();
+    await first('[data-step="fate"]').waitFor();
     await act(skip);
     await form.waitFor();
     for (const key of ['name', 'email', 'motivation', 'portfolio', 'introduction']) {
