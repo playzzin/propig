@@ -41,6 +41,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
 
   const select = (id: PartnershipChapterId) => {
     if (id === active.id) {
+      onChapterChange(id);
       reveal(document.getElementById('partnership-sheet'), 'start');
       return;
     }
@@ -137,7 +138,7 @@ export default function PartnershipGddooniBoard({ active, product, onChapterChan
           <p>사업·광고·투자·후원 중 이름을 못 정했어도 괜찮습니다. 완벽한 제안서보다 진짜 고민 한 줄이면 충분합니다.</p>
           <a className={styles.cta} href={getPartnerInquiry(product ? active : undefined, product).href}>
             <span className={styles.ctaStamp} aria-hidden="true">제휴</span>
-            <span><strong>일단 이야기부터 시작하기</strong><small>이메일 앱이 열리고 다섯 줄 질문이 준비됩니다 →</small></span>
+            <span><strong>일단 이야기부터 시작하기</strong><small>이메일 앱에서 질문을 채우고 직접 보내 주세요 →</small></span>
           </a>
         </div>
       </div>
@@ -175,9 +176,9 @@ function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: nu
       <div className={styles.sheetBody}>
         <a className={styles.cta} href={inquiry.href}>
           <span className={styles.ctaStamp} aria-hidden="true">제안</span>
-          <span><strong>{item.cta}</strong><small>이메일 앱에서 다섯 줄 문의 초안 열기 →</small></span>
+          <span><strong>{item.cta}</strong><small>초안 열기 · 메일 앱에서 직접 전송 →</small></span>
         </a>
-        <CopyInquiry text={inquiry.text} />
+        <CopyInquiry key={inquiry.href} text={inquiry.text} />
         <dl className={styles.sheetTable}>
           {item.specs.map((spec) => <div key={spec.label}><dt>{spec.label}</dt><dd>{spec.value}</dd></div>)}
           <div><dt>마감</dt><dd>{item.closing}</dd></div>

@@ -68,7 +68,7 @@ interface Playhead {
   take: number;
 }
 
-export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter }) {
+export function PartnershipFilm({ chapter, quietMode }: { chapter: PartnershipStoryChapter; quietMode: boolean }) {
   const shots = useMemo(() => buildFilm(chapter), [chapter]);
   const last = shots.length - 1;
   const [head, setHead] = useState<Playhead>({ index: 0, mode: 'play', take: 0 });
@@ -76,7 +76,7 @@ export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter 
   const shot = shots[index]!;
   const { kind, attempt, title } = shot;
   const result = kind === 'real' || kind === 'sum';
-  const quiet = useQuietMotion();
+  const quiet = useQuietMotion() || quietMode;
   const { ref: stage, visible } = useScene<HTMLDivElement>(.38);
   const player = useRef<HTMLDivElement>(null);
   const elapsed = useRef(0);
@@ -249,7 +249,7 @@ export function PartnershipFilm({ chapter }: { chapter: PartnershipStoryChapter 
   return (
     <>
       {film}
-      <PartnerExtras id={chapter.id} kind={kind} take={take} paused={mode === 'pause'} />
+      <PartnerExtras id={chapter.id} kind={kind} take={take} paused={quiet || mode === 'pause'} />
     </>
   );
 }

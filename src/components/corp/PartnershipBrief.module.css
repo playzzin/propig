@@ -1,43 +1,19 @@
-.paper {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  align-content: center;
-  gap: 10px;
-  min-width: 0;
-  padding: clamp(14px, 1.6vw, 22px);
-  border: 2px solid #172637;
-  border-radius: 14px;
-  background: #fffaf0;
-  box-shadow: 4px 5px 0 #172637;
-  color: #182839;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
+.brief { min-width: 0; }
+.terms { margin: 0; display: grid; gap: 9px; line-height: 1.5; font-size: clamp(14px, 1.18vw, 17px); }
+.terms > div { display: grid; align-items: baseline; grid-template-columns: 7.7em minmax(0, 1fr); gap: 8px; }
+.terms dt { color: #336c61; font-weight: 850; font-size: .93em; }
+.terms dd { margin: 0; font-weight: 650; }
+.terms > div:first-child dd { font-weight: 900; }
+.steps, .steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.steps { margin: 0; padding: 0; list-style: none; }
+.steps svg { color: #35766a; }
+@media (max-width: 560px) {
+  .terms { font-size: 14px; gap: 8px; }
+  .terms > div { grid-template-columns: 6.6em minmax(0, 1fr); gap: 4px; }
+  .terms dt { font-size: 13px; }
+  .steps, .steps li { gap: 3px; }
 }
-.paper::before {
-  content: '';
-  position: absolute;
-  top: -8px;
-  right: 18px;
-  width: 66px;
-  height: 16px;
-  rotate: 5deg;
-  background: color-mix(in srgb, var(--tone), white 30%);
-  opacity: .9;
-}
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.heading > div { min-width: 0; }
-.heading p { margin: 0 0 3px; font-size: 13px; font-weight: 900; color: #5d5040; }
-.heading h2 { margin: 0; font-size: clamp(17px, 1.6vw, 21px); font-weight: 950; line-height: 1.3; letter-spacing: -.04em; }
-.terms { display: grid; margin: 0; gap: 4px; }
-.terms div { display: grid; grid-template-columns: 6.9em minmax(0, 1fr); gap: 6px; align-items: baseline; font-size: 14px; line-height: 1.5; letter-spacing: -.02em; }
-.terms dt { white-space: nowrap; font-weight: 900; }
-.terms dd { margin: 0; color: #4e433a; font-weight: 700; }
-.steps { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--tone) 16%, white); list-style: none; }
-.steps li { display: flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.35; font-weight: 850; }
-.steps b { display: grid; flex: none; place-items: center; border-radius: 50%; width: 20px; height: 20px; background: #172637; color: white; font-size: 12px; }
-.contact { display: grid; gap: 6px; padding-top: 10px; border-top: 2px dashed #c9bdac; }
-.contact a, .copy button {
+.copy button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -52,26 +28,22 @@
   text-decoration: none;
   cursor: pointer;
 }
-.contact a { background: #172637; color: white; }
-.contact a:hover { background: #32465e; }
 .copy { display: grid; min-width: 0; gap: 4px; }
 .copyRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .copyRow b { flex: auto; font-size: 15px; font-weight: 900; user-select: all; }
 .copy button { font-size: 13px; color: #172637; background: #fff; }
 .copy button:hover { background: #ffe396; }
-.copy button:active, .contact a:active { translate: 0 2px; }
-.copy button:focus-visible, .contact a:focus-visible { outline: 3px solid #005879; outline-offset: 2px; }
+.copy button:active { translate: 0 2px; }
+.copy button:focus-visible { outline: 3px solid #005879; outline-offset: 2px; }
 .feedback { position: relative; display: flex; align-items: center; gap: 8px; min-height: 24px; color: #5d5040; font-size: 13px; font-weight: 700; line-height: 1.5; word-break: keep-all; }
 .feedback > :first-child:not(:last-child) { position: absolute; right: 0; }
 .copy textarea { width: 100%; min-width: 0; padding: 8px; border: 2px solid #172637; border-radius: 6px; font-size: 16px; background: white; color: #172637; }
 @media (min-width: 861px) and (max-width: 1200px), (max-width: 525px) {
   .copyRow b { flex-basis: 100%; }
   .copy button { flex: auto; padding-inline: 6px; }
-  .steps { padding: 8px 5px; gap: 4px; }
-  .steps li { flex: 1; flex-direction: column; text-align: center; font-size: 12px; }
 }
-@media (max-width: 525px) {
-  .paper { gap: 8px; padding: 12px; }
-  .terms div { font-size: 13px; }
-  .feedback { font-size: 12px; }
-}
+
+.copy[data-ticket-copy] .copyRow { display: grid; grid-template-columns: auto auto; gap: 8px; }
+.copy[data-ticket-copy] b { grid-column: 1/-1; overflow-wrap: anywhere; font-size: clamp(16px, 1.55vw, 22px); letter-spacing: -.025em; }
+.copy[data-ticket-copy] button { min-height: 44px; padding: 6px 9px; font-size: 14px; }
+.copy[data-ticket-copy] .feedback { min-height: 1.5em; color: #405046; }
