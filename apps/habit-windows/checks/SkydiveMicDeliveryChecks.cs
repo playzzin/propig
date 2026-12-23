@@ -11,6 +11,41 @@ internal static class SkydiveMicDeliveryChecks
         if (!ok) throw new InvalidOperationException(why);
     }
 
+    private static void EmptyBarHandoff()
+    {
+        foreach (var mode in new[] { "ok", "slow", "close refused", "still open", "already working",
+            "changed before close", "replaced process", "other taskbar", "unknown", "back again", "cancel",
+            "lost foreground", "dialog", "start refused", "uncertain" })
+        {
+            int ms = 0, closes = 0, starts = 0;
+            SkydiveWindow Read() => mode switch
+            {
+                "already working" => Live,
+                "changed before close" => Closed,
+                _ when closes == 0 || mode == "still open" || mode == "slow" && ms < 400 => Idle,
+                "replaced process" => Closed with { ProcessId = 42 },
+                "other taskbar" => Closed with { Taskbar = 100 },
+                "unknown" => default,
+                "back again" when ms >= 100 => Idle,
+                "dialog" when ms >= 100 => Live,
+                _ => Closed
+            };
+            bool? Start(SkydiveWindow w)
+            {
+                Require(w == Closed && ++starts == 1 && ms >= (mode == "slow" ? 500 : 150), "Only one stable closed host.");
+                return mode == "uncertain" ? null : mode != "start refused";
+            }
+            var result = WindowsLaunchMonitor.DeckMicDelivery.StartFromEmptyBar(Idle,
+                () => mode != "cancel" || closes == 0, () => mode != "lost foreground" || closes == 0, Read,
+                () => ++closes == 1 && mode != "close refused", Start, delay => ms += delay);
+            Require(closes == (mode is "already working" or "changed before close" ? 0 : 1) &&
+                starts == (mode is "ok" or "slow" or "start refused" or "uncertain" ? 1 : 0) &&
+                (result == MicTap.Sent) == (mode is "ok" or "slow" or "uncertain"),
+                $"{mode}: {closes} closes, {starts} starts, {result}");
+        }
+        Console.WriteLine("PASS empty bar to resident voice, delayed close, 15 hand-off scenarios, no duplicate launch.");
+    }
+
     private static async Task IdleTaskbar()
     {
         // The previous version could deliver a mouse pair while the bar remained
@@ -192,6 +227,7 @@ internal static class SkydiveMicDeliveryChecks
     internal static async Task Run()
     {
         NonActivatingBar();
+        EmptyBarHandoff();
         await IdleTaskbar();
         await DirectPress();
         var failures = new List<string>();

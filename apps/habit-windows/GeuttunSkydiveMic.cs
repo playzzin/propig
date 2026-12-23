@@ -131,8 +131,8 @@ internal partial class WindowsLaunchMonitor
         internal MicTap Tap(SkydiveWindow w, Func<bool> current) => TapSkydive(w, current, this);
 
         // The floating bar can ignore Windows input even with a verified hit. For an
-        // idle resident host, address only its own minimized taskbar control. No pointer
-        // injection, closing the bar, consent handling or second command on a timeout.
+        // idle resident host, require an unobstructed idle microphone, not a send or
+        // consent control. Never issue another command after an uncertain result.
         internal MicTap RequestIdle(SkydiveWindow w, Func<bool> current)
         {
             if (w is not { State: SkydiveState.Open, ProcessId: not 0, Taskbar: not 0, Bar: not 0 } ||
@@ -153,13 +153,46 @@ internal partial class WindowsLaunchMonitor
                     return MicTap.NotReady;
                 if (DesktopWidgetLayer.IsInputInProgress() || Held()) return MicTap.InUse;
                 if (!Route(w.Bar)) return MicTap.FocusLost;
-                // ActivateSkydive re-reads the official package, process, idle bar and
-                // minimized control. A timed-out delivery is spent, never retried.
-                return ActivateSkydive(w) == false ? MicTap.Failed : MicTap.Sent;
+                bool AtDeck() => source != 0 && GetForegroundWindow() == source &&
+                    IsWindowEnabled(source) && IsWindowVisible(source) && !IsIconic(source) &&
+                    GetWindowThreadProcessId(source, out var pid) != 0 && pid == Environment.ProcessId &&
+                    !DesktopWidgetLayer.IsInputInProgress() && !Held();
+                return StartFromEmptyBar(w, current, AtDeck, ReadSkydive,
+                    () => IdleSite(w) == site && IdleMicShape(SampleMic(site)) && CloseSkydiveInput(w),
+                    closed => ActivateSkydive(closed, direct: true), Thread.Sleep);
             }
             catch (Exception e) when (e is Win32Exception or ExternalException or ArgumentException)
             { return MicTap.Failed; }
             finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
+        }
+
+        // Restoring the taskbar while a text bar is open only dismisses it. First use the
+        // existing empty-bar close, not a toggle. Require its acknowledgement and the
+        // same, still minimized resident host before issuing the only start command.
+        internal static MicTap StartFromEmptyBar(SkydiveWindow idle, Func<bool> current, Func<bool> atDeck,
+            Func<SkydiveWindow> read, Func<bool> closeEmpty, Func<SkydiveWindow, bool?> start, Action<int> wait)
+        {
+            if (idle is not { State: SkydiveState.Open, Bar: not 0, ProcessId: not 0, Taskbar: not 0 } ||
+                idle.Bar != idle.Handle || idle.Bar == idle.Taskbar || !current() || read() != idle)
+                return MicTap.NotReady;
+            if (!atDeck()) return MicTap.FocusLost;
+            if (!closeEmpty()) return MicTap.Failed;
+            var resident = new SkydiveWindow(SkydiveState.Closed, 0, idle.ProcessId, idle.Taskbar);
+            int quiet = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                wait(50);
+                var next = read();
+                if (next == idle && quiet == 0) continue;
+                // An unreadable, replaced, reappearing or already active session ends
+                // this hand-off. No app launch, mouse input or second restore.
+                if (next != resident) return MicTap.Failed;
+                if (++quiet < 3) continue;
+                if (!current() || read() != resident) return MicTap.Failed;
+                if (!atDeck()) return MicTap.FocusLost;
+                return start(resident) == false ? MicTap.Failed : MicTap.Sent;
+            }
+            return MicTap.Failed;
         }
 
         internal MicTap? Prepare(Func<bool> current, Func<bool> busy, Func<bool> focused,

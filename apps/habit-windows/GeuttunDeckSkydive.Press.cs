@@ -199,7 +199,7 @@ internal sealed partial class GeuttunDeckSkydive
                     return press.Requested != null && workedAt == null && await Ask(MicIdle, seen, unclear: false) ? MicIgnored : CheckStart;
                 // It was working for a moment without our help and is idle again.
                 if (press.Requested == null && press.Opened == null && now - workedAt >= 1500) return Changed;
-                if (press.Requested == null || seen.State != SkydiveState.Closed) closedSince = null;
+                if (press.ViaTaskbar || press.Requested == null || seen.State != SkydiveState.Closed) closedSince = null;
                 else if (now - (closedSince ??= now) >= 1500) return CheckStart;
                 await Wait(60);
                 continue;
