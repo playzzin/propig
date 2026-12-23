@@ -943,6 +943,34 @@ internal static class GeuttunDeckSignalChecks
             Check(steady.SkydiveSnapshot == default && steady.SkydiveWasWorking, "The session may still be running.");
             ticks += 8500;
             Check(!steady.SkydiveWasWorking, "Ten seconds later a press may start again.");
+            // The state turns over right under the finger. The press answers the face of a moment ago.
+            var live = known.WithCapture(true);
+            void Read(SkydiveWindow state)
+            {
+                answer = state;
+                steady.SampleNow();
+                Check(Settled(() => steady.SkydiveSnapshot == state), $"The key shows {state.State}.");
+            }
+            foreach (var (before, after) in new[] { (live, known), (known, live) })
+            {
+                Read(before);
+                ticks += 1000;
+                Check(steady.SkydiveUnderFinger == before, "The face that has been there for a while.");
+                Read(after);
+                ticks += 249;
+                Check(steady.SkydiveSnapshot == after && steady.SkydiveUnderFinger == before, "Nobody can have seen the new face yet.");
+                ticks++;
+                Check(steady.SkydiveUnderFinger == after, "From here on it counts.");
+                ticks += 1500;
+                Check(steady.SkydiveUnderFinger == default, "Too old to act on.");
+                Read(before);
+                Check(steady.SkydiveUnderFinger == before, "Nothing was on the key before this one.");
+                ticks += 1000;
+                Read(after);
+                steady.RefreshSkydive(after);
+                Check(steady.SkydiveUnderFinger == after, "The result of the user's own press counts at once.");
+                ticks += 5000;
+            }
             steady.Stop();
             Console.WriteLine("PASS Skydive character states, accessible labels, read expiry and visible-only shared polling.");
         }

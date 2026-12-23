@@ -166,6 +166,7 @@ internal static class GeuttunDeckSkydiveViewChecks
         private void Home(SkydiveWindow state)
         {
             if (view.IsSkydivePending) Finish("! 검사 정리");
+            bool turns = reading.Working != state.Working;
             reading = state;
             if (view.IsEditing) ((Button)view.FindName("Edit")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             if (!host.IsVisible) host.Show();
@@ -179,6 +180,9 @@ internal static class GeuttunDeckSkydiveViewChecks
             finished.Clear();
             answer = new();
             Until(() => Shows(GeuttunDeckLiveFace.Skydive(state.State).Spoken), $"The key shows {state.State}.");
+            // A press answers what was on the key a quarter of a second ago.
+            long since = Environment.TickCount64;
+            if (turns) Until(() => Environment.TickCount64 - since > 270, "Time to see it.");
         }
 
         private void Finish(string result, SkydiveWindow? confirmed = null)
@@ -212,7 +216,18 @@ internal static class GeuttunDeckSkydiveViewChecks
                 GeuttunDeckView.GetKeyFeedback(Slot(0)) == "warning", "A failure names its reason on the key and below.");
             reading = Live;
             Until(() => Shows("듣는 중") && !status.Text.StartsWith('!'), "A start that worked after all clears the warning.");
-            Console.WriteLine("PASS Skydive press on the deck: progress, impatient presses, result, stop, reason of a failure and late success.");
+            // The session ends and the key turns to "off" in the moment of the press, which was meant to stop it.
+            for (int left = 2; ; left--)
+            {
+                Home(Live);
+                reading = Closed;
+                Until(() => Shows("꺼짐"), "The session is over.");
+                Tap(0);
+                Check(presses is [_] && (presses[0].Shown == Live || left > 0), "Nobody can have seen the new face yet. This is no start.");
+                if (presses[0].Shown == Live) break; // otherwise this PC was too slow for the moment
+            }
+            Finish(GeuttunDeckSkydive.AlreadyStopped, Closed);
+            Console.WriteLine("PASS Skydive press on the deck: progress, impatient presses, result, stop, reason of a failure, late success and a face that turns over under the finger.");
         }
 
         internal void KeepsPress()
