@@ -80,7 +80,7 @@ internal sealed partial class GeuttunDeckView
 
     private bool AutoProfileSwitchBlocked() =>
         editing || editorDialogOpen || RegistrationInProgress ||
-        launching || HasMultiSelection || choosingSnapshot || choosingBackground ||
+        launching || skydivePress != null || HasMultiSelection || choosingSnapshot || choosingBackground ||
         IsXLDropDownOpen ||
         ProfileMenu.ContextMenu?.IsOpen == true || buttons.Any(button => button.ContextMenu?.IsOpen == true) ||
         InputManager.Current.IsInMenuMode || Mouse.Captured is MenuBase or MenuItem || ComponentDispatcher.IsThreadModal ||

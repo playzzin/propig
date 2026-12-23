@@ -164,7 +164,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($scenario in '--xl-history-store', '--xl-inspector', '--xl-shelves') {
+          foreach ($scenario in '--xl-history-store', '--xl-inspector', '--xl-shelves',
+            '--xl-signals', '--xl-skydive-devices', '--xl-skydive-reliability', '--xl-skydive-view') {
             dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- $scenario
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

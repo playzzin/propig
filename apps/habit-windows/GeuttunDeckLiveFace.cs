@@ -10,7 +10,8 @@ namespace ProPig.Habits;
 
 internal sealed class GeuttunDeckLiveFace
 {
-    internal readonly record struct Reading(string Text, string Spoken);
+    internal readonly record struct Reading(string Text, string Spoken, GeuttunSignal Signal = GeuttunSignal.Unknown,
+        bool Attention = false, bool AlsoWorking = false);
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
 
     private readonly Button button;
@@ -20,17 +21,19 @@ internal sealed class GeuttunDeckLiveFace
     private readonly double iconSize, textSize;
     private string name, help;
     private readonly TextBlock text;
+    private readonly GeuttunDeckSignal? signal;
     private Reading? displayed;
 
     internal string Target { get; }
 
     internal GeuttunDeckLiveFace(string target, Button button, Viewbox box, int keySize, double scale, Brush? ink,
-        Border? readingPlate = null)
+        Border? readingPlate = null, GeuttunDeckSignal? signal = null)
     {
         Target = target;
         this.button = button;
         this.box = box;
         this.readingPlate = readingPlate;
+        this.signal = signal;
         icon = box.Child;
         iconSize = box.MaxWidth;
         textSize = 64 * scale;
@@ -46,6 +49,7 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
+        GeuttunDeckSkydive.Supports(key) ||
         key is { Action:"timer" or "stopwatch" } or { Action:"media", Target:"volume-up" or "volume-down" } ||
         key is { Action: "audio", Target: var target } && GeuttunDeckAudio.Name(target) != null ||
         key is { Action: "widget", Image: null } && LiveTarget(key.Target) is "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage";
@@ -92,22 +96,71 @@ internal sealed class GeuttunDeckLiveFace
         if (GeuttunDeckAudio.Name(target) is not { } name) return null;
         return state switch
         {
-            GeuttunDeckAudioState.On => new($"{name}\n켜짐", $"{name} 음소거 해제됨"),
-            GeuttunDeckAudioState.Muted => new($"{name}\n꺼짐", $"{name} 음소거됨"),
+            GeuttunDeckAudioState.On => new($"{name}\n켜짐", $"{name} 음소거 해제됨", GeuttunSignal.Active),
+            GeuttunDeckAudioState.Muted => new($"{name}\n꺼짐", $"{name} 음소거됨", GeuttunSignal.Off),
             _ => new($"{name}\n없음", $"{name} 상태를 확인할 수 없음")
+        };
+    }
+
+    internal static Reading Transition(bool stopping) => stopping
+        ? new("Skydive\n중지 중", "Skydive 종료 확인 중", GeuttunSignal.Stopping)
+        : new("Skydive\n시작 중", "Skydive 음성 연결 확인 중", GeuttunSignal.Starting);
+
+    internal static Reading Skydive(SkydiveState state) => state switch
+    {
+        SkydiveState.Closed => new("Skydive\n꺼짐", "꺼짐, 누르면 음성 작업 시작", GeuttunSignal.Off),
+        SkydiveState.Open => new("Skydive\n대기", "입력 대기, 누르면 음성 작업 시작", GeuttunSignal.Open),
+        SkydiveState.Listening => new("Skydive\n듣는 중", "음성을 듣는 중, 누르면 중지", GeuttunSignal.Listening),
+        SkydiveState.Task => new("Skydive\n작업 중", "작업 중, 누르면 중지", GeuttunSignal.Active),
+        _ => new("Skydive\n미확인", "Skydive 상태를 확인할 수 없음")
+    };
+
+    // An overlay alone is not proof that the microphone is active.
+    internal static bool Resolved(string? message, SkydiveWindow snapshot) => message switch
+    {
+        GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
+        GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
+        GeuttunDeckSkydive.NotOpened => snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
+        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicInUse or
+            GeuttunDeckSkydive.MicFailed or GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.DeckLate => snapshot.Working,
+        _ => false
+    };
+
+    // Feedback is presentation only. Presses continue to use the verified snapshot.
+    internal static Reading SkydiveResult(SkydiveWindow snapshot, string? warning)
+    {
+        // Give actual capture its own portrait even when the work overlay remains.
+        // Keep the task indicator and native identity independent of presentation.
+        var value = Skydive(snapshot.State);
+        if (snapshot is { State: SkydiveState.Listening, TaskDuringCapture: true })
+            value = value with { AlsoWorking = true, Spoken = "음성을 듣는 중, 작업 진행 중, 누르면 중지" };
+        if (warning is null or "" or GeuttunDeckSkydive.Busy or GeuttunDeckSkydive.Changed ||
+            Resolved(warning, snapshot)) return value;
+        bool working = value.Signal is GeuttunSignal.Listening or GeuttunSignal.Active;
+        return value with
+        {
+            Attention = true,
+            Text = working ? value.Text + " !" : "Skydive\n확인 필요",
+            Spoken = $"{(working ? value.Spoken : "Skydive 확인 필요")}. {warning.TrimStart('!', ' ')}"
         };
     }
 
     internal void Update(Reading? value)
     {
-        value ??= Audio(Target, GeuttunDeckAudioState.Unavailable);
+        value ??= Target == GeuttunDeckSkydive.Target ? Skydive(SkydiveState.Unknown) : Audio(Target, GeuttunDeckAudioState.Unavailable);
         if (displayed == value) return;
         displayed = value;
         if (readingPlate != null) readingPlate.Visibility = value == null ? Visibility.Collapsed : Visibility.Visible;
         if (value is { } reading)
         {
             text.Text = reading.Text;
-            if(Target is "volume-up" or "volume-down" && icon!=null)
+            if (signal != null)
+            {
+                signal.Show(reading.Signal, reading.Attention, reading.AlsoWorking);
+                box.MaxWidth = box.MaxHeight = textSize;
+                box.Child = signal.Tile;
+            }
+            else if(Target is "volume-up" or "volume-down" && icon!=null)
             {
                 if(ReferenceEquals(box.Child,icon))
                 {
@@ -161,7 +214,11 @@ internal sealed class GeuttunDeckLiveFace
 
 internal sealed class GeuttunDeckLiveSampler : IDisposable
 {
-    private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+    private static readonly TimeSpan Regular = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan Rapid = TimeSpan.FromMilliseconds(125);
+    private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = Regular };
+    private long rapidUntil, nextRegular;
+    private readonly Action update;
     private readonly Func<DateTime> localTime;
     private LocalPcSystem? system;
     private DateTime? time;
@@ -178,21 +235,117 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private readonly GeuttunDeckAudio speaker=new();
     private GeuttunDeckLiveFace.Reading? volume;
     private bool volumeVisible;
+    private const int SkydiveValid = 1500, SkydiveRecent = 10_000;
+    private Task<SkydiveWindow>? skydiveRead;
+    private long skydiveReadStarted;
+    // The latest state Windows could tell, and when that reading began. One that fails or stalls does not
+    // blank the key; it counts until the previous state is too old to act on.
+    private SkydiveWindow skydiveSeen, skydivePainted;
+    private long skydiveSeenAt;
+    internal Func<long> SkydiveClock { get; init; } = () => Environment.TickCount64;
+    internal SkydiveWindow SkydiveSnapshot => targets.Contains(GeuttunDeckSkydive.Target) &&
+        SkydiveClock() - skydiveSeenAt < SkydiveValid ? skydiveSeen : default;
+    internal bool SkydiveWasWorking => skydiveSeen.Working && SkydiveClock() - skydiveSeenAt < SkydiveRecent;
+    internal void RefreshSkydive(SkydiveWindow? confirmed)
+    {
+        if (!targets.Contains(GeuttunDeckSkydive.Target)) return;
+        // The task window often precedes the first capture signal by a few seconds.
+        // Use the same visible-view timer and leave all other sources at their normal rate.
+        if (confirmed is { Working: true })
+        {
+            long now = SkydiveClock();
+            rapidUntil = now + 5000;
+            nextRegular = now + 500;
+            timer.Interval = Rapid;
+        }
+        else EndRapidReads();
+        if (confirmed is { State: not SkydiveState.Unknown } result)
+        {
+            skydiveSeen = result;
+            skydiveSeenAt = SkydiveClock();
+        }
+        // A query started before the gesture cannot overwrite its confirmed result.
+        BeginSkydiveRead();
+    }
+
+    private void EndRapidReads()
+    {
+        rapidUntil = nextRegular = 0;
+        if (timer.Interval != Regular) timer.Interval = Regular;
+    }
+
+    private void BeginSkydiveRead()
+    {
+        skydiveReadStarted = SkydiveClock();
+        var read = skydiveRead = Task.Run(() => Guarded(ReadSkydive));
+        // Use it as soon as it is there. With the next tick a deck that has just been opened would show no
+        // state for half a second, and a press would always work with the reading before the last one.
+        _ = read.ContinueWith(_ => timer.Dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(read, skydiveRead)) return;
+            AdoptSkydive();
+            if (timer.IsEnabled && skydivePainted != SkydiveSnapshot) Update();
+        }), TaskScheduler.Default);
+    }
+
+    private void AdoptSkydive()
+    {
+        if (skydiveRead is not { IsCompletedSuccessfully: true, Result: { State: not SkydiveState.Unknown } result } ||
+            skydiveReadStarted < skydiveSeenAt) return;
+        skydiveSeen = result;
+        skydiveSeenAt = skydiveReadStarted;
+    }
+
+    private void SampleSkydive()
+    {
+        // Never queue a second read behind a slow driver.
+        if (skydiveRead is { IsCompleted: false }) return;
+        AdoptSkydive();
+        BeginSkydiveRead();
+    }
+
+    private void Update()
+    {
+        skydivePainted = SkydiveSnapshot;
+        update();
+    }
+
+    internal Func<SkydiveWindow> ReadSkydive { get; init; }
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
+        this.update = update;
         this.localTime = localTime ?? (() => DateTime.Now);
         this.sources = sources;
+        ReadSkydive = sources?.Skydive ?? WindowsLaunchMonitor.ReadSkydive;
         timer.Tick += (_, _) =>
         {
             // The visibility check reads account state. A failure there stops the faces instead of the app.
-            if (Guarded(canRead)) Sample();
-            else Stop();
-            update();
+            if (!Guarded(canRead)) Stop();
+            else if (!SampleTick()) return;
+            Update();
         };
     }
 
+    private bool SampleTick()
+    {
+        if (rapidUntil != 0)
+        {
+            long now = SkydiveClock();
+            if (now >= rapidUntil) EndRapidReads();
+            else if (now < nextRegular)
+            {
+                SampleSkydive();
+                return skydivePainted != SkydiveSnapshot;
+            }
+            else nextRegular = now + 500;
+        }
+        Sample();
+        return true;
+    }
+
     internal bool IsRunning => timer.IsEnabled;
+    internal TimeSpan SampleInterval => timer.Interval;
 
     // For checks: the background to-do read in flight, if any.
     internal Task? PendingRead => todoRead;
@@ -202,7 +355,12 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         "volume-up" or "volume-down" => volume ?? new("미확인","음량 미확인"),
         "clock" => clock, "calendar" => calendar, "system" => usage,
         "habit-daily" => habits, "todo" => todos, "usage" => ai,
+        "mic" when targets.Contains(target) && audio.GetValueOrDefault(target).State == GeuttunDeckAudioState.On
+            && sources?.VoiceReady?.Invoke() is bool ready => ready
+                ? new("마이크\n음성 대기", "마이크 켜짐, 스카이다이브 명령 대기 중", GeuttunSignal.Listening)
+                : new("마이크\n마이크만", "마이크 켜짐, 음성 대기 꺼짐", GeuttunSignal.Open),
         "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
+        GeuttunDeckSkydive.Target => GeuttunDeckLiveFace.SkydiveResult(SkydiveSnapshot, null),
         _ => null
     };
 
@@ -210,7 +368,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     internal void Start(bool sampleSystem, IEnumerable<string>? faceTargets = null)
     {
         var wanted = sources == null ? [] : (faceTargets ?? [])
-            .Where(target => GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
+            .Where(target => target == GeuttunDeckSkydive.Target || GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
             .ToHashSet(StringComparer.Ordinal);
         bool wantsVolume=faceTargets?.Any(t=>t is "volume-up" or "volume-down")==true;
         if(volumeVisible!=wantsVolume) { volumeRead=null; volume=null; }
@@ -238,7 +396,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     }
 
     // For checks: take a reading now, as the timer would.
-    internal void SampleNow() => Sample();
+    internal void SampleNow() => SampleTick();
 
     private void Forget(string target)
     {
@@ -248,6 +406,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             case "todo": todos = null; nextTodos = 0; todoRead = null; break;
             case "usage": ai = null; nextAi = 0; break;
             case "speaker" or "mic": audio.Remove(target); break;
+            case GeuttunDeckSkydive.Target: EndRapidReads(); skydiveRead = null; break;
         }
     }
 
@@ -289,6 +448,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             if(volumeRead is not {IsCompleted:false}) volumeRead=speaker.Volume();
         }
         if (sources is not { } read) return;
+        if (targets.Contains(GeuttunDeckSkydive.Target)) SampleSkydive();
         if (read.Audio is { } readAudio)
         {
             foreach (var target in targets)
@@ -331,4 +491,5 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 // Audio schedules an endpoint read on the MTA and returns Unavailable when it cannot confirm the state.
 internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
     Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage,
-    Func<string, Task<GeuttunDeckAudioState>>? Audio = null);
+    Func<string, Task<GeuttunDeckAudioState>>? Audio = null, Func<bool?>? VoiceReady = null,
+    Func<SkydiveWindow>? Skydive = null);

@@ -13,12 +13,13 @@ internal interface IGeuttunDeckAudioEndpoint : IDisposable
 
 // timeoutMs bounds reading the state before a toggle (nothing is changed when it runs out); once the write is
 // committed the caller waits up to commitTimeoutMs and never reports a write that may have happened as failed.
-internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 700, int commitTimeoutMs = 1000)
+internal sealed partial class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> open, int timeoutMs = 700, int commitTimeoutMs = 1000)
 {
     private const string Changed = "! 계정, 페이지 또는 키가 바뀌어 실행을 취소했습니다.";
     // Only one operation per target may have a native call in flight, even after a timeout.
     private readonly SemaphoreSlim speaker = new(1, 1), mic = new(1, 1);
 
+    internal Action? MicEnabled { get; init; }
     internal GeuttunDeckAudio() : this(CoreAudioEndpoint.Open) { }
 
     internal static string? Name(string target) => target switch
@@ -112,7 +113,9 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
                 failure = $"! {name} 상태를 바꾸지 못했습니다.";
                 endpoint.SetMute(muted);
                 failure = $"! {name} 상태 변경을 확인하지 못했습니다.";
-                return endpoint.GetMute() == muted ? $"✓ {name}를 {(muted ? "껐습니다" : "켰습니다")}." : failure;
+                if (endpoint.GetMute() != muted) return failure;
+                if (target == "mic" && !muted) MicEnabled?.Invoke();
+                return $"✓ {name}를 {(muted ? "껐습니다" : "켰습니다")}.";
             }
             catch (Exception error) when (EndpointError(error)) { return failure; }
             finally { gate.Release(); }
@@ -158,7 +161,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
                 {
                     var iid = typeof(IAudioEndpointVolume).GUID;
                     device.Activate(in iid, ClsctxAll, 0, out var volume);
-                    return new CoreAudioEndpoint(volume);
+                    return new CoreAudioEndpoint((IAudioEndpointVolume)volume);
                 }
                 finally { Marshal.ReleaseComObject(device); }
             }
@@ -190,7 +193,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        void EnumAudioEndpoints(DataFlow flow, uint stateMask, [MarshalAs(UnmanagedType.Interface)] out object devices);
+        void EnumAudioEndpoints(DataFlow flow, uint stateMask, out IDeviceCollection devices);
         [PreserveSig]
         int GetDefaultAudioEndpoint(DataFlow flow, Role role, out IMMDevice device);
     }
@@ -198,7 +201,7 @@ internal sealed class GeuttunDeckAudio(Func<string, IGeuttunDeckAudioEndpoint?> 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
-        void Activate(in Guid iid, uint clsContext, nint parameters, out IAudioEndpointVolume volume);
+        void Activate(in Guid iid, uint clsContext, nint parameters, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
     }
 
     [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

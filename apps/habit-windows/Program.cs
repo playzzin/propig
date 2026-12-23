@@ -205,6 +205,17 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is ["--skydive-key", ..])
+        {
+            EnablePerMonitorDpi();
+            Environment.ExitCode = args.Length == 2 ? GeuttunSkydiveKey.Run(args[1]) : 4;
+            return;
+        }
+        if (args is ["--skydive-start" or "--skydive-voice" or "--skydive-probe" or "--skydive-stop" or "--skydive-state" or "--skydive-watch"])
+        {
+            Environment.ExitCode = GeuttunSkydiveCommand.Run(args[0]);
+            return;
+        }
         if(args is [GeuttunPackageCheck.Argument])
         {
             Environment.ExitCode=GeuttunPackageCheck.Run();
