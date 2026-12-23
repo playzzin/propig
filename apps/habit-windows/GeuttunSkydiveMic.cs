@@ -100,9 +100,35 @@ internal partial class WindowsLaunchMonitor
         }
     }
 
-    // One instance per direct press in the desktop deck. A focus hand-off must never turn into
-    // repeated focus requests when the user switches away. Other input surfaces keep their own flow.
-    internal sealed class DeckMicDelivery(nint source = 0)
+    // A physical key has no WPF window. Pin the foreground to the original window and
+    // its process. A foreground Skydive bar can yield focus when we dismiss it, but
+    // only if no user input intervened. Never activate the window behind the bar.
+    internal readonly record struct MiraBoxFocus(nint Window, uint Owner, uint? Input)
+    {
+        internal static MiraBoxFocus Read()
+        {
+            var front = GetForegroundWindow();
+            if (front == 0 || !IsWindowEnabled(front) || !IsWindowVisible(front) || IsIconic(front) ||
+                GetWindowThreadProcessId(front, out var owner) == 0 || owner == 0) return default;
+            var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+            if (!GetLastInputInfo(ref info) || GetForegroundWindow() != front) return default;
+            return new(front, owner, info.Tick);
+        }
+
+        internal bool Matches(MiraBoxFocus now, SkydiveWindow idle, bool dismissed)
+        {
+            if (Window == 0 || Owner == 0 || now.Window == 0 || now.Owner == 0 ||
+                Input == null || now.Input != Input) return false;
+            if (Window == idle.Bar)
+                return Owner == idle.ProcessId && (dismissed
+                    ? now.Owner != idle.ProcessId && now.Window != Window : now == this);
+            return Owner != idle.ProcessId && now == this;
+        }
+    }
+
+    // One instance per direct press. The physical route is only constructed by the
+    // verified MiraBox helper. A device never borrows the deck's foreground rights.
+    internal sealed class DeckMicDelivery(nint source = 0, MiraBoxFocus? hardware = null)
     {
         private bool claimed;
         private nint passiveForeground;
@@ -122,6 +148,12 @@ internal partial class WindowsLaunchMonitor
 
         internal bool Route(nint bar)
         {
+            if (hardware is { } surface)
+            {
+                var now = MiraBoxFocus.Read();
+                return now.Window != 0 && (now.Window == bar ||
+                    now.Window == surface.Window && now.Owner == surface.Owner);
+            }
             var front = GetForegroundWindow();
             bool valid = source != 0 && front == source && IsWindowVisible(source) && IsWindowEnabled(source) &&
                 !IsIconic(source) && GetWindowThreadProcessId(source, out var owner) != 0 && owner == Environment.ProcessId;
@@ -153,12 +185,23 @@ internal partial class WindowsLaunchMonitor
                     return MicTap.NotReady;
                 if (DesktopWidgetLayer.IsInputInProgress() || Held()) return MicTap.InUse;
                 if (!Route(w.Bar)) return MicTap.FocusLost;
-                bool AtDeck() => source != 0 && GetForegroundWindow() == source &&
-                    IsWindowEnabled(source) && IsWindowVisible(source) && !IsIconic(source) &&
-                    GetWindowThreadProcessId(source, out var pid) != 0 && pid == Environment.ProcessId &&
-                    !DesktopWidgetLayer.IsInputInProgress() && !Held();
-                return StartFromEmptyBar(w, current, AtDeck, ReadSkydive,
-                    () => IdleSite(w) == site && IdleMicShape(SampleMic(site)) && CloseSkydiveInput(w),
+                bool dismissed = false;
+                bool AtSource()
+                {
+                    if (DesktopWidgetLayer.IsInputInProgress() || Held()) return false;
+                    if (hardware is { } surface) return surface.Matches(MiraBoxFocus.Read(), w, dismissed);
+                    return source != 0 && GetForegroundWindow() == source &&
+                        IsWindowEnabled(source) && IsWindowVisible(source) && !IsIconic(source) &&
+                        GetWindowThreadProcessId(source, out var pid) != 0 && pid == Environment.ProcessId;
+                }
+                bool CloseEmpty()
+                {
+                    if (IdleSite(w) != site || !IdleMicShape(SampleMic(site)) || !current() || !AtSource())
+                        return false;
+                    dismissed = CloseSkydiveInput(w);
+                    return dismissed;
+                }
+                return StartFromEmptyBar(w, current, AtSource, ReadSkydive, CloseEmpty,
                     closed => ActivateSkydive(closed, direct: true), Thread.Sleep);
             }
             catch (Exception e) when (e is Win32Exception or ExternalException or ArgumentException)

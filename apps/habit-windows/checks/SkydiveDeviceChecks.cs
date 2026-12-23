@@ -14,6 +14,7 @@ internal static class SkydiveDeviceChecks
     internal static void Run(string? directory)
     {
         Protocol().GetAwaiter().GetResult();
+        MiraBox().GetAwaiter().GetResult();
         StreamChecks();
         if (directory != null) DesktopLayerChecks.RunSta(() => Export(directory));
     }
@@ -89,6 +90,101 @@ internal static class SkydiveDeviceChecks
         Require(await slipping.Reply("?", () => true) == "state 13" && await slipping.Reply("press 13", () => true) == "ok 14" &&
             blind == 3, "One missing reading after the press.");
         Console.WriteLine("PASS device key protocol, six states, direct one-shot press, capture drift, 1000 replays, stale, disconnected and replaced host. No real input.");
+    }
+
+    private static async Task MiraBox()
+    {
+        var idle = new SkydiveWindow(SkydiveState.Open, 123, 42, 120, 123);
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 42, 120);
+        var task = new SkydiveWindow(SkydiveState.Task, 300, 42, 120);
+        var foreground = new WindowsLaunchMonitor.MiraBoxFocus(70, 9, 99);
+        var bar = new WindowsLaunchMonitor.MiraBoxFocus(123, 42, 99);
+        Require(foreground.Matches(foreground, idle, false) && foreground.Matches(foreground, idle, true) &&
+            bar.Matches(bar, idle, false) && bar.Matches(foreground, idle, true), "Hardware focus hand-off.");
+        Require(!bar.Matches(bar, idle, true) && !bar.Matches(foreground, idle, false) &&
+            !bar.Matches(foreground with { Input = 100 }, idle, true) &&
+            !bar.Matches(foreground with { Owner = 42 }, idle, true) &&
+            !foreground.Matches(default, idle, false) && !foreground.Matches(bar, idle, false) &&
+            !foreground.Matches(foreground with { Window = 22 }, idle, true) &&
+            !foreground.Matches(foreground with { Owner = 22 }, idle, true) &&
+            !foreground.Matches(foreground with { Input = null }, idle, false),
+            "Missing focus, switched windows, dialogs or intervening input must cancel.");
+
+        foreach (string mode in new[] { "resident", "idle", "foreground bar", "stale", "changed host",
+            "changed bar", "already active", "unplugged", "switched", "new input", "refused", "silent" })
+        {
+            long ms = 0;
+            int closes = 0, starts = 0, stops = 0;
+            var state = mode == "resident" ? closed : idle;
+            var origin = mode is "foreground bar" or "new input" ? bar : foreground;
+            var front = origin;
+            bool Connected() => mode != "unplugged" || closes == 0;
+            bool? Start(SkydiveWindow w)
+            {
+                Require(w == closed && state == closed && ++starts == 1, "One start on a closed host.");
+                if (mode != "silent") state = task;
+                return true;
+            }
+            MicTap Request(SkydiveWindow w, Func<bool> live)
+            {
+                Require(w == idle, "Only a verified idle bar goes through the hand-off.");
+                return WindowsLaunchMonitor.DeckMicDelivery.StartFromEmptyBar(w, live,
+                    () => origin.Matches(front, w, closes > 0), () => state, () =>
+                    {
+                        Require(++closes == 1, "One dismissal.");
+                        if (mode == "refused") return false;
+                        state = closed;
+                        front = mode switch
+                        {
+                            "new input" => foreground with { Input = 100 },
+                            "switched" => foreground with { Window = 33 },
+                            _ => foreground
+                        };
+                        return true;
+                    }, Start, delay => ms += delay);
+            }
+            var controller = new GeuttunDeckSkydive(() => state, w =>
+            {
+                if (!w.Working) return Start(w);
+                stops++;
+                state = closed;
+                return true;
+            })
+            {
+                Now = () => ms, Wait = delay => { ms += delay; return Task.CompletedTask; },
+                Limits = GeuttunDeckSkydive.DeviceKey
+            };
+            var key = new GeuttunSkydiveKey(() => state, (expected, live) => expected.Working
+                ? controller.Press(expected, live, () => throw new Exception("No launch on stop."),
+                    (_, _) => throw new Exception("No mic on stop."), _ => { })
+                : GeuttunSkydiveKey.StartMiraBox(controller, expected, live, () => state,
+                    () => throw new Exception("Do not relaunch."),
+                    (_, _) => throw new Exception("No mouse after a verified idle command."), Request), () => ms);
+            Task<string> Ask(string line) => key.Reply(line, Connected);
+            int code = state == idle ? 13 : 10;
+            Require(await Ask("?") == $"state {code}", "Observed key.");
+            state = mode switch
+            {
+                "stale" => closed,
+                "changed host" => idle with { ProcessId = 109 },
+                "changed bar" => idle with { Handle = 100, Bar = 100 },
+                "already active" => task,
+                _ => state
+            };
+            var result = await Ask($"press {code}");
+            bool ok = mode is "resident" or "idle" or "foreground bar";
+            bool stale = mode is "stale" or "changed host" or "changed bar" or "already active";
+            Require((result == "ok 12") == ok && ms < 18000 && stops == 0 &&
+                starts == (ok || mode == "silent" ? 1 : 0) && closes == (stale || mode == "resident" ? 0 : 1),
+                $"{mode}, {result}, {starts} starts, {closes} closes.");
+            Require(await Ask($"press {code}") == "changed 4", "No replay.");
+            if (!ok) continue;
+            ms += 600;
+            state = task.WithCapture(true);
+            Require(await Ask("?") == "state 14" && await Ask("press 14") == "ok 10" && stops == 1 &&
+                await Ask("?") == "state 10" && starts == 1, "Task, headset, same button stops, off.");
+        }
+        Console.WriteLine("PASS MiraBox XL and N4 shared helper: 12 scenarios, foreground, idle command, one stop, disconnect and no replay.");
     }
 
     private static void StreamChecks()
