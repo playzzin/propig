@@ -127,7 +127,11 @@ internal sealed partial class GeuttunDeckStore
             {
                 // The press checks the key itself before it sends anything. A settings file that is in use
                 // right now is no reason to lose it.
-                if (!OfficialSkydive(key)) return "! 공식 Skydive 바로가기를 확인할 수 없어요.";
+                if (!OfficialSkydive(key))
+                {
+                    if (PressSkydive == null) GeuttunSkydiveLog.Append("deck", "refused shortcut");
+                    return "! 공식 Skydive 바로가기를 확인할 수 없어요.";
+                }
                 return await (PressSkydive ?? RunSkydive)(observation, Current);
             }
             if (!Current()) return "! " + Changed;
@@ -179,7 +183,7 @@ internal sealed partial class GeuttunDeckStore
         }
     }
 
-    private Task<string> RunSkydive(LaunchObservation observation, Func<bool> current)
+    private async Task<string> RunSkydive(LaunchObservation observation, Func<bool> current)
     {
         var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         bool OnDeck(Func<bool> test)
@@ -198,7 +202,10 @@ internal sealed partial class GeuttunDeckStore
             Report = line => GeuttunSkydiveLog.Append("deck", line)
         };
         var shown = observation.SkydiveAtPress!.Value;
-        return GeuttunSkydiveCommand.FromDeck(() => skydive.Press(shown, Valid, GeuttunSkydiveCommand.LaunchOfficial,
+        var answer = await GeuttunSkydiveCommand.FromDeck(() => skydive.Press(shown, Valid, GeuttunSkydiveCommand.LaunchOfficial,
             result => observation.SkydiveResult = result, observation.SkydiveMayStart), stop: shown.Working);
+        // Every other press leaves its line when it is finished.
+        if (answer == GeuttunDeckSkydive.Busy) GeuttunSkydiveLog.Append("deck", "refused busy");
+        return answer;
     }
 }

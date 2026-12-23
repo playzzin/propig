@@ -105,15 +105,9 @@ internal partial class WindowsLaunchMonitor
         bool swapped = GetSystemMetrics(23) != 0;
         MicInput down = new() { Mouse = new() { Flags = swapped ? 8u : 2u } };
         MicInput up = new() { Mouse = new() { Flags = swapped ? 16u : 4u } };
-        static Point? Read() => GetPhysicalCursorPos(out var point) ? point : null;
         static bool Place(Point pt) => SetPhysicalCursorPos(pt.X, pt.Y);
         static bool Held() =>
             new[] { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(key => GetAsyncKeyState(key) < 0);
-        static uint Rest()
-        {
-            var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
-            return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
-        }
         bool Same() => current() && w == ReadSkydive() && IdleSite(w) == site &&
             IdleMicShape(SampleMic(site)) && WindowFromPoint(site.Location) == site.Child &&
             GetSystemMetrics(23) == (swapped ? 1 : 0);
@@ -125,21 +119,54 @@ internal partial class WindowsLaunchMonitor
             if (count == 2) Thread.Sleep(45);
             return count;
         }
-        var result = SingleMicClick(site.Location, new(Read, Place, Held, Rest, Thread.Sleep, Pair,
+        var result = SingleMicClick(site.Location, new(PhysicalPointer, Place, Held, SinceInput, Thread.Sleep, Pair,
             () => SendInput(1, [up], size)), Same, patience);
         stage?.Invoke(result);
         return result == 18;
     }
 
+    // Someone who sees a bar that does not listen reaches for its microphone. If the bar were put away at that
+    // moment, the click would hit whatever lies behind it. A pointer that only rests there means nothing.
+    // rest: the time since the last input of any kind. The pointer has not moved since then either.
+    internal sealed class ReachingHand(Func<Point?> read, Func<uint> rest, Func<long> clock)
+    {
+        internal const int Pause = 700;
+        private readonly object gate = new();
+        private Point? last;
+        private long moved;
+
+        internal bool Over(Rectangle bar)
+        {
+            if (read() is not { } now) return false;
+            lock (gate)
+            {
+                if (now != last) (last, moved) = (now, clock() - rest());
+                return bar.Contains(now) && clock() - moved < Pause;
+            }
+        }
+    }
+
+    private static readonly ReachingHand Hand = new(PhysicalPointer, SinceInput, () => Environment.TickCount64);
+    private static Point? PhysicalPointer() => GetPhysicalCursorPos(out var point) ? point : null;
+    private static uint SinceInput()
+    {
+        var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
+    }
+
     // The open bar shows its idle microphone. Only such a bar may be put away for a new start: nobody is typing,
-    // talking or being asked something there. Looking changes nothing in the official app.
+    // talking or being asked something there, nor about to click it. Looking changes nothing in the official app.
     internal static bool SkydiveIdle(SkydiveWindow w)
     {
-        if (SkydiveMic(w)) return true;
+        bool idle = SkydiveMic(w);
         var dpi = SetThreadDpiAwarenessContext(-4);
-        try { if (IdleSite(w) == null && MicPoint(w) is { } spot) StepBehind(spot, w.Bar); }
+        try
+        {
+            if (idle) return InputPanel(w) is { } panel && !Hand.Over(panel);
+            if (IdleSite(w) == null && MicPoint(w) is { } spot) StepBehind(spot, w.Bar);
+            return false;
+        }
         finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
-        return false;
     }
 
     // The place of the microphone, whatever lies over it at the moment.

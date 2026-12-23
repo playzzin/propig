@@ -14,7 +14,9 @@ namespace ProPig.Habits;
 // opens the closed app, which then starts to listen by itself. It stops a running session, and it puts an idle
 // input bar away, but nothing makes a bar that is already open listen. So a press puts that bar away and opens
 // the app again. The first start after signing in needs this too, because a launch only brings up the bar.
-// One press sends at most one launch, one request to put the bar away, one to open the app and one to stop.
+// After a long pause the closed app was seen to come up without listening, too, while it fetched the list of its
+// models. It listened when it was opened again, so the same press does that once.
+// One press sends at most one launch, two requests to put an idle bar away, two to open the app and one to stop.
 internal sealed partial class GeuttunDeckSkydive
 {
     // Capture and work alternate within seconds, so this does not name one of them.
@@ -29,11 +31,12 @@ internal sealed partial class GeuttunDeckSkydive
     // Milliseconds. Unreadable: no state before anything was sent. Ended: closed for this long means that a
     // session is over, whatever windows it left. Rested: from the moment a bar has gone until the app is opened
     // again. One second is the shortest pause the installed app was seen to accept. Covered: the open bar shows
-    // no idle microphone. Settled: a bar that has just come up does not start to listen by itself. Away:
+    // no idle microphone. Settled: a bar that has just come up does not start to listen by itself. Deaf: the app
+    // was opened here and its microphone is still idle. The slowest start on record needed 2.5 seconds. Away:
     // from the request to put the bar away to the one that opens the app. Open: from an opening request to the
     // bar. Confirm: from the bar to real capture. Total: a start never waits longer, whatever stage it is in.
     internal sealed record PressLimits(int Unreadable = 2500, int Ended = 1000, int Rested = 1200, int Covered = 4000,
-        int Settled = 1500, int Away = 6000, int Open = 15000, int Confirm = 10000, int Stop = 8000, int Total = 45000);
+        int Settled = 1500, int Deaf = 3000, int Away = 6000, int Open = 15000, int Confirm = 10000, int Stop = 8000, int Total = 45000);
     // The hardware keys drop their helper, and with it the press, after 18 seconds without an answer.
     internal static readonly PressLimits DeviceKey = new(Open: 12500, Confirm: 6000, Total: 16500);
 
@@ -54,8 +57,9 @@ internal sealed partial class GeuttunDeckSkydive
         internal int Unread, Busy, Left, Hidden, Escapes;
         internal long Late; // spent on questions the deck did not answer in time
         // When this press launched the app, put its idle bar away, and opened the app from the taskbar.
-        internal long? Launched, Away, Opened;
-        internal bool Acted => (Launched ?? Away ?? Opened) != null;
+        internal long? Launched;
+        internal readonly List<long> Away = [], Opened = [];
+        internal bool Acted => Launched != null || Away.Count + Opened.Count > 0;
 
         // null: the deck could not answer in time (a settings file in use, or other programs that hold up all
         // window work of the PC). That is neither a permission to act nor a reason to give the press up.
@@ -105,8 +109,9 @@ internal sealed partial class GeuttunDeckSkydive
             press.End();
             // Also cover the second release of a double click after a fast result.
             Interlocked.Exchange(ref nextPress, Now() + 500);
+            string After(List<long> times) => string.Join(',', times.Select(time => time - began));
             Report?.Invoke($"{(displayed.Working ? "stop" : "start")} from={GeuttunSkydiveCommand.Reading(shown)} " +
-                $"{Outcome(result)} total={Now() - began} launch={press.Launched - began} away={press.Away - began} open={press.Opened - began} " +
+                $"{Outcome(result)} total={Now() - began} launch={press.Launched - began} away={After(press.Away)} open={After(press.Opened)} " +
                 $"unread={press.Unread} busy={press.Busy} late={press.Late} left={press.Left} hidden={press.Hidden} esc={press.Escapes}");
         }
     }
@@ -133,6 +138,8 @@ internal sealed partial class GeuttunDeckSkydive
         nint taskbar = 0, input = 0;
         // shown: the bar or a session was visible since the last request. covered: it showed no idle microphone.
         bool shown = false, covered = false;
+        // leaving: the bar was sent away to be opened again. opened: the app was asked to open and has to listen by itself.
+        bool leaving = false, opened = false;
         // before: the reading just before this one. known: the last state, which a missing reading does not change.
         SkydiveWindow before = default, known = default;
         while (true)
@@ -143,10 +150,9 @@ internal sealed partial class GeuttunDeckSkydive
             long now = Now();
             var allowed = press.Ask();
             if (allowed == false) return KeyChanged;
-            // Nothing more is sent after the app was opened, nor once it works, not even if that was visible for
-            // a single reading.
-            bool spent = press.Opened != null || workedAt != null;
-            bool leaving = press.Away != null && press.Opened == null;
+            // Nothing more is sent once the app works, not even if that was visible for a single reading, nor after
+            // it was opened. The only exception is the bar that does not listen, see below.
+            bool spent = opened || workedAt != null;
             if (seen.State == SkydiveState.Unknown)
             {
                 press.Unread++;
@@ -198,14 +204,17 @@ internal sealed partial class GeuttunDeckSkydive
                 if (!shown && !leaving)
                 {
                     shown = true;
-                    if (press.Opened != null) Extend(Limits.Confirm);
+                    if (opened) Extend(Limits.Confirm);
                     else deadline = Math.Max(deadline, now + Limits.Covered);
                 }
             }
             // It was there and has gone again without our help.
-            else if (shown && now - (closedSince ??= now) >= 1500) return press.Opened != null ? CheckStart : Changed;
+            else if (shown && now - (closedSince ??= now) >= 1500) return opened ? CheckStart : Changed;
             if (now >= Until()) return await Unfinished(seen);
-            if (spent)
+            // It came up and does not listen. One more round, if there is time for it.
+            bool deaf = opened && workedAt == null && press.Opened.Count == 1 && seen.State == SkydiveState.Open &&
+                now - steadySince >= Limits.Deaf && latest - now >= Limits.Rested + 4000;
+            if (spent && !deaf)
             {
                 // Only the app can confirm a start. Here it was working for a moment without our help and is idle again.
                 if (!press.Acted && now - workedAt >= 1500) return Changed;
@@ -229,9 +238,10 @@ internal sealed partial class GeuttunDeckSkydive
                         // Requested, or it may still take effect. Neither is sent a second time.
                         if (await Send(() => resident ? activate(seen) : launch().StartsWith('✓')) != false)
                         {
-                            if (resident) press.Opened = Now();
+                            if (resident) press.Opened.Add(Now());
                             else press.Launched = Now();
-                            shown = false;
+                            opened = resident;
+                            leaving = shown = false;
                             Extend(Limits.Open);
                         }
                         else if (++refused == 3) return NotOpened;
@@ -239,8 +249,8 @@ internal sealed partial class GeuttunDeckSkydive
                     }
                 }
                 // An app that has just come up may still start to listen by itself, and the same command would stop it.
-                else if (seen is { State: SkydiveState.Open, Taskbar: not 0 } && press.Away == null && now - steadySince >=
-                    (press.Launched != null || displayed.State != SkydiveState.Open ? Limits.Settled : 240))
+                else if (seen is { State: SkydiveState.Open, Taskbar: not 0 } && !leaving && (deaf || now - steadySince >=
+                    (press.Launched != null || displayed.State != SkydiveState.Open ? Limits.Settled : 240)))
                 {
                     // What is being typed, said or asked there belongs to the user. Only an empty bar may go.
                     covered = !await Ask(MicIdle, seen, unclear: false);
@@ -249,8 +259,9 @@ internal sealed partial class GeuttunDeckSkydive
                     {
                         if (await Send(() => activate(seen)) != false)
                         {
-                            press.Away = Now();
-                            shown = false;
+                            press.Away.Add(Now());
+                            leaving = true;
+                            opened = shown = false;
                             Extend(Limits.Away);
                         }
                         else if (++refused == 3) return MicIgnored;
@@ -266,9 +277,9 @@ internal sealed partial class GeuttunDeckSkydive
         {
             if (workedAt != null) return CheckStart;
             if (seen.State == SkydiveState.Closed && press.Acted) return NotOpened;
-            if (press.Opened == null && !covered && press.Late > 0) return DeckLate;
+            if (press.Opened.Count == 0 && !covered && press.Late > 0) return DeckLate;
             if (seen.State == SkydiveState.Closed) return StartTimeout;
-            return await Ask(MicIdle, seen, unclear: false) ? MicIgnored : press.Opened != null ? CheckStart : MicHidden;
+            return await Ask(MicIdle, seen, unclear: false) ? MicIgnored : press.Opened.Count > 0 ? CheckStart : MicHidden;
         }
     }
 

@@ -2,8 +2,9 @@ using ProPig.Habits;
 
 // A simulated official app on a virtual clock, behind the real press code. It does what the installed app was seen
 // doing: only the command of its taskbar entry reaches it. The command opens the closed app, which then starts to
-// listen by itself, stops a session, and puts an idle bar away. A launch only brings up the idle bar. Nothing here
-// reads or touches Windows. Every wait only moves the clock, so thousands of presses take seconds.
+// listen by itself, stops a session, and puts an idle bar away. A launch only brings up the idle bar, and after a
+// long pause the command does no more than that either. Nothing here reads or touches Windows. Every wait only moves
+// the clock, so thousands of presses take seconds.
 internal sealed class SkydiveWorld(int seed)
 {
     internal const nint Entry = 17;
@@ -20,8 +21,11 @@ internal sealed class SkydiveWorld(int seed)
     internal int ClosesIn = 100, StopsIn = 300, RestsFor = 1000; // nobody has seen the app open sooner after it had gone
     internal int LaunchHearsIn = -1;           // an app that starts to listen after the launch without any command
     internal bool Mute, BarStays;              // never listens; keeps its bar after a session
+    internal int DeafOpens;                    // so many times it comes up without listening, as after a long pause
+    internal bool ShowsStart;                  // the microphone does not look idle while the app is about to listen
     internal bool OpenRefused, AwayRefused, AwayIgnored, EndsWithBar, StopRefused, StopIgnored;
     internal bool Typing, Covered;             // the bar shows a send button, or another window
+    internal long HandFrom = long.MaxValue, HandUntil = long.MaxValue; // the user's pointer moves over the bar
     internal bool TaskOverlay;                 // a work overlay per monitor, listed in another order at every reading
     internal int Mixup;                        // for so long after a command the taskbar entry passes for the bar
     internal long LeftUntil;                   // windows of a finished session are still on the screen
@@ -45,7 +49,9 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Working => Now is var at && at >= WorkFrom && at < WorkUntil;
     internal bool Shown => Now is var at && at >= BarAt && at < BarUntil;
     internal int Sent => Launches + Aways + Opens + Stops + Escapes;
-    private bool MicIdle => Shown && !Working && !Typing && !Covered;
+    internal bool Quick => !Mute && DeafOpens == 0 && (ShowsStart || HearsIn < 2900); // one opening has to be enough
+    private bool MicIdle => Shown && !Working && !Typing && !Covered && !(ShowsStart && WorkFrom != long.MaxValue) &&
+        !(Now >= HandFrom && Now < HandUntil + WindowsLaunchMonitor.ReachingHand.Pause);
 
     internal SkydiveWindow Peek()
     {
@@ -83,6 +89,8 @@ internal sealed class SkydiveWorld(int seed)
             if (AwayRefused) { Refused++; return false; }
             Aways++;
             if (Typing) Harm.Add("the user's text was thrown away");
+            if (Now - 60 > HandFrom && Now < HandUntil) Harm.Add("the bar went away under the user's hand");
+            if (Opens > 0 && Now - BarAt < 2900) Harm.Add("the app got no time to listen");
             if (AwayIgnored) return true;
             WorkFrom = long.MaxValue;
             BarUntil = goneAt = Now + ClosesIn;
@@ -93,7 +101,8 @@ internal sealed class SkydiveWorld(int seed)
             if (OpenRefused) { Refused++; return false; }
             Opens++;
             if (Now < goneAt + RestsFor) { Harm.Add("the app was opened before it was ready"); return true; }
-            Show(OpensIn, Mute ? -1 : HearsIn);
+            Show(OpensIn, Mute || DeafOpens > 0 ? -1 : HearsIn);
+            if (DeafOpens > 0) DeafOpens--;
         }
         commandAt = Now;
         return true;
@@ -115,6 +124,12 @@ internal sealed class SkydiveWorld(int seed)
     // The keyboard shortcut of the official app, pressed by the user, opens it like the taskbar entry.
     internal void OpenByHand() => Show(0, HearsIn);
     internal void CloseByHand(long at) => (BarUntil, goneAt) = (at, at);
+    // The user goes to the microphone and clicks it. Then the app listens, if its bar is still there.
+    internal void ClickByHand(long from, long click)
+    {
+        (HandFrom, HandUntil) = (from, click);
+        if (Now >= click && Shown && WorkFrom == long.MaxValue) WorkFrom = Now;
+    }
 
     private void Show(int bar, int listening)
     {

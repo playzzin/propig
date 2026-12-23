@@ -267,14 +267,14 @@ internal static class GeuttunDeckSignalChecks
         time.Now += 600;
         observed = idle;
         shown = null;
-        // An app that opens but does not listen. Neither command is repeated.
+        // An app that opens but does not listen gets one more round, and no third one.
         int commands = 0;
         long asked = time.Now;
         bool? Silent(SkydiveWindow w) { commands++; observed = w == idle ? resident : idle; return true; }
         Check(await Panel(activate: Silent).Press(idle, () => true, Launch, w => shown = w) == GeuttunDeckSkydive.MicIgnored &&
-            shown == null && commands == 2 && time.Now - asked < 13_000, "A bar alone is no session. It has its own message.");
-        Check(await Panel(activate: Silent, micIdle: _ => commands < 4).Press(idle, () => true, Launch, w => shown = w) ==
-            GeuttunDeckSkydive.CheckStart && shown == null && commands == 4, "Something else in the bar remains unconfirmed.");
+            shown == null && commands == 4 && time.Now - asked < 18_000, "A bar alone is no session. It has its own message.");
+        Check(await Panel(activate: Silent, micIdle: _ => commands < 6).Press(idle, () => true, Launch, w => shown = w) ==
+            GeuttunDeckSkydive.CheckStart && shown == null && commands == 6, "Something else in the bar is left alone, and remains unconfirmed.");
         foreach (bool? answer in new bool?[] { false, null })
         {
             commands = 0;

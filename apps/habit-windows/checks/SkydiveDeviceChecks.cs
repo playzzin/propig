@@ -14,6 +14,7 @@ internal static class SkydiveDeviceChecks
     internal static void Run(string? directory)
     {
         Protocol().GetAwaiter().GetResult();
+        SlowWindows().GetAwaiter().GetResult();
         Hardware().GetAwaiter().GetResult();
         StreamChecks();
         if (directory != null) DesktopLayerChecks.RunSta(() => Export(directory));
@@ -50,7 +51,7 @@ internal static class SkydiveDeviceChecks
             "A stop that comes after the end has nothing to do and never becomes a start.");
         clock += 501;
         await Call("?");
-        clock += 1500;
+        clock += GeuttunSkydiveKey.Recent;
         Require(await Call("press 10") == "changed 4", "Expired status.");
         await Call("?");
         Require(await Call("press 10", false) == "changed 4", "Disconnected client.");
@@ -90,6 +91,131 @@ internal static class SkydiveDeviceChecks
         Require(await slipping.Reply("?", () => true) == "state 13" && await slipping.Reply("press 13", () => true) == "ok 14" &&
             blind == 3, "One missing reading after the press.");
         Console.WriteLine("PASS device key protocol, six states, direct one-shot press, capture drift, 1000 replays, stale, disconnected and replaced host. No real input.");
+    }
+
+    // The device side waits 1.45 seconds for an answer and then starts another helper, which takes as long again on a
+    // busy PC. So an answer never waits for a slow query, a press is taken all the same, and whatever is refused
+    // leaves a line.
+    private static async Task SlowWindows()
+    {
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 42, 120);
+        var open = new SkydiveWindow(SkydiveState.Open, 123, 42, 120, 123);
+        long clock = 1000;
+        int queries = 0, presses = 0;
+        var current = closed;
+        TaskCompletionSource? block = null;
+        string outcome = GeuttunDeckSkydive.Started;
+        var refused = new List<string>();
+        GeuttunSkydiveKey Key(int first = GeuttunSkydiveKey.Late) => new(() =>
+        {
+            Interlocked.Increment(ref queries);
+            var seen = current;
+            Volatile.Read(ref block)?.Task.Wait();
+            return seen;
+        }, (_, _) => { presses++; return Task.FromResult(outcome); }, () => Volatile.Read(ref clock))
+        { First = first, Refused = refused.Add };
+        async Task<(string Answer, long Took)> Ask(GeuttunSkydiveKey key, string line, bool connected = true)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var answer = await key.Reply(line, () => connected).WaitAsync(TimeSpan.FromSeconds(5));
+            return (answer, watch.ElapsedMilliseconds);
+        }
+        // Other programs can hold up this check as well. One of three answers has to be in time.
+        async Task<(string Answer, long Took)> InTime(Func<GeuttunSkydiveKey> key, int limit)
+        {
+            for (int left = 2; ; left--)
+                if (await Ask(key(), "?") is var seen && (seen.Took < limit || left == 0)) return seen;
+        }
+
+        // Nothing is known yet and Windows does not answer: "unknown" in time, and one query for all questions.
+        block = new();
+        var key = Key();
+        var slow = await InTime(() => key, 1400);
+        Require(slow is { Answer: "state 4", Took: >= 800 and < 1400 } && (await Ask(key, "?")).Answer == "state 4" && queries == 1,
+            $"The first query hangs: {slow}, {queries} queries.");
+        block.SetResult();
+        block = null;
+        Require(SpinWait.SpinUntil(() => Ask(key, "?").Result.Answer == "state 10", 2000), "The state is back with the next answer.");
+
+        // The state is known and the next query hangs. The key keeps its face, and the press is taken.
+        current = open;
+        await Ask(key, "?");
+        block = new();
+        slow = await InTime(() => key, 700);
+        Require(slow is { Answer: "state 13", Took: < 700 }, $"The last reading answers at once: {slow}.");
+        Volatile.Write(ref clock, clock + 2000);
+        Require((await Ask(key, "?")).Answer == "state 13", "It still is recent.");
+        var hung = block;
+        block = null;
+        Require((await Ask(key, "press 13")).Answer.StartsWith("error 13") && presses == 1, "A press does not wait for the hung query.");
+        // What the hung query saw before the press must not come back after it.
+        current = closed;
+        hung.SetResult();
+        Require((await Ask(key, "?")).Answer == "state 10", "No reading from before the press.");
+        block = new();
+        Volatile.Write(ref clock, clock + GeuttunSkydiveKey.Recent);
+        await Ask(key, "?");
+        Require((await Ask(key, "?")).Answer == "state 4", "An old reading is not shown for ever.");
+        // Only a new helper gets rid of a query that never ends.
+        Volatile.Write(ref clock, clock + GeuttunSkydiveKey.Stuck);
+        bool ended = false;
+        try { await Ask(key, "?"); }
+        catch (TimeoutException) { ended = true; }
+        block.SetResult();
+        block = null;
+        Require(ended, "A query that never ends.");
+
+        // The start of the helper has used up the time already.
+        block = new();
+        slow = await InTime(() => key = Key(first: 0), 400);
+        block.SetResult();
+        block = null;
+        Require(slow is { Answer: "state 4", Took: < 400 } && (await Ask(key, "?")).Answer == "state 10", $"A late start: {slow}.");
+
+        // One query without an answer is no reason to take the face away.
+        current = default;
+        Require((await Ask(key, "?")).Answer == "state 10", "A single missing reading.");
+        Volatile.Write(ref clock, clock + GeuttunSkydiveKey.Recent);
+        Require((await Ask(key, "?")).Answer == "state 4", "Unknown for longer than that.");
+
+        presses = 0;
+        refused.Clear();
+        await Ask(key, "press 10");
+        current = closed;
+        await Ask(key, "?");
+        await Ask(key, "press 13");
+        await Ask(key, "?");
+        await Ask(key, "press 10", connected: false);
+        await Ask(key, "?");
+        Volatile.Write(ref clock, clock + GeuttunSkydiveKey.Recent);
+        await Ask(key, "press 10");
+        outcome = GeuttunDeckSkydive.Busy;
+        await Ask(key, "?");
+        Require((await Ask(key, "press 10")).Answer == "busy 10" && presses == 1, "Another key is being carried out.");
+        await Ask(key, "?");
+        Require((await Ask(key, "press 10")).Answer == "busy 10" && presses == 1, "The bounce of a finished press.");
+        var reasons = refused.Select(line => string.Join(' ', line.Split(' ')[1..4])).ToArray();
+        Require(reasons.SequenceEqual(["unread asked=10 shown=4", "other-state asked=13 shown=10", "disconnected asked=10 shown=10",
+            "stale asked=10 shown=10", "busy asked=10 shown=10", "bounce asked=10 shown=10"]) && refused[3].EndsWith("age=3000"),
+            "A line for every refused press: " + string.Join(" | ", refused));
+
+        // The fast way to check the program on the other end of the pipe says the same as the management service.
+        int self = Environment.ProcessId;
+        Require(GeuttunSkydiveKey.CommandLine(self) is { Length: > 0 } direct && direct == GeuttunSkydiveKey.ManagedCommandLine(self) &&
+            GeuttunSkydiveKey.CommandLine(0) == null, "The command line of a process.");
+
+        // Two keys can finish at the same moment. Neither line may get lost.
+        var path = Path.Combine(Path.GetTempPath(), $"geuttun-skydive-{Guid.NewGuid():N}", "presses.log");
+        try
+        {
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(n => Task.Run(() =>
+            {
+                for (int i = 0; i < 5; i++) { GeuttunSkydiveLog.Append("check", $"{n}.{i}", path); Thread.Sleep(3); }
+            })));
+            Require(File.ReadAllLines(path).Length == 20, $"{File.ReadAllLines(path).Length} of 20 lines.");
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+        Console.WriteLine("PASS device key on a slow PC: hung, late, missing and never-ending queries, late start, six refusals on record.");
     }
 
     // MiraBox and Xeneon use the same helper. Both send nothing but the taskbar command, so another window in front, a
@@ -144,11 +270,11 @@ internal static class SkydiveDeviceChecks
             };
             if (mode == "off") bar = idle;
             var result = await Ask($"press {code}");
-            // The key shows a reading of up to a second and a half ago. It decides that this press is a start, no more.
+            // The key shows a reading of up to three seconds ago. It decides that this press is a start, no more.
             bool works = mode is not ("unplugged" or "refused" or "silent");
             Require((result == "ok 12") == works && ms < 18000 && stops == 0 && launches == (mode == "off" ? 1 : 0) &&
-                away == (mode is "resident" or "dismissed" or "already active" or "refused" ? 0 : 1) &&
-                starts == (mode is "already active" or "unplugged" or "refused" ? 0 : 1),
+                away == (mode is "resident" or "dismissed" or "already active" or "refused" ? 0 : mode == "silent" ? 2 : 1) &&
+                starts == (mode is "already active" or "unplugged" or "refused" ? 0 : mode == "silent" ? 2 : 1),
                 $"{mode}: {result}, {launches} launches, {away} put away, {starts} starts, {stops} stops after {ms} ms.");
             Require(await Ask($"press {code}") == "changed 4", "No replay.");
             if (mode is not ("resident" or "idle" or "off")) continue;
