@@ -80,7 +80,10 @@ function Read-PreviewTree([string]$Root, [switch]$Settings) {
 }
 
 function Assert-PreviewStopped {
-    if (Get-Process -Name ProPig.Habits,ProPig.Launcher -ErrorAction SilentlyContinue) {
+    # MiraBox and Xeneon keys keep their own copy running under the same process name.
+    # It loads nothing from this installation. Any other or unreadable path still counts.
+    $keyHelper = "$root\SkydiveKey\ProPig.Habits.exe"
+    if (Get-Process -Name ProPig.Habits,ProPig.Launcher -ErrorAction SilentlyContinue | Where-Object { $_.Path -ine $keyHelper }) {
         throw '그뚠뎃 메뉴의 종료를 눌러 앱을 완전히 종료한 후 다시 시도하세요.'
     }
 }
