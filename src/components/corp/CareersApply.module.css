@@ -191,16 +191,13 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 .noteCovenant[data-done] { border-style: solid; background: #d9ffe0; animation: popIn 400ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 
 
-/* ── 단계 진행 (공고 → 각서 → 슬롯 → 뽑기 → 룰렛 → 각오 → 지원서) ── */
+/* ── 단계 진행 (공고 → 입사 운명 뽑기 → 각서와 지원서) ── */
 .stepper { position: relative; display: grid; gap: 8px; scroll-margin-top: 12px; }
 .stepSummary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .stepSummary p { margin: 0; color: #3a332b; font-size: 14px; font-weight: 850; line-height: 1.55; word-break: keep-all; }
 .stepSummary p b { display: inline-block; margin-right: 5px; padding: 3px 9px; background: var(--black); color: var(--yellow); border-radius: 5px; font-variant-numeric: tabular-nums; }
 .stepper .shortcut { width: auto; min-height: 46px; justify-content: center; padding: 6px 16px; background: var(--yellow); color: var(--black); font-size: 15px; font-weight: 950; }
 .stepper ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
-.stepper button[data-exempt] { background: #ffe0ec; }
-.stepper button[data-exempt] b { background: #db2777; color: #fff; }
-.stepper button[data-exempt] small { color: #db2777; }
 .stepper button {
   display: flex;
   align-items: center;
@@ -245,8 +242,6 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 .stage:has(form:focus-within) [data-tour-hero="11"] * { animation-play-state: paused !important; transition: none !important; }
 .stagePanel { min-width: 0; animation: stageIn 460ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 .stagePanel[hidden] { display: none !important; }
-.gameStage { display: flex; justify-content: center; padding: 6px 0; }
-.gameStage > article { width: min(100%, 440px); }
 .wizardNav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 3px dashed var(--black); }
 .nextWrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; margin-left: auto; }
 .prev, .next, .skip { min-height: 46px; padding: 0 16px; border: 3px solid var(--black); border-radius: 12px; font-size: 15px; font-weight: 950; cursor: pointer; }
@@ -435,7 +430,7 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 .interviewerFrame { position: relative; overflow: hidden; aspect-ratio: 3 / 4; border: 3px solid var(--black); border-radius: 10px; background: #e9dcc6; }
 .interviewerFrame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.08); transition: opacity 420ms ease, transform 620ms cubic-bezier(0.2, 1.2, 0.4, 1); }
 .interviewerFrame img[data-visible] { opacity: 1; transform: none; }
-.interviewer[data-mood='stamp'] .interviewerFrame { animation: jackpotShake 360ms ease-in-out; }
+.interviewer[data-mood='stamp'] .interviewerFrame { animation: jackpotShake 280ms ease-in-out; }
 .bubble {
   position: relative;
   margin: 14px 0 0;
@@ -590,3 +585,35 @@ a.routeStop:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; 
 
 [data-motion-lite] .next:not(:disabled),
 [data-motion-lite] .submit[data-ready] { animation: none; }
+
+/* Three stations share the whole width. Keep the form and job-picker sidebar. */
+.board[data-page-step="fate"] .wizard { grid-template-columns: minmax(0, 1fr); }
+.board[data-page-step="fate"] .head,
+.board[data-page-step="form"] .head { display: block; }
+.board:not([data-page-step="job"]) .door,
+.board:not([data-page-step="job"]) .lead,
+.board:not([data-page-step="job"]) .title span:first-child { display: none; }
+.board:not([data-page-step="job"]) .title { margin-top: 5px; font-size: clamp(22px, 2.5vw, 32px); }
+.board[data-page-step="fate"] .stage { gap: 12px; }
+.board[data-page-step="fate"] .stageHead { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.board[data-page-step="fate"] .stageHead p, .stageHead .resume { grid-column: 1 / -1; }
+.board[data-page-step="fate"] .stageHead h2 { font-size: clamp(20px, 2.5vw, 30px); }
+.board .stepper ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+.board .stepper li > button { justify-content: center; min-width: 0; }
+.board .stepper li > button span { font-size: 14px; }
+.board .stepper button[aria-current="step"] b { color: var(--black); }
+.board .stagePanel { animation: none; }
+.board .stagePanel:not([hidden]) > form { animation: stageIn .3s ease-out both; }
+.board .stagePanel > [data-tour-hero="11"] { margin-top: 16px; }
+.board .field small, .board .paperHead small, .board .noteTag { font-size: 12px; }
+@media (max-width: 600px) {
+  .board .stepper ol { gap: 5px; padding-inline: 0; }
+  .board .stepper li > button { padding: 5px 1px; gap: 0; border-width: 2px; }
+  .board .stepper li > button b { display: none; }
+  .board .stepper li > button span { gap: 3px; font-size: 12px; letter-spacing: -.045em; }
+  .board[data-page-step="fate"] .stage { padding: 12px 9px; }
+  .board[data-page-step="fate"] .stageHead { column-gap: 6px; }
+  .board[data-page-step="fate"] .stageHead span { padding-inline: 5px; letter-spacing: 0; }
+  .board[data-page-step="fate"] .stageHead p { font-size: 13px; }
+  .board .wizardNav:has(.skip) { display: flex; }
+}

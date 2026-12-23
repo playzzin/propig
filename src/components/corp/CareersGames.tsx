@@ -1,341 +1,236 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import Image from 'next/image';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useWorkshopClock } from './tour/WorkshopExtras';
-import styles from './CareersGddooniBoard.module.css';
-import {
-  PLEDGES,
-  ROULETTE_ENDS,
-  ROULETTE_SLICES,
-  SALARY_REELS,
-  WELFARE_ITEMS,
-  type RouletteEndId,
-} from './careersGddooni';
+import { art, capsule, conditions, editions, machines, rarity, type Machine, type Prize } from './careersFate';
+import { GDDOONI_JOBS, type GddooniJobId } from './careersGddooni';
+import styles from './CareersFate.module.css';
 
-type Style = CSSProperties & Record<`--${string}`, string | number>;
+type Draw = Record<Machine, number>;
+type Turn = { id: number; draw: Draw; spinning: Machine[]; target: Machine | 'all' };
+const start: Draw = { pay: 0, perk: 0, path: 0 };
+const duration = { pay: 1650, perk: 2090, path: 2730 };
+const colors = ['#ffcc48', '#86daca', '#ff9266', '#fbf1cd', '#89bff6', '#ff9db5', '#cbef91', '#d3baff'];
+const wheel = colors.map((color, i) => `${color} ${i * 45}deg ${(i + 1) * 45}deg`).join(',');
+const vars = (value: Record<string, string | number>) => value as CSSProperties;
 
-const SLOT_LINES = [
-  '축하합니다! 열정 풀코스 당첨.',
-  '이 정도면 업계 평균… 의 반의반.',
-  '통장은 비어도 마음은 꽉 찹니다.',
-  '협상 결과: 사장님이 이겼습니다.',
-  '내년엔 오를 수도 있습니다 (0에서).',
-];
+function Icon({ name, size = 64 }: { name: string; size?: number }) {
+  return <Image alt="" unoptimized src={art(name)} width={size} height={size} draggable={false} />;
+}
 
-const REEL_LABELS = ['기본급', '상여', '복지'];
-const SLOT_STOP_MS = [900, 1350, 1800];
-
-export function SalarySlot({ reduced, onResult }: { reduced: boolean; onResult?: (summary: string) => void }) {
-  const [indexes, setIndexes] = useState([0, 0, 0]);
-  const [stopped, setStopped] = useState([true, true, true]);
-  const [pulls, setPulls] = useState(0);
-  const { ref, after } = useWorkshopClock<HTMLElement>();
-
-  const spinning = stopped.some((value) => !value);
-  const pull = () => {
-    if (spinning) return;
-    const next = SALARY_REELS.map((reel) => Math.floor(Math.random() * reel.length));
-    setStopped([false, false, false]);
-    setPulls((value) => value + 1);
-    SLOT_STOP_MS.forEach((delay, reel) =>
-      after(reduced ? 60 + reel * 40 : delay, () => {
-        setIndexes((current) => current.map((value, i) => (i === reel ? (next[reel] ?? 0) : value)));
-        setStopped((current) => current.map((value, i) => (i === reel ? true : value)));
-        if (reel === 2) {
-          const [x = 0, y = 0, z = 0] = next;
-          onResult?.(`${SALARY_REELS[0][x]} · ${SALARY_REELS[1][y]} · ${SALARY_REELS[2][z]}`);
-        }
-      }),
-    );
-  };
-
-  const [a = 0, b = 0, c = 0] = indexes;
-  const jackpot = !spinning && pulls > 0 && a === 5;
-  const line = pulls === 0 ? '레버를 당겨 내 연봉을 확인하세요.' : jackpot ? '₩3,000,000 당첨! *단, 회사가 잘되면 지급.' : SLOT_LINES[(a + b * 2 + c) % SLOT_LINES.length];
-
+function Reels({ prizes, index, active }: { prizes: Prize[]; index: number; active: boolean }) {
   return (
-    <article ref={ref} className={styles.game} data-game="slot">
-      <header>
-        <p>GAME 01</p>
-        <h2>연봉 슬롯머신</h2>
-      </header>
-      <div className={styles.stage} data-stage="slot" data-jackpot={jackpot || undefined} data-spinning={spinning || undefined}>
-        <div className={styles.slotCabinet}>
-          <div className={styles.slotMarquee}>
-            <span className={styles.slotBulbs} aria-hidden="true">
-              {Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--i': i } as Style} />)}
-            </span>
-            <strong>{jackpot ? 'JACKPOT!!' : 'SALARY 777'}</strong>
-          </div>
-          <div className={styles.slotBody}>
-            <div className={styles.reels}>
-              {SALARY_REELS.map((reel, reelIndex) => (
-                <div key={reelIndex} className={styles.reel} data-spin={!stopped[reelIndex] || undefined}>
-                  <span className={styles.reelLabel}>{REEL_LABELS[reelIndex]}</span>
-                  <div className={styles.reelWindow}>
-                    <div className={styles.reelStrip} style={{ '--idx': indexes[reelIndex] ?? 0, '--len': reel.length } as Style}>
-                      {[...reel, ...reel, ...reel].map((item, i) => <span key={`${item}-${i}`}>{item}</span>)}
-                    </div>
-                  </div>
-                </div>
+    <div className={styles.slot}>
+      <div className={styles.windows}>
+        {[0, 1, 2].map(i => (
+          <div className={styles.window} key={i}>
+            <div className={styles.strip} data-filled={active} style={vars({ '--reel': i })}>
+              {(active ? [3, 6, 1, 5, 2, 4, 7, 0] : [2 * i]).map(offset => (
+                <Icon key={offset} name={prizes[(index + offset + (offset && active ? i : 0)) % prizes.length][0]} />
               ))}
-              <i className={styles.payline} aria-hidden="true" />
-            </div>
-            <button type="button" className={styles.lever} onClick={pull} disabled={spinning} data-pulled={spinning || undefined} aria-label="연봉 슬롯 레버 당기기">
-              <span className={styles.leverKnob} />
-            </button>
-          </div>
-          <div className={styles.slotPanel} aria-hidden="true">
-            <span>투입 <b>열정 {pulls}</b></span>
-            <span>당첨 <b>{jackpot ? '₩3,000,000*' : '₩0'}</b></span>
-          </div>
-          <div className={styles.coinTray} aria-hidden="true" />
-        </div>
-        {jackpot ? (
-          <div className={styles.coinRain} aria-hidden="true">
-            {Array.from({ length: 16 }, (_, i) => <i key={i} style={{ '--i': i } as Style}>₩</i>)}
-          </div>
-        ) : null}
-      </div>
-      <p className={styles.gameResult} aria-live="polite" key={`${pulls}-${spinning}`}>{spinning ? '두구두구두구…' : line}</p>
-      <button type="button" className={styles.gameButton} onClick={pull} disabled={spinning}>
-        {pulls === 0 ? '레버 당기기' : `한 번 더 (${pulls}회 시도)`}
-      </button>
-    </article>
-  );
-}
-
-const RARITY_WEIGHT: Record<string, number> = { N: 50, R: 28, SR: 15, SSR: 7 };
-/** 돔 안 캡슐 12개 위치(아래 5 · 가운데 4 · 위 3) */
-const CAPSULE_SPOTS = [[6, 4], [34, 2], [62, 5], [90, 3], [118, 4], [20, 28], [48, 30], [76, 27], [104, 29], [34, 54], [62, 52], [90, 55]] as const;
-const CAPSULE_COLORS = ['#ff6f9f', '#ffd84d', '#5ec8f2', '#8be37c', '#b892ff', '#ff9d4d', '#ff6f9f', '#5ec8f2', '#ffd84d', '#8be37c', '#b892ff', '#ff9d4d'];
-type GachaPhase = 'idle' | 'turning' | 'drop' | 'open';
-
-export function WelfareGacha({ reduced, onResult }: { reduced: boolean; onResult?: (summary: string) => void }) {
-  const [phase, setPhase] = useState<GachaPhase>('idle');
-  const [current, setCurrent] = useState<number | null>(null);
-  const [collected, setCollected] = useState<number[]>([]);
-  const [round, setRound] = useState(0);
-  const { ref, after } = useWorkshopClock<HTMLElement>();
-
-  const busy = phase === 'turning' || phase === 'drop';
-  const play = () => {
-    if (busy) return;
-    const total = WELFARE_ITEMS.reduce((sum, item) => sum + (RARITY_WEIGHT[item.rarity] ?? 0), 0);
-    let roll = Math.random() * total;
-    let picked = 0;
-    for (let i = 0; i < WELFARE_ITEMS.length; i += 1) {
-      roll -= RARITY_WEIGHT[WELFARE_ITEMS[i]?.rarity ?? 'N'] ?? 0;
-      if (roll <= 0) { picked = i; break; }
-    }
-    setCurrent(picked);
-    setRound((value) => value + 1);
-    setPhase('turning');
-    after(reduced ? 40 : 900, () => setPhase('drop'));
-    after(reduced ? 80 : 1900, () => {
-      setPhase('open');
-      setCollected((list) => (list.includes(picked) ? list : [...list, picked]));
-      const prize = WELFARE_ITEMS[picked];
-      if (prize) onResult?.(`${prize.icon} ${prize.name} (${prize.rarity})`);
-    });
-  };
-
-  const item = current === null ? null : WELFARE_ITEMS[current];
-  const isNew = item !== null && phase === 'open' && collected.filter((i) => i === current).length === 1;
-  return (
-    <article ref={ref} className={styles.game} data-game="gacha">
-      <header>
-        <p>GAME 02</p>
-        <h2>쓸데없는 복지 뽑기</h2>
-      </header>
-      <div className={styles.stage} data-stage="gacha" data-phase={phase} data-rarity={item?.rarity}>
-        <div className={styles.gachaMachine} aria-hidden="true">
-          <span className={styles.gachaCap}>복지 뽑기</span>
-          <div className={styles.gachaDome}>
-            {CAPSULE_COLORS.map((color, i) => <i key={i} style={{ '--i': i, '--cap-c': color, '--x': `${CAPSULE_SPOTS[i]?.[0] ?? 0}px`, '--y': `${CAPSULE_SPOTS[i]?.[1] ?? 0}px` } as Style} />)}
-          </div>
-          <div className={styles.gachaBase}>
-            <span className={styles.gachaPrice}>1회 · 열정 1개</span>
-            <span className={styles.gachaKnob} />
-            <span className={styles.gachaChute} />
-          </div>
-        </div>
-        <span key={`cap-${round}`} className={styles.capsule} aria-hidden="true"><i /><i /></span>
-        {phase === 'open' && item ? (
-          <>
-            <span className={styles.gachaBurst} aria-hidden="true" />
-            <div key={`prize-${round}`} className={styles.prize} role="status">
-              <span className={styles.prizeRarity}>{item.rarity}{isNew ? ' · NEW' : ''}</span>
-              <span className={styles.prizeIcon}>{item.icon}</span>
-              <strong>{item.name}</strong>
-              <small>{item.note}</small>
-            </div>
-          </>
-        ) : null}
-        <ol className={styles.dex} aria-label={`복지 도감 ${collected.length}/${WELFARE_ITEMS.length}`}>
-          {WELFARE_ITEMS.map((entry, i) => (
-            <li key={entry.name} data-on={collected.includes(i) || undefined} title={collected.includes(i) ? entry.name : '???'}>
-              {collected.includes(i) ? entry.icon : '?'}
-            </li>
-          ))}
-        </ol>
-      </div>
-      <p className={styles.gameResult} aria-live="polite" key={`gacha-${round}-${phase === 'open'}`}>
-        {busy ? '드르륵… 드르륵…' : item && phase === 'open' ? `${item.rarity} 등급! ${item.name} 획득.` : '손잡이를 돌려 쓸데없는 복지를 모아 보세요.'}
-      </p>
-      <button type="button" className={styles.gameButton} onClick={play} disabled={busy}>
-        {collected.length === WELFARE_ITEMS.length ? '도감 완성! 그래도 또 뽑기' : `복지 뽑기 (도감 ${collected.length}/${WELFARE_ITEMS.length})`}
-      </button>
-    </article>
-  );
-}
-
-const SLICE_DEG = 360 / ROULETTE_SLICES.length;
-const WHEEL_R = 100;
-const SPIN_MS = 4600;
-
-function slicePath(index: number) {
-  const start = ((index * SLICE_DEG - 90) * Math.PI) / 180;
-  const end = (((index + 1) * SLICE_DEG - 90) * Math.PI) / 180;
-  const x1 = (WHEEL_R * Math.cos(start)).toFixed(2);
-  const y1 = (WHEEL_R * Math.sin(start)).toFixed(2);
-  const x2 = (WHEEL_R * Math.cos(end)).toFixed(2);
-  const y2 = (WHEEL_R * Math.sin(end)).toFixed(2);
-  return `M 0 0 L ${x1} ${y1} A ${WHEEL_R} ${WHEEL_R} 0 0 1 ${x2} ${y2} Z`;
-}
-
-export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResult?: (summary: string) => void }) {
-  const [rotation, setRotation] = useState(0);
-  const [spin, setSpin] = useState<{ slice: number; key: number; start: number } | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [tally, setTally] = useState<Record<RouletteEndId, number>>({ labor: 0, quit: 0, executive: 0 });
-  const { ref, after } = useWorkshopClock<HTMLElement>();
-
-  const spinning = Boolean(spin) && !revealed;
-  const go = () => {
-    if (spinning) return;
-    const slice = Math.floor(Math.random() * ROULETTE_SLICES.length);
-    const center = slice * SLICE_DEG + SLICE_DEG / 2;
-    const jitter = (Math.random() - 0.5) * SLICE_DEG * 0.6;
-    const base = rotation - (rotation % 360) + 360 * (reduced ? 1 : 6);
-    setRotation(base + ((360 - center - jitter) % 360 + 360) % 360);
-    setRevealed(false);
-    setSpin((current) => ({ slice, key: (current?.key ?? 0) + 1, start: rotation }));
-    after(reduced ? 80 : SPIN_MS + 120, () => {
-      setRevealed(true);
-      const id = ROULETTE_SLICES[slice] ?? 'labor';
-      setTally((current) => ({ ...current, [id]: current[id] + 1 }));
-      const end = ROULETTE_ENDS.find((item) => item.id === id);
-      if (end) onResult?.(end.label);
-    });
-  };
-
-  const endingId = spin && revealed ? ROULETTE_SLICES[spin.slice] : undefined;
-  const ending = endingId ? ROULETTE_ENDS.find((end) => end.id === endingId) : undefined;
-  const totalSpins = tally.labor + tally.quit + tally.executive;
-  return (
-    <article ref={ref} className={styles.game} data-game="roulette">
-      <header>
-        <p>GAME 03</p>
-        <h2>커리어 룰렛</h2>
-      </header>
-      <div className={styles.stage} data-stage="roulette" data-spinning={spinning || undefined} data-result={endingId}>
-        <ul className={styles.odds} aria-label="확률">
-          {ROULETTE_ENDS.map((end) => <li key={end.id} style={{ '--c': end.tone } as Style}>{end.label} <b>{end.weight}%</b></li>)}
-        </ul>
-        <div className={styles.wheelWrap}>
-          <span className={styles.wheelPointer} aria-hidden="true" />
-          <div className={styles.wheelRim} aria-hidden="true">
-            {Array.from({ length: 20 }, (_, i) => <i key={i} style={{ '--i': i, '--d': `${(i % 2) * 450}ms` } as Style} />)}
-          </div>
-          <div
-            className={styles.wheel}
-            style={{ '--from-rot': `${spin?.start ?? 0}deg`, '--rot': `${rotation}deg`, '--spin-ms': `${reduced ? 1 : SPIN_MS}ms` } as Style}
-          >
-            <svg viewBox="-104 -104 208 208" role="img" aria-label="퇴사 80%, 노동청 10%, 임원 10% 커리어 룰렛">
-              {ROULETTE_SLICES.map((id, i) => {
-                const end = ROULETTE_ENDS.find((item) => item.id === id);
-                const mid = i * SLICE_DEG + SLICE_DEG / 2;
-                const hit = revealed && spin?.slice === i;
-                return (
-                  <g key={i} className={styles.slice} data-hit={hit || undefined}>
-                    <path d={slicePath(i)} fill={i % 2 === 0 ? end?.tone : end?.toneAlt} />
-                    <g transform={`rotate(${mid})`}>
-                      <text y={-WHEEL_R * 0.78} textAnchor="middle" className={styles.sliceEmoji}>{end?.emoji}</text>
-                      <text y={-WHEEL_R * 0.56} textAnchor="middle" className={styles.sliceText}>{end?.short}</text>
-                    </g>
-                  </g>
-                );
-              })}
-              <circle r={WHEEL_R} className={styles.wheelEdge} />
-            </svg>
-          </div>
-          <button type="button" className={styles.wheelHub} onClick={go} disabled={spinning} aria-label="커리어 룰렛 돌리기">
-            {spinning ? '…' : 'SPIN'}
-          </button>
-        </div>
-        {ending ? (
-          <div key={`ending-${spin?.key}`} className={styles.ending} style={{ '--c': ending.tone } as Style} role="status">
-            <img loading="lazy" src={ending.image} alt="" />
-            <div>
-              <strong>{ending.title}</strong>
-              <p>{ending.text}</p>
             </div>
           </div>
-        ) : null}
-      </div>
-      <p className={styles.gameResult} aria-live="polite" key={`roulette-${spin?.key ?? 0}-${revealed}`}>
-        {spinning
-          ? '돌아간다 돌아간다… 그뚠이의 커리어가…'
-          : totalSpins === 0
-            ? '퇴사 80% · 노동청 10% · 임원 10%. 돌려서 그뚠이의 미래를 확인하세요.'
-            : `지금까지 ${totalSpins}판 · 퇴사 ${tally.quit} · 노동청 ${tally.labor} · 임원 ${tally.executive}`}
-      </p>
-      <button type="button" className={styles.gameButton} onClick={go} disabled={spinning}>
-        {totalSpins === 0 ? '룰렛 돌리기' : `한 번 더 돌리기 (${totalSpins}판)`}
-      </button>
-    </article>
-  );
-}
-
-export function PledgeChecklist({ onReadyChange }: { onReadyChange?: (ready: boolean) => void }) {
-  const [checked, setChecked] = useState<boolean[]>(() => PLEDGES.map(() => false));
-  const count = checked.filter(Boolean).length;
-  const ready = count === PLEDGES.length;
-  const percent = Math.round((count / PLEDGES.length) * 100);
-  useEffect(() => {
-    onReadyChange?.(ready);
-  }, [ready, onReadyChange]);
-  return (
-    <div className={styles.pledge} data-ready={ready || undefined}>
-      <div className={styles.pledgeHead}>
-        <p>지원 전 마지막 관문</p>
-        <h2>각오 체크리스트</h2>
-        <div className={styles.meter} aria-label={`각오 지수 ${percent}%`}>
-          <span style={{ '--p': `${percent}%` } as Style} />
-          <b>각오 지수 {percent}%</b>
-        </div>
-      </div>
-      <ul className={styles.pledgeList}>
-        {PLEDGES.map((line, i) => (
-          <li key={line}>
-            <label>
-              <input
-                type="checkbox"
-                checked={checked[i]}
-                onChange={() => setChecked((list) => list.map((value, index) => (index === i ? !value : value)))}
-              />
-              <span>{line}</span>
-            </label>
-          </li>
         ))}
-      </ul>
-      <div className={styles.pledgeActions}>
-        {ready ? <span className={styles.pledgeStamp}>각오 완료</span> : null}
-        <button type="button" className={styles.realLink} onClick={() => setChecked(PLEDGES.map(() => true))} disabled={ready}>
-          {ready ? '각오 지수 100%! 이제 지원서만 남았어요' : `각오 ${PLEDGES.length - count}개 남음 · 한 번에 다 체크하기`}
+      </div>
+      <div className={styles.bank}>
+        <Icon name="pig" />
+        {active && [0, 1, 2, 3, 4, 5].map(i => (
+          <i key={i} style={vars({ '--coin': i, '--drop': (i % 3) * 26 + 9 + '%' })}><Icon name="coin" /></i>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Capsules({ index, prize, active }: { index: number; prize: Prize; active: boolean }) {
+  return (
+    <div className={styles.gacha}>
+      <div className={styles.dome}>
+        <div className={styles.balls}>
+          {['pink', 'gold', 'blue', 'blue', 'pink', 'blue', 'gold', 'pink', 'blue'].map((name, i) =>
+            <Icon key={i} name={name} />)}
+        </div>
+      </div>
+      <div className={styles.chute}><b /></div>
+      {active && (
+        <div className={styles.opening}>
+          <div className={styles.prize}><Icon name={prize[0]} /></div>
+          <span><Icon name={capsule(index)} /></span><span><Icon name={capsule(index)} /></span>
+          <i>✦</i>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Wheel({ prizes, index, from }: { prizes: Prize[]; index: number; from: number }) {
+  return (
+    <div className={styles.wheel}>
+      <div className={styles.disc} style={vars({
+        '--wheel': `conic-gradient(from -22.5deg, ${wheel})`,
+        '--from': -45 * from + 'deg', '--to': 1440 - 45 * index + 'deg',
+      })}>
+        {prizes.map(([icon, name], i) => (
+          <span key={name} style={{ transform: `rotate(${45 * i}deg)` }}><Icon name={icon} /></span>
+        ))}
+        <b>★</b>
+      </div>
+      <i />
+    </div>
+  );
+}
+
+export function CareersGames({ job, reduced, chooseJob, apply, onReady }: {
+  job: GddooniJobId;
+  reduced: boolean;
+  chooseJob: (value: GddooniJobId) => void;
+  apply: () => void;
+  onReady: (line: string) => void;
+}) {
+  const config = editions[job];
+  const { ref, visible, after, clear } = useWorkshopClock<HTMLDivElement>();
+  const [turn, setTurn] = useState<Turn>({ id: 0, draw: start, spinning: [], target: 'all' });
+  const [collection, setCollection] = useState<number[]>([]);
+  const [previous, setPrevious] = useState(start);
+  const [reaction, setReaction] = useState(config.pose);
+  const [speech, setSpeech] = useState(config.intro);
+  const pending = useRef<(() => void) | null>(null);
+  const busy = turn.spinning.length > 0;
+  const complete = turn.id > 0 && !busy;
+  const { draw } = turn;
+  const card = useRef<HTMLDivElement>(null);
+
+  // Finish an in-flight draw exactly once if the visitor turns motion off.
+  useEffect(() => {
+    if (!reduced || !pending.current) return;
+    clear();
+    pending.current();
+  }, [reduced, clear]);
+
+  function spin(target: Machine | 'all') {
+    if (busy || pending.current || (!complete && target !== 'all')) return;
+    if (target === 'all') ref.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const spinning = target === 'all' ? machines : [target];
+    const next = { ...draw };
+    for (const key of spinning) next[key] = Math.floor(Math.random() * config[key].length);
+    const result = (key: Machine) => config[key][next[key]];
+    const id = turn.id + 1;
+    const finish = () => {
+      pending.current = null;
+      setTurn({ id, draw: next, target, spinning: [] });
+      if (spinning.includes('perk')) {
+        setCollection(book => book.includes(next.perk) ? book : [...book, next.perk]);
+      }
+      const last = target === 'all' ? 'path' : target;
+      setReaction(last === 'perk' ? 'sad' : last === 'pay' ? 'pigboss' : config.pose);
+      setSpeech(result(last)[2]);
+      onReady('[입사 운명 뽑기 · 풍자] ' + machines.map(key =>
+        config.titles[key] + ' — ' + result(key)[1] + ' (' + result(key)[2] + ')').join(' / '));
+    };
+    setPrevious(draw);
+    if (reduced) { finish(); return; }
+    pending.current = finish;
+    onReady('');
+    setTurn({ id, draw: next, spinning, target });
+    setReaction('cheer');
+    setSpeech(target === 'all' ? '세 기계가 돌면 제 저금통도 바빠집니다!' : '이것만 다시! 나머지는 제가 꼭 잡고 있어요.');
+    spinning.forEach((key, i) => {
+      after(duration[key] + i * 260, () => {
+        if (i === spinning.length - 1) { finish(); return; }
+        setTurn(value => ({ ...value, spinning: value.spinning.filter(k => k !== key) }));
+        setReaction(key === 'perk' ? 'sad' : 'pigboss');
+        setSpeech(key === 'pay' && job === 'rookie' && next.pay === 0
+          ? '연봉 두 배! 어라, 원래 연봉이 얼마였더라…'
+          : result(key)[2]);
+      });
+    });
+  }
+
+  return (
+    <div className={styles.arcade} ref={ref} data-fate={job} data-paused={!visible} data-busy={busy}>
+      <div role="group" aria-label="뽑기 공고 변경" className={styles.switcher}>
+        {GDDOONI_JOBS.map(item => (
+          <button key={item.id} type="button" aria-pressed={job === item.id} onClick={() => chooseJob(item.id)}>{item.title}</button>
+        ))}
+      </div>
+      <div className={styles.console}>
+        <div className={styles.host}>
+          <div className={styles.actor} key={reaction}><Icon name={reaction} size={152} /></div>
+          <p><b>그뚠 사장</b>{speech}</p>
+        </div>
+        <button type="button" className={styles.lever} aria-disabled={busy} onClick={() => spin('all')}>
+          <span aria-hidden="true"><i key={turn.id} data-pull={turn.id > 0 && turn.target === 'all'} /></span>
+          운명 한 번에 돌리기
         </button>
       </div>
+      <div className={styles.machines}>
+        {machines.map((key, i) => {
+          const rolling = turn.spinning.includes(key);
+          const active = turn.id > 0 && (turn.target === 'all' || turn.target === key);
+          const item = config[key][draw[key]];
+          const shown = turn.id > 0 && !rolling;
+          return (
+            <article key={key} className={styles.machine} data-machine={key} data-rolling={rolling}>
+              <h3>{config.titles[key]}</h3>
+              <div aria-hidden="true" key={active ? turn.id : 0} className={styles.visual} data-draw={active}
+                style={vars({ '--lag': (turn.target === 'all' ? i * 260 : 0) + 'ms' })}>
+                {key === 'pay' ? <Reels prizes={config.pay} index={draw.pay} active={turn.id > 0} />
+                  : key === 'perk' ? <Capsules index={draw.perk} prize={item} active={turn.id > 0} />
+                  : <Wheel prizes={config.path} index={draw.path} from={previous.path} />}
+              </div>
+              <div className={styles.verdict} data-verdict={shown ? draw[key] : undefined}>
+                {shown ? <>
+                  <strong>{key === 'perk' && <small>{rarity(draw.perk)}</small>}{item[1]}</strong>
+                  <span key={turn.id} className={active && key === 'pay' && job === 'rookie' && draw.pay === 0 ? styles.fine : undefined}>{item[2]}</span>
+                </> : <strong>{rolling ? ['협상 중…', '개봉 중…', '발령 중…'][i] : ['릴 세 개가 맞으면?', '전설 캡슐을 노려요', '돌고 돌아 어디로?'][i]}</strong>}
+              </div>
+              <button type="button" className={styles.retry} disabled={!complete} onClick={() => spin(key)}
+                aria-label={config.titles[key] + ' 다시 돌리기'}>↻ 이것만 다시</button>
+            </article>
+          );
+        })}
+      </div>
+      <div className={styles.below}>
+        <details className={styles.album}>
+          <summary>{job === 'girlfriend' ? '선물' : '복지'} 도감 {collection.length}/12</summary>
+          <ol>
+            {config.perk.map(([icon, name], i) => (
+              <li key={name}>{collection.includes(i)
+                ? <><Icon name={icon} size={36} /><span><b>{rarity(i)}</b> {name}</span></>
+                : <span>#{String(i + 1).padStart(2, '0')} 미발견</span>}</li>
+            ))}
+          </ol>
+        </details>
+        {complete && <button type="button" onClick={() => {
+          card.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+          card.current?.focus({ preventScroll: true });
+        }}>결과 보기 ↓</button>}
+      </div>
+      <span className={styles.sr} role="status">{busy ? '운명을 뽑고 있어요.' : complete ? machines.map(k => config[k][draw[k]][1]).join(', ') + '. ' + speech : ''}</span>
+      {complete && (
+        <div key={turn.id} className={styles.result} data-motion-scene data-contract={job} ref={card} tabIndex={-1}>
+          <div className={styles.sheet}>
+            <p>그뚠상사 근로계약 조건(풍자)</p>
+            <h3>{config.record}</h3>
+            <dl>
+              {machines.map(key => {
+                const [icon, name, joke] = config[key][draw[key]];
+                return <div key={key}><dt>{(job === 'girlfriend' ? ['데이트 비용', '선물', '연애'] : ['연봉', '복지', '커리어'])[machines.indexOf(key)]}</dt>
+                  <dd><Icon name={icon} size={34} /><span>{name}<small>{joke}</small></span></dd></div>;
+              })}
+              <div><dt>{job === 'girlfriend' ? '약속 시간' : '근무시간'}</dt><dd>{config.hours}</dd></div>
+              <div><dt>{job === 'girlfriend' ? '약속 장소' : '근무지'}</dt><dd>{config.place}</dd></div>
+            </dl>
+            <div className={styles.sign} data-motion-scene>
+              <span>※ 본 계약서는 농담입니다</span><b>그뚠<br />사장</b>
+              <div className={styles.stamper} aria-hidden="true"><Icon name="slam" size={142} /></div>
+            </div>
+          </div>
+          <p className={styles.notice}>{conditions}</p>
+          <button type="button" className={styles.accept} onClick={apply}>이 조건으로 지원하기 →</button>
+        </div>
+      )}
     </div>
   );
 }
