@@ -120,7 +120,9 @@ internal sealed class GeuttunDeckLiveFace
     {
         GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
         GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
-        GeuttunDeckSkydive.StartTimeout => snapshot.Working,
+        GeuttunDeckSkydive.NotOpened => snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
+        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicInUse or
+            GeuttunDeckSkydive.MicFailed or GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.DeckLate => snapshot.Working,
         _ => false
     };
 
@@ -216,6 +218,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private static readonly TimeSpan Rapid = TimeSpan.FromMilliseconds(125);
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = Regular };
     private long rapidUntil, nextRegular;
+    private readonly Action update;
     private readonly Func<DateTime> localTime;
     private LocalPcSystem? system;
     private DateTime? time;
@@ -232,10 +235,17 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private readonly GeuttunDeckAudio speaker=new();
     private GeuttunDeckLiveFace.Reading? volume;
     private bool volumeVisible;
+    private const int SkydiveValid = 1500, SkydiveRecent = 10_000;
     private Task<SkydiveWindow>? skydiveRead;
     private long skydiveReadStarted;
+    // The latest state Windows could tell, and when that reading began. One that fails or stalls does not
+    // blank the key; it counts until the previous state is too old to act on.
+    private SkydiveWindow skydiveSeen, skydivePainted;
+    private long skydiveSeenAt;
     internal Func<long> SkydiveClock { get; init; } = () => Environment.TickCount64;
-    internal SkydiveWindow SkydiveSnapshot { get; private set; }
+    internal SkydiveWindow SkydiveSnapshot => targets.Contains(GeuttunDeckSkydive.Target) &&
+        SkydiveClock() - skydiveSeenAt < SkydiveValid ? skydiveSeen : default;
+    internal bool SkydiveWasWorking => skydiveSeen.Working && SkydiveClock() - skydiveSeenAt < SkydiveRecent;
     internal void RefreshSkydive(SkydiveWindow? confirmed)
     {
         if (!targets.Contains(GeuttunDeckSkydive.Target)) return;
@@ -249,8 +259,13 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             timer.Interval = Rapid;
         }
         else EndRapidReads();
+        if (confirmed is { State: not SkydiveState.Unknown } result)
+        {
+            skydiveSeen = result;
+            skydiveSeenAt = SkydiveClock();
+        }
         // A query started before the gesture cannot overwrite its confirmed result.
-        BeginSkydiveRead(confirmed);
+        BeginSkydiveRead();
     }
 
     private void EndRapidReads()
@@ -259,34 +274,56 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         if (timer.Interval != Regular) timer.Interval = Regular;
     }
 
-    private void BeginSkydiveRead(SkydiveWindow? latest)
+    private void BeginSkydiveRead()
     {
-        SkydiveSnapshot = latest ?? default;
         skydiveReadStarted = SkydiveClock();
-        skydiveRead = Task.Run(() => Guarded(ReadSkydive));
+        var read = skydiveRead = Task.Run(() => Guarded(ReadSkydive));
+        // Use it as soon as it is there. With the next tick a deck that has just been opened would show no
+        // state for half a second, and a press would always work with the reading before the last one.
+        _ = read.ContinueWith(_ => timer.Dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(read, skydiveRead)) return;
+            AdoptSkydive();
+            if (timer.IsEnabled && skydivePainted != SkydiveSnapshot) Update();
+        }), TaskScheduler.Default);
+    }
+
+    private void AdoptSkydive()
+    {
+        if (skydiveRead is not { IsCompletedSuccessfully: true, Result: { State: not SkydiveState.Unknown } result } ||
+            skydiveReadStarted < skydiveSeenAt) return;
+        skydiveSeen = result;
+        skydiveSeenAt = skydiveReadStarted;
     }
 
     private void SampleSkydive()
     {
-        // Never queue a second read behind a slow driver or reuse an expired result.
-        bool stale = skydiveRead != null && SkydiveClock() - skydiveReadStarted >= 1500;
-        if (skydiveRead is not { IsCompleted: false })
-            BeginSkydiveRead(!stale && skydiveRead is { IsCompletedSuccessfully: true } ? skydiveRead.Result : null);
-        else if (stale) SkydiveSnapshot = default;
+        // Never queue a second read behind a slow driver.
+        if (skydiveRead is { IsCompleted: false }) return;
+        AdoptSkydive();
+        BeginSkydiveRead();
     }
 
-    internal Func<SkydiveWindow> ReadSkydive { get; init; } = WindowsLaunchMonitor.ReadSkydive;
+    private void Update()
+    {
+        skydivePainted = SkydiveSnapshot;
+        update();
+    }
+
+    internal Func<SkydiveWindow> ReadSkydive { get; init; }
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
+        this.update = update;
         this.localTime = localTime ?? (() => DateTime.Now);
         this.sources = sources;
+        ReadSkydive = sources?.Skydive ?? WindowsLaunchMonitor.ReadSkydive;
         timer.Tick += (_, _) =>
         {
             // The visibility check reads account state. A failure there stops the faces instead of the app.
             if (!Guarded(canRead)) Stop();
             else if (!SampleTick()) return;
-            update();
+            Update();
         };
     }
 
@@ -298,9 +335,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             if (now >= rapidUntil) EndRapidReads();
             else if (now < nextRegular)
             {
-                var previous = SkydiveSnapshot;
                 SampleSkydive();
-                return previous != SkydiveSnapshot;
+                return skydivePainted != SkydiveSnapshot;
             }
             else nextRegular = now + 500;
         }
@@ -370,7 +406,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             case "todo": todos = null; nextTodos = 0; todoRead = null; break;
             case "usage": ai = null; nextAi = 0; break;
             case "speaker" or "mic": audio.Remove(target); break;
-            case GeuttunDeckSkydive.Target: EndRapidReads(); skydiveRead = null; SkydiveSnapshot = default; break;
+            case GeuttunDeckSkydive.Target: EndRapidReads(); skydiveRead = null; break;
         }
     }
 
@@ -455,4 +491,5 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 // Audio schedules an endpoint read on the MTA and returns Unavailable when it cannot confirm the state.
 internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
     Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage,
-    Func<string, Task<GeuttunDeckAudioState>>? Audio = null, Func<bool?>? VoiceReady = null);
+    Func<string, Task<GeuttunDeckAudioState>>? Audio = null, Func<bool?>? VoiceReady = null,
+    Func<SkydiveWindow>? Skydive = null);

@@ -32,10 +32,10 @@ internal static class SkydiveDeviceChecks
             if (w.Working) { stops++; current = open; }
             else { starts++; current = task; }
             return true;
-        }) { Now = () => clock };
+        }) { Now = () => clock, Wait = milliseconds => { clock += milliseconds; return Task.CompletedTask; } };
         var key = new GeuttunSkydiveKey(() => current, (w, live) => controller.Press(w, live,
             () => throw new Exception("No process launch in checks"),
-            (_, _) => { gestures++; current = active; return true; }, _ => { }, 5), () => clock);
+            (_, _) => { gestures++; current = active; return MicTap.Sent; }, _ => { }), () => clock);
         Task<string> Call(string line, bool connected = true) => key.Reply(line, () => connected);
         foreach (var (snapshot, expected) in new[] { (default(SkydiveWindow), 4), (closed, 10), (open, 13),
             (task, 12), (open.WithCapture(true), 11), (active, 14) })
@@ -45,7 +45,8 @@ internal static class SkydiveDeviceChecks
         }
         Require(starts + stops + gestures == 0, "Reading status must never act.");
         current = closed;
-        Require(await Call("press 14") == "changed 10" && stops == 0, "No stale stop turned into a start.");
+        Require(await Call("press 14") == "ok 10" && starts + stops + gestures == 0,
+            "A stop that comes after the end has nothing to do and never becomes a start.");
         clock += 501;
         await Call("?");
         clock += 1500;
@@ -71,6 +72,22 @@ internal static class SkydiveDeviceChecks
         await Call("?");
         current = active with { ProcessId = 200 };
         Require(await Call("press 14") == "changed 14" && stops == 1, "Never target a replacement host.");
+        clock += 501;
+        current = active;
+        await Call("?");
+        current = open;
+        Require(await Call("press 14") == "ok 13" && stops == 1 && gestures == 1, "It ended by itself. The stop worked and nothing was sent.");
+        // Windows could not answer once right after the press. The key must not show an error for it.
+        clock += 501;
+        await Call("?");
+        int blind = 0;
+        var slipping = new GeuttunSkydiveKey(() => ++blind == 2 ? default : current, (_, _) =>
+        {
+            current = active;
+            return Task.FromResult(GeuttunDeckSkydive.Started);
+        }, () => clock);
+        Require(await slipping.Reply("?", () => true) == "state 13" && await slipping.Reply("press 13", () => true) == "ok 14" &&
+            blind == 3, "One missing reading after the press.");
         Console.WriteLine("PASS device key protocol, six states, direct one-shot press, capture drift, 1000 replays, stale, disconnected and replaced host. No real input.");
     }
 

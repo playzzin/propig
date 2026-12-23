@@ -118,13 +118,14 @@ internal static class GeuttunSkydiveCommand
 
     // The command mutex must be taken and released on the same thread.
     // The dispatcher is never blocked while this worker waits for the app.
+    // A stop waits its turn behind a command from another key or the voice companion; a start never does.
     internal static Task<string> FromDeck(Func<Task<string>> press,
-        string gate = @"Local\Geuttun.Skydive.Command") => Task.Run(() =>
+        string gate = @"Local\Geuttun.Skydive.Command", bool stop = false) => Task.Run(() =>
     {
         string result = GeuttunDeckSkydive.Busy;
         try
         {
-            Serialize(true, () =>
+            Serialize(!stop, () =>
             {
                 result = press().GetAwaiter().GetResult();
                 return 0;
@@ -159,7 +160,7 @@ internal static class GeuttunSkydiveCommand
                 Interactive() && GeuttunVoiceLink.Ready() == true;
         }
         var controller = new GeuttunDeckSkydive(WindowsLaunchMonitor.ReadSkydive,
-            w => Current() && WindowsLaunchMonitor.ActivateSkydive(w, direct),
+            w => Current() ? WindowsLaunchMonitor.ActivateSkydive(w, direct) : false,
             closeInput: w => Interactive() && WindowsLaunchMonitor.CloseSkydiveInput(w));
         bool Speak(SkydiveWindow w)
         {

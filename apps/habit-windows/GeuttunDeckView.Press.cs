@@ -35,6 +35,8 @@ internal sealed partial class GeuttunDeckView
 
     internal TimeProvider KeyClock { get; init; } = TimeProvider.System;
     internal static TimeSpan HoldThreshold { get; } = TimeSpan.FromMilliseconds(500);
+    // Holding the Skydive key only opens the app, without voice. A slow press must not end up there.
+    internal static TimeSpan SkydiveHoldThreshold { get; } = TimeSpan.FromMilliseconds(800);
     internal static TimeSpan DoublePressWindow => TimeSpan.FromMilliseconds(Math.Clamp(GetDoubleClickTime(), 1u, 500u));
 
     [DllImport("user32.dll")]
@@ -45,9 +47,14 @@ internal sealed partial class GeuttunDeckView
 
     private PressSource? PressSourceAt(int slot, bool trial = false) => (uint)slot < (uint)buttons.Count && CanLaunchKey && trial == editing &&
         state is { } layout && Page is { } page && page.Keys.TryGetValue(slot, out var key)
-            ? new(store.ActiveProfile(layout), page.Id, slot, key, trial,
-                !trial && liveFaces.TryGetValue(slot, out var face) && face.Target == GeuttunDeckSkydive.Target
-                    ? liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow) : null) : null;
+            ? new(store.ActiveProfile(layout), page.Id, slot, key, trial, trial ? null : SkydiveAt(slot, key)) : null;
+
+    // The state on the face under the finger, or null for any other key. Without a face the app could not be
+    // verified when the key was drawn, for example right after signing in to Windows.
+    private SkydiveWindow? SkydiveAt(int slot, GeuttunDeckKey key) =>
+        liveFaces.TryGetValue(slot, out var face) && face.Target == GeuttunDeckSkydive.Target
+            ? liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow)
+            : store.OfficialSkydive(key) ? default(SkydiveWindow) : null;
 
     private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanLaunchKey && source.Trial == editing && state != null &&
         (!requireActivePage || state.ActivePageId == source.Page) &&
@@ -218,7 +225,7 @@ internal sealed partial class GeuttunDeckView
         contact.HoldTimer = timer;
         try
         {
-            await Task.Delay(HoldThreshold, KeyClock, timer.Token);
+            await Task.Delay(contact.Source.SkydiveAtDown != null ? SkydiveHoldThreshold : HoldThreshold, KeyClock, timer.Token);
             if (timer.IsCancellationRequested || contact.Released || contact.Consumed || !SamePressSource(contact.Source)) return;
             contact.Consumed = true;
             RemovePendingTap(contact.Source.Slot);
@@ -233,9 +240,11 @@ internal sealed partial class GeuttunDeckView
     {
         // WPF reuses the same Button for a different key (even an empty or Back slot).
         // Only fence an actual down/up pair. A UI Automation Invoke has neither event.
+        // A Skydive contact remembers its key, so a redraw in between does not lose the press.
         ref var cap = ref (isMouse ? ref mouseCap : ref spaceCap);
+        bool sameKey = contact is { Source.SkydiveAtDown: not null } && SamePressSource(contact.Source);
         if (cap is { } down && down.Slot == slot &&
-            (down.Revision != revision || down.Devices != deviceRevision || !CanPressKeys))
+            (down.Revision != revision && !sameKey || down.Devices != deviceRevision || !CanPressKeys))
         {
             if (contact != null) contact.Consumed = true;
             canceledClick = down;
@@ -354,8 +363,12 @@ internal sealed partial class GeuttunDeckView
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
         if (step == null && (source.Key.Action == "none" || source.Key.MissingTarget() != null)) EditSlot(source.Slot);
-        else if (launching && skydivePress != null && step == null &&
-            GeuttunDeckSkydive.Supports(source.Key)) return;
+        else if (step == null && source.SkydiveAtDown != null)
+        {
+            // It does not wait for another key, and pressing again while it is under way changes nothing.
+            lastOpen = null;
+            if (skydivePress == null) _ = RunSkydive(source);
+        }
         else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
         else if (RepeatedOpen(source, step)) return;
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);

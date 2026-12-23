@@ -38,7 +38,13 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
         string result;
         try { result = await press(expected, connected); }
         finally { blockedUntil = clock() + 500; }
+        // One missing reading must not turn a finished press into an error on the key.
         var current = read();
+        for (int i = 0; i < 4 && current.State == SkydiveState.Unknown; i++)
+        {
+            await Task.Delay(60);
+            current = read();
+        }
         var status = result switch
         {
             GeuttunDeckSkydive.Busy => "busy",
@@ -62,11 +68,16 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
             SkydiveWindow Read() => GeuttunSkydiveCommand.Interactive() && !owner.HasExited
                 ? WindowsLaunchMonitor.ReadSkydive() : default;
             var controller = new GeuttunDeckSkydive(Read,
-                w => WindowsLaunchMonitor.ActivateSkydive(w, w.State == SkydiveState.Closed));
+                w => WindowsLaunchMonitor.ActivateSkydive(w, w.State == SkydiveState.Closed, ended: true))
+            {
+                Limits = GeuttunDeckSkydive.DeviceKey,
+                MicIdle = w => WindowsLaunchMonitor.SkydiveMic(w),
+                SessionLeft = WindowsLaunchMonitor.SessionWindows,
+                Report = line => GeuttunSkydiveLog.Append(client, line)
+            };
             var key = new GeuttunSkydiveKey(Read, (expected, live) =>
                 GeuttunSkydiveCommand.FromDeck(() => controller.Press(expected, live,
-                    GeuttunSkydiveCommand.LaunchOfficial,
-                    (w, fresh) => WindowsLaunchMonitor.SkydiveMic(w, fresh, fresh), _ => { })),
+                    GeuttunSkydiveCommand.LaunchOfficial, WindowsLaunchMonitor.TapSkydive, _ => { }), stop: expected.Working),
                 () => Environment.TickCount64);
             return Serve(key, ReadRequest, s => { Console.WriteLine(s); Console.Out.Flush(); },
                 () => !owner.HasExited && GeuttunSkydiveCommand.Interactive());

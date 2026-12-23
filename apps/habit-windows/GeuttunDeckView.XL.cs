@@ -21,7 +21,16 @@ internal sealed partial class GeuttunDeckView
     private readonly Dictionary<int, GeuttunDeckLiveFace> liveFaces = [];
     private GeuttunDeckLiveSampler? liveSampler;
     private SkydiveWindow? skydivePress;
-    private (GeuttunDeckLiveFace Face, string Message)? skydiveWarning;
+    private (int Slot, string Message)? skydiveWarning;
+    internal bool IsSkydivePending => skydivePress != null;
+    // false: it failed, and the user should get to read why.
+    internal event Action<bool>? SkydiveFinished;
+    // Windows can need a while after signing in, or during an update, before it knows the official app. Until then
+    // its key has no state. Look again for a minute instead of waiting for the first press.
+    private const int SkydiveRetries = 12;
+    private readonly DispatcherTimer skydiveRetry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
+    private int skydiveRetried;
+    internal TimeSpan SkydiveRetryInterval { init => skydiveRetry.Interval = value; }
     private Window? liveWindow;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
     private readonly DispatcherTimer successTimer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -116,6 +125,7 @@ internal sealed partial class GeuttunDeckView
             }
         };
         IsVisibleChanged += XLLiveVisibilityChanged;
+        skydiveRetry.Tick += (_, _) => RetrySkydive();
         keyLight.Tick += (_, _) => ExtinguishKey();
         successTimer.Tick += (_, _) =>
         {
@@ -130,6 +140,7 @@ internal sealed partial class GeuttunDeckView
         liveWindow = Window.GetWindow(this);
         if (liveWindow != null) liveWindow.StateChanged += XLLiveWindowStateChanged;
         liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces, sources: store.LiveData);
+        skydiveRetried = 0;
         SystemEvents.DisplaySettingsChanged += ScreensChanged;
         ReadScreens();
     }
@@ -137,6 +148,7 @@ internal sealed partial class GeuttunDeckView
     private void UnloadXL()
     {
         powerSuspended = false;
+        skydiveRetry.Stop();
         successTimer.Stop();
         RefreshPressContext(unloading: true);
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
@@ -182,6 +194,8 @@ internal sealed partial class GeuttunDeckView
             RefreshPressContext();
             ExtinguishKey();
         }
+        if (skydiveRetried < SkydiveRetries && UnverifiedSkydive().Length > 0) skydiveRetry.Start();
+        else skydiveRetry.Stop();
         if (liveSampler == null) return;
         if (visible && liveFaces.Count > 0 && current())
             liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
@@ -190,8 +204,35 @@ internal sealed partial class GeuttunDeckView
         PaintXLLiveFaces();
     }
 
+    private int[] UnverifiedSkydive() => XLVisible && !editing && Page is { } page
+        ? page.Keys.Where(item => item.Key < buttons.Count && GeuttunDeckSkydive.Supports(item.Value) && !liveFaces.ContainsKey(item.Key))
+            .Select(item => item.Key).ToArray() : [];
+
+    private void RetrySkydive()
+    {
+        skydiveRetried++;
+        if (current())
+            foreach (int slot in UnverifiedSkydive())
+                if (store.OfficialSkydive(Page!.Keys[slot])) RepaintFace(slot);
+        UpdateXLLiveActivity();
+    }
+
+    // A new face without redrawing the page, so no press under way is lost.
+    private void RepaintFace(int slot)
+    {
+        if (Page?.Keys.GetValueOrDefault(slot) is not { } key) return;
+        liveFaces.GetValueOrDefault(slot)?.RestoreAutomation();
+        ((SlotButton)buttons[slot]).Painted = null;
+        var color = SystemParameters.HighContrast ? null : KeyColor(key.Color);
+        if (color != null) buttons[slot].Background = color;
+        buttons[slot].Content = XLFace(slot, key, color);
+    }
+
     private void PaintXLLiveFaces()
     {
+        var skydive = liveSampler?.SkydiveSnapshot ?? default;
+        // Pressed before there was a reading: show the direction as soon as it is known.
+        if (skydivePress is { State: SkydiveState.Unknown } && skydive.State != SkydiveState.Unknown) skydivePress = skydive;
         foreach (var (slot,face) in liveFaces)
         {
             if (state!=null && Page is {} page && page.Keys.GetValueOrDefault(slot) is { Action:"timer" or "stopwatch" } key)
@@ -208,14 +249,13 @@ internal sealed partial class GeuttunDeckView
                     face.Update(liveSampler?.ReadingFor(face.Target));
                     continue;
                 }
-                var snapshot = liveSampler?.SkydiveSnapshot ?? default;
-                string? problem = skydiveWarning is { } warning && warning.Face == face ? warning.Message : null;
-                var reading = GeuttunDeckLiveFace.SkydiveResult(snapshot, problem);
+                string? problem = skydiveWarning is { } warning && warning.Slot == slot ? warning.Message : null;
+                var reading = GeuttunDeckLiveFace.SkydiveResult(skydive, problem);
                 if (problem != null && !reading.Attention) skydiveWarning = null;
                 face.Update(reading);
-                if (GeuttunDeckLiveFace.Resolved(Feedback.Text, snapshot)) Say("", announce: false);
             }
         }
+        if (GeuttunDeckLiveFace.Resolved(Feedback.Text, skydive)) Say("", announce: false);
     }
 
     private bool refreshScreensOnShow;
@@ -272,7 +312,8 @@ internal sealed partial class GeuttunDeckView
         if (skydiveWarning is { } warning)
         {
             skydiveWarning = null;
-            warning.Face.Update(liveSampler?.ReadingFor(GeuttunDeckSkydive.Target));
+            if (liveFaces.TryGetValue(warning.Slot, out var face) && face.Target == GeuttunDeckSkydive.Target)
+                face.Update(liveSampler?.ReadingFor(GeuttunDeckSkydive.Target));
         }
         if (litKey != null) SetKeyFeedback(litKey, null);
         litKey = null;
@@ -283,7 +324,7 @@ internal sealed partial class GeuttunDeckView
         revision++;
         var wasBusy = litKey != null && GetKeyFeedback(litKey) == "busy";
         ExtinguishKey();
-        if (wasBusy && Feedback.Text.StartsWith('…')) Say("");
+        if (wasBusy && skydivePress == null && Feedback.Text.StartsWith('…')) Say("");
     }
 
     private void Light(Button button, string phase)
@@ -306,16 +347,6 @@ internal sealed partial class GeuttunDeckView
             ? GeuttunDeckStore.CyclePage(state, press.Page, action == "next-page" ? 1 : -1) : press.Page;
         var source = buttons[press.Slot];
         bool SameView() => generation == revision && SamePressSource(press);
-        GeuttunDeckLiveFace? pressedFace = null;
-        void ShowResult(string status, bool warning)
-        {
-            Light(source, warning ? "warning" : "ok");
-            if (!warning || pressedFace == null || litKey != source) return;
-            var result = GeuttunDeckLiveFace.SkydiveResult(liveSampler?.SkydiveSnapshot ?? default, status);
-            if (!result.Attention) return;
-            skydiveWarning = (pressedFace, status);
-            pressedFace.Update(result);
-        }
         string Caption(string status, bool warning) => variant == null ? status :
             $"{(warning ? "!" : "✓")} {variant}: {ResultDetail(status, GeuttunDeckEditor.StepName(step!, state?.Pages ?? []))}";
         launching = true;
@@ -326,13 +357,6 @@ internal sealed partial class GeuttunDeckView
             {
                 Reuse = !fresh && step == null && !press.Trial && DirectApp(key) && LauncherActivity.Assisted(store.LinkedLauncher)
             };
-            if (!press.Trial && step == null && liveFaces.TryGetValue(press.Slot, out var face) &&
-                face.Target == GeuttunDeckSkydive.Target && GeuttunDeckSkydive.Supports(key))
-            {
-                pressedFace = face;
-                // Never reverse a stop into a start if the host idles between down and up.
-                skydivePress = observation.SkydiveAtPress = press.SkydiveAtDown ?? default(SkydiveWindow);
-            }
             // Only a direct deck press can use the private shelf, never a sequence or remote command.
             var pending = step == null && action == GeuttunDeckActions.Shelf
                 ? ShelfHost.Content is GeuttunShelfPanel panel
@@ -345,23 +369,9 @@ internal sealed partial class GeuttunDeckView
             if (!pending.IsCompleted && SameView())
             {
                 Light(source, "busy");
-                if (skydivePress is { } tap)
-                {
-                    PaintXLLiveFaces();
-                    Say(tap.Working ? "… Skydive 중지 확인 중" : "… Skydive 음성 연결 중");
-                }
-                else Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
+                Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
             }
             var status = await pending;
-            if (skydivePress != null)
-            {
-                skydivePress = null;
-                liveSampler?.RefreshSkydive(observation.SkydiveResult);
-                // Capture and background work can change while the footer is still visible.
-                if (status.StartsWith('✓') && observation.SkydiveResult is { Working: true })
-                    status = "✓ Skydive를 시작했어요. 같은 버튼으로 중지해요.";
-                PaintXLLiveFaces();
-            }
             if (!SameView()) return;
             var latest = store.ReadAfterLaunch(observation);
             var warning = !status.StartsWith('✓');
@@ -384,7 +394,7 @@ internal sealed partial class GeuttunDeckView
             if (!warning && !press.Trial && step == null) DuoUseHistory.Mark(store.LinkedLauncher.FilePath,key);
             if (turn && !warning && !closed) { state = latest; Display(); }
             if (!closed && (!turn || warning || variant != null && Page?.Id == press.Page))
-                ShowResult(status, warning);
+                Light(source, warning ? "warning" : "ok");
             Say(Caption(status, warning), warning);
         }
         catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
@@ -392,21 +402,73 @@ internal sealed partial class GeuttunDeckView
             if (SameView())
             {
                 string message = "! " + ErrorText(error);
-                ShowResult(message, true);
+                Light(source, "warning");
                 Say(Caption(message, warning: true), warning: true);
             }
         }
         finally
         {
             launching = false;
-            if (skydivePress != null)
-            {
-                skydivePress = null;
-                liveSampler?.RefreshSkydive(null);
-                PaintXLLiveFaces();
-            }
             if (ReferenceEquals(litKey, source) && GetKeyFeedback(source) == "busy") ExtinguishKey();
         }
+    }
+
+    // The official app can take seconds to open. Meanwhile the deck stays usable: other keys, another page, a
+    // redraw or a device change do not touch a press that is under way. Hiding or editing the deck, changing
+    // the key, and switching the profile or account end it.
+    private async Task RunSkydive(PressSource press)
+    {
+        bool Stands() => XLVisible && !editing && current() && state != null &&
+            store.SourceKeyMatches(state, press.Profile, press.Page, press.Slot, press.Key);
+        bool InView() => Stands() && state!.ActivePageId == press.Page && press.Slot < buttons.Count;
+
+        // Windows could not verify the app when this key was drawn. Give it its live face now.
+        if (!liveFaces.ContainsKey(press.Slot))
+        {
+            RepaintFace(press.Slot);
+            UpdateXLLiveActivity();
+        }
+        // Never reverse a stop into a start if the host idles between down and up.
+        var shown = press.SkydiveAtDown ?? default;
+        var observation = new GeuttunDeckStore.LaunchObservation
+            { SkydiveAtPress = shown, SkydiveMayStart = liveSampler?.SkydiveWasWorking != true };
+        skydivePress = shown;
+        string progress = shown.State == SkydiveState.Unknown ? "… Skydive 상태 확인 중"
+            : shown.Working ? "… Skydive 중지 확인 중" : "… Skydive 음성 연결 중";
+        string status;
+        try
+        {
+            var pending = store.RunAsync(press.Page, press.Slot, Stands, openWidget, press.Key, launcher, 0,
+                followActivePage: true, observation: observation);
+            if (!pending.IsCompleted)
+            {
+                Light(buttons[press.Slot], "busy");
+                PaintXLLiveFaces();
+                Say(progress);
+            }
+            status = await pending;
+        }
+        catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
+        { status = "! " + ErrorText(error); }
+        finally { skydivePress = null; }
+
+        bool worked = status.StartsWith('✓');
+        liveSampler?.RefreshSkydive(observation.SkydiveResult);
+        if (worked && InView())
+        {
+            DuoUseHistory.Mark(store.LinkedLauncher.FilePath, press.Key);
+            try { CloseGroupAfterRun(state!, press); }
+            catch (Exception error) when (ExpectedError(error)) { /* The folder just stays open. */ }
+        }
+        if (InView())
+        {
+            Light(buttons[press.Slot], worked ? "ok" : "warning");
+            if (!worked) skydiveWarning = (press.Slot, status);
+        }
+        PaintXLLiveFaces();
+        if (Stands()) Say(status, warning: !worked);
+        else if (Feedback.Text == progress) Say("", announce: false);
+        SkydiveFinished?.Invoke(worked);
     }
 
     private bool CancelSequenceFrom(PressSource source)
@@ -644,7 +706,7 @@ internal sealed partial class GeuttunDeckView
             var box = new Viewbox { Child = symbol, MaxWidth = size, MaxHeight = size, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             Border? readingPlate = null;
-            bool skydive = GeuttunDeckSkydive.Official(key);
+            bool skydive = store.OfficialSkydive(key);
             bool live = skydive || (!GeuttunDeckSkydive.Supports(key) && GeuttunDeckLiveFace.Supports(key));
             // Without a caption keep the full device name on the key itself.
             var signal = showCaption && !editing && !SystemParameters.HighContrast &&

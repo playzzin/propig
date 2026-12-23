@@ -20,23 +20,32 @@ internal sealed partial class GeuttunDeckAudio
                 try
                 {
                     devices.GetCount(out var count);
+                    bool unread = false;
                     for (uint i = 0; i < count; i++)
                     {
-                        devices.Item(i, out var device);
-                        try { if (ContainsActiveSession(device, pid)) return true; }
-                        finally { Marshal.ReleaseComObject(device); }
+                        IMMDevice? device = null;
+                        try
+                        {
+                            devices.Item(i, out device);
+                            if (ContainsActiveSession(device, pid)) return true;
+                        }
+                        // Starting to listen can switch a headset to another device in this very moment.
+                        // A device that is gone records nothing; one that fails leaves the answer open.
+                        catch (COMException e) when (e.HResult is unchecked((int)0x88890004) or unchecked((int)0x80070490)) { }
+                        catch (Exception e) when (Unreadable(e)) { unread = true; }
+                        finally { if (device != null) Marshal.ReleaseComObject(device); }
                     }
-                    return false;
+                    return unread ? null : false;
                 }
                 finally { Marshal.ReleaseComObject(devices); }
             }
             finally { Marshal.ReleaseComObject(enumerator); }
         }
-        catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        catch (Exception e) when (Unreadable(e)) { return null; }
     }
+
+    private static bool Unreadable(Exception e) =>
+        e is COMException or InvalidCastException or InvalidOperationException or UnauthorizedAccessException or ArgumentException;
 
     private static bool ContainsActiveSession(IMMDevice device, uint pid)
     {

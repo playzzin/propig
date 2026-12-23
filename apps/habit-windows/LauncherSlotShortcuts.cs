@@ -10,9 +10,9 @@ internal static class LauncherSlotShortcuts
     internal const string VacancyHint = "Ctrl+클릭으로 선택한 뒤 Ctrl+V로 붙여넣기";
     internal const string DragHint = "빈칸으로 끌어 이동 · Ctrl+끌기로 복사 · 가장자리에 놓아 순서 변경 · 가운데에 놓아 묶기";
 
-    internal static bool BeyondClick(Point down, Point here) =>
-        Math.Abs(here.X - down.X) > Math.Max(5, SystemParameters.MinimumHorizontalDragDistance) ||
-        Math.Abs(here.Y - down.Y) > Math.Max(5, SystemParameters.MinimumVerticalDragDistance);
+    internal static bool BeyondClick(Point down, Point here, double slack = 5) =>
+        Math.Abs(here.X - down.X) > Math.Max(slack, SystemParameters.MinimumHorizontalDragDistance) ||
+        Math.Abs(here.Y - down.Y) > Math.Max(slack, SystemParameters.MinimumVerticalDragDistance);
 
     // Local coordinates are DIPs, including on scaled or rotated layouts.
     internal static bool? InsertAfter(double relative) => relative < .15 ? false : relative > .85 ? true : null;
