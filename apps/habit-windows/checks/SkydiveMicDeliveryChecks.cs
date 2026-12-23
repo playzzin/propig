@@ -11,6 +11,50 @@ internal static class SkydiveMicDeliveryChecks
         if (!ok) throw new InvalidOperationException(why);
     }
 
+    private static async Task IdleTaskbar()
+    {
+        // The previous version could deliver a mouse pair while the bar remained
+        // idle forever. Model that exact state, and make a second input fatal.
+        foreach (string mode in new[] { "idle", "slow", "unchanged", "dismissed", "refused", "switched",
+            "covered", "already listening", "newly opened", "stop" })
+        {
+            long now = 0, voiceAt = long.MaxValue;
+            int commands = 0, clicks = 0, toggles = 0;
+            var state = mode switch { "newly opened" => Closed, "stop" => Live, _ => Idle };
+            string report = "";
+            var key = new GeuttunDeckSkydive(
+                () => now >= voiceAt || mode == "already listening" && now >= 125 ? Live : state,
+                _ => { toggles++; state = Idle; return true; })
+            {
+                Now = () => now, Wait = ms => { now += ms; return Task.CompletedTask; },
+                MicIdle = w => w == Idle, Report = line => report = line
+            };
+            MicTap Command(SkydiveWindow w, Func<bool> current)
+            {
+                Require(w == Idle && current(), "Native start requires a current idle bar.");
+                if (mode == "covered") return MicTap.NotReady;
+                if (mode == "switched") return MicTap.FocusLost;
+                Require(++commands == 1, "Do not send another taskbar request.");
+                if (mode == "refused") return MicTap.Failed;
+                if (mode == "dismissed") state = Closed;
+                if (mode is "idle" or "slow") voiceAt = now + (mode == "idle" ? 160 : 9400);
+                return MicTap.Sent;
+            }
+            SkydiveWindow? confirmed = null;
+            var message = await key.Press(state, () => true, () => throw new Exception("No relaunch"),
+                (_, _) => { clicks++; state = Live; return MicTap.Sent; }, w => confirmed = w, idleCommand: Command);
+            bool succeeds = mode is "idle" or "slow" or "already listening" or "newly opened" or "stop";
+            Require(message.StartsWith('✓') == succeeds && confirmed.HasValue == succeeds &&
+                (!succeeds || confirmed == (mode == "stop" ? Idle : Live)), $"{mode}: {message}");
+            Require(commands == (mode is "idle" or "slow" or "unchanged" or "dismissed" or "refused" ? 1 : 0) &&
+                toggles == (mode is "stop" or "newly opened" ? 1 : 0) && clicks == (mode == "newly opened" ? 1 : 0),
+                $"{mode}: {commands} idle requests, {toggles} toggles, {clicks} pointer events.");
+            if (mode is "idle" or "slow" or "unchanged")
+                Require(report.Contains("click= idle-command="), "Do not report the native request as a click.");
+        }
+        Console.WriteLine("PASS idle taskbar start, delay, no response, closing, changed foreground, duplicate prevention and stop.");
+    }
+
     private static async Task DirectPress()
     {
         // Model a surface that consumes a background click for activation or can't see a
@@ -148,6 +192,7 @@ internal static class SkydiveMicDeliveryChecks
     internal static async Task Run()
     {
         NonActivatingBar();
+        await IdleTaskbar();
         await DirectPress();
         var failures = new List<string>();
         foreach (var scenario in new[] { "dismissed", "new process", "new panel", "new taskbar" })

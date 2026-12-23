@@ -199,9 +199,9 @@ internal sealed partial class GeuttunDeckStore
             Report = line => GeuttunSkydiveLog.Append("deck", line)
         };
         var shown = observation.SkydiveAtPress!.Value;
+        var delivery = new WindowsLaunchMonitor.DeckMicDelivery(observation.SkydiveSource);
         return GeuttunSkydiveCommand.FromDeck(() => skydive.Press(shown, Valid, GeuttunSkydiveCommand.LaunchOfficial,
-            new WindowsLaunchMonitor.DeckMicDelivery(observation.SkydiveSource).Tap,
-            result => observation.SkydiveResult = result, observation.SkydiveMayStart),
+            delivery.Tap, result => observation.SkydiveResult = result, observation.SkydiveMayStart, delivery.RequestIdle),
             stop: shown.Working);
     }
 }

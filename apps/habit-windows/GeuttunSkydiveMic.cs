@@ -130,6 +130,38 @@ internal partial class WindowsLaunchMonitor
 
         internal MicTap Tap(SkydiveWindow w, Func<bool> current) => TapSkydive(w, current, this);
 
+        // The floating bar can ignore Windows input even with a verified hit. For an
+        // idle resident host, address only its own minimized taskbar control. No pointer
+        // injection, closing the bar, consent handling or second command on a timeout.
+        internal MicTap RequestIdle(SkydiveWindow w, Func<bool> current)
+        {
+            if (w is not { State: SkydiveState.Open, ProcessId: not 0, Taskbar: not 0, Bar: not 0 } ||
+                w.Handle != w.Bar || w.Taskbar == w.Bar) return MicTap.NotReady;
+            var dpi = SetThreadDpiAwarenessContext(-4);
+            try
+            {
+                if (w != ReadSkydive()) return MicTap.NotReady;
+                if (IdleSite(w) is not { } site)
+                {
+                    if (MicPoint(w) is { } point && current()) StepBehind(point, w.Bar);
+                    return MicTap.NotReady;
+                }
+                if (!IdleMicShape(SampleMic(site))) return MicTap.NotReady;
+                if (DesktopWidgetLayer.IsInputInProgress() || Held()) return MicTap.InUse;
+                if (!Route(w.Bar)) return MicTap.FocusLost;
+                if (!current() || w != ReadSkydive() || IdleSite(w) != site || !IdleMicShape(SampleMic(site)))
+                    return MicTap.NotReady;
+                if (DesktopWidgetLayer.IsInputInProgress() || Held()) return MicTap.InUse;
+                if (!Route(w.Bar)) return MicTap.FocusLost;
+                // ActivateSkydive re-reads the official package, process, idle bar and
+                // minimized control. A timed-out delivery is spent, never retried.
+                return ActivateSkydive(w) == false ? MicTap.Failed : MicTap.Sent;
+            }
+            catch (Exception e) when (e is Win32Exception or ExternalException or ArgumentException)
+            { return MicTap.Failed; }
+            finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
+        }
+
         internal MicTap? Prepare(Func<bool> current, Func<bool> busy, Func<bool> focused,
             Func<bool> activate, Action<int> wait)
         {
@@ -160,6 +192,9 @@ internal partial class WindowsLaunchMonitor
         }
     }
 
+    private static bool Held() =>
+        new[] { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(key => GetAsyncKeyState(key) < 0);
+
     private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage, int patience,
         DeckMicDelivery? deck = null)
     {
@@ -172,8 +207,6 @@ internal partial class WindowsLaunchMonitor
         MicInput up = new() { Mouse = new() { Flags = swapped ? 16u : 4u } };
         static Point? Read() => GetPhysicalCursorPos(out var point) ? point : null;
         static bool Place(Point pt) => SetPhysicalCursorPos(pt.X, pt.Y);
-        static bool Held() =>
-            new[] { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(key => GetAsyncKeyState(key) < 0);
         static uint Rest()
         {
             var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
