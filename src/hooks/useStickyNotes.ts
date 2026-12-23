@@ -61,7 +61,8 @@ const StickyNotesTagColorsLocalStateV1Schema = z.object({
     colors: z.record(z.string(), StickyNoteColorSchema),
 }).strict();
 
-const FirestoreMillisSchema = z.unknown().transform((value, ctx) => {
+// optional(): since zod 4.4 a document without the field is refused otherwise, and a memo made by an edit alone has none.
+const FirestoreMillisSchema = z.unknown().optional().transform((value, ctx) => {
     if (value === null || value === undefined) return Date.now();
     if (typeof value === 'number') return value;
     if (typeof value === 'object' && value !== null && 'toMillis' in value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
