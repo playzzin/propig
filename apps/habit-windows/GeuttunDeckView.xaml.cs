@@ -369,7 +369,9 @@ internal sealed partial class GeuttunDeckView : UserControl
         button.PreviewMouseMove += (_, e) =>
         {
             if (!button.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed ||
-                dragStart is not { } start || start.Slot != slot || !LauncherSlotShortcuts.BeyondClick(start.Point, e.GetPosition(this))) return;
+                dragStart is not { } start || start.Slot != slot || !LauncherSlotShortcuts.BeyondClick(start.Point, e.GetPosition(this),
+                    // A press of the Skydive key with the mouse still in motion is not a drag yet.
+                    mousePress?.Source.SkydiveAtDown != null ? 12 : 5)) return;
             dragStart = null;
             e.Handled = true;
             bool consumed = mousePress?.Consumed == true;
@@ -600,7 +602,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SyncFooter()
     {
-        var priority = feedbackWarning || moving != null || launching || RegistrationInProgress || SequenceProgress != null;
+        var priority = feedbackWarning || moving != null || launching || skydivePress != null || RegistrationInProgress || SequenceProgress != null;
         Footer.Visibility = Feedback.Text.Length > 0 && (priority || LayoutNotice.Visibility != Visibility.Visible)
             ? Visibility.Visible : Visibility.Collapsed;
         FitActionStatus();

@@ -9,7 +9,7 @@ $originalLocal = $env:LOCALAPPDATA
 $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath.TrimEnd('\')
 $lab = Join-Path $temp ("geuttun-preview-test-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $lab
-$mock = @{ Running = $false; FailNext = $false; Starts = @(); Damage = '' }
+$mock = @{ Running = @(); FailNext = $false; Starts = @(); Damage = '' }
 $guest = 'GeuttunDecks\guest\SHELVES-v1\library.bin'
 $profile = 'GeuttunDecks\account\xl.json'
 
@@ -26,7 +26,9 @@ function Assert-Rejection([scriptblock]$Action, [string]$Pattern) {
 # Script-scoped command doubles intercept the updater even with a working Windows installation.
 function script:Get-Process {
     param($Name, $ErrorAction)
-    if ($mock.Running) { 'fixture' }
+    foreach ($file in $mock.Running) {
+        [pscustomobject]@{ Path = if ($file) { Join-Path $env:LOCALAPPDATA "ProPig\$file" } }
+    }
 }
 function script:Start-Process {
     param($FilePath, $WorkingDirectory, $WindowStyle, [switch]$PassThru)
@@ -81,9 +83,15 @@ try {
     $hashes = @{ ExpectedCurrent = $info.CurrentSha256; ExpectedCandidate = $info.CandidateSha256 }
     Assert-Rejection { & $updater @options -Apply } '해시'
     Assert-Rejection { & $updater -StageName 'geuttun-stage-qa\..\other' -BackupName 'before-qa' } 'StageName'
-    $mock.Running = $true
-    Assert-Rejection { & $updater @options @hashes -Apply } '종료'
-    $mock.Running = $false
+    $keyHelper = 'SkydiveKey\ProPig.Habits.exe'
+    foreach ($file in 'Preview\geuttun-launcher-current\ProPig.Habits.exe','Preview\geuttun-launcher-current\ProPig.Launcher.exe',
+        'SkydiveKey\ProPig.Launcher.exe',$null) {
+        # Neither the helper next to it nor an unreadable path may hide a running app.
+        $mock.Running = @($keyHelper, $file)
+        Assert-Rejection { & $updater @options @hashes -Apply } '종료'
+    }
+    # The separate copy for MiraBox and Xeneon keys keeps running through every update below.
+    $mock.Running = @($keyHelper)
     Set-Content -LiteralPath "$candidatePath\ko\resources.dll" -Value 'different'
     Assert-Rejection { & $updater @options @hashes -Apply } '해시'
     Set-Content -LiteralPath "$candidatePath\ko\resources.dll" -Value 'new' -NoNewline

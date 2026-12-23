@@ -19,7 +19,7 @@ internal static class GeuttunDeckPressLogicChecks
         if (args is not ["--xl-press-logic" or "--xl-press-logic-child"]) return false;
         try
         {
-            if (args[0] == "--xl-press-logic") DesktopLayerChecks.RunOnFixtureDesktop("--xl-press-logic-child");
+            if (args[0] == "--xl-press-logic") DesktopLayerChecks.RunOnFixtureDesktop("--xl-press-logic-child", timeout: 90_000);
             else DesktopLayerChecks.RunSta(CheckDeck);
         }
         catch (Exception error)

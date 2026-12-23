@@ -138,7 +138,11 @@ internal sealed partial class HabitApp
         }
         finally { summon.Moving = false; }
         summon.Deck = DeckView(window);
-        if (summon.Deck is { } deck) deck.SequenceFinished += SummonSequenceFinished;
+        if (summon.Deck is { } deck)
+        {
+            deck.SequenceFinished += SummonSequenceFinished;
+            deck.SkydiveFinished += SummonSkydiveFinished;
+        }
         window.Deactivated += SummonDeactivated;
         window.KeyDown += SummonKeyDown;
         window.Closed += SummonClosed;
@@ -247,14 +251,27 @@ internal sealed partial class HabitApp
         if (xlSummon is { } summon && sender == summon.Deck) DismissSummonWhenReady(summon, sequenceFinished: true);
     }
 
+    // Milliseconds. Checks shorten it.
+    internal int SummonResultPause { get; set; } = 4000;
+
+    private async void SummonSkydiveFinished(bool worked)
+    {
+        if (xlSummon is not { } summon) return;
+        // The deck may have lost the focus meanwhile. Leave the reason of a failure readable for a moment.
+        if (!worked) await Task.Delay(SummonResultPause);
+        DismissSummonWhenReady(summon, sequenceFinished: false);
+    }
+
     private void DismissSummonWhenReady(XLSummon summon, bool sequenceFinished)
     {
         var window = summon.Window;
         window.Dispatcher.BeginInvoke(() =>
         {
-            // A sequence may activate another app. Keep the visit until its last step has finished.
+            // A sequence may activate another app. Keep the visit until its last step has finished, and a
+            // Skydive press until its result is there: hiding the deck would cancel it.
             if (xlSummon != summon || summon.Ending || !sequenceFinished && window.IsActive ||
-                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } or { ShelfBusy: true } || OwnsModalInput(window)) return;
+                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } or { IsSkydivePending: true } or { ShelfBusy: true } ||
+                OwnsModalInput(window)) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -278,6 +295,7 @@ internal sealed partial class HabitApp
         if (summon.Deck is { } deck)
         {
             deck.SequenceFinished -= SummonSequenceFinished;
+            deck.SkydiveFinished -= SummonSkydiveFinished;
             if (summon.VisitingShelf) deck.DismissShelfVisit = null;
         }
         summon.Window.Deactivated -= SummonDeactivated;

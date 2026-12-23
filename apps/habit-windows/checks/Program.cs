@@ -37,6 +37,8 @@ if (GeuttunDeckBackgroundChecks.TryRun(args)) return;
 if (GeuttunXLRemoteChecks.TryRun(args)) return;
 if (GeuttunDeckKeyLogicChecks.Run(args)) return;
 if (GeuttunDeckPressLogicChecks.Run(args)) return;
+if (GeuttunDeckSignalChecks.TryRun(args)) return;
+if (GeuttunDeckSkydiveViewChecks.TryRun(args)) return;
 if (GeuttunDeckAudioKeysChecks.Run(args)) return;
 if (GeuttunDeckActionsChecks.TryRun(args)) return;
 if (GeuttunDeckAutoProfilesChecks.TryRun(args)) return;
