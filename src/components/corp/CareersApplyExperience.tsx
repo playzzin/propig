@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   CAREER_SUPPORT_EMAIL,
@@ -13,9 +13,10 @@ import type { CorpPageDefinition } from '@/constants/corpPages';
 import { CorpGuide, GddooniReaction } from '@/components/corp/CorpGuide';
 import { useMotionPage, useQuietMotion } from './motion/Motion';
 import { ApplicationDesk } from './tour/WorkshopExtras';
-import CareersCovenantBook from './CareersCovenantBook';
+import CareersCovenantBook, { BossPledge, PledgeChecklist } from './CareersCovenantBook';
 import { CareersGames } from './CareersGames';
-import { GDDOONI_JOBS, JOB_TO_TRACK, rememberBoardReturn, type GddooniJob, type GddooniJobId } from './careersGddooni';
+import { GirlfriendDocuments, GirlfriendInterview, type GirlfriendOutcome } from './CareersGirlfriendInterview';
+import { GDDOONI_JOBS, JOB_TO_TRACK, JOB_COVENANTS, rememberBoardReturn, type GddooniJob, type GddooniJobId } from './careersGddooni';
 import styles from './CareersApply.module.css';
 
 interface CareersApplyExperienceProps {
@@ -43,13 +44,28 @@ const MOODS: Record<Mood, { image: string; label: string; line: string }> = {
   send: { image: img('apply-send'), label: '배달 출발', line: '이메일 앱으로 전력 질주! 거기서 직접 보내 주셔야 도착해요.' },
 };
 
-const steps = [
+type StepKey = 'job' | 'interview' | 'docs' | 'covenant' | 'fate' | 'pledge' | 'form';
+
+const STEPS: { key: StepKey; icon: string; label: string }[] = [
   { key: 'job', icon: '📌', label: '공고 고르기' },
+  { key: 'covenant', icon: '📜', label: '채용 전 각서' },
   { key: 'fate', icon: '🎰', label: '입사 운명 뽑기' },
-  { key: 'form', icon: '✍️', label: '각서와 지원서' },
-] as const;
-type StepKey = typeof steps[number]['key'];
-const formIndex = steps.length - 1;
+  { key: 'pledge', icon: '✅', label: '각오 체크' },
+  { key: 'form', icon: '✍️', label: '지원서 작성' },
+];
+
+/** 1차 면접에서 프리패스를 받으면 모의 서류부터 각오 체크까지 면제된다. */
+const GF_STEPS: { key: StepKey; icon: string; label: string }[] = [
+  { key: 'job', icon: '📌', label: '공고 고르기' },
+  { key: 'interview', icon: '💘', label: '1차 면접' },
+  { key: 'docs', icon: '📑', label: '서류 20종' },
+  { key: 'covenant', icon: '📜', label: '그뚠이 연애법' },
+  ...STEPS.slice(2),
+];
+
+const EXEMPT_ON_PASS: StepKey[] = ['docs', 'covenant', 'fate', 'pledge'];
+const stepsFor = (id: GddooniJobId) => id === 'girlfriend' ? GF_STEPS : STEPS;
+const stepFromHash = (hash: string) => hash === '#fate' ? 'fate' : hash === '#covenant' ? 'covenant' : undefined;
 
 const EMPTY_DRAFT: CareerApplicationDraft = {
   trackId: 'product',
@@ -215,7 +231,9 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
   const [jobId, setJobId] = useState<GddooniJobId>('rookie');
   const draft = useMemo(() => drafts[jobId] ?? { ...EMPTY_DRAFT, trackId: JOB_TO_TRACK[jobId] }, [drafts, jobId]);
   const otherJobs = GDDOONI_JOBS.filter(({ id }) => id !== jobId && drafts[id]);
+  const [covenantProgress, setCovenantProgress] = useState({ agreed: 0, total: 0 });
   const job = findJob(jobId) ?? (GDDOONI_JOBS[0] as GddooniJob);
+  const covenant = JOB_COVENANTS[job.id];
   const page = useMotionPage();
   const reduced = useQuietMotion();
   const [skippedFrom, setSkippedFrom] = useState<number>();
@@ -223,6 +241,13 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
   const [maxStep, setMaxStep] = useState(0);
   const [summary, setSummary] = useState('');
   const [attached, setAttached] = useState('');
+  const [pledgeReady, setPledgeReady] = useState(false);
+  const [gfOutcome, setGfOutcome] = useState<GirlfriendOutcome>(null);
+  const [docsDone, setDocsDone] = useState(false);
+
+  const handleCovenantProgress = useCallback((agreed: number, total: number) => {
+    setCovenantProgress((current) => (current.agreed === agreed && current.total === total ? current : { agreed, total }));
+  }, []);
 
   useEffect(() => {
     window.addEventListener('popstate', rememberBoardReturn);
@@ -232,15 +257,16 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
       const trackParam = params.get('track') ?? params.get('position');
       const trackJob = isCareerTrackId(trackParam) ? findJob(TRACK_TO_JOB[trackParam]) : undefined;
       const stored = readDrafts();
-      const enterDraw = ['#covenant', '#fate'].includes(window.location.hash);
-      const nextJob = linkedJob ?? trackJob ?? (enterDraw ? undefined : stored.recent) ?? GDDOONI_JOBS[0];
+      const linkedStep = stepFromHash(window.location.hash);
+      const nextJob = linkedJob ?? trackJob ?? (linkedStep ? undefined : stored.recent) ?? GDDOONI_JOBS[0];
       setDrafts(stored.drafts);
       setStorageUnavailable(stored.unavailable);
       setReady(true);
       setJobId(nextJob.id);
-      if (linkedJob || enterDraw) {
-        setStep(1);
-        setMaxStep(1);
+      if (linkedJob || linkedStep) {
+        const start = linkedStep ? stepsFor(nextJob.id).findIndex(({ key }) => key === linkedStep) : 1;
+        setStep(start);
+        setMaxStep(start);
         frameId = window.requestAnimationFrame(focusStep);
       }
     });
@@ -279,13 +305,42 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
   const mood: Mood = status === 'email' ? 'send' : progress === 100 ? 'stamp' : storyReady ? 'wow' : typedAnything ? 'read' : 'desk';
   const moodInfo = MOODS[mood];
   const jobLine = `${job.title} · ${activeTrack.label} 분야를 선택했어요. 다른 공고도 눌러 보세요.`;
+  const covenantDone = covenantProgress.total > 0 && covenantProgress.agreed === covenantProgress.total;
+  const isGirlfriend = job.id === 'girlfriend';
+  const steps = stepsFor(job.id);
+  const currentStep = steps[step]?.key ?? 'job';
+  const fateIndex = steps.findIndex(({ key }) => key === 'fate');
+
+  useEffect(() => {
+    let frameId: number;
+    const followLink = () => {
+      const linked = stepFromHash(window.location.hash);
+      if (!linked) return;
+      const target = steps.findIndex(({ key }) => key === linked);
+      setSkippedFrom(undefined);
+      setStep(target);
+      setMaxStep((previous) => Math.max(previous, target));
+      frameId = window.requestAnimationFrame(focusStep);
+    };
+    window.addEventListener('hashchange', followLink);
+    return () => {
+      window.removeEventListener('hashchange', followLink);
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [steps]);
 
   const selectJob = (next: GddooniJobId) => {
     if (next === jobId) return;
-    setMaxStep(step);
+    const inGame = currentStep === 'fate';
+    const target = inGame ? stepsFor(next).findIndex(({ key }) => key === 'fate') : 0;
+    setStep(target);
+    setMaxStep(target);
     setSkippedFrom(undefined);
+    setGfOutcome(null);
+    setDocsDone(false);
     setSummary('');
     setAttached('');
+    setPledgeReady(false);
     setConsent(false);
     setErrors({});
     setJobId(next);
@@ -293,6 +348,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
     url.searchParams.delete('track');
     url.searchParams.delete('position');
     url.searchParams.set('job', next);
+    url.hash = inGame ? 'fate' : '';
     window.history.replaceState(window.history.state, '', url);
     setStatus('idle');
   };
@@ -367,15 +423,36 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
     'clear-error': '화면에서 지웠지만 브라우저에 저장된 초안은 지우지 못했습니다.',
   };
   const saveState = draftStatus[jobId] ?? (storageUnavailable ? 'unsaved' : drafts[jobId] ? 'restored' : null);
-  const currentStep = steps[step]?.key ?? 'job';
+
+  const freePass = isGirlfriend && gfOutcome === 'pass';
+  const exempt = (key: StepKey) => freePass && EXEMPT_ON_PASS.includes(key);
   const stepComplete: Record<StepKey, boolean> = {
-    job: true, fate: Boolean(summary), form: status === 'email',
+    job: true,
+    interview: gfOutcome !== null,
+    docs: docsDone || exempt('docs'),
+    covenant: covenantDone || exempt('covenant'),
+    fate: Boolean(summary) || exempt('fate'),
+    pledge: pledgeReady || exempt('pledge'),
+    form: status === 'email',
   };
-  const previousIndex = currentStep === 'form' ? skippedFrom ?? 1 : step - 1;
+  const gated = !exempt(currentStep) && (
+    (currentStep === 'interview' && gfOutcome === null)
+    || (currentStep === 'docs' && !docsDone)
+    || (currentStep === 'fate' && !summary)
+    || (currentStep === 'pledge' && !pledgeReady)
+  );
+  const formIndex = steps.findIndex((item) => item.key === 'form');
+  const nextIndex = currentStep === 'interview' && freePass ? formIndex : step + 1;
+  const previousIndex = currentStep === 'form'
+    ? skippedFrom ?? (freePass ? steps.findIndex(({ key }) => key === 'interview') : step - 1)
+    : step - 1;
   const goStep = (next: number) => {
     const target = Math.max(0, Math.min(steps.length - 1, next));
+    if (target !== step && stepFromHash(window.location.hash)) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
     if (target !== step) setSkippedFrom(target === formIndex && step < formIndex - 1 ? step : undefined);
-    if (target === formIndex && step === 1 && summary && attached !== summary) {
+    if (target === formIndex && summary && attached !== summary) {
       updateDraft('fateLine', summary);
       setAttached(summary);
     }
@@ -383,13 +460,19 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
     setMaxStep((current) => Math.max(current, target));
     window.requestAnimationFrame(focusStep);
   };
-  const stepCopy: Record<StepKey, { title: string; desc: string; line: string; mood: Mood }> = {
-    job: { title: '어느 공고에 지원하나요?', desc: '공고를 고르면 그뚠 사장이 운명의 기계 세 대를 꺼내요.', line: jobLine, mood: 'desk' },
-    fate: { title: '입사 운명 뽑기', desc: '세 대를 한 번에 돌리고, 맘에 안 드는 결과만 바꿔 보세요.', line: '', mood: 'wow' },
-    form: { title: job.title + ' 지원서 작성', desc: '경험과 지원 이유를 각각 30자 이상 적고 이메일 앱에서 직접 보내 주세요.', line: moodInfo.line, mood },
+  const stepCopy: Record<StepKey, { title: string; desc: string; line: string; mood: Mood; gateHint?: string }> = {
+    job: { title: '어느 공고에 지원하나요?', desc: '공고를 고르고 다음을 눌러 주세요. 각서와 게임은 재미로만 즐기세요.', line: jobLine, mood: 'desk' },
+    interview: { title: '그뚠이 사장의 1차 면접', desc: '질문은 하나뿐입니다. 사진 한 장으로 프리패스에 도전하거나 모의 서류 20종을 만나 보세요.', line: freePass ? '(기절했다 깨어남) …합격입니다. 바로 지원서로 모실게요.' : gfOutcome === 'plain' ? '솔직함 +100점. 대신 서류는 20종입니다.' : '솔직히… 이쁘십니까? 대답은 둘 중 하나만!', mood: freePass ? 'wow' : gfOutcome === 'plain' ? 'read' : 'desk', gateHint: '면접 질문에 답해야 넘어갈 수 있어요' },
+    docs: { title: '서류 전형 · 20종', desc: '재산·소득·종부세·통장 6개월·보증인까지. 실제로 받지는 않으니 버튼만 눌러 주세요.', line: docsDone ? '20종을 다… 내셨다고요? 감동입니다(돋보기 내려놓음).' : '종부세 납부내역은요? 보증인은 두 분이고요? (깐깐)', mood: docsDone ? 'wow' : 'read', gateHint: '모의 서류를 체크하거나 건너뛸 수 있어요' },
+    covenant: { title: `${covenant.title}에 서명하기`, desc: '조항을 누르면 도장이 찍혀요. 서명 없이 다음을 눌러도 돼요.', line: covenantDone ? '전 조항 서명! 이 정도면 이미 가족입니다.' : '각서는 꼼꼼히… 저도 돋보기로 읽었어요.', mood: covenantDone ? 'wow' : 'read' },
+    fate: { title: '입사 운명 뽑기', desc: '세 대를 한 번에 돌리고, 맘에 안 드는 결과만 바꿔 보세요.', line: '', mood: 'wow', gateHint: '한 번에 돌리거나 건너뛸 수 있어요' },
+    pledge: { title: '각오 체크리스트', desc: '마지막 관문입니다. 다섯 가지 각오를 모두 체크하면 지원서가 열려요.', line: pledgeReady ? '각오 지수 100%! 도장 꺼내 놓을게요.' : '각오… 되셨죠? 하나씩 체크해 주세요.', mood: pledgeReady ? 'stamp' : 'read', gateHint: '각오를 체크하거나 건너뛸 수 있어요' },
+    form: { title: `${job.title} 지원서 작성`, desc: freePass ? '프리패스 체험 끝! 새 역할 제안은 이메일 앱에서 직접 보내 주세요.' : '경험과 지원 이유를 각각 30자 이상 적고 이메일 앱에서 직접 보내 주세요.', line: moodInfo.line, mood },
   };
   const copy = stepCopy[currentStep];
   const sideMood: Mood = copy.mood;
+  // Only the desk and the next reading pose can appear at the job picker.
+  // Leave the remaining expressions for the rehearsal or the form itself.
   const portraits: Mood[] = currentStep === 'job' ? ['desk', 'read'] : Object.keys(MOODS) as Mood[];
 
   return (
@@ -414,7 +497,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
             </h1>
             <p className={styles.lead}>
               운영·콘텐츠·제품 분야의 인재풀 지원과 새 역할 제안을 받아요.
-              게임은 선택이에요. 지원서는 <b>이메일 앱에서 직접 보내 주세요.</b>
+              각서와 게임은 선택이에요. 지원서는 <b>이메일 앱에서 직접 보내 주세요.</b>
             </p>
             {currentStep === 'job' && <ApplicationAddress />}
           </div>
@@ -442,9 +525,10 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
                   disabled={!ready || index > maxStep}
                   aria-current={index === step ? 'step' : undefined}
                   data-done={(stepComplete[item.key] && index !== step) || undefined}
+                  data-exempt={(exempt(item.key) && index !== step) || undefined}
                 >
                   <b>{stepComplete[item.key] && index !== step ? '✓' : item.icon}</b>
-                  <span><small>{`STEP ${String(index + 1).padStart(2, '0')}`}</small>{item.label}</span>
+                  <span><small>{exempt(item.key) ? '면제' : `STEP ${String(index + 1).padStart(2, '0')}`}</small>{item.label}</span>
                 </button>
               </li>
             ))}
@@ -455,7 +539,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
         <div id="apply-wizard" className={styles.wizard}>
           <section className={styles.stage} aria-labelledby="apply-step-title" data-step={currentStep}>
             <header className={styles.stageHead}>
-              <span>STEP {String(step + 1).padStart(2, '0')} / {String(steps.length).padStart(2, '0')}</span>
+              <span>STEP {String(step + 1).padStart(2, '0')} / {String(steps.length).padStart(2, '0')}{exempt(currentStep) ? ' · 프리패스로 면제된 단계 (구경만 하셔도 돼요)' : ''}</span>
               <h2 id="apply-step-title" tabIndex={-1}>{steps[step]?.icon} {copy.title}</h2>
               <p className={styles.currentJob}>{job.title} · {activeTrack.label}{step > 0 && step < formIndex ? ' · 패러디 체험' : ''}</p>
               <p>{copy.desc}</p>
@@ -494,16 +578,35 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
                 </div>
               </div>
 
-              {maxStep >= 1 && (
+              {isGirlfriend ? (
+                <>
+                  <div className={styles.stagePanel} hidden={currentStep !== 'interview'}>
+                    <GirlfriendInterview reduced={reduced} onOutcome={setGfOutcome} />
+                  </div>
+                  <div className={styles.stagePanel} hidden={currentStep !== 'docs'}>
+                    <GirlfriendDocuments onDoneChange={setDocsDone} />
+                  </div>
+                </>
+              ) : null}
+
+              <div id="covenant" className={styles.stagePanel} hidden={currentStep !== 'covenant'}>
+                <CareersCovenantBook key={job.id} covenant={covenant} onProgress={handleCovenantProgress} />
+              </div>
+
+              {maxStep >= fateIndex && (
                 <div className={styles.stagePanel} hidden={currentStep !== 'fate'}>
                   <CareersGames key={jobId} job={jobId} reduced={reduced} chooseJob={selectJob}
-                    onReady={setSummary} apply={() => goStep(formIndex)} />
+                    onReady={setSummary} apply={() => goStep(nextIndex)} />
                   {currentStep === 'fate' && <ApplicationDesk job={job.title} compact finished={false} />}
                 </div>
               )}
 
+              <div className={styles.stagePanel} hidden={currentStep !== 'pledge'}>
+                <PledgeChecklist key={jobId} onReadyChange={setPledgeReady} />
+              </div>
+
               <div className={styles.stagePanel} hidden={currentStep !== 'form'}>
-                <CareersCovenantBook key={job.id} job={job.id} />
+                <BossPledge key={job.id} job={job.id} />
             <form className={styles.clipboard} noValidate onSubmit={handleSubmit}>
               <span className={styles.clip} aria-hidden="true" />
               <div className={styles.paper}>
@@ -573,7 +676,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
 
                 <fieldset className={styles.block}>
                   <legend><b>03</b>이메일 초안 준비</legend>
-                  <p className={styles.blockNote}>각서와 사진은 보내지 않아요. 이메일 앱에서 내용을 확인하고 직접 전송해 주세요.</p>
+                  <p className={styles.blockNote}>면접 사진, 모의 서류, 각서와 각오 체크는 메일에 포함되지 않아요.</p>
                   {draft.fateLine !== undefined && (summary || draft.fateLine) && (
                     <div className={styles.field}>
                       <label htmlFor="career-fate">운명 뽑기 한 줄 <small>선택 · 지우면 메일에서 빠져요</small></label>
@@ -620,13 +723,18 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
 
             <div className={styles.wizardNav} data-motion-scene>
               <button type="button" className={styles.prev} onClick={() => goStep(previousIndex)} disabled={step === 0}>← 이전</button>
-              {step === 0 && (
-                <button type="button" className={styles.next} onClick={() => goStep(1)} disabled={!ready}>
-                  다음 · 입사 운명 뽑기 →
-                </button>
+              {step < steps.length - 1 ? (
+                <div className={styles.nextWrap}>
+                  {gated ? <span className={styles.gateHint}>{copy.gateHint}</span> : null}
+                  {gated && currentStep !== 'interview' ? <button type="button" className={styles.skip} onClick={() => goStep(step + 1)}>건너뛰기</button> : null}
+                  {freePass && exempt(currentStep) ? <button type="button" className={styles.skip} onClick={() => goStep(formIndex)}>지원서로 바로 가기</button> : null}
+                  <button type="button" className={styles.next} onClick={() => goStep(nextIndex)} disabled={!ready || gated}>
+                    {currentStep === 'interview' && freePass ? '프리패스 · ✍️ 지원서로 바로 →' : `다음 · ${steps[step + 1]?.icon} ${steps[step + 1]?.label} →`}
+                  </button>
+                </div>
+              ) : (
+                <span className={styles.gateHint}>메일이 열리지 않으면 {CAREER_SUPPORT_EMAIL}로 직접 보내 주세요.</span>
               )}
-              {step === 1 && <button type="button" className={styles.skip} onClick={() => goStep(formIndex)}>지원서로 이동 →</button>}
-              {step === formIndex && <span className={styles.gateHint}>메일이 열리지 않으면 {CAREER_SUPPORT_EMAIL}로 직접 보내 주세요.</span>}
             </div>
           </section>
 
@@ -649,7 +757,25 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
                 <li>근무: {job.hours}</li>
                 <li>관련 분야: {activeTrack.label}</li>
               </ul>
+              <p className={styles.noteCovenant} data-done={covenantDone || undefined}>
+                {covenant.gavel} {covenant.title} {covenantProgress.agreed}/{covenantProgress.total}조 {covenantDone ? '서명 완료!' : '서명 중'}
+              </p>
             </div>
+
+            {freePass ? (
+              <div className={styles.note} data-tone="record">
+                <p className={styles.noteKicker}>1차 면접 결과</p>
+                <strong>💘 프리패스 합격</strong>
+                <p>서류·연애법·게임·각오 전부 면제</p>
+              </div>
+            ) : null}
+
+            {summary && currentStep !== 'form' ? (
+              <div className={styles.note} data-tone="record">
+                <p className={styles.noteKicker}>오늘의 채용 기록</p>
+                <p>{summary}</p>
+              </div>
+            ) : null}
 
             {currentStep === 'form' ? (
               <div className={styles.note} data-tone="yellow">
