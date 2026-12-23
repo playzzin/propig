@@ -25,6 +25,7 @@ internal sealed partial class QuickLauncherView
         for (int i = 0; i < options.Length; i++)
         {
             var (label, size) = options[i];
+            if (i == 2) label += " · 터치";
             var key = "QuickLauncherSize-"+PresetKey(i);
             var action = ProPigWindow.WidgetSizePresetCommand;
             bool on = SelectedSize(host,size);
@@ -34,6 +35,7 @@ internal sealed partial class QuickLauncherView
                 action.Execute(size,host);
                 if (showingConfiguration) DrawConfiguration(draft(),"창 크기를 ‘"+label+"’로 바꿨습니다.",key);
             }, on);
+            button.MinHeight = 35;
             button.Margin = new Thickness(2);
             button.MinWidth = 48;
             button.IsEnabled = action.CanExecute(size,host);

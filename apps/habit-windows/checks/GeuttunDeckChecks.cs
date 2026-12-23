@@ -60,7 +60,7 @@ internal static class GeuttunDeckChecks
             "A previously closed migrated window must stay closed on the next launch.");
         var device = Guid.NewGuid().ToString("N");
         foreach (var target in new[] { $"press/{device}/23/0", $"press-n4/{device}/23/0", "dock/mira-controls" })
-            Require(PcWidgetWindows.FromCommandLine(["propig-widgets:" + target]) == null, "Retired hardware actions are never activated.");
+            Require(PcWidgetWindows.ParseTarget(["propig-widgets:" + target]) == null, "Retired hardware actions are never activated.");
         var snapshot = new PcMiraBox(1, 1, 1, 1, [], true, 1);
         var previous = new PcSnapshot(1, 1, new(1, null, null, null, null, null, null, [], null), null, null, snapshot) { MiraboxN4 = snapshot };
         Require(previous.ForSharing(null, new(true, true, true)) is { Mirabox: null, MiraboxN4: null, SharedItems.Mirabox: false },
@@ -72,7 +72,7 @@ internal static class GeuttunDeckChecks
         var path = Path.Combine(root, "cleanup");
         GeuttunDeckStore Saved(string? id, GeuttunDeckKind model)
         {
-            var deck = new GeuttunDeckStore(path, id, model);
+            var deck = new GeuttunDeckStore(path, id, model, widgetCatalog: LegacyWidgetFixtures.Catalog);
             deck.AddPage("저장한 페이지");
             return deck;
         }
@@ -104,9 +104,9 @@ internal static class GeuttunDeckChecks
 
     private static void CheckModel(string root)
     {
-        var xl = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
-        var user = new GeuttunDeckStore(root, "guest", GeuttunDeckKind.XL);
-        var user2 = new GeuttunDeckStore(root, "a/b", GeuttunDeckKind.XL);
+        var xl = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
+        var user = new GeuttunDeckStore(root, "guest", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
+        var user2 = new GeuttunDeckStore(root, "a/b", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         Require(xl.Capacity == 32 && new[] {xl.FilePath, user.FilePath, user2.FilePath}.Distinct().Count() == 3,
             "Size and storage are model- and owner-specific, including a user named guest.");
         GeuttunDeckPage Active(GeuttunDeckState s) => s.Pages.Single(p => p.Id == s.ActivePageId);
@@ -116,7 +116,7 @@ internal static class GeuttunDeckChecks
         var page = Active(xl.AddPage("작업"));
         Require(page.Id != home && page.Keys.Count == 0, "New pages start empty and active.");
         xl.SetKey(page.Id, 20, key, null);
-        var saved = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL);
+        var saved = new GeuttunDeckStore(root, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         var binding = Active(saved.Read()).Keys[20];
         Require(binding.Title == key.Title && binding.Color == "#125A6C", "Title and chosen color survive restart.");
         Require(saved.Run(page.Id, 20, () => true, id => opened = id, binding) == "" && opened == "system",
@@ -185,11 +185,11 @@ internal static class GeuttunDeckChecks
             encoder.Frames.Add(BitmapFrame.Create(source));
             using (var stream = File.Create(path)) encoder.Save(stream);
             var encoded = GeuttunDeckArtwork.Import(path);
-            var xl = new GeuttunDeckStore(root, "artwork", GeuttunDeckKind.XL);
+            var xl = new GeuttunDeckStore(root, "artwork", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var id = xl.Read().ActivePageId;
             xl.SetKey(id, 5, new("그림", "widget", "system", "#123456", "grid", encoded));
             File.Delete(path);
-            var persisted = new GeuttunDeckStore(root, "artwork", GeuttunDeckKind.XL).Read();
+            var persisted = new GeuttunDeckStore(root, "artwork", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog).Read();
             var rendered = GeuttunDeckArtwork.Preview(persisted.Pages.Single(p => p.Id == id).Keys[5].Image);
             Require(rendered is { PixelWidth: 96, PixelHeight: 48 }, "An embedded scaled thumbnail renders without the selected source.");
         }

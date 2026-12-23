@@ -117,17 +117,17 @@ internal static class PcAiStatusLine
             if (!held) return "다른 설정 변경을 마친 뒤 다시 연결해 주세요.";
             if (!remove)
             {
-                if (!IsRegularPath(dataDirectory) || !File.Exists(bundledScript)) return "ProPig 상태줄 도구를 준비할 수 없습니다.";
+                if (!IsRegularPath(dataDirectory) || !File.Exists(bundledScript)) return "그뚠뎃 상태줄 도구를 준비할 수 없습니다.";
                 Directory.CreateDirectory(dataDirectory);
                 var scriptPath = Path.Combine(dataDirectory, ScriptName);
-                if (!IsRegularPath(scriptPath)) return "ProPig 상태줄 도구 경로를 확인해 주세요.";
+                if (!IsRegularPath(scriptPath)) return "그뚠뎃 상태줄 도구 경로를 확인해 주세요.";
                 if (!InstallReceiver(scriptPath, bundledScript, existingOnly: false))
                     return "도구 경로에 다른 파일이 있습니다. 기존 파일을 유지했습니다.\n" + scriptPath;
             }
             if (!IsRegularPath(settings)) return "이 CLI 설정은 연결된 파일입니다. 설정을 직접 관리해 주세요." + manual;
             using var handle = OpenExisting(settings);
             var original = Contents(handle);
-            if (original == null && remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
+            if (original == null && remove) return $"{display}에 등록된 그뚠뎃 상태줄이 없습니다.";
             var source = original ?? "{}"u8.ToArray();
             var bom = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
             using var parsed = JsonDocument.Parse(source.AsMemory(bom), DocumentOptions);
@@ -168,7 +168,7 @@ internal static class PcAiStatusLine
                     return $"{display} 상태줄이 이미 연결되어 있습니다. 다음 CLI 상태줄 갱신 때 사용량을 받습니다.";
                 }
             }
-            else if (remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
+            else if (remove) return $"{display}에 등록된 그뚠뎃 상태줄이 없습니다.";
 
             updated ??= Edit(source, bom, entry, remove);
             using var check = JsonDocument.Parse(updated.AsMemory(bom), DocumentOptions);
@@ -186,7 +186,7 @@ internal static class PcAiStatusLine
                     // An in-flight relay must not recreate the receipt after disconnection.
                     var receipt = Path.Combine(dataDirectory, provider + ".json");
                     if (IsRegularPath(receipt) && File.Exists(receipt)) File.Delete(receipt);
-                    return $"{display}의 ProPig 상태줄 연결을 해제했습니다.";
+                    return $"{display}의 그뚠뎃 상태줄 연결을 해제했습니다.";
                 }
                 MarkWaiting(provider, dataDirectory);
             }

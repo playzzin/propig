@@ -1,0 +1,94 @@
+.player {
+  --highlight: #ffdc62;
+  flex: 0 0 min(42%, 340px);
+  min-width: 218px;
+  max-width: 100%;
+  color: #fff;
+}
+
+.actions,
+.track {
+  display: flex;
+  align-items: center;
+}
+
+.track button,
+.actions button {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.track button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+
+.track button::before,
+.track i {
+  position: absolute;
+  inset: 10px 2px;
+  background: #ffffff38;
+  border-radius: 6px;
+  content: '';
+}
+
+.track [aria-pressed="true"]::before {
+  background: var(--highlight);
+}
+
+.track [aria-pressed="true"]:has(i)::before {
+  background: #ffdc6270;
+}
+
+.track i {
+  background: var(--highlight);
+  transform-origin: left;
+  animation: progress linear both;
+}
+
+.actions {
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.actions span {
+  margin-right: auto;
+  padding-left: 2px;
+  color: #c0cce1;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.actions b {
+  color: var(--highlight);
+  font-size: 18px;
+}
+
+.actions button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #ffffff12;
+}
+
+.actions svg { width: 18px; height: 18px; }
+.actions button:hover { background: #ffffff29; }
+.track button:hover::before { background: #fff; }
+.actions button:active { background: #ffffff45; }
+.player button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 1px; }
+
+@container (max-width: 560px) {
+  .player { flex-basis: auto; width: 100%; min-width: 0; }
+}
+
+@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }

@@ -66,7 +66,7 @@ internal sealed class WidgetAppearanceCopyPanel : Expander
                 var option = new CheckBox { Content = row.Name + (row.IsOpen ? " · 열림" : ""), IsChecked = selected.Contains(row.Id),
                     MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
                 option.SetResourceReference(StyleProperty, "HabitOption");
-                AutomationProperties.SetAutomationId(option, WidgetEntry.Listed.Any(entry => entry.Id == row.Id)
+                AutomationProperties.SetAutomationId(option, WidgetEntry.ById(row.Id)?.Id == row.Id
                     ? "WidgetCopyTarget-" + row.Id : $"WidgetCopyTargetMemo{boxes.Count}");
                 boxes.Add(row, option);
                 option.Checked += (_, _) => Count();

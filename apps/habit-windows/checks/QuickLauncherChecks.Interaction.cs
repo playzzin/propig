@@ -79,6 +79,14 @@ internal static partial class QuickLauncherChecks
                 var options = Manager(view,"QuickLauncherCharacterAdd");
                 Click(Find<ButtonBase>(options,"QuickLauncherCharacterAdd"));
                 var form=Manager(view,"QuickLauncherInput");
+                foreach (var action in new[] { "Files", "Web", "Folder", "PasteHere" })
+                {
+                    var source = Find<Button>(form, "QuickLauncher" + action);
+                    Check(source.IsVisible && source.IsEnabled && source.ActualHeight >= 40, "Touch add action " + action);
+                }
+                if (layout == "square") GeuttunDeckEditorFlowChecks.Capture((FrameworkElement)form.Content, "launcher-quick-add.png");
+                Click(Find<Button>(form, "QuickLauncherWeb"));
+                Check(Find<TextBox>(form,"QuickLauncherInput").IsKeyboardFocusWithin, "Web entry focuses the address.");
                 Check(!B("QuickLauncherPageNext").IsEnabled && Shows("QuickLauncherRun-"+ids[3]),"Starting a next-slot draft does not navigate.");
                 Click(Find<ButtonBase>(form,"QuickLauncherCancel"));Pump();
                 Check(before.SequenceEqual(File.ReadAllBytes(store.FilePath))&&!B("QuickLauncherPageNext").IsEnabled,"Cancel leaves the data and page unchanged.");

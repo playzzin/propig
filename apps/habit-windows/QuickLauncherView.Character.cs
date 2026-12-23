@@ -17,20 +17,6 @@ internal sealed partial class QuickLauncherView
             return row;
         }
 
-        // Keep registration and management beside the character, off the desktop surface.
-        var actions = Row(2);
-        actions.Margin = new Thickness(-2, 5, -2, 0);
-        int? slot = FirstFreeInView();
-        var add = option("＋ 바로가기 추가", "QuickLauncherCharacterAdd",
-            slot is int index ? $"{index + 1}번 빈칸에 바로가기 추가 (Ctrl+N)" : "모든 칸을 사용하고 있어요. 기존 그룹에 추가하거나 한 칸을 비워 주세요.",
-            () => { if (Position() is { } at) OpenFirstEmpty(at); }, false);
-        add.IsEnabled = slot.HasValue;
-        ToolTipService.SetShowOnDisabled(add, true);
-        actions.Children.Add(add);
-        Button? manage = null;
-        manage = option("런처 관리  ▾", "QuickLauncherCharacterMenu", "배치 편집, 바로가기와 창 관리",
-            () => ShowDockMenu(opener: manage), false);
-        actions.Children.Add(manage);
         heading("이 프로필의 그뚠이");
         var poses = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Mascots)
@@ -39,29 +25,12 @@ internal sealed partial class QuickLauncherView
             bool selected = appearance.Mascot == id;
             var pick = option(label, key, id == "none" ? "캐릭터 숨기기" : label + " 캐릭터 선택",
                 () => { if (!selected) SetAppearance(appearance with { Mascot = id }, key); }, selected);
-            var face = new StackPanel();
-            var portrait = QuickLauncherCompanion.Portrait(id);
-            if (portrait != null)
-            {
-                var image = new Image { Source = portrait, Width = 55, Height = 46, Stretch = Stretch.Uniform };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-                face.Children.Add(image);
-            }
-            else
-            {
-                var glyph = GlyphLabel(id == "none" ? "\uED1A" : "\uE77B", 22);
-                glyph.Height = 46;
-                glyph.Foreground = Colors.SheetDim;
-                face.Children.Add(glyph);
-            }
-            var caption = Label((selected ? "✓ " : "") + label, 11);
-            caption.HorizontalAlignment = HorizontalAlignment.Center;
-            caption.Margin = new(0, 3, 0, 1);
-            face.Children.Add(caption);
-            pick.Content = face;
+            pick.Content = QuickLauncherCompanion.PoseChoice(id, Label((selected ? "✓ " : "") + label, 11), Colors.SheetDim);
             poses.Children.Add(pick);
         }
 
+        Row(1).Children.Add(option("상태 표시 · 자동 표정", "LauncherIndicators","앱 상태와 그뚠이 반응 설정", ShowActivitySettings,false));
+        Row(1).Children.Add(option("개인정보 보호", "LauncherPrivacy","이 앱의 창을 모두 가립니다. Ctrl+Alt+Shift+P", DuoPrivacy.Current.Hide,false));
         heading("테마");
         var themes = Row(3);
         foreach (var (id, label) in QuickLauncherSkins.Themes)

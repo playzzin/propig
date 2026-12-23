@@ -164,7 +164,7 @@ internal static class WidgetInteractionChecks
                 // WM_HOTKEY handling and collision behavior use a fixture key while the installed app owns F11.
                 WidgetVisibilityHotkey FixtureHotkey(Action toggle) => new(toggle, key: 0x87);
                 using var blocker = phase == "restore" ? FixtureHotkey(() => { }) : null;
-                var controller = new HabitApp(profile, createVisibilityHotkey: FixtureHotkey);
+                var controller = new HabitApp(profile, createVisibilityHotkey: FixtureHotkey, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: phase != "exercise");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -454,7 +454,7 @@ internal static class WidgetInteractionChecks
             system.WindowState == WindowState.Minimized && controller.ThemeResources.EffectiveAccent == "rose",
             $"Appearance must preserve folded and minimized windows (clock folded {clock.IsWidgetCollapsed}, bounds {storedBounds} to {clock.WidgetBounds}, pin {clock.Topmost}, pass-through {PassesClicks(clock)}, system {system.WindowState}, accent {controller.ThemeResources.EffectiveAccent}).");
         var foreground = GetFocus();
-        var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "ProPig Google 로그인"));
+        var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "Google로 로그인"));
         Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
             !controller.GroupVisibilityAction().Label.Contains("사용 중"), "The default shortcut must register and appear in the tray label.");
         SendMessage(receiver, 0x0312, 1, 0);
@@ -506,7 +506,7 @@ internal static class WidgetInteractionChecks
     private static async Task Idle(Application app) => await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
     private static ProPigWindow Settings(Application app) => app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "위젯 설정");
     private static ProPigWindow Widget(Application app, string id) => app.Windows.OfType<ProPigWindow>().Single(window => window.Title == Title(id));
-    private static string Title(string id) => $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯";
+    private static string Title(string id) => WidgetEntry.ById(id)!.WidgetTitle;
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
     private static nint Handle(Window window) => new WindowInteropHelper(window).Handle;
     private static nint NativeHit(Point point) => WindowFromPoint(new((int)point.X, (int)point.Y));

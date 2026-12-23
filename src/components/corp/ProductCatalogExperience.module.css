@@ -1,0 +1,74 @@
+.intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 22px;
+  width: min(100%, 1528px);
+  margin: 0 auto;
+  padding: 30px 24px 22px;
+  color: #f7faff;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.copy { grid-column: 2; }
+.intro h1 {
+  margin: 0;
+  color: #ffd580;
+  font-size: clamp(30px, 3.4vw, 44px);
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -.055em;
+}
+.intro h1 span { color: #fff; }
+.copy p {
+  margin: 8px 0 0;
+  color: #ccdbee;
+  font-size: clamp(14px, 1.3vw, 16px);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.greeting { grid-column: 1; grid-row: 1; }
+.actions { display: flex; gap: 10px; }
+.actions a {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 17px;
+  border: 1px solid #59708d;
+  border-radius: 12px;
+  color: #ecf4ff;
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+  transition: background-color .2s ease, border-color .2s ease;
+}
+.actions a:first-child { background-color: #ffd580; border-color: #ffd580; color: #1d180d; }
+.actions a:first-child:hover { background-color: #ffe2a9; }
+.actions a:last-child:hover { background-color: #102642; border-color: #95b3d2; }
+.actions a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .intro:has(.actions a:is(:hover, :focus-visible)) .greeting { animation: wave .66s cubic-bezier(.2,.8,.2,1); }
+}
+@keyframes wave {
+  34% { transform: translate(3px, -4px) rotate(6deg); }
+  67% { transform: rotate(-3deg); }
+}
+@media (max-width: 840px) {
+  .intro { grid-template-columns: minmax(0, 1fr) auto; gap: 14px; padding: 24px 18px 6px; }
+  .copy { grid-column: 1; }
+  .greeting { grid-column: 2; }
+  .actions { grid-column: 1 / -1; }
+  .actions a { flex: 1; min-height: 44px; padding: 4px 8px; }
+}
+@media (max-width: 500px) {
+  .intro { gap: 8px; padding-top: 24px; }
+  .copy { display: contents; }
+  .intro h1 { grid-column: 1; grid-row: 1; }
+  .copy p { grid-column: 1 / -1; grid-row: 2; margin: 0; line-height: 1.5; text-wrap: balance; }
+  .greeting { margin-block: -12px; transform-origin: 50% 70%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions a { transition: none; }
+}

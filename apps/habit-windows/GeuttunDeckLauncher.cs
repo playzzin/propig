@@ -29,7 +29,8 @@ internal sealed class GeuttunDeckLauncher(WindowsLaunchMonitor? monitors = null,
         action is "app" or "folder" or "file" && WindowsLaunchTarget.ResolveDeckPath(path) is { } target &&
             target.DeckAction == action ? target : null;
 
-    internal async Task<string> RunAsync(GeuttunDeckKey key, string? selected, nint hostMonitor, Func<bool> current)
+    private readonly bool systemLaunch = start == null && monitors == null;
+    internal async Task<string> RunAsync(GeuttunDeckKey key, string? selected, nint hostMonitor, Func<bool> current, bool reuse = false)
     {
         // The observation worker is an STA of its own. The deck/account validity check may read WPF properties.
         var ui = Application.Current?.Dispatcher;
@@ -70,6 +71,14 @@ internal sealed class GeuttunDeckLauncher(WindowsLaunchMonitor? monitors = null,
                 start, Current, Validate, hostMonitor, local?.Shortcut, local?.AppId,
                 local?.Packaged == true ? WindowsLaunchTarget.ActivatePackage : null, strictOwnership: true, pinTarget: local?.Document != null ? local.PinDocument : null);
 
+            if (systemLaunch && reuse && local is { Packaged:false,Arguments:null,DeckAction:"app" } && Current())
+            {
+                var window = await Task.Run(() => WindowsLaunchMonitor.DeckWindows(local.Executable).FirstOrDefault());
+                if (!Current() || Validate()!=null) return "! " + Changed;
+                if (window != null)
+                    return WindowsLaunchMonitor.OperateDeckWindow(window,false) ? "✓ 열린 앱으로 이동했어요." :
+                        "! 열린 창으로 전환하지 못했어요. 버튼을 길게 눌러 창을 선택하세요.";
+            }
             var result = await Launch(selected);
             if (result.Status == WindowsLaunchMonitor.Outcome.MissingBeforeLaunch && selected != null)
             {

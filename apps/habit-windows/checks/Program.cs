@@ -3,6 +3,14 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (DeckProductChecks.TryRun(args)) return;
+if (GeuttunProfileRecoveryChecks.TryRun(args)) return;
+if (DeckProductUsageChecks.TryRun(args)) return;
+if (DeckLifecycleChecks.TryRun(args)) return;
+if (LauncherProductChecks.TryRun(args)) return;
+if (QuickLauncherChecks.TryProduct(args)) return;
+if (GeuttunShelfChecks.TryRun(args)) return;
+if (LauncherFeatureChecks.TryRun(args)) return;
 if (QuickLauncherChecks.TryRunStability(args)) return;
 if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
@@ -30,11 +38,12 @@ if (GeuttunXLRemoteChecks.TryRun(args)) return;
 if (GeuttunDeckKeyLogicChecks.Run(args)) return;
 if (GeuttunDeckPressLogicChecks.Run(args)) return;
 if (GeuttunDeckAudioKeysChecks.Run(args)) return;
+if (GeuttunDeckActionsChecks.TryRun(args)) return;
 if (GeuttunDeckAutoProfilesChecks.TryRun(args)) return;
-if (args is ["--xl-editor-flow" or "--xl-editor-flow-child"])
+if (args is ["--xl-editor-flow"] or ["--xl-editor-flow-child", "grid" or "navigation" or "editing"])
 {
-    if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.Run(true));
-    else GeuttunDeckEditorFlowChecks.Run(false);
+    if (args.Length == 2) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.RunPart(args[1]));
+    else GeuttunDeckEditorFlowChecks.Run();
     return;
 }
 if (args is ["--xl-registration-view" or "--xl-registration-view-child" or "--xl-shortcut-view" or "--xl-shortcut-view-child"])
@@ -607,6 +616,11 @@ if (args is ["--mira-stage3-device-readback"])
     await MiraBoxStage3Checks.VerifyLiveDeviceReadBack();
     return;
 }
+if (args is ["--mirabox-paired-readonly"])
+{
+    await MiraBoxStage3Checks.VerifyPairedReadOnly();
+    return;
+}
 if (args is ["--mirabox-readonly"])
 {
     var reader = PcMiraBoxDevice.CreateLocalReader();
@@ -767,9 +781,9 @@ Check(PcSystemResources.Rate(null, next) == null &&
     PcSystemResources.Rate(counters, next with { AtMilliseconds = 300000 }) == null,
     "Do not compare counters across adapters, counter resets or sleep.");
 Check(PcWidgetWindows.PanelId(DesktopSurface.Market) == "market" &&
-    PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == "market" &&
+    PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == null &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market/other"]) == null,
-    "The stock widget must open only through its registered desktop target.");
+    "The historical stock identifier is readable but can no longer activate a window.");
 var marketProfile = PublicWidgetView.AccountProfileName("member");
 Check(marketProfile == PublicWidgetView.AccountProfileName("member") && marketProfile.Length == 32
     && marketProfile.All(char.IsAsciiHexDigitLower)
@@ -792,8 +806,16 @@ try
         GeuttunDeckLiveChecks.Run();
         GeuttunDeckRegistrationViewChecks.Run(false);
         GeuttunDeckShortcutViewChecks.Run(false);
-        GeuttunDeckEditorFlowChecks.Run(false);
+        GeuttunDeckEditorFlowChecks.Run();
         XLStartScreenChecks.Run();
+        XLStartScreenChecks.TryRun(["--deck-edge"]);
+        XLStartScreenChecks.TryRun(["--deck-launcher-only"]);
+        LauncherFeatureChecks.All();
+        GeuttunProfileRecoveryChecks.TryRun(["--deck-recovery"]);
+        DeckProductUsageChecks.TryRun(["--deck-usage"]);
+        DeckLifecycleChecks.TryRun(["--deck-transitions"]);
+        QuickLauncherChecks.TryProduct(["--launcher-ux"]);
+        QuickLauncherChecks.TryProduct(["--launcher-touch"]);
         QuickLauncherChecks.Run();
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();

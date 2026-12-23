@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { useWorkshopClock } from './tour/WorkshopExtras';
 import styles from './CareersGddooniBoard.module.css';
 import {
   PLEDGES,
@@ -12,18 +13,6 @@ import {
 } from './careersGddooni';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
-
-export function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return reduced;
-}
 
 const SLOT_LINES = [
   '축하합니다! 열정 풀코스 당첨.',
@@ -40,9 +29,7 @@ export function SalarySlot({ reduced, onResult }: { reduced: boolean; onResult?:
   const [indexes, setIndexes] = useState([0, 0, 0]);
   const [stopped, setStopped] = useState([true, true, true]);
   const [pulls, setPulls] = useState(0);
-  const timers = useRef<number[]>([]);
-
-  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+  const { ref, after } = useWorkshopClock<HTMLElement>();
 
   const spinning = stopped.some((value) => !value);
   const pull = () => {
@@ -50,15 +37,15 @@ export function SalarySlot({ reduced, onResult }: { reduced: boolean; onResult?:
     const next = SALARY_REELS.map((reel) => Math.floor(Math.random() * reel.length));
     setStopped([false, false, false]);
     setPulls((value) => value + 1);
-    timers.current = [0, 1, 2].map((reel) =>
-      window.setTimeout(() => {
+    SLOT_STOP_MS.forEach((delay, reel) =>
+      after(reduced ? 60 + reel * 40 : delay, () => {
         setIndexes((current) => current.map((value, i) => (i === reel ? (next[reel] ?? 0) : value)));
         setStopped((current) => current.map((value, i) => (i === reel ? true : value)));
         if (reel === 2) {
           const [x = 0, y = 0, z = 0] = next;
           onResult?.(`${SALARY_REELS[0][x]} · ${SALARY_REELS[1][y]} · ${SALARY_REELS[2][z]}`);
         }
-      }, reduced ? 60 + reel * 40 : SLOT_STOP_MS[reel]),
+      }),
     );
   };
 
@@ -67,7 +54,7 @@ export function SalarySlot({ reduced, onResult }: { reduced: boolean; onResult?:
   const line = pulls === 0 ? '레버를 당겨 내 연봉을 확인하세요.' : jackpot ? '₩3,000,000 당첨! *단, 회사가 잘되면 지급.' : SLOT_LINES[(a + b * 2 + c) % SLOT_LINES.length];
 
   return (
-    <article className={styles.game} data-game="slot">
+    <article ref={ref} className={styles.game} data-game="slot">
       <header>
         <p>GAME 01</p>
         <h2>연봉 슬롯머신</h2>
@@ -129,9 +116,7 @@ export function WelfareGacha({ reduced, onResult }: { reduced: boolean; onResult
   const [current, setCurrent] = useState<number | null>(null);
   const [collected, setCollected] = useState<number[]>([]);
   const [round, setRound] = useState(0);
-  const timers = useRef<number[]>([]);
-
-  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+  const { ref, after } = useWorkshopClock<HTMLElement>();
 
   const busy = phase === 'turning' || phase === 'drop';
   const play = () => {
@@ -146,22 +131,19 @@ export function WelfareGacha({ reduced, onResult }: { reduced: boolean; onResult
     setCurrent(picked);
     setRound((value) => value + 1);
     setPhase('turning');
-    timers.current.forEach((id) => window.clearTimeout(id));
-    timers.current = [
-      window.setTimeout(() => setPhase('drop'), reduced ? 40 : 900),
-      window.setTimeout(() => {
-        setPhase('open');
-        setCollected((list) => (list.includes(picked) ? list : [...list, picked]));
-        const prize = WELFARE_ITEMS[picked];
-        if (prize) onResult?.(`${prize.icon} ${prize.name} (${prize.rarity})`);
-      }, reduced ? 80 : 1900),
-    ];
+    after(reduced ? 40 : 900, () => setPhase('drop'));
+    after(reduced ? 80 : 1900, () => {
+      setPhase('open');
+      setCollected((list) => (list.includes(picked) ? list : [...list, picked]));
+      const prize = WELFARE_ITEMS[picked];
+      if (prize) onResult?.(`${prize.icon} ${prize.name} (${prize.rarity})`);
+    });
   };
 
   const item = current === null ? null : WELFARE_ITEMS[current];
   const isNew = item !== null && phase === 'open' && collected.filter((i) => i === current).length === 1;
   return (
-    <article className={styles.game} data-game="gacha">
+    <article ref={ref} className={styles.game} data-game="gacha">
       <header>
         <p>GAME 02</p>
         <h2>쓸데없는 복지 뽑기</h2>
@@ -224,12 +206,10 @@ function slicePath(index: number) {
 
 export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResult?: (summary: string) => void }) {
   const [rotation, setRotation] = useState(0);
-  const [spin, setSpin] = useState<{ slice: number; key: number } | null>(null);
+  const [spin, setSpin] = useState<{ slice: number; key: number; start: number } | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [tally, setTally] = useState<Record<RouletteEndId, number>>({ labor: 0, quit: 0, executive: 0 });
-  const timer = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const { ref, after } = useWorkshopClock<HTMLElement>();
 
   const spinning = Boolean(spin) && !revealed;
   const go = () => {
@@ -240,22 +220,21 @@ export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResu
     const base = rotation - (rotation % 360) + 360 * (reduced ? 1 : 6);
     setRotation(base + ((360 - center - jitter) % 360 + 360) % 360);
     setRevealed(false);
-    setSpin((current) => ({ slice, key: (current?.key ?? 0) + 1 }));
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
+    setSpin((current) => ({ slice, key: (current?.key ?? 0) + 1, start: rotation }));
+    after(reduced ? 80 : SPIN_MS + 120, () => {
       setRevealed(true);
       const id = ROULETTE_SLICES[slice] ?? 'labor';
       setTally((current) => ({ ...current, [id]: current[id] + 1 }));
       const end = ROULETTE_ENDS.find((item) => item.id === id);
       if (end) onResult?.(end.label);
-    }, reduced ? 80 : SPIN_MS + 120);
+    });
   };
 
   const endingId = spin && revealed ? ROULETTE_SLICES[spin.slice] : undefined;
   const ending = endingId ? ROULETTE_ENDS.find((end) => end.id === endingId) : undefined;
   const totalSpins = tally.labor + tally.quit + tally.executive;
   return (
-    <article className={styles.game} data-game="roulette">
+    <article ref={ref} className={styles.game} data-game="roulette">
       <header>
         <p>GAME 03</p>
         <h2>커리어 룰렛</h2>
@@ -271,7 +250,7 @@ export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResu
           </div>
           <div
             className={styles.wheel}
-            style={{ '--rot': `${rotation}deg`, '--spin-ms': `${reduced ? 1 : SPIN_MS}ms` } as Style}
+            style={{ '--from-rot': `${spin?.start ?? 0}deg`, '--rot': `${rotation}deg`, '--spin-ms': `${reduced ? 1 : SPIN_MS}ms` } as Style}
           >
             <svg viewBox="-104 -104 208 208" role="img" aria-label="퇴사 80%, 노동청 10%, 임원 10% 커리어 룰렛">
               {ROULETTE_SLICES.map((id, i) => {
@@ -297,7 +276,7 @@ export function CareerRoulette({ reduced, onResult }: { reduced: boolean; onResu
         </div>
         {ending ? (
           <div key={`ending-${spin?.key}`} className={styles.ending} style={{ '--c': ending.tone } as Style} role="status">
-            <img src={ending.image} alt="" />
+            <img loading="lazy" src={ending.image} alt="" />
             <div>
               <strong>{ending.title}</strong>
               <p>{ending.text}</p>

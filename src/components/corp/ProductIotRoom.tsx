@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   AirVent, Armchair, BatteryFull, Blinds, Bot, Cctv, Check, Clapperboard, Fan, Flame, Focus, Gamepad2, House, LampCeiling, LampDesk, MapPin, Mic, Minus, Monitor,
   MoonStar, PartyPopper, Play, Plus, PowerOff, Projector, Refrigerator, ShieldAlert, Signal, Siren, Smartphone, Speaker, Sunrise, Tv, Wifi, Wind, type LucideIcon,
 } from 'lucide-react';
+import { useWorkshopClock } from './tour/WorkshopExtras';
 import styles from './ProductIotRoom.module.css';
 import {
   IOT_DEFAULT_CONTROLS, IOT_DEVICES, IOT_MEDIA, IOT_SPOTS, LIGHT_NAMES, deviceStatus, devicePower, iotSceneMs, iotStateAt, isDeviceOn,
@@ -20,6 +21,15 @@ type RoomKey = keyof typeof IOT_MEDIA.rooms;
 const ROOM_KEYS = Object.keys(IOT_MEDIA.rooms) as RoomKey[];
 const LIGHT_CYCLE: readonly IotLight[] = ['off', 'warm', 'cool', 'rgb', 'party'];
 const CENTER = { x: 50, y: 92 };
+
+function preparePose(src: string) {
+  const image = new Image();
+  image.fetchPriority = 'low';
+  image.src = src;
+  // Best effort only. An interrupted decode must never block a new selection.
+  void image.decode().catch(() => {});
+}
+
 const OUTSIDE_INFO: Record<IotOutside, { label: string; bubble: { x: number; y: number } }> = {
   subway: { label: '출근길 지하철 · 집에서 8.4km', bubble: { x: 33, y: 10 } },
   beach: { label: '휴가지 해변 · 집에서 412km', bubble: { x: 62, y: 12 } },
@@ -136,9 +146,8 @@ type Props = {
 };
 
 export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotion, onInteract, onResume, onPlayScene }: Props) {
+  const { ref: frame, seen, visible, after, clear } = useWorkshopClock<HTMLDivElement>();
   const [manual, setManual] = useState<Manual | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const second = reducedMotion && elapsedMs === 0 ? scene.heroSecond : Math.min(Math.floor(elapsedMs / 1000), iotSceneMs(scene) / 1000 - 1);
   const auto = iotStateAt(scene, second);
@@ -172,6 +181,40 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
 
   const c = view.controls;
   const key = roomKey(view.room, c);
+  // Stacked transparent images are all "in view" to native lazy loading.
+  // Keep the current shot, and prepare only this episode's alternate plates
+  // for its dissolves. Manual control can switch to any room or device.
+  const art = useMemo(() => {
+    const rooms = new Set<RoomKey>();
+    const outside = new Set<IotOutside>();
+    const tv = new Set<IotControls['tv']>();
+    const seats = new Set<IotControls['recliner']>();
+    let light: 'day' | 'night' = 'day';
+    let devices = scene.start;
+    let cinema = false;
+    for (const beat of scene.beats) {
+      devices = { ...devices, ...beat.set };
+      light = beat.room ?? light;
+      rooms.add(roomKey(light, devices));
+      tv.add(devices.tv);
+      seats.add(devices.recliner);
+      if (beat.outside) outside.add(beat.outside);
+      if (devices.projector) cinema = true;
+    }
+    return { rooms, outside, tv, seats, cinema };
+  }, [scene]);
+  const warm = seen && !reducedMotion;
+  const nextBeat = visible && playing && !reducedMotion ? scene.beats[auto.beat + 1] : undefined;
+  useEffect(() => {
+    if (!nextBeat) return;
+    const { pose, mom, police, set } = nextBeat;
+    if (pose && pose !== 'recliner') preparePose(IOT_MEDIA.poses[pose]);
+    if (set?.recliner === 'bed') preparePose(IOT_MEDIA.recliner.sleep);
+    if (mom) preparePose(IOT_MEDIA.mom[mom]);
+    if (police === 'arrive') preparePose(IOT_MEDIA.police);
+  }, [nextBeat]);
+  const recline = !!control || c.recliner === 'recline' || (warm && art.seats.has('recline'));
+  const bed = !!control || c.recliner === 'bed' || (warm && art.seats.has('bed'));
   const power = devicePower(c);
   const onCount = IOT_DEVICES.filter(device => isDeviceOn(device.id, c)).length;
   const scale = depth(view.spot.y);
@@ -181,8 +224,14 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
   const co2Level = view.hud.co2 >= 1000 ? 'bad' : view.hud.co2 >= 800 ? 'warn' : 'good';
   const selectedDevice = IOT_DEVICES.find(device => device.id === view.selected) ?? IOT_DEVICES[0]!;
   const notice = (id: IotDeviceId) => view.notes[id] ?? deviceStatus(id, c);
+  // Keep the face in the 4:3 crop, even when the film directs our gaze at the screen.
+  const cameraX = view.pose === 'recliner' ? 64 : view.focus.x;
+  const speaking = view.gddooni && !view.away && !view.outside;
+  const speaker = view.pose === 'recliner' ? 80 : view.spot.x;
+  const head = view.spot.y - poseWidth * (16 / 9) * (view.pose === 'sleep' ? .77 : 1);
   const vars = {
-    '--fx': `${view.focus.x}%`, '--fy': `${view.focus.y}%`, '--fxn': view.focus.x, '--zoom': view.focus.zoom,
+    '--fx': `${view.focus.x}%`, '--fy': `${view.focus.y}%`, '--fxn': cameraX, '--zoom': view.focus.zoom,
+    '--speaker': `${speaker}%`,
     '--exposure': view.room === 'night' && c.light !== 'off' ? 0.72 + (c.brightness / 100) * 0.45 : view.room === 'day' && c.light !== 'off' ? 0.96 + (c.brightness / 100) * 0.08 : 1,
     '--volume': c.volume / 100,
   } as CSSProperties;
@@ -194,14 +243,15 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
   };
 
   const act = (next: Manual, target?: { x: number; y: number }, react?: Reaction) => {
-    window.clearTimeout(timer.current);
+    clear();
     if (target && !next.away && react && react.pose !== 'sleep') {
       const walking = Math.abs(target.x - next.spot.x) + Math.abs(target.y - next.spot.y) > 4;
-      if (walking) {
+      if (walking && !reducedMotion) {
+        if (react.pose !== 'recliner') preparePose(IOT_MEDIA.poses[react.pose]);
         setManual({ ...next, pose: 'walk', spot: target, facing: target.x < next.spot.x ? 'left' : 'right', line: null, phase: 'walk' });
-        timer.current = window.setTimeout(() => setManual(current => current && current.count === next.count ? { ...current, pose: react.pose, line: react.line, phase: 'react' } : current), 1250);
-      } else setManual({ ...next, spot: target, pose: react.pose, line: react.line });
-    } else setManual(next);
+        after(1250, () => setManual(current => current && current.count === next.count ? { ...current, pose: react.pose, line: react.line, phase: 'react' } : current));
+      } else setManual({ ...next, spot: target, pose: react.pose, line: react.line, phase: 'react' });
+    } else setManual({ ...next, pose: next.pose === 'walk' ? 'remote' : next.pose, phase: 'react' });
     onInteract();
   };
 
@@ -253,7 +303,7 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
   };
 
   const resume = () => {
-    window.clearTimeout(timer.current);
+    clear();
     setManual(null);
     onResume?.();
   };
@@ -266,157 +316,176 @@ export default function ProductIotRoom({ scene, elapsedMs, playing, reducedMotio
 
   return (
     <figure className={styles.film} data-iot-scene={scene.id} data-room={view.room} data-key={key} data-light={c.light} data-ac={c.ac} data-tv={c.tv}
-      data-manual={view.manual} data-away={view.away} data-outside={view.outside ?? 'none'} data-vacuum={view.vacuum}
+      data-manual={view.manual} data-live={visible && !reducedMotion} data-away={view.away} data-outside={view.outside ?? 'none'} data-vacuum={view.vacuum}
       data-recliner={c.recliner} data-siren={view.siren} data-alarm={view.alarm} data-nv={view.nightVision}
       {...Object.fromEntries(IOT_DEVICES.map(({ id }) => [`data-on-${id}`, isDeviceOn(id, c)]))}
       aria-label={`${scene.label} · ${scene.title}`}>
       <div className={styles.screen}>
-        <div className={styles.frame} style={vars}>
-          <div className={styles.world}>
-            <div className={styles.rooms}>
-              {ROOM_KEYS.filter(room => room !== 'nightOpen').map(room => (
-                <img key={room} className={styles.room} src={IOT_MEDIA.rooms[room]} alt="" draggable={false} data-visible={room === key} />
-              ))}
-              <span className={styles.coolLight} aria-hidden="true" />
-              <span className={styles.cinemaDim} aria-hidden="true" />
-            </div>
-            <span className={styles.glass} style={box(IOT_SPOTS.glass)} aria-hidden="true">
-              <img src={view.room === 'day' ? IOT_MEDIA.rooms.dayOpen : IOT_MEDIA.rooms.nightOpen} alt="" draggable={false} style={crop(IOT_SPOTS.glass)} />
-            </span>
-
-            <span className={styles.screenCover} style={box(IOT_SPOTS.tv)} aria-hidden="true" />
-            {IOT_SPOTS.monitors.map((spot, index) => <span key={`cover-${index}`} className={styles.monitorCover} style={box(spot)} aria-hidden="true" />)}
-            {IOT_SPOTS.monitors.map((spot, index) => (
-              <span key={`monitor-${index}`} className={styles.monitorScreen} style={{ ...box(spot), '--delay': `${index * 0.18}s` } as CSSProperties} aria-hidden="true">
-                <img src={IOT_MEDIA.monitor} alt="" draggable={false} style={{ objectPosition: `${index * 50}% 50%` }} />
+        <div className={styles.viewer} style={vars}>
+          <div ref={frame} data-motion-scene className={styles.frame}>
+            <div className={styles.world} data-wide={!!(view.mom || view.police)}>
+              <div className={styles.rooms}>
+                {ROOM_KEYS.filter(room => room !== 'nightOpen' && (room === key || control || (warm && art.rooms.has(room)))).map(room => (
+                  <img
+                    key={room}
+                    className={styles.room}
+                    src={IOT_MEDIA.rooms[room]}
+                    alt=""
+                    draggable={false}
+                    loading={room === key ? 'eager' : 'lazy'}
+                    fetchPriority={room === key ? 'high' : 'low'}
+                    decoding="async"
+                    data-visible={room === key}
+                  />
+                ))}
+                <span className={styles.coolLight} aria-hidden="true" />
+                <span className={styles.cinemaDim} aria-hidden="true" />
+              </div>
+              <span className={styles.glass} style={box(IOT_SPOTS.glass)} aria-hidden="true">
+                <img src={view.room === 'day' ? IOT_MEDIA.rooms.dayOpen : IOT_MEDIA.rooms.nightOpen} alt="" draggable={false} loading="lazy" decoding="async" style={crop(IOT_SPOTS.glass)} />
               </span>
-            ))}
-            <span className={styles.tvScreen} style={box(IOT_SPOTS.tv)} aria-hidden="true">
-              <img className={styles.tvMovie} src={IOT_MEDIA.tv.movie} alt="" draggable={false} />
-              <img className={styles.tvGame} src={IOT_MEDIA.tv.game} alt="" draggable={false} />
-              <i className={styles.tvFlash} key={c.tv} />
-            </span>
 
-            <span className={styles.sunbeam} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /><i /></span>
-            <span className={styles.screenSpill} aria-hidden="true" />
-            <span className={styles.projScreen} style={box(IOT_SPOTS.screen)} aria-hidden="true">
-              <i className={styles.screenCase} />
-              <span className={styles.screenCloth}><img src={IOT_MEDIA.cinema} alt="" draggable={false} /></span>
-            </span>
-            <span className={styles.beam} aria-hidden="true" />
-            <img className={styles.projector} src={IOT_MEDIA.projector} alt="" draggable={false} style={point(IOT_SPOTS.projector)} />
-            <span className={styles.floorHeat} aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>
-            <span className={styles.acFlow} style={point(IOT_SPOTS.ac)} aria-hidden="true"><i /><i /><i /><i /></span>
-            <span className={styles.ventFlow} style={point(IOT_SPOTS.vent)} aria-hidden="true"><i /><i /><i /></span>
-            <span className={styles.purifierGlow} style={point(IOT_SPOTS.purifier)} aria-hidden="true"><i /><i /><i /></span>
-            <span className={styles.sound} style={point(IOT_SPOTS.speaker)} aria-hidden="true"><i /><i /><i /></span>
-            <span className={styles.fridgeGlow} style={box(IOT_SPOTS.fridge)} aria-hidden="true"><i /></span>
-            <span className={styles.deskLift} style={point(IOT_SPOTS.desk)} aria-hidden="true"><i>{view.notes.desk ?? '118cm'}</i></span>
-            <span className={styles.cameraScan} style={point(IOT_SPOTS.camera)} aria-hidden="true"><i /></span>
+              <span className={styles.screenCover} style={box(IOT_SPOTS.tv)} aria-hidden="true" />
+              {IOT_SPOTS.monitors.map((spot, index) => <span key={`cover-${index}`} className={styles.monitorCover} style={box(spot)} aria-hidden="true" />)}
+              {IOT_SPOTS.monitors.map((spot, index) => (
+                <span key={`monitor-${index}`} className={styles.monitorScreen} style={{ ...box(spot), '--delay': `${index * 0.18}s` } as CSSProperties} aria-hidden="true">
+                  <img src={IOT_MEDIA.monitor} alt="" draggable={false} loading="lazy" decoding="async" style={{ objectPosition: `${index * 50}% 50%` }} />
+                </span>
+              ))}
+              <span className={styles.tvScreen} style={box(IOT_SPOTS.tv)} aria-hidden="true">
+                {(control || c.tv === 'movie' || (warm && art.tv.has('movie'))) &&
+                  <img className={styles.tvMovie} src={IOT_MEDIA.tv.movie} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" />}
+                {(control || c.tv === 'game' || (warm && art.tv.has('game'))) &&
+                  <img className={styles.tvGame} src={IOT_MEDIA.tv.game} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" />}
+                <i className={styles.tvFlash} key={c.tv} />
+              </span>
 
-            <span className={styles.recliner} style={{ left: `${IOT_SPOTS.recliner.x}%`, top: `${IOT_SPOTS.recliner.y}%`, width: `${IOT_SPOTS.recliner.w}%` }} aria-hidden="true">
-              <img className={styles.reclinerUp} src={IOT_MEDIA.recliner.up} alt="" draggable={false} />
-              <img className={styles.reclinerDown} src={IOT_MEDIA.recliner.recline} alt="" draggable={false} />
-              <img className={styles.reclinerBed} src={IOT_MEDIA.recliner.bed} alt="" draggable={false} />
-              <img className={styles.reclinerGddooni} src={c.recliner === 'bed' ? IOT_MEDIA.recliner.sleep : IOT_MEDIA.recliner.gddooni} alt="" draggable={false}
-                data-visible={view.pose === 'recliner' && !view.away && c.recliner !== 'up'} key={c.recliner} />
-            </span>
+              <span className={styles.sunbeam} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /><i /></span>
+              <span className={styles.screenSpill} aria-hidden="true" />
+              <span className={styles.projScreen} style={box(IOT_SPOTS.screen)} aria-hidden="true">
+                <i className={styles.screenCase} />
+                <span className={styles.screenCloth}>
+                  {(control || c.projector || (warm && art.cinema)) &&
+                    <img src={IOT_MEDIA.cinema} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" />}
+                </span>
+              </span>
+              <span className={styles.beam} aria-hidden="true" />
+              <img className={styles.projector} src={IOT_MEDIA.projector} alt="" draggable={false} loading="lazy" decoding="async" style={point(IOT_SPOTS.projector)} />
+              <span className={styles.floorHeat} aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>
+              <span className={styles.acFlow} style={point(IOT_SPOTS.ac)} aria-hidden="true"><i /><i /><i /><i /></span>
+              <span className={styles.ventFlow} style={point(IOT_SPOTS.vent)} aria-hidden="true"><i /><i /><i /></span>
+              <span className={styles.purifierGlow} style={point(IOT_SPOTS.purifier)} aria-hidden="true"><i /><i /><i /></span>
+              <span className={styles.sound} style={point(IOT_SPOTS.speaker)} aria-hidden="true"><i /><i /><i /></span>
+              <span className={styles.fridgeGlow} style={box(IOT_SPOTS.fridge)} aria-hidden="true"><i /></span>
+              <span className={styles.deskLift} style={point(IOT_SPOTS.desk)} aria-hidden="true"><i>{view.notes.desk ?? '118cm'}</i></span>
+              <span className={styles.cameraScan} style={point(IOT_SPOTS.camera)} aria-hidden="true"><i /></span>
 
-            <span className={styles.vacuum} data-mode={view.vacuum} style={{ '--vx': `${IOT_SPOTS.vacuum.x}%`, '--vy': `${IOT_SPOTS.vacuum.y}%` } as CSSProperties} aria-hidden="true">
-              <img src={IOT_MEDIA.vacuum} alt="" draggable={false} />
-            </span>
+              <span className={styles.recliner} style={{ left: `${IOT_SPOTS.recliner.x}%`, top: `${IOT_SPOTS.recliner.y}%`, width: `${IOT_SPOTS.recliner.w}%` }} aria-hidden="true">
+                <img className={styles.reclinerUp} src={IOT_MEDIA.recliner.up} alt="" draggable={false} loading="lazy" decoding="async" />
+                {recline && <img className={styles.reclinerDown} src={IOT_MEDIA.recliner.recline} alt="" draggable={false} loading="lazy" decoding="async" />}
+                {bed && <img className={styles.reclinerBed} src={IOT_MEDIA.recliner.bed} alt="" draggable={false} loading="lazy" decoding="async" />}
+                {(recline || bed) && <img className={styles.reclinerGddooni} src={c.recliner === 'bed' ? IOT_MEDIA.recliner.sleep : IOT_MEDIA.recliner.gddooni} alt="" draggable={false} loading="lazy" decoding="async"
+                  data-visible={view.pose === 'recliner' && !view.away && c.recliner !== 'up'} key={c.recliner} />}
+              </span>
 
-            <svg className={styles.wires} viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
-              {IOT_DEVICES.filter(device => active.has(device.id)).map(device => {
-                const from = view.away ? { x: 4, y: 96 } : hand;
-                const x1 = from.x * 1.6, y1 = from.y * 0.9, x2 = device.x * 1.6, y2 = device.y * 0.9;
-                const d = `M ${x1} ${y1} Q ${(x1 + x2) / 2} ${Math.min(y1, y2) - 14} ${x2} ${y2}`;
+              <span className={styles.vacuum} data-mode={view.vacuum} style={{ '--vx': `${IOT_SPOTS.vacuum.x}%`, '--vy': `${IOT_SPOTS.vacuum.y}%` } as CSSProperties} aria-hidden="true">
+                <img src={IOT_MEDIA.vacuum} alt="" draggable={false} loading="lazy" decoding="async" />
+              </span>
+
+              <svg className={styles.wires} viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
+                {IOT_DEVICES.filter(device => active.has(device.id)).map(device => {
+                  const from = view.away ? { x: 4, y: 96 } : hand;
+                  const x1 = from.x * 1.6, y1 = from.y * 0.9, x2 = device.x * 1.6, y2 = device.y * 0.9;
+                  const d = `M ${x1} ${y1} Q ${(x1 + x2) / 2} ${Math.min(y1, y2) - 14} ${x2} ${y2}`;
+                  return (
+                    <g key={`${view.count}-${device.id}`}>
+                      <path className={styles.wireBase} d={d} />
+                      <path className={styles.wirePulse} d={d} pathLength={100} />
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {view.mom && (
+                <span className={styles.mom} style={{ left: `${view.momSpot.x}%`, top: `${view.momSpot.y}%` }} data-pose={view.mom}>
+                  <img key={view.mom} src={IOT_MEDIA.mom[view.mom]} alt="" draggable={false} loading="lazy" decoding="async" />
+                </span>
+              )}
+              {view.police && (
+                <span className={styles.police} data-move={view.police}>
+                  <img src={IOT_MEDIA.police} alt="" draggable={false} loading="lazy" decoding="async" />
+                </span>
+              )}
+              {!view.away && view.pose !== 'recliner' && (
+                <span className={styles.gddooni} style={{ left: `${view.spot.x}%`, top: `${view.spot.y}%`, width: `${poseWidth}%` }} data-pose={view.pose} data-facing={view.facing}>
+                  <img key={`${view.pose}-${view.count}`} src={IOT_MEDIA.poses[view.pose]} alt="" draggable={false} loading="lazy" decoding="async" />
+                </span>
+              )}
+
+              {IOT_DEVICES.map(device => {
+                const Icon = ICONS[device.id];
+                const isOn = isDeviceOn(device.id, c);
                 return (
-                  <g key={`${view.count}-${device.id}`}>
-                    <path className={styles.wireBase} d={d} />
-                    <path className={styles.wirePulse} d={d} pathLength={100} />
-                  </g>
+                  <button key={device.id} type="button" className={styles.device} style={{ left: `${device.x}%`, top: `${device.y}%` }}
+                    data-on={isOn} data-active={active.has(device.id)} data-side={device.x > 68 ? 'left' : 'right'}
+                    aria-label={tileLabel(device.id)} aria-pressed={device.id === 'light' ? undefined : isOn} onClick={() => toggle(device.id)}>
+                    <span className={styles.dot}><Icon size={12} strokeWidth={2.4} aria-hidden="true" /></span>
+                    <span className={styles.chip} aria-hidden="true"><b>{device.label}</b><small>{notice(device.id)}</small></span>
+                  </button>
                 );
               })}
-            </svg>
+            </div>
 
-            {view.mom && (
-              <span className={styles.mom} style={{ left: `${view.momSpot.x}%`, top: `${view.momSpot.y}%` }} data-pose={view.mom}>
-                <img key={view.mom} src={IOT_MEDIA.mom[view.mom]} alt="" draggable={false} />
-              </span>
-            )}
-            {view.police && (
-              <span className={styles.police} data-move={view.police}>
-                <img src={IOT_MEDIA.police} alt="" draggable={false} />
-              </span>
-            )}
-            {view.momSay && (
-              <p key={view.momSay} className={`${styles.bubble} ${styles.momBubble}`}
-                style={{ left: `${view.police ? 30 : Math.max(16, view.momSpot.x)}%`, top: `${view.police ? 58 : view.momSpot.y - 28}%` }}>{view.momSay}</p>
-            )}
-            {view.policeSay && <p key={view.policeSay} className={`${styles.bubble} ${styles.policeBubble}`} style={{ left: '16%', top: '50%' }}>{view.policeSay}</p>}
-            {!view.away && view.pose !== 'recliner' && (
-              <span className={styles.gddooni} style={{ left: `${view.spot.x}%`, top: `${view.spot.y}%`, width: `${poseWidth}%` }} data-pose={view.pose} data-facing={view.facing}>
-                <img key={`${view.pose}-${view.count}`} src={IOT_MEDIA.poses[view.pose]} alt="" draggable={false} />
-              </span>
-            )}
-            {view.gddooni && !view.away && !view.outside && (
-              <p key={`${view.gddooni}-${view.count}`} className={styles.bubble}
-                style={{ left: `${Math.min(78, Math.max(18, view.pose === 'recliner' ? 80 : view.spot.x))}%`, top: `${view.pose === 'recliner' ? 62 : view.spot.y - poseWidth * (16 / 9) * (view.pose === 'sleep' ? 0.62 : 0.92)}%` }}>
-                {view.gddooni}
-              </p>
-            )}
+            <div className={styles.cctv} aria-hidden="true">
+              <span className={styles.cctvLabel}><i />{view.nightVision ? 'IR 야간 감시 · 거실 카메라 01' : 'LIVE · 거실 카메라 01'}</span>
+            </div>
+            <div className={styles.siren} aria-hidden="true" />
+            <div className={styles.alarmFlash} aria-hidden="true" />
 
-            {IOT_DEVICES.map(device => {
-              const Icon = ICONS[device.id];
-              const isOn = isDeviceOn(device.id, c);
-              return (
-                <button key={device.id} type="button" className={styles.device} style={{ left: `${device.x}%`, top: `${device.y}%` }}
-                  data-on={isOn} data-active={active.has(device.id)} data-side={device.x > 68 ? 'left' : 'right'}
-                  aria-label={tileLabel(device.id)} aria-pressed={device.id === 'light' ? undefined : isOn} onClick={() => toggle(device.id)}>
-                  <span className={styles.dot}><Icon size={12} strokeWidth={2.4} aria-hidden="true" /></span>
-                  <span className={styles.chip} aria-hidden="true"><b>{device.label}</b><small>{notice(device.id)}</small></span>
-                </button>
-              );
-            })}
+            <div className={styles.outsideLayer} aria-hidden={!view.outside}>
+              {(['subway', 'beach'] as const).map(place => (view.outside === place || (warm && art.outside.has(place))) &&
+                <img key={place} className={styles.outsideImage} src={IOT_MEDIA.outside[place]} alt="" draggable={false} loading="lazy" fetchPriority="low" decoding="async" data-visible={view.outside === place} />)}
+              {view.outside && (
+                <>
+                  <p className={styles.outsideTag}><MapPin size={13} aria-hidden="true" />{OUTSIDE_INFO[view.outside].label}</p>
+                  {view.gddooni && <p key={view.gddooni} className={styles.outsideBubble} style={{ left: `${OUTSIDE_INFO[view.outside].bubble.x}%`, '--bubble-y': `${OUTSIDE_INFO[view.outside].bubble.y}%` } as CSSProperties}>{view.gddooni}</p>}
+                </>
+              )}
+            </div>
+
+            <div className={styles.overlay}>
+              <p className={styles.clock}><b>{view.clock}</b><small>{view.manual ? 'MANUAL' : scene.mode}</small></p>
+              {view.momSay || view.policeSay ? (
+                <div className={styles.exchange}>
+                  {view.policeSay && <p key={view.policeSay} className={`${styles.bubble} ${styles.policeBubble}`}>{view.policeSay}</p>}
+                  {view.momSay && <p key={view.momSay} className={`${styles.bubble} ${styles.momBubble}`}>{view.momSay}</p>}
+                  {speaking && <p key={view.gddooni} className={styles.bubble}>{view.gddooni}</p>}
+                </div>
+              ) : speaking && (
+                <p key={`${view.gddooni}-${view.count}`} className={styles.bubble}
+                  style={{ top: view.pose === 'recliner' ? '62%' : `calc(${head}% - 7px)` }}>
+                  {view.gddooni}
+                </p>
+              )}
+              {view.alert && <p key={view.alert} className={styles.alert} role="status"><Siren size={15} aria-hidden="true" />{view.alert}</p>}
+              {view.away && !view.outside && (
+                <p className={styles.pip}>
+                  <img src={IOT_MEDIA.outside[view.pip]} alt="" draggable={false} loading="lazy" decoding="async" />
+                  <span><b>그뚠이 · 외출 중</b><small>{OUTSIDE_INFO[view.pip].label}</small></span>
+                </p>
+              )}
+              {view.away && !view.outside && view.packets.length > 0 && (
+                <p key={`remote-${view.count}`} className={styles.remoteToast}><Smartphone size={13} aria-hidden="true" />원격 명령 전송 → {view.packets.map(id => IOT_DEVICES.find(device => device.id === id)?.short).join('·')} · 0.3초</p>
+              )}
+            </div>
           </div>
-
-          <div className={styles.cctv} aria-hidden="true">
-            <span className={styles.cctvLabel}><i />{view.nightVision ? 'IR 야간 감시 · 거실 카메라 01' : 'LIVE · 거실 카메라 01'}</span>
-          </div>
-          <div className={styles.siren} aria-hidden="true" />
-          <div className={styles.alarmFlash} aria-hidden="true" />
-
-          <div className={styles.outsideLayer} aria-hidden={!view.outside}>
-            <img className={styles.outsideImage} src={IOT_MEDIA.outside.subway} alt="" draggable={false} data-visible={view.outside === 'subway'} />
-            <img className={styles.outsideImage} src={IOT_MEDIA.outside.beach} alt="" draggable={false} data-visible={view.outside === 'beach'} />
-            {view.outside && (
-              <>
-                <p className={styles.outsideTag}><MapPin size={13} aria-hidden="true" />{OUTSIDE_INFO[view.outside].label}</p>
-                {view.gddooni && <p key={view.gddooni} className={styles.outsideBubble} style={{ left: `${OUTSIDE_INFO[view.outside].bubble.x}%`, top: `${OUTSIDE_INFO[view.outside].bubble.y}%` }}>{view.gddooni}</p>}
-              </>
-            )}
-          </div>
-
-          <div className={styles.overlay}>
-            <p className={styles.clock}><b>{view.clock}</b><small>{view.manual ? 'MANUAL' : scene.mode}</small></p>
-            {view.jarvis && (
-              <p key={`${view.jarvis}-${view.count}`} className={styles.jarvis}>
-                <span className={styles.orb} aria-hidden="true"><Mic size={13} /></span>
-                <span><b>자비스</b><span className={styles.wave} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></span><em>{view.jarvis}</em></span>
-              </p>
-            )}
-            {view.alert && <p key={view.alert} className={styles.alert} role="status"><Siren size={15} aria-hidden="true" />{view.alert}</p>}
-            {view.away && !view.outside && (
-              <p className={styles.pip}>
-                <img src={IOT_MEDIA.outside[view.pip]} alt="" draggable={false} />
-                <span><b>그뚠이 · 외출 중</b><small>{OUTSIDE_INFO[view.pip].label}</small></span>
-              </p>
-            )}
-            {view.away && !view.outside && view.packets.length > 0 && (
-              <p key={`remote-${view.count}`} className={styles.remoteToast}><Smartphone size={13} aria-hidden="true" />원격 명령 전송 → {view.packets.map(id => IOT_DEVICES.find(device => device.id === id)?.short).join('·')} · 0.3초</p>
-            )}
-          </div>
+          <p key={view.jarvis ?? 'status'} className={styles.jarvis} data-rest={!view.jarvis}>
+            <span className={styles.orb} aria-hidden="true"><Mic size={13} /></span>
+            <span>
+              <b>자비스</b><span className={styles.wave} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></span>
+              <em>{view.jarvis ?? `${control ? '직접 조작' : scene.label} · 기기 ${onCount}대 작동 중 · ${power.toFixed(1)} kW`}</em>
+            </span>
+          </p>
         </div>
 
         <div className={styles.phone} data-away={view.away}>

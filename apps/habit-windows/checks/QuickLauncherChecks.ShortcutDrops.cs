@@ -100,7 +100,7 @@ internal static partial class QuickLauncherChecks
         var store = new GeuttunDeckStore(root, "desktop-xl", GeuttunDeckKind.XL);
         var page = store.AddPage("Desktop");
         store.SetGrid(store.ActiveProfile(page), new(10,5));
-        var neighbor = new GeuttunDeckKey("시계", "widget", "clock", "#244533", "clock");
+        var neighbor = new GeuttunDeckKey("그뚠 런처", "widget", "quick-launcher", "#244533", "clock");
         store.SetKey(page.ActivePageId, 34, neighbor);
         var view = new GeuttunDeckView(store, () => true, _ => throw new Exception("Unexpected panel."),
             new GeuttunDeckLauncher(start:_ => throw new Exception("Unexpected launch.")));
@@ -183,6 +183,21 @@ internal static partial class QuickLauncherChecks
             view.RevealDockGroup(keep);
             Until(()=>Locate<ButtonBase>(view,"QuickLauncherEmpty-16")?.IsVisible==true);
             var empty = Empty(16);
+            if (layout == "square")
+            {
+                Click(empty);
+                var manager = Manager(view, "QuickLauncherInput");
+                var draft = Find<TextBox>(manager, "QuickLauncherInput");
+                draft.Text = "https://fixture.invalid/draft";
+                var cancel = Find<ButtonBase>(manager, "QuickLauncherCancel");
+                Check(Hit(cancel, payload, DragDrop.DragOverEvent, .5, allowed) == DragDropEffects.None &&
+                    Hit(cancel, payload, DragDrop.DropEvent, .5, allowed) == DragDropEffects.None &&
+                    draft.Text == "https://fixture.invalid/draft" && view.ManagerWindow != null &&
+                    store.Read().Revision == data.Revision, "Dropping on a form never saves in an unrelated slot or clears the draft.");
+                Click(cancel);
+                Until(() => view.ManagerWindow == null);
+                empty = Empty(16);
+            }
             Check(Hit(empty,payload,DragDrop.DragOverEvent,.5,allowed)==DragDropEffects.Link &&
                 AutomationProperties.GetItemStatus(empty)=="16번 · 등록", "Match the numbered preview to the exact second-page cell.");
             Pump();
@@ -196,6 +211,7 @@ internal static partial class QuickLauncherChecks
             Check(Read(15)==null && Locate<Viewbox>(view,"QuickLauncherDropPosition")==null, "Cancel leaves no edit or preview.");
             Hit(empty,payload,DragDrop.DropEvent,.5,allowed);
             Until(()=>Read(15)?.Target==app);
+            Until(() => FromPopup<ButtonBase>("QuickLauncherUndoEdit")?.IsVisible == true);
             Check(Read(10)==null && Read(14)==null && Read(16)==null && Read(12)?.Target==FirstUrl,
                 "Do not fill an earlier gap or change a neighbour.");
             Hit(Empty(12), Explorer(browser,app),DragDrop.DropEvent,.5,allowed);
@@ -274,12 +290,22 @@ internal static partial class QuickLauncherChecks
         Check(store.Read().Revision == afterUndo.Revision, "Undo is single-use.");
         Reject(() => store.RestoreCleared(reopened.Revision, initial.ActiveProfileId, shortcut));
         Reject(() => store.RestoreCleared(afterUndo.Revision, initial.ActiveProfileId, shortcut));
+        Check(view.HandleTransferKey(Key.Z, view, repeat: true) && store.Read().Revision == afterUndo.Revision,
+            "Holding Ctrl+Z cannot consume an earlier change.");
+        Check(view.HandleTransferKey(Key.Z, view), "Undo the previous group addition, not the restored shortcut.");
+        var beforeAddition = store.Read();
+        Check(beforeAddition.Groups.Single(g => g.Id == shortcut.Id) is { Slot: 15 } intact &&
+            intact.Items.SequenceEqual(shortcut.Items) && beforeAddition.Groups.Single(g => g.Id == keep).Items.Count == 1,
+            "The next undo must keep the restored shortcut and all its original bindings.");
+        Check(view.HandleTransferKey(Key.Y, view) && store.Read().Groups.Single(g => g.Id == keep).Items.Count == 2 &&
+            store.Read().Groups.Single(g => g.Id == shortcut.Id).Slot == 15, "Ctrl+Y replays only the group addition.");
         Edit(keep);
         if (layout == "square") GeuttunDeckEditorFlowChecks.Capture(Manager(view, "QuickLauncherSlotLabel"), "launcher-group-editor.png");
         Member(keep, 1);
         var remove = Action("QuickLauncherConfirm");
         Check(Locate<ButtonBase>(view.ManagerWindow!, "QuickLauncherClearSlot") == null, "No group deletion when removing one of several members.");
         Click(remove);
+        Check(!view.HandleTransferKey(Key.Y, view), "A new edit clears redo history.");
         Check(store.Read().Groups.Single(g => g.Id == keep).Items is [{ Target: FirstUrl }], "Only the requested member is removed.");
         Member(keep, 0);
         Click(Action("QuickLauncherConfirm"));
@@ -288,6 +314,12 @@ internal static partial class QuickLauncherChecks
         Click(Action("QuickLauncherConfirm"));
         Until(() => Locate<ButtonBase>(view, "QuickLauncherEmpty-13")?.IsVisible == true);
         Check(store.Read().Groups.All(g => g.Id != keep), "An existing empty group can be cleared from its editor.");
+        // A different sheet dismisses the timed notification. The same edit must
+        // remain reversible until another write supersedes it.
+        Click(Find<ButtonBase>(view, "QuickLauncherEmpty-13"));
+        Click(Action("QuickLauncherCancel"));
+        Until(() => view.ManagerWindow == null);
+        Check(FromPopup<ButtonBase>("QuickLauncherUndoClear")?.IsVisible != true, "Clear notice dismissed.");
         var vacancy = Find<ButtonBase>(view, "QuickLauncherEmpty-13");
         Check(vacancy.Focus() && GeuttunDeckInspectorChecks.SendKey(vacancy, Key.Z, ModifierKeys.Control) &&
             store.Read().Groups.Single(g => g.Id == keep) is { Slot: 12, Items.Count: 0 }, "Ctrl+Z restores even an intentionally empty group.");

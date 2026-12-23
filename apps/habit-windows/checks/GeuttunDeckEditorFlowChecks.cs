@@ -12,15 +12,40 @@ using ProPig.Habits;
 
 internal static partial class GeuttunDeckEditorFlowChecks
 {
-    internal static void Run(bool child)
+    internal static void Run()
     {
-        if (!child) { DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child"); return; }
+        // A round trip on every physical monitor should have its own time budget,
+        // independent of the grid and editing scenarios. Keep the 45 s limit on each.
+        foreach (string part in new[] { "grid", "navigation", "editing" })
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            DesktopLayerChecks.RunOnFixtureDesktop("--xl-editor-flow-child " + part);
+            Console.WriteLine($"INFO XL editor {part} completed in {elapsed.ElapsedMilliseconds} ms.");
+        }
+    }
+
+    internal static void RunPart(string part)
+    {
         Check(DesktopLayerChecks.OnFixtureDesktop(),"Private fixture desktop required.");
+        // Match both app entry points before WPF creates the first HWND. Otherwise a system-DPI
+        // fixture reports the primary scale even on a 100% touch display.
+        HabitApp.EnablePerMonitorDpi();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
         var themes = new WidgetThemeResources(app);
         var root=Directory.CreateTempSubdirectory("xl-editor-flow-");
+        if (part != "editing")
+        {
+            try
+            {
+                if (part == "grid") CheckGridPicker(root.FullName);
+                else if (part == "navigation") CheckNavigationAndCharacter(root.FullName, themes);
+                else throw new ArgumentOutOfRangeException(nameof(part));
+            }
+            finally { app.Shutdown(); root.Delete(true); }
+            return;
+        }
         var runs=0;
         var store=new GeuttunDeckStore(root.FullName,null,GeuttunDeckKind.XL){SendHotkey=(_,_)=>{runs++;return "✓";}};
         var page=store.AddPage("모아보기").ActivePageId;
@@ -55,9 +80,6 @@ internal static partial class GeuttunDeckEditorFlowChecks
             host.Show();
             host.Activate();
             Pump();
-            CheckGridPicker(root.FullName);
-            CheckNavigationAndCharacter(root.FullName, themes);
-            host.Activate(); Pump();
             Edit(7);
             var finder = Name<TextBox>(panel, "동작 또는 대상 검색");
             var tiles = Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions");
@@ -72,39 +94,40 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Check(Id<System.Windows.Controls.Primitives.UniformGrid>(panel, "XLQuickActions").IsVisible && Key(7) == null,
                 "전체 목록에서 빠른 등록으로 돌아갑니다.");
             var action = Name<ComboBox>(panel, "키 동작");
-            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => g.Name).Distinct().Count() == 5,
-                "동작 선택기는 다섯 개의 분류를 보여 줍니다.");
+            Check(action.Items.Groups?.OfType<CollectionViewGroup>().Select(g => (string)g.Name)
+                .SequenceEqual(["그뚠뎃", "파일·앱·웹", "키보드", "시간", "소리", "프로필·페이지", "기타"]) == true,
+                "동작 선택기는 시간 동작을 포함한 일곱 개의 분류를 순서대로 보여 줍니다.");
             finder.Focus();
             finder.Text = "없는 동작 975";
             Pump();
             Check(GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter) && Key(7) == null,
                 "결과가 없을 때 Enter를 눌러도 빈 키는 바뀌지 않습니다.");
-            finder.Text = "시계";
+            finder.Text = "그뚠 런처";
             Pump();
-            var composition = new TextComposition(InputManager.Current, finder, "시");
+            var composition = new TextComposition(InputManager.Current, finder, "그");
             finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
             GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Enter);
-            Check(finder.Text == "시계" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
+            Check(finder.Text == "그뚠 런처" && Key(7) == null, "한글 조합 중 Enter는 검색 결과를 적용하지 않습니다.");
             finder.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
                 { RoutedEvent = TextCompositionManager.TextInputEvent });
-            finder.Text = "시계";
+            finder.Text = "그뚠 런처";
             Pump();
             GeuttunDeckInspectorChecks.SendKey(finder, System.Windows.Input.Key.Down);
-            var firstMatch = Id<Button>(panel, "XLActionResult-widget-clock");
+            var firstMatch = Id<Button>(panel, "XLActionResult-widget-quick-launcher");
             Check(firstMatch.IsKeyboardFocused, "아래 방향키로 검색 결과에 초점을 옮깁니다.");
             Capture(view, "xl-editor-search.png");
             Press(firstMatch);
             Pump();
-            Check(Key(7) is { Action: "widget", Target: "clock" } && runs == 0,
+            Check(Key(7) is { Action: "widget", Target: "quick-launcher" } && runs == 0,
                 "대상이 포함된 검색 결과는 실행 없이 키에 바로 반영합니다.");
             var name = Name<TextBox>(panel, "키 이름");
-            name.Text = "집중 시계";
+            name.Text = "집중 런처";
             Press(Name<Button>(panel, "하늘"));
             Choose(Name<ComboBox>(panel, "기본 아이콘"), "star");
             Pump();
-            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 시계" &&
-                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["clock"] &&
+            Check(Id<TextBlock>(panel, "XLKeyPreviewTitle").Text == "집중 런처" &&
+                Id<TextBlock>(panel, "XLKeyPreviewTarget").Text == GeuttunDeckStore.WidgetTargets["quick-launcher"] &&
                 (Id<Border>(panel, "XLKeyPreviewFace").Background as SolidColorBrush)?.Color.ToString() == "#FF75BCFF" &&
                 Visuals<TextBlock>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Any(t => t.Text == "\uE734"),
                 "미리보기에 이름, 대상, 색상과 아이콘이 반영됩니다.");
@@ -113,7 +136,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             Name<TextBox>(panel, "키 색상 코드").Text = "오류";
             Press(Name<Button>(panel, "다음 키 ›"));
             Pump();
-            Check(Key(7) is { Title: "집중 시계", Target: "clock", Icon: "star", Color: "#75BCFF" } &&
+            Check(Key(7) is { Title: "집중 런처", Target: "quick-launcher", Icon: "star", Color: "#75BCFF" } &&
                 GeuttunDeckView.GetInspectorSelected(Slot(8)) && Name<TextBox>(panel, "키 이름").Text == "내 사진",
                 "다음 키로 이동하면 유효한 값이 유지되고 다음 키의 이름이 표시됩니다.");
             var image = Visuals<Image>(Id<ContentControl>(panel, "XLKeyPreviewSymbol")).Single().Source;
@@ -133,6 +156,26 @@ internal static partial class GeuttunDeckEditorFlowChecks
                     $"좁은 창에 이동 버튼이 들어갑니다. {caption}");
             }
             Capture(view, "xl-editor-art-compact.png");
+            var activeTitle = Name<TextBox>(panel, "키 이름");
+            void CheckFocusedField()
+            {
+                Check(activeTitle.IsKeyboardFocusWithin, "창 크기를 바꿔도 이름 입력을 계속합니다.");
+                var parents = Visuals<ScrollViewer>(panel).Where(v => v.IsAncestorOf(activeTitle)).ToArray();
+                Check(parents.Length >= 2, "키 편집창과 입력영역을 모두 확인합니다.");
+                foreach (var viewport in parents)
+                {
+                    var r = activeTitle.TransformToAncestor(viewport).TransformBounds(new Rect(activeTitle.RenderSize));
+                    Check(r.Top >= -.5 && r.Bottom <= viewport.ActualHeight + .5,
+                        $"작은 창에서 편집 중인 이름이 잘리지 않아야 합니다. {r} / {viewport.RenderSize}");
+                }
+            }
+            CheckFocusedField();
+            foreach (int height in new[] { 348, 435, 370, 395 })
+            {
+                host.Height = height;
+                Pump();
+                CheckFocusedField();
+            }
             Edit(31);
             Check(Key(8) == decorated with { Title = "새 제목", Target = "https://example.test/new" } &&
                 !Name<Button>(panel, "다음 키 ›").IsEnabled, "키 이동 시 입력을 저장하고 마지막 키에서는 다음 키가 비활성화됩니다.");
@@ -162,7 +205,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             view.ReloadProfiles();
             Pump();
             Edit(10);
-            var external = new GeuttunDeckKey("다른 창의 키", "widget", "clock", "#415455", "clock");
+            var external = new GeuttunDeckKey("다른 창의 키", "widget", "quick-launcher", "#415455", "clock");
             store.SetKey(page, 10, external);
             Name<TextBox>(panel, "키 이름").Text = "내 이름";
             Press(Name<Button>(panel, "다음 키 ›"));
@@ -217,7 +260,7 @@ internal static partial class GeuttunDeckEditorFlowChecks
             host.Show(); Pump();
             Check(keys.Children.Count==32,"Old profiles default to 8×4.");
             ChooseGrid(8,5); ChooseGrid(10,4); ChooseGrid(10,5);
-            var key=new GeuttunDeckKey("회의 도구","widget","clock","#415455","clock");
+            var key=new GeuttunDeckKey("회의 도구","widget","quick-launcher","#415455","clock");
             store.SetKey(page,49,key);
             view.ReloadProfiles();Pump();
             Capture(view,"xl-grid-50.png");

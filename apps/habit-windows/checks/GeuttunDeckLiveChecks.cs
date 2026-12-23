@@ -65,7 +65,7 @@ internal static class GeuttunDeckLiveChecks
                 !File.ReadAllBytes(retired).AsSpan().SequenceEqual(bytes))
                 throw new InvalidOperationException("Retire only N4 open flags; keep its saved coordinates and key file.");
             if (saved.FindPlacement("geuttun-xl")?.Width != 560)
-                throw new InvalidOperationException("편집 중 넓힌 그뚠XL 너비를 실행 모드 배치에 저장하면 안 됩니다.");
+                throw new InvalidOperationException("편집 중 넓힌 그뚠뎃 너비를 실행 모드 배치에 저장하면 안 됩니다.");
             Console.WriteLine("PASS native XL editing and two-process restoration. Retired N4 links and startup records open no window and preserve key data.");
         }
         finally { profile.Delete(recursive: true); }
@@ -87,7 +87,7 @@ internal static partial class WidgetSessionChecks
                 { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 var sessionRequests = 0;
                 var controller = new HabitApp(directory, (_, _) =>
-                { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); });
+                { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); }, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 if (!restore)
                 {
                     // An older shortcut can arrive while startup is still restoring the valid XL window.
@@ -135,7 +135,7 @@ internal static partial class WidgetSessionChecks
         }
         Button Slot(GeuttunDeckView view) => Visuals<Button>(view).Single(b => AutomationProperties.GetAutomationId(b) == $"GeuttunDeckSlot{slot}");
         string? Selected(GeuttunDeckView view) => (((ComboBox)view.FindName("Pages")).SelectedItem as ComboBoxItem)?.Content as string;
-        var xs = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var xs = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         void CheckEdited(GeuttunDeckView view)
         {
             var saved = xs.Read();
@@ -147,8 +147,8 @@ internal static partial class WidgetSessionChecks
         await WaitFor(() => WindowFor("geuttun-xl") is {IsVisible: true}, "XL should be open after initial activation or saved-session restoration.");
         var xw = WindowFor("geuttun-xl")!;
         var xl = Native(xw, 32);
-        const string xlTitle = "그뚠뎃 그뚠xl 위젯";
-        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠xl", "MiraBox와 Stream Dock이 찾는 XL 창과 위젯 제목을 유지합니다.");
+        const string xlTitle = "그뚠뎃";
+        Check(xw.Title == xlTitle && xw.SurfaceName == "그뚠뎃", "그뚠뎃 창과 위젯 제목이 일치합니다.");
         Check(!app.Windows.OfType<Window>().Any(w => w.Title.Contains("N4", StringComparison.OrdinalIgnoreCase)),
             "A retired N4 startup record must not create a window.");
         if (!restore)
@@ -198,19 +198,24 @@ internal static partial class WidgetSessionChecks
             ClickButton(Slot(xl));
             xw.UpdateLayout();
             Check(Visuals<Expander>(xl).Single(expander => AutomationProperties.GetAutomationId(expander) == "XLAdvancedOptions").IsExpanded,
-                "앱 세션에서 XL 창을 다시 열어도 고급 옵션 펼침 상태가 유지됩니다.");
+                "앱 세션에서 그뚠뎃 창을 다시 열어도 고급 옵션 펼침 상태가 유지됩니다.");
             ClickButton(NamedButton(xl, "편집 완료"));
         }
         CheckEdited(xl);
-        var screen = (ComboBox)xl.FindName("MonitorChoices");
-        if (screen.Items.Count > 1)
+        var screen = (Panel)xl.FindName("MonitorChips");
+        ClickButton((Button)xl.FindName("ScreenToggle"));
+        Check(screen.IsVisible && screen.Children.Count > 0 && xl.FindName("MonitorChoices") == null,
+            "The launch destination is selectable directly from buttons.");
+        if (screen.Children.Count > 1)
         {
+            var firstDisplay = (Button)screen.Children[1];
             if (!restore)
             {
-                screen.SelectedIndex = 1;
+                ClickButton(firstDisplay);
                 Check(xs.Read().SelectedMonitorId != null, "Choosing a real screen persists its stable identity.");
             }
-            else Check(screen.SelectedIndex == 1 && xs.Read().SelectedMonitorId != null,
+            else Check(AutomationProperties.GetItemStatus(firstDisplay) == "선택됨" &&
+                AutomationProperties.GetAutomationId(firstDisplay) == "GeuttunXLMonitor-" + xs.Read().SelectedMonitorId,
                 "XL restores the selected launch screen after a process restart.");
         }
         if (!restore)

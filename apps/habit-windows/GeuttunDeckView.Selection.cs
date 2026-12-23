@@ -20,6 +20,23 @@ internal sealed partial class GeuttunDeckView
                 GetDropHint(element) != null ? value : GetKeyDragSource(element) ? "이동 중" : ((SlotButton)element).selectionStatus ?? value));
 
         private string? selectionStatus;
+        internal FaceStamp? Painted { get; set; }
+        internal TextBlock? Caption { get; set; }
+        internal Image? StillPicture { get; set; }
+
+        protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnIsPressedChanged(e);
+            PaintMotion();
+        }
+
+        private void PaintMotion()
+        {
+            if (GetTemplateChild("Cap") is Border cap)
+                GeuttunDeckBrandFace.PressSurface(cap, IsPressed, IsMouseOver && Mouse.LeftButton == MouseButtonState.Released);
+        }
+        protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); PaintMotion(); }
+        protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); PaintMotion(); }
 
         internal SlotButton() => AutomationProperties.SetItemStatus(this, "");
 
@@ -36,6 +53,7 @@ internal sealed partial class GeuttunDeckView
     private (string Profile, string Page)? selectionPage;
     private int? selectionAnchor, selectionLead;
     private bool HasMultiSelection => editing && selectedSlots.Count > 1;
+    private bool UsesCheckedKeys => editing && (pickingKeys || HasMultiSelection);
     private bool CanSelectKeys => IsLoaded && current() && editing && !InWidgetSettings && Page != null &&
         !editorDialogOpen && !launching && !RegistrationInProgress &&
         dragging == null && moving == null;
@@ -60,6 +78,7 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintKeySelection()
     {
+        PaintOrganization();
         var ordinal = 0;
         var count = selectedSlots.Count;
         for (var i = 0; i < buttons.Count; i++)
@@ -110,7 +129,11 @@ internal sealed partial class GeuttunDeckView
     {
         var slots = selectedSlots.Contains(slot) ? selectedSlots.Where(index => index != slot).ToArray() : [.. selectedSlots, slot];
         int? lead = slots.Contains(slot) ? slot : slots.Length == 0 ? null : slots[0];
-        SelectKeys(slots, lead, lead);
+        if (!SelectKeys(slots, lead, lead) || pickingKeys || lead == slot) return;
+        // After Ctrl-click removes a key, a single-key shortcut must never act on
+        // the key just unchecked. In pick mode focus can travel independently.
+        if (lead is { } remaining) buttons[remaining].Focus();
+        else Focus();
     }
 
     private bool SelectKeyRectangle(int anchor, int end)
@@ -145,13 +168,13 @@ internal sealed partial class GeuttunDeckView
     {
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
         {
-            if (!HasMultiSelection) return;
+            if (!UsesCheckedKeys) return;
             if (button.IsKeyboardFocused) CopySelection();
             e.Handled = true;
         }, (_, e) =>
         {
-            if (!HasMultiSelection) return;
-            e.CanExecute = button.IsKeyboardFocused && CanSelectKeys;
+            if (!UsesCheckedKeys) return;
+            e.CanExecute = button.IsKeyboardFocused && CanSelectKeys && selectedSlots.Count > 0;
             e.Handled = true;
         }));
     }

@@ -29,8 +29,9 @@ internal static partial class QuickLauncherChecks
         move = move with { Group = model.Destination(b.Revision, home).Groups.Single() };
         Reject(() => model.PlaceButton(b.Revision, move, second, 4));
         Check(model.Read().Revision == b.Revision, "Invalid transfers leave both profiles intact.");
-        var oldUndo = model.UndoForNextEdit(b.Revision);
-        b = model.PlaceButton(b.Revision, move with { Move = false }, second, 4);
+        var (copyState, oldUndo) = model.ReversibleEdit(
+            () => model.PlaceButton(b.Revision, move with { Move = false }, second, 4), b.SourceProof);
+        b = copyState;
         b = model.PlaceButton(b.Revision, move, home, 8);
         Check(b.Groups.Single().Id == group.Id && b.Groups.Single().Slot == 8, "Moving in place keeps XL identity.");
         Reject(() => oldUndo());
@@ -99,7 +100,12 @@ internal static partial class QuickLauncherChecks
             PressDock(Dock("Run-" + id), Key.F2);
             sheet = Manager(view, "QuickLauncherMoveButton");
             GeuttunDeckEditorFlowChecks.Capture(sheet, "launcher-clipboard-button.png");
+            var previousClipboard = data;
             Tap("CopyButton");
+            Check(data != null && !ReferenceEquals(previousClipboard, data) &&
+                data.GetDataPresent(ProgramTransfer.LauncherFormat, false) &&
+                ProgramTransfer.Resolve(data, ProgramTransfer.LauncherFormat, store).Key().Target == original + "/" + id,
+                "Clicking Copy in button details must put that button on the clipboard for the deck.");
             Tap("Destination-" + work);
             Tap("Place-4");
             var duplicate = store.Read();

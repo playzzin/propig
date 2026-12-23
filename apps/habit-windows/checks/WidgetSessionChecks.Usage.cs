@@ -168,7 +168,7 @@ internal static partial class WidgetSessionChecks
         {
             controller.ActivatePanel("usage");
             Check(Window() == null && fixture.Reads == 0 && fixture.Commands.Count == 0 && !entry.CanOpen(null) &&
-                WidgetEntry.ToRestore(layout.ReadOrUpdate(), null).All(item => item.Id != "usage"),
+                LegacyWidgetFixtures.Catalog.ToRestore(layout.ReadOrUpdate(), null).All(item => item.Id != "usage"),
                 "Guest entry points and stale layout entries must not open AI usage.");
             Console.WriteLine("PASS guest AI usage authorization and no sampling.");
             return;
@@ -179,7 +179,7 @@ internal static partial class WidgetSessionChecks
             var signOut = typeof(HabitApp).GetMethod("SignOut", UsageFixtureMembers)!;
             await (Task)signOut.Invoke(controller, null)!;
             Check(Window() == null && fixture.Firebase.Uid == null && !File.Exists(Path.Combine(directory, "session.bin")) &&
-                WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry),
+                LegacyWidgetFixtures.Catalog.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry),
                 "Signing out closes account usage and retains its separate layout.");
             Console.WriteLine("PASS real Windows logout switches to guest without changing the account layout.");
             return;
@@ -207,7 +207,7 @@ internal static partial class WidgetSessionChecks
         if (phase != "usage-open")
         {
             Check(!window.IsActive && Text(usage, "주간 잔여 72%") &&
-                WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry),
+                LegacyWidgetFixtures.Catalog.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry),
                 "Cold offline processes restore only the account's note and window without taking focus.");
             Console.WriteLine($"PASS {phase} offline WPF AI usage, account note, window options, focus and no WebView2 in PID {Environment.ProcessId}.");
             return;

@@ -20,7 +20,7 @@ internal static class GeuttunDeckKeyLogicChecks
     private static void UndoKeepsProfileSettings(string directory)
     {
         Directory.CreateDirectory(directory);
-        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         var page = store.Read().ActivePageId;
         Check(store.Read().Version == 1, "A new XL file starts at version 1.");
         store.SetKey(page, 0, new GeuttunDeckKey("메모", "widget", "memo", "#335577", "note", Hold: new("widget", "calendar")));
@@ -34,7 +34,7 @@ internal static class GeuttunDeckKeyLogicChecks
     private static void Model(string directory)
     {
         UndoKeepsProfileSettings(Path.Combine(directory, "undo"));
-        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         int FileVersion() => JsonNode.Parse(File.ReadAllText(store.FilePath))!["Version"]!.GetValue<int>();
         var home = store.Read().ActivePageId;
         var other = store.AddPage("다른 페이지").ActivePageId;

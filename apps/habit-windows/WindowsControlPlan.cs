@@ -113,8 +113,10 @@ internal static class WindowsControlPlanning
 
     internal static WindowsControlPlan Build(ControlDocument request, ControlDocument device,
         IReadOnlyDictionary<string, ControlDocument> copies, DesktopLayout layout, string uid, IReadOnlyList<ControlDisplay> displays,
-        bool editing, bool canReplace, IReadOnlyList<ControlDocument>? presetRows = null)
+        bool editing, bool canReplace, IReadOnlyList<ControlDocument>? presetRows = null,
+        DesktopWidgetCatalog? catalog = null)
     {
+        catalog ??= DesktopWidgetCatalog.Windows;
         var changes = request.Fields["changes"] as JsonObject ?? throw new ControlRejected("invalid");
         if (changes.Count == 0) throw new ControlRejected("invalid");
         var baseVersion = request.Number("baseVersion");
@@ -133,7 +135,7 @@ internal static class WindowsControlPlanning
         {
             // The request slot and version belong to the retired copy. Firestore acknowledges only that ID.
             if (WidgetEntry.IsLegacyHabitId(widgetId) || GeuttunDeckRoutes.IsLegacy(widgetId)) throw new ControlRejected("conflict");
-            if (WidgetEntry.IsRetiredWidgetId(widgetId)) throw new ControlRejected("unsupported");
+            if (WidgetEntry.IsRetiredWidgetId(widgetId) || widgetId != null && !catalog.OwnsCopy(widgetId)) throw new ControlRejected("unsupported");
             if (widgetId == null || WidgetEntry.ById(widgetId) is not { } entry ||
                 !copies.TryGetValue(widgetId, out var copy) ||
                 layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(widgetId) != true ||
@@ -181,6 +183,7 @@ internal static class WindowsControlPlanning
                     if (WidgetEntry.IsRetiredWidgetId(type) && type != WidgetEntry.LegacyCalendarId || GeuttunDeckRoutes.IsRetired(type)) continue;
                     if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
+                    if (!catalog.Includes(entry)) continue;
                     var id = entry.Id;
                     if (placements.ContainsKey(id))
                     {
@@ -226,10 +229,10 @@ internal static class WindowsControlPlanning
                     throw new ControlRejected("unsupported");
 
                 // A pending preset can resume before the next ordinary device report.
-                foreach (var id in copies.Keys.Where(id => WidgetEntry.IsRetiredWidgetId(id) || WidgetEntry.IsLegacyHabitId(id) || GeuttunDeckRoutes.IsLegacy(id)))
+                foreach (var id in copies.Keys.Where(catalog.OwnsCopy).Where(id => WidgetEntry.IsRetiredWidgetId(id) || WidgetEntry.IsLegacyHabitId(id) || GeuttunDeckRoutes.IsLegacy(id)))
                     Track(id);
                 open = placements.Keys.ToArray();
-                foreach (var old in WidgetEntry.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))
+                foreach (var old in catalog.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))
                 {
                     if (layout.FindPlacement(uid, old.Id)?.Window.LockPosition == true) throw new ControlRejected("locked");
                     Track(old.Id);
@@ -388,7 +391,9 @@ internal static class WindowsControlPlanning
         Rect raw, bool absolute, double primaryScale)
     {
         var work = target.Monitor.Work;
-        var minimum = new Size(240, 230);
+        // The native launcher is intentionally narrower than the standard widget frame.
+        var minimum = entry.Surface == DesktopSurface.QuickLauncher
+            ? ProPigWindow.LauncherBaseSize(.5) : new Size(240, 230);
         var size = WidgetPresentation.FitSize(entry, new Size(Math.Max(minimum.Width, raw.Width), Math.Max(minimum.Height, raw.Height)), work.Size);
         if (size.Width < minimum.Width || size.Height < minimum.Height) throw new ControlRejected("invalid");
         var fitted = WidgetMonitor.Fit(work, new Rect(raw.Location, size));
@@ -399,6 +404,10 @@ internal static class WindowsControlPlanning
         placement.Top = rect.Top;
         placement.Width = rect.Width;
         placement.Height = rect.Height;
+        // On restart the launcher can otherwise mistake a pixel-rounded rectangle for
+        // a different historic profile or button count with nearly the same aspect.
+        if (entry.Surface == DesktopSurface.QuickLauncher && placement.LauncherSizing?.For(rect.Width, rect.Height) == null)
+            placement.LauncherSizing = new(rect.Width, rect.Height, ProPigWindow.LauncherPresetScale(rect.Size));
         placement.MonitorAnchor = new(target.Monitor.Device, rect.Left - work.Left, rect.Top - work.Top);
         var ratio = target.Monitor.Scale / primaryScale;
         placement.ControlAbsolute = absolute ? new(rect.Left * ratio, rect.Top * ratio, rect.Width * ratio, rect.Height * ratio) : null;

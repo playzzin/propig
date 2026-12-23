@@ -5,8 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 import { findProductById } from './productCatalogData';
-
-const SUPPORT_EMAIL = 'support@propig.com';
+import { PARTNER_EMAIL, PARTNER_SUBJECTS } from './partnershipGddooni';
 
 const CHAPTER_LABELS: Record<PartnershipChapterId, string> = {
   business: '사업 제휴',
@@ -35,7 +34,7 @@ const EMPTY_FIELDS: InquiryFields = {
 
 function buildInquiryBody(type: PartnershipChapterId, fields: InquiryFields, productName: string): string {
   return [
-    '안녕하세요. PRO PIG 제휴 페이지를 보고 연락드립니다.',
+    '안녕하세요. 그뚠 제휴 페이지를 보고 연락드립니다.',
     '',
     `관심 있는 제휴: ${CHAPTER_LABELS[type]}`,
     ...(productName ? [`관심 제품·서비스: ${productName}`] : []),
@@ -67,8 +66,8 @@ export function PartnershipInquiryComposer({ initialChapter }: { initialChapter:
 
   const productName = findProductById(productId)?.name ?? '';
   const body = useMemo(() => buildInquiryBody(type, fields, productName), [fields, productName, type]);
-  const subject = `[PRO PIG 제휴] ${productName || CHAPTER_LABELS[type]} 문의`;
-  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const subject = `${PARTNER_SUBJECTS[type]} ${productName || CHAPTER_LABELS[type]} 문의`;
+  const mailto = `mailto:${PARTNER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const readinessFields = [fields.organization, fields.problem, fields.outcome, fields.timingBudget, fields.contact];
   const readyCount = readinessFields.filter((value) => value.trim().length > 0).length;
 
@@ -220,7 +219,7 @@ const Progress = styled.div`
 const ProductContext = styled.div`
   display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; padding: 14px 16px; border: 1px solid rgba(255,207,90,.4); border-radius: 16px; background: rgba(255,207,90,.08);
   div { min-width: 0; display: grid; gap: 3px; }
-  span { color: rgba(243,240,232,.58); font-size: 11px; font-weight: 800; }
+  span { color: rgba(243,240,232,.58); font-size: 12px; font-weight: 800; }
   strong { overflow: hidden; text-overflow: ellipsis; color: #ffcf5a; font-size: 14px; white-space: nowrap; }
   button { flex: 0 0 auto; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 50%; color: #f3f0e8; background: rgba(255,255,255,.08); cursor: pointer; }
   button:focus-visible { outline: 2px solid #ffcf5a; outline-offset: 3px; }
@@ -254,7 +253,7 @@ const Actions = styled.div`
   display: flex; align-items: stretch; gap: 10px; margin-top: 7px;
   a { flex: 1; min-height: 58px; display: flex; align-items: center; justify-content: center; gap: 11px; padding: 10px 17px; border-radius: 15px; color: #07100d; background: #5eead4; text-decoration: none; }
   a span { min-width: 0; display: grid; gap: 2px; }
-  a small { font-size: 10px; font-weight: 720; opacity: .72; }
+  a small { font-size: 12px; font-weight: 720; opacity: .72; }
   a strong { font-size: 14px; }
   a > svg:last-child { margin-left: auto; }
   > button { min-height: 58px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 17px; border: 1px solid rgba(255,255,255,.16); border-radius: 15px; color: #f3f0e8; background: #151b18; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }

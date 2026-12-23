@@ -26,6 +26,7 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
     private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
     private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover, dimWhenIdle, clearWhenActive;
     private readonly CheckBox? headerCharacter, hardwareDetails;
+    private readonly DeckPreferences? deckPreferences;
 
     internal WidgetSettingsPanel(WidgetEntry entry, WidgetSettingsActions actions, bool embedded = false, Action? close = null, Style? chip = null)
     {
@@ -105,6 +106,11 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
             display.Children.Add(hardwareDetails);
         }
 
+        if (entry.Surface == DesktopSurface.GeuttunXL)
+        {
+            deckPreferences = new(change => Change(() => setWindow(change)));
+            display.Children.Insert(0, deckPreferences);
+        }
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
         lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
         lockPosition.ToolTip = "창 이동과 크기 조절을 잠급니다.";
@@ -289,6 +295,7 @@ internal sealed partial class WidgetSettingsPanel : DockPanel
         customScale.Visibility = scales.ContainsKey(scale) ? Visibility.Collapsed : Visibility.Visible;
         customScale.Text = $"현재 {scale}%";
         var options = placement.Window;
+        deckPreferences?.Refresh(options);
         appearanceCopy?.SetSourceOpacity(options.OpacityPercent);
         alwaysOnTop.IsChecked = options.AlwaysOnTop;
         hideTaskbar.IsChecked = options.HideFromTaskbar;

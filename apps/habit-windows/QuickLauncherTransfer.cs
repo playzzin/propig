@@ -15,8 +15,12 @@ internal sealed partial class QuickLauncherStore
 
     // Transfer visible settings only. Never export account information, app links or unknown extension data.
     private static List<LauncherGroup> PortableGroups(IEnumerable<LauncherGroup> groups) => groups.Select(g =>
-        new LauncherGroup(Guid.NewGuid().ToString("N"), g.Name, g.Items.Select(i => new LauncherItem(i.Title, i.Action, i.Target) { Icon = i.Icon }).ToList())
-            { Slot = g.Slot }).ToList();
+        new LauncherGroup(Guid.NewGuid().ToString("N"), g.Name, g.Items.Select(i =>
+            new LauncherItem(i.Title, i.Action, i.Target) { Icon = i.Icon, DeckImage = i.ValidImage }).ToList())
+            { Slot = g.Slot, Workspace = g.Workspace is not {} w ? null : w with
+                {
+                    Deck=null, SwitchTo=null, Seats=w.Seats.Select(seat=>seat==null?null:seat with {Project=null}).ToArray()
+                } }).ToList();
 
     private static void RequireTransferFile(string path)
     {
@@ -30,8 +34,9 @@ internal sealed partial class QuickLauncherStore
         var state = Read();
         if (state.Revision != revision || !current()) throw new InvalidOperationException(Stale);
         var active = state.Profiles.Single(p => p.Id == state.ActiveProfileId);
-        var profile = new PortableProfile(ProfileFormat, 1, active.Name, state.Layout, state.ButtonCount,
+        var profile = new PortableProfile(ProfileFormat, state.Groups.Any(g=>g.Workspace!=null)?2:1, active.Name, state.Layout, state.ButtonCount,
             state.ProfileMascot ?? mascot, PortableGroups(state.Groups));
+        ValidatePortable(profile);
         string temp = Path.Combine(Path.GetDirectoryName(path)!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -59,10 +64,13 @@ internal sealed partial class QuickLauncherStore
 
     private static void ValidatePortable(PortableProfile profile)
     {
-        if (profile.Format != ProfileFormat || profile.Version != 1 || !KnownLayout(profile.Layout) ||
+        if (profile.Format != ProfileFormat || profile.Version is not (1 or 2) || !KnownLayout(profile.Layout) ||
             !KnownMascot(profile.Mascot) || !GeuttunDeckTargets.ValidLabel(profile.Name) ||
             profile.ButtonCount is < MinButtonCount or > MaxButtonCount) throw BadProfiles();
         ValidateGroups(profile.Groups, true);
+        if(profile.Version!=(profile.Groups.Any(g=>g.Workspace!=null)?2:1) ||
+            profile.Groups.Any(g=>g.Workspace is {} w && (!w.Bound(g) || w.Deck!=null || w.SwitchTo!=null ||
+                w.Seats.Any(seat=>seat?.Project!=null)))) throw BadProfiles();
     }
 
     internal LauncherState ImportProfile(long revision, PortableProfile input) => ProfilesAccess(revision, data =>

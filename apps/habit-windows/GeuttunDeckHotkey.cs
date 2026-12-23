@@ -47,10 +47,11 @@ internal sealed partial record GeuttunDeckHotkey(string Name, ushort Key, Geuttu
     internal static GeuttunDeckHotkey? Named(string? name) =>
         Supported.Values.FirstOrDefault(k => k.Name == name) ?? ParseChord(name);
 
-    internal const string OwnShortcutWarning = "그뚠 자신의 단축키예요. 누르면 그뚠XL이 다시 반응해요.";
+    internal const string OwnShortcutWarning = "그뚠 자신의 단축키예요. 누르면 그뚠뎃이 다시 반응해요.";
     internal const string BlockedShortcutWarning = "Windows가 막는 조합이라 실행되지 않아요.";
 
-    internal bool IsOwnShortcut => Name == GeuttunXLSummonHotkey.Shortcut ||
+    internal bool IsShelfShortcut => Name is GeuttunXLSummonHotkey.ImagesShortcut or GeuttunXLSummonHotkey.ClipsShortcut;
+    internal bool IsOwnShortcut => IsShelfShortcut || Name == GeuttunXLSummonHotkey.Shortcut ||
         Name == WidgetVisibilityHotkey.Shortcut || PcMiraBoxHotkey.UsesChord(Key, With);
 
     internal static string? MatchingKeys(IReadOnlyList<GeuttunDeckPage> pages, string currentPage, int currentSlot, string value)
@@ -133,6 +134,7 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
     private readonly Window owner;
     private HwndSource? source;
     private (nint Window, uint Process) previous;
+    private (nint Window, uint Process) pasteTarget;
 
     internal GeuttunDeckHotkeyTarget(Window owner)
     {
@@ -152,8 +154,35 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
     private nint WindowMessage(nint window, int message, nint request, nint otherWindow, ref bool handled)
     {
         const int activate = 0x0006;
-        if (message == activate && (request.ToInt64() & 0xffff) != 0) Remember(otherWindow);
+        if (message == activate && (request.ToInt64() & 0xffff) != 0)
+        {
+            Remember(otherWindow);
+            // Never fall back to a stale app when the immediate predecessor was a shell or our own window.
+            pasteTarget = ApplicationWindow(otherWindow, out var pid) ? (otherWindow, pid) : default;
+        }
         return 0;
+    }
+
+    internal string? PasteTargetName()
+    {
+        var (window, pid) = pasteTarget;
+        if (!ApplicationWindow(window, out var actual) || actual != pid) return null;
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            return process.ProcessName;
+        }
+        catch (Exception error) when (error is ArgumentException or Win32Exception or InvalidOperationException)
+        { return null; }
+    }
+
+    internal bool PastePrevious(Func<bool> valid)
+    {
+        if (source == null || source.IsDisposed || GetForegroundWindow() != source.Handle) return false;
+        var (window, pid) = pasteTarget;
+        if (!ApplicationWindow(window, out var actual) || actual != pid || !valid() || !SetForegroundWindow(window)) return false;
+        return GetForegroundWindow() == window && ApplicationWindow(window, out actual) && actual == pid && valid() &&
+            Send(new GeuttunDeckHotkey("Ctrl+V", 0x56, GeuttunDeckHotkey.Modifiers.Ctrl));
     }
 
     private void Remember(nint window)
@@ -201,13 +230,13 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
 
     internal string Run(GeuttunDeckHotkey key, Func<bool> current)
     {
-        if (source == null || source.IsDisposed) return "! 그뚠XL 창을 확인해 주세요.";
+        if (source == null || source.IsDisposed) return "! 그뚠뎃 창을 확인해 주세요.";
         if (!current()) return "! 계정이나 키가 바뀌어 취소했습니다.";
         if (GeuttunDeckHotkey.IsBlocked(key.Key, key.With)) return "! " + GeuttunDeckHotkey.BlockedShortcutWarning;
         if (key.NeedsConfirmation)
         {
             bool locking = key.Target == GeuttunDeckHotkey.Destination.WorkstationLock;
-            if (MessageBox.Show(owner, locking ? "지금 이 PC를 잠글까요?" : "이전에 사용하던 창에 닫기 단축키를 보낼까요?", locking ? "그뚠XL · PC 잠금" : "그뚠XL · 창 닫기",
+            if (MessageBox.Show(owner, locking ? "지금 이 PC를 잠글까요?" : "이전에 사용하던 창에 닫기 단축키를 보낼까요?", locking ? "그뚠뎃 · PC 잠금" : "그뚠뎃 · 창 닫기",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !current())
                 return "! 단축키 실행을 취소했습니다.";
         }

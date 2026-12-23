@@ -44,8 +44,8 @@ internal sealed partial class ProPigWindow
     }
     internal bool TracksHover => presentation?.Window is { DimOnHover:true } or { DimWhenIdle:true } && IsVisible &&
         WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast && !ClearForInteraction;
-    private bool ClearForInteraction => (IsActive || menuActive) && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
-    internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
+    private bool ClearForInteraction => IsDeckFullscreen || (IsActive || menuActive) && presentation?.Window.ClearWhenActive == true && !PassesPointerInput;
+    internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout && !SummonTopmost && !IsDeckFullscreen;
     internal event Action<ProPigWindow>? HoverTrackingChanged;
 
     internal void SetHoverDim(bool value)
@@ -71,6 +71,7 @@ internal sealed partial class ProPigWindow
         set
         {
             if (summonTopmost == value) return;
+            ExitDeckFullscreen();
             if (value) topmostBeforeSummon = Topmost;
             summonTopmost = value;
             if (presentation?.Window == null) Topmost = value || topmostBeforeSummon;
@@ -85,7 +86,7 @@ internal sealed partial class ProPigWindow
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
         if (!TracksHover) pointerOverWidget = false;
         bool idle = options.DimWhenIdle && !pointerOverWidget && !IsMouseOver && !IsActive && !menuActive &&
-            !IsEditingLayout && !HighContrast && IsVisible && WindowState != WindowState.Minimized;
+            !IsEditingLayout && !IsDeckFullscreen && !HighContrast && IsVisible && WindowState != WindowState.Minimized;
         if (IsWidgetIdle != idle) SetValue(IsWidgetIdleProperty,idle);
         HoverTrackingChanged?.Invoke(this);
         var hwnd = new WindowInteropHelper(this).Handle;

@@ -103,7 +103,7 @@ internal sealed partial class HabitApp
     private WidgetSettingsCards ReadWidgetSettingsCards(string? uid, bool ready)
     {
         if (!ready) return new([], [], []);
-        var cards = WidgetEntry.Listed.Where(entry => entry.CanOpen(uid)).Select(entry =>
+        var cards = catalog.Listed.Where(entry => entry.CanOpen(uid)).Select(entry =>
         {
             var window = WidgetWindow(entry) as ProPigWindow;
             var placement = savedLayout.FindPlacement(entry.Id) ?? new();
@@ -111,7 +111,7 @@ internal sealed partial class HabitApp
                 window is { IsVisible: true, WindowState: not WindowState.Minimized } ? ProPigWindow.WidgetScreenBounds(window) : Rect.Empty);
         }).ToArray();
         string[] presets;
-        try { presets = layoutStore.ReadPresets(uid).Select(preset => preset.Name).ToArray(); }
+        try { presets = layoutStore.ReadPresets(uid).Where(catalog.Supports).Select(preset => preset.Name).ToArray(); }
         catch (Exception error) when (IsLayoutStorageError(error)) { presets = []; }
         return new(cards, ProPigWindow.WidgetMonitors().ToArray(), presets);
     }
@@ -135,7 +135,7 @@ internal sealed partial class HabitApp
         if (before == after) return;
         var wasThrough = ReadPlacement(before).Window.ClickThrough;
         if (!wasThrough && ReadPlacement(after).Window.ClickThrough)
-            message = "XL 위젯 탭에서 언제든 끌 수 있어요";
+            message = "그뚠뎃 위젯 탭에서 언제든 끌 수 있어요";
         remember(new(message, () => Replay(after, before), () => Replay(before, after)));
 
         bool Replay(string expected, string replacement)
@@ -184,6 +184,7 @@ internal sealed partial class HabitApp
             DimOnHover = Restore(placement.Window.DimOnHover, expected.DimOnHover, restored.DimOnHover),
             DimWhenIdle = Restore(placement.Window.DimWhenIdle, expected.DimWhenIdle, restored.DimWhenIdle),
             ClearWhenActive = Restore(placement.Window.ClearWhenActive, expected.ClearWhenActive, restored.ClearWhenActive),
+            Deck = Restore(placement.Window.Deck, expected.Deck, restored.Deck),
             HideHeaderCharacter = Restore(placement.Window.HideHeaderCharacter, expected.HideHeaderCharacter, restored.HideHeaderCharacter)
         };
         static bool SameParts(HashSet<string>? left, HashSet<string>? right) =>

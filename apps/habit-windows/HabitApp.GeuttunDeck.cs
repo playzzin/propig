@@ -11,25 +11,29 @@ internal sealed partial class HabitApp
     {
         void Open(string id)
         {
-            if (current() && WidgetEntry.ById(id) is {} entry && entry.CanOpen(uid)) OpenMenuWidget(entry);
+            if (current() && WidgetEntry.ById(id) is {} entry && catalog.CanOpen(entry, uid)) OpenMenuWidget(entry);
         }
         GeuttunDeckHotkeyTarget? shortcuts = null;
         GeuttunDeckView? deck = null;
-        var store = new GeuttunDeckStore(directory, uid, kind)
+        var store = new GeuttunDeckStore(directory, uid, kind, widgetCatalog: catalog)
         {
             OpenWidgetOnMonitor = (id, selected, host) =>
             {
-                if (!current() || WidgetEntry.ById(id) is not {} entry || !entry.CanOpen(uid)) return "! 위젯을 열 수 없습니다.";
+                if (!current() || WidgetEntry.ById(id) is not {} entry || !catalog.CanOpen(entry, uid)) return "! 위젯을 열 수 없습니다.";
                 OpenMenuWidget(entry);
                 if (WidgetWindow(entry) is not ProPigWindow target || !target.IsVisible) return "! 위젯 창을 찾을 수 없습니다.";
                 return PlaceDeckWidget(target, selected, host);
             },
-            SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠XL을 다시 열어 주세요.",
+            SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠뎃을 다시 열어 주세요.",
             OpenSavedLayouts = () => { if (current()) deck?.ShowSavedWidgetLayouts(); },
             ToggleAudio = deckAudio.Toggle,
+            ControlMedia = GeuttunDeckMedia.Run,
             LiveData = DeckLiveData(directory, uid, current)
         };
-        var view = deck = new GeuttunDeckView(store, current, Open);
+        var view = deck = new GeuttunDeckView(store, current, Open) { WebLogos = new(store.LinkedLauncher.FilePath) };
+        view.PasteShelfItem = valid => shortcuts?.PastePrevious(valid) == true;
+        view.PasteDestination = () => shortcuts?.PasteTargetName();
+        view.FindLauncher = () => searchLauncher;
         view.SetWidgetSettingsSource(MakeXLWidgetSettings(owner, uid, current, () => view.ExecutionScreenId));
         view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
         view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };

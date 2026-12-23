@@ -5,7 +5,7 @@ export const miraDecks = {
 export type MiraModel = keyof typeof miraDecks;
 
 export const geuttunDecks = [
-  { id: 'geuttun-xl', legacyId: 'mirabox', label: '그뚠XL', controls: '키 32·40·50개' },
+  { id: 'geuttun-xl', legacyId: 'mirabox', label: '그뚠뎃', controls: '키 32·40·50개' },
 ] as const;
 export type GeuttunDeck = typeof geuttunDecks[number];
 export const isRetiredDeck = (id: string | null) => id?.toLowerCase() === 'geuttun-n4' || id?.toLowerCase() === 'mirabox-n4';

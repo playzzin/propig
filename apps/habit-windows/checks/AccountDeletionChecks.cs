@@ -568,7 +568,7 @@ internal static class AccountDeletionChecks
                 HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                var controller = new HabitApp(root, firebaseEndpoints: endpoints);
+                var controller = new HabitApp(root, firebaseEndpoints: endpoints, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: true);
                 using var emulator = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
                     { Timeout = TimeSpan.FromSeconds(5) };

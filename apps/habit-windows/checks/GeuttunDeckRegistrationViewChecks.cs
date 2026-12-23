@@ -23,13 +23,14 @@ internal static class GeuttunDeckRegistrationViewChecks
         var dir = Directory.CreateTempSubdirectory("xl-registration-wpf-");
         var store = new GeuttunDeckStore(dir.FullName, null, GeuttunDeckKind.XL);
         var first = store.AddPage("등록 확인"); var page = first.ActivePageId;
-        var old = new GeuttunDeckKey("기존 시계", "widget", "clock", "#244533", "clock");
+        var old = new GeuttunDeckKey("기존 런처", "widget", "quick-launcher", "#244533", "clock");
         store.SetKey(page,1,old);
         var calls = 0; var clipboardReads=0; bool current = true;
         IDataObject clip = Data(DataFormats.UnicodeText, "https://example.test/paste");
         var clipboardWrites = 0;
         var view = new GeuttunDeckView(store, () => current, _ => calls++,
-            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; }, data => { clipboardWrites++; clip = data; });
+            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; }, data => { clipboardWrites++; clip = data; })
+            { WebLogos = WebLinkLogoChecks.Run(store.LinkedLauncher.FilePath) };
         var host = new Window { Width=670,Height=420,Content=view,ShowInTaskbar=false,Title="XL registration fixture" };
         host.Show();host.Activate();Pump();
         T Named<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
@@ -62,6 +63,8 @@ internal static class GeuttunDeckRegistrationViewChecks
             web.SetData(DataFormats.UnicodeText,"https://different.test/");
             Send(Slot(1), DragDrop.PreviewDropEvent, web);
             Until(() => Get(1)?.Target == "https://example.test/first" && undo.IsVisible, "Unicode URL 교체를 기다립니다.");
+            Until(() => WebLinkLogoChecks.Visible(Slot(1)), "Registered link displays its downloaded logo.");
+            Check(Get(1)?.Image == null && calls == 0, "Logos do not replace key data or launch the link.");
             Check(notice.Text == "2번 키를 바꿨어요 ·", "교체 결과와 실행 취소가 표시됩니다.");
             Press(undo);Check(Get(1)==old,"Single replacement undo restores old binding.");
 
@@ -71,7 +74,7 @@ internal static class GeuttunDeckRegistrationViewChecks
             Press(Named<Button>("Edit"));Check(Named<Button>("Edit").Content as string=="편집 완료","edit mode enabled");
             Send(Slot(4),DragDrop.PreviewDropEvent,list);Until(()=>Get(5)!=null,"edit-mode drop");
             Check(Get(4)?.Target=="https://example.test/a" && Get(5)?.Target=="https://example.test/b","URI list order is preserved in edit mode.");
-            var edited = new GeuttunDeckKey("나중에 바꾼 키","widget","clock","#244533","clock");
+            var edited = new GeuttunDeckKey("나중에 바꾼 키","widget","quick-launcher","#244533","clock");
             store.SetKey(page,5,edited);
             Press(undo);Check(Get(4)?.Target=="https://example.test/a"&&Get(5)==edited,"Stale undo cannot partially roll back another edit.");
             Press(Named<Button>("Edit"));
@@ -122,9 +125,14 @@ internal static class GeuttunDeckRegistrationViewChecks
                 "붙여넣기를 하면 대상, 동작과 모양이 함께 교체됩니다.");
             Press(undo); Check(Copied(2)==old,"Undo restores the previous binding.");
             store.AddProfile("별개 프로필"); view.ReloadProfiles(); Pump();
-            Paste(2); Check(status.Text.StartsWith('!') && !undo.IsVisible, "References never cross profiles.");
+            Paste(2);
+            Check(store.Read().Pages.Single().Keys.GetValueOrDefault(2) == sourceKey && undo.IsVisible,
+                "Explicit paste crosses profiles in this window without launching a program.");
+            Press(undo);
             store.SelectProfile(referenceProfile); store.SelectPage(page); view.ReloadProfiles(); Pump();
-            Paste(11); Check(status.Text.StartsWith('!') && !undo.IsVisible,"Re-entering the previous profile does not revive a stale reference.");
+            Paste(11); Check(Get(11)==sourceKey && !undo.IsVisible, "Pasting over the same key is a no-op.");
+            Paste(12); Check(Get(12)==sourceKey && undo.IsVisible,"Repeated paste survives a return to the source profile.");
+            Press(undo);
             var alien = new DataObject(); alien.SetData("ProPig.XL.KeyReference.v1", new MemoryStream(new byte[16]), false);
             clip = alien; Paste(9); Check(Get(9)==null && status.Text.StartsWith('!'),"An unrecognised clipboard marker is harmless.");
             clip = Data(DataFormats.UnicodeText, "https://example.test/later"); Paste(9);
@@ -169,7 +177,7 @@ internal static class GeuttunDeckRegistrationViewChecks
     }
     private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
     private static void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);}
-    private sealed class OleProvider(Ole.IDataObject inner) : Ole.IDataObject
+    internal sealed class OleProvider(Ole.IDataObject inner) : Ole.IDataObject
     {
         public void GetData(ref Ole.FORMATETC format, out Ole.STGMEDIUM medium) => inner.GetData(ref format, out medium);
         public void GetDataHere(ref Ole.FORMATETC format, ref Ole.STGMEDIUM medium) => inner.GetDataHere(ref format, ref medium);

@@ -63,8 +63,19 @@ internal sealed class Choices : WidgetSelection
     public Dictionary<string, PcDeviceLink> PcDevices { get; set; } = new();
 }
 
+// A display can constrain a large launcher. Preserve the chosen zoom separately,
+// but honor an older build, preset or remote controller that changed the rectangle.
+internal sealed record LauncherSizing(double Width, double Height, double Zoom)
+{
+    internal double? For(double? width, double? height) =>
+        width == Width && height == Height && Width > 0 && Height > 0 &&
+        double.IsFinite(Width) && double.IsFinite(Height) && Zoom is >= .5 and <= 3 ? Zoom : null;
+}
+
 internal sealed class DesktopWidgetPlacement
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LauncherSizing? LauncherSizing { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ControlTheme? ControlTheme { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -102,7 +113,8 @@ internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideHeaderCharacter = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CompactRecords = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimWhenIdle = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XlCharacter = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XlCharacter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeckAppearance? Deck = null);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
 
@@ -130,7 +142,7 @@ internal sealed partial class HabitApp
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
+    private readonly Window main = new ProPigWindow("그뚠뎃 · 내 프로그램", 1120, 780, closeButtonLabel: "트레이로 숨기기");
     private readonly Grid catalogPanel = new() { MaxWidth = 840 };
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
@@ -169,18 +181,35 @@ internal sealed partial class HabitApp
     private Task<bool>? desktopShortcutOperation;
     private string? shortcutNotice;
     private readonly PcWidgetHub pcWidgets;
+    private readonly DesktopWidgetCatalog catalog;
     private string? pendingPanel;
     internal bool SessionRestored { get; private set; }
 
     [DllImport("user32.dll")]
     private static extern nint SetThreadDpiAwarenessContext(nint context);
 
-    // Keep WPF and native placement in the same coordinate space for the UI thread's lifetime.
+    // The UI thread starts per-monitor aware, but callbacks from a dispatcher
+    // HWND can temporarily run at system DPI. Scope native geometry operations
+    // to the physical display, then return to the caller's original context.
     internal static void EnablePerMonitorDpi() => SetThreadDpiAwarenessContext(-4); // Per-monitor v2.
+    internal static MonitorDpiScope UseMonitorDpi() => new(SetThreadDpiAwarenessContext(-4));
+
+    internal readonly ref struct MonitorDpiScope(nint previous)
+    {
+        public void Dispose()
+        {
+            if (previous != 0) SetThreadDpiAwarenessContext(previous);
+        }
+    }
 
     [STAThread]
     public static void Main(string[] args)
     {
+        if(args is [GeuttunPackageCheck.Argument])
+        {
+            Environment.ExitCode=GeuttunPackageCheck.Run();
+            return;
+        }
         if (QuickLauncherEntry.IsEntry(Environment.ProcessPath))
         {
             if (args.Length != 0) return;
@@ -202,10 +231,11 @@ internal sealed partial class HabitApp
         {
             Source = new Uri("pack://application:,,,/HabitTheme.xaml", UriKind.Absolute)
         });
+        GeuttunDeckClickSound.Output = GeuttunDeckClickSound.Play;
         var controller = new HabitApp(FirebaseHabits.AppDirectory);
         controller.QueueStartupPanel(panel);
         controller.Attach(app, startup);
-        activation.Listen(app.Dispatcher, controller.ActivatePanel);
+        activation.Listen(app.Dispatcher, controller.ActivatePanel, controller.WindowRequests);
         app.Run();
     }
 
@@ -224,8 +254,10 @@ internal sealed partial class HabitApp
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
         Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null,
-        FirebaseEndpoints? firebaseEndpoints = null, Func<Action, WidgetVisibilityHotkey>? createVisibilityHotkey = null)
+        FirebaseEndpoints? firebaseEndpoints = null, Func<Action, WidgetVisibilityHotkey>? createVisibilityHotkey = null,
+        DesktopWidgetCatalog? widgetCatalog = null)
     {
+        catalog = widgetCatalog ?? DesktopWidgetCatalog.Windows;
         this.createVisibilityHotkey = createVisibilityHotkey ?? (toggle => new WidgetVisibilityHotkey(toggle));
         firebase = new FirebaseHabits(dataDirectory, refreshResponse, firebaseEndpoints);
         observeDeletion = firebaseEndpoints != null ||
@@ -241,8 +273,8 @@ internal sealed partial class HabitApp
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.Listed.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
-            entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
+        manager = new WidgetManager(() => SessionRestored ? catalog.Listed.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
+            entry => catalog.CanOpen(entry, firebase.Uid), FindOrOpen, CloseManagedWidget,
             entry => savedLayout.FindPlacement(entry.Id)?.Window.AlwaysOnTop == true,
             entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
             entry => ShowWidgetSettings(ManagerTarget(entry), main),
@@ -251,8 +283,9 @@ internal sealed partial class HabitApp
             BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
             entry => WidgetWindow(entry) is ProPigWindow window ? WidgetLocation(window) : null,
             entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold,
-            ManagerVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset, MakeThemePicker());
+            ManagerVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset, MakeThemePicker(), compact: catalog.Compact);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
+        if (catalog.Compact) { main.Width = 580; main.Height = 426; }
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
         main.Height = RestoreDimension(null, main.Height, main.MinHeight, SystemParameters.WorkArea.Height);
@@ -281,9 +314,9 @@ internal sealed partial class HabitApp
         {
             ProcessLocalDeletion();
             _ = PollAccountDeletion();
-            _ = pcWidgets.Refresh();
+            if (catalog.Includes(WidgetEntry.ById("system"))) _ = pcWidgets.Refresh();
             DeviceHeartbeat();
-            if (busy || (firebase.Uid == null && date == FirebaseHabits.Today)) return;
+            if (!catalog.Includes(WidgetEntry.HabitTracker) || busy || (firebase.Uid == null && date == FirebaseHabits.Today)) return;
             await Run(Read, "기록을 새로 불러오지 못했습니다.", paintBefore: false);
         };
         workspaceRefresh.Tick += async (_, _) =>
@@ -322,6 +355,7 @@ internal sealed partial class HabitApp
 
     private Task Read()
     {
+        if (!catalog.Includes(WidgetEntry.HabitTracker)) { DeviceHeartbeat(); return Task.CompletedTask; }
         var uid = firebase.Uid;
         var book = new HabitLedger(firebase.DataDirectory, uid).Read();
         var lastStatus = status;
@@ -421,6 +455,7 @@ internal sealed partial class HabitApp
 
     private void Stop()
     {
+        StopWorkspaces();
         _ = PrepareToExit();
         refresh.Stop();
         workspaceRefresh.Stop();

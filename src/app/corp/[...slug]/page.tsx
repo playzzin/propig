@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { CORP_PAGE_DEFINITIONS, getCorpPageBySlug } from '@/constants/corpPages';
 import { CorpInfoPage } from '@/components/corp/CorpInfoPage';
+import { corpMetadata } from '@/lib/corpMetadata';
 
 const DEDICATED_CORP_PAGE_PATHS = new Set([
   '/corp/partnership/business',
@@ -13,6 +14,9 @@ const CATCH_ALL_CORP_PAGE_DEFINITIONS = CORP_PAGE_DEFINITIONS.filter(
   (page) => !page.path.startsWith('/corp/company/') && !DEDICATED_CORP_PAGE_PATHS.has(page.path),
 );
 
+// Only the listed corporate pages exist in the static export and local preview.
+export const dynamicParams = false;
+
 export function generateStaticParams() {
   return CATCH_ALL_CORP_PAGE_DEFINITIONS.map((page) => ({
     slug: page.path.replace(/^\/corp\//, '').split('/'),
@@ -24,6 +28,11 @@ interface CorpDynamicPageProps {
   params: Promise<{
     slug: string[];
   }>;
+}
+
+export async function generateMetadata({ params }: CorpDynamicPageProps) {
+  const { slug } = await params;
+  return corpMetadata(`/corp/${(slug ?? []).join('/')}`);
 }
 
 export default async function CorpDynamicPage({ params }: CorpDynamicPageProps) {

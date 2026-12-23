@@ -7,12 +7,14 @@ namespace ProPig.Habits;
 
 internal sealed partial class QuickLauncherView
 {
-    private const string TicketFormat = "ProPig.QuickLauncher.Clipboard.v1";
+    private const string TicketFormat = ProgramTransfer.LauncherFormat;
+    private ProgramTransfer? transfer;
     private sealed record LauncherClip(byte[] Ticket, QuickLauncherStore.ProfileCopy? Profile = null,
         QuickLauncherStore.ButtonCopy? Button = null, string? Reorder = null);
     private sealed record LastEdit(long Revision, Func<LauncherState> Restore, string Description);
     private readonly Action<IDataObject> writeClipboard;
     private LauncherClip? clip;
+    private bool showingButtonCopy;
     private LastEdit? lastEdit;
     private bool profileActionPending;
     private bool InProfiles => showingConfiguration && launcherTab == LauncherTab.Profiles;
@@ -24,8 +26,19 @@ internal sealed partial class QuickLauncherView
         writeClipboard(data);
         if (!Valid(at)) return;
         clip = next;
+        PaintCutMark();
+        transfer = next.Button is { Move: false } copied
+            ? new(store, new Guid(next.Ticket), () => ReferenceEquals(clip, next) && Valid(at) &&
+                state?.ActiveProfileId == copied.Profile && store.Read().Revision == at.Revision,
+                key: () => ProgramTransfer.AsKey(copied.Profile, copied.Group)) : null;
         if (InProfiles) DrawConfiguration("", message, "QuickLauncherProfileSelect-" + focusProfile);
-        else Say(message);
+        else
+        {
+            Say(message);
+            // Keep any backup warning added by Say. Only the ordinary
+            // clipboard hint becomes redundant in the destination picker.
+            showingButtonCopy = next.Button != null && status.Text == message;
+        }
     }
 
     private void CopyProfile(At at, string id, bool move = false)
@@ -50,18 +63,26 @@ internal sealed partial class QuickLauncherView
     private static QuickLauncherStore.ButtonCopy CopyOf(LauncherState source, LauncherGroup group, bool move) =>
         new(source.ActiveProfileId, group with { Items = [.. group.Items] }, move);
 
+    private void PublishButton(At at, QuickLauncherStore.ButtonCopy copy) =>
+        Publish(at, new(Guid.NewGuid().ToByteArray(), Button: copy),
+            $"‘{copy.Group.Name}’ {(copy.Move ? "이동 준비" : "복사됨")} · 빈칸에서 Ctrl+V");
+
     // The caller checks Ctrl. Text inputs own their native copy, cut, paste and undo shortcuts.
     internal bool HandleTransferKey(Key key, DependencyObject? source, bool repeat = false)
     {
-        if (key is not (Key.C or Key.X or Key.V or Key.Z) || source is TextBox ||
+        if (key is not (Key.C or Key.X or Key.V or Key.Z or Key.Y) || source is TextBox ||
             input?.IsKeyboardFocusWithin == true || Position() is not { } at || state == null) return false;
-        if (profileActionPending || formFrame.IsVisible && !InProfiles) return true;
-        if (key == Key.Z)
+        if (GroupNamePending) return false;
+        if (profileActionPending) return true;
+        if (key is Key.Z or Key.Y)
         {
-            if (lastEdit?.Revision != at.Revision || ManagerWindow != null && !InProfiles) return false;
-            if (!repeat) UndoEdit(at);
+            if ((key == Key.Y ? redoEdit : lastEdit)?.Revision != at.Revision ||
+                !showingConfiguration && (formFrame.IsVisible ||
+                    ManagerWindow != null && (sheetHistory.Content == null || !sheetHistory.IsVisible))) return false;
+            if (!repeat) UndoEdit(at, redo: key == Key.Y);
             return true;
         }
+        if (formFrame.IsVisible && !InProfiles) return true;
         if (repeat) return true;
         if (InProfiles || source != null && ReferenceEquals(source, profileName) && !stripActive)
         {
@@ -81,9 +102,7 @@ internal sealed partial class QuickLauncherView
             state.Groups.FirstOrDefault(g => g.Id == groupId) is not { } group) return false;
         try
         {
-            bool move = key == Key.X;
-            Publish(at, new(Guid.NewGuid().ToByteArray(), Button: CopyOf(state, group, move)),
-                $"‘{group.Name}’ {(move ? "이동 준비" : "복사됨")} · 빈칸에서 Ctrl+V");
+            PublishButton(at, CopyOf(state, group, key == Key.X));
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
         return true;
@@ -143,9 +162,23 @@ internal sealed partial class QuickLauncherView
                 Say("런처 프로필 또는 내보낸 .geuttun-launcher.json 파일을 복사해 주세요.", true);
                 return;
             }
+            if (data?.GetDataPresent(ProgramTransfer.DeckFormat, false) == true)
+            {
+                if (groupId != null || emptySlot == null)
+                    throw new ArgumentException("런처의 빈칸을 선택하고 Ctrl+V를 눌러 주세요.");
+                var source = ProgramTransfer.Resolve(data, ProgramTransfer.DeckFormat, store);
+                RegisterDeckButtons(at, emptySlot.Value, source.Buttons());
+                return;
+            }
             Capture(at, groupId, () => data, emptySlot: emptySlot, directSlot: emptySlot.HasValue);
         }
         catch (Exception error) when (Expected(error)) { Report(at, error); }
+    }
+
+    private void RegisterDeckButtons(At at, int slot, LauncherItem[] copied)
+    {
+        var entries = copied.Select(item => new GeuttunDeckDropData.Entry(item.Action != "web", item.Target)).ToArray();
+        _ = Register(at, null, entries, emptySlot: slot, directSlot: true, copied: copied);
     }
 
     // Clicking a vacant slot focuses the path field. Keep native text paste, but route non-text
@@ -156,7 +189,8 @@ internal sealed partial class QuickLauncherView
         try
         {
             var data = readClipboard();
-            if (data == null || !data.GetDataPresent(TicketFormat, false) && !data.GetDataPresent(DataFormats.FileDrop, false))
+            if (data == null || !data.GetDataPresent(TicketFormat, false) && !data.GetDataPresent(ProgramTransfer.DeckFormat, false) &&
+                !data.GetDataPresent(DataFormats.FileDrop, false))
                 return false;
             Paste(at, null, slot, slotOnly: true, payload: data);
         }
@@ -164,21 +198,6 @@ internal sealed partial class QuickLauncherView
         return true;
     }
 
-    private LauncherState RememberEdit(At at, Func<LauncherState> write, string description)
-    {
-        var restore = store.UndoForNextEdit(at.Revision);
-        var next = write();
-        if (next.Revision == at.Revision + 1) lastEdit = new(next.Revision, restore, description);
-        return next;
-    }
-
     private void ChangeProfile(At at, Func<LauncherState> write, string message, string focus = "QuickLauncherConfigProfile") =>
         ChangeConfiguration(at, () => RememberEdit(at, write, message), message, InProfiles, focusId: focus);
-
-    private void UndoEdit(At at)
-    {
-        if (!Valid(at) || busy || lastEdit is not { } edit || edit.Revision != at.Revision) return;
-        StopNotice();
-        ChangeConfiguration(at, edit.Restore, "마지막 변경을 되돌렸어요.", InProfiles, focusId: "QuickLauncherConfigProfile");
-    }
 }

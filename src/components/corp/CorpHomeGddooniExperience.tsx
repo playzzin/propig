@@ -1,8 +1,13 @@
 'use client';
 
 import Link from 'next/link';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
+import { ArrowUpRight, PackageOpen } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import styles from './CorpHomeGddooniExperience.module.css';
+import { useMotionPage, useNearbyArt, useQuietMotion, useScene } from './motion/Motion';
+import { coffeeAtDesk, markTransfer, TourBookButton, TourCue, useClue, useTour, useTourPaused } from './tour/Tour';
+import { showTour } from './tour/tourState';
 import { CEO, CORE_EXECUTIVES, DIVISIONS, EXECUTIVES, GENERAL_MANAGER, PROFILE_ATLAS_PATHS, type Person } from './staffDirectory';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -22,7 +27,7 @@ const TAGLINES = [
 const LOBBY_BADGES = [
   { label: '사람 직원', value: '1명', x: -5, y: 10, d: 0 },
   { label: 'AI 분신', value: '100명', x: 78, y: -6, d: 0.6 },
-  { label: '오늘 커피', value: '∞잔', x: 84, y: 80, d: 1.2 },
+  { label: '커피 한 잔', value: '사람 몫', x: 84, y: 80, d: 1.2 },
   { label: '반대 의견', value: '0건', x: -4, y: 84, d: 1.8 },
 ];
 
@@ -44,7 +49,7 @@ const FLOORS: Floor[] = [
   { id: 'partner', floor: '4F', name: '제휴 게시판', href: '/corp/partnership/business', image: '/images/corp/partnership/gddooni/partner-meeting.webp', line: '사업·광고·투자·후원 제휴 구함. 궁합 테스트부터 해 보세요.', joke: '농담 MOU 도장 상시 대기', accent: '#6edfff' },
   { id: 'product', floor: '3F', name: '제품구매', href: '/corp/company/product-introduction', image: '/images/corp/products/dev/dev-deliver.webp', line: '웹·앱, 자동화, 영상, 파트너, IoT까지 구매 후 진행 5단계.', joke: '납품은 그뚠이가 직접 들고 감', accent: '#4ade80' },
   { id: 'staff', floor: '2F', name: '직원소개', href: '/corp/company/staff-intro', image: '/images/corp/staff/gddooni/staff-clone.webp', line: '직원 101명 공개. 알고 보니 전원 그뚠이 얼굴.', joke: '복제 버튼 누르지 마세요 (누르세요)', accent: '#60a5fa' },
-  { id: 'intro', floor: '1F', name: '회사소개', href: '/corp/company/introduction', image: '/images/corp/introduction-day/morning.webp', line: '그냥돼지가 어떤 회사인지, 네 브랜드와 하루 이야기.', joke: '로비 커피는 셀프 (그뚠이 것만 무료)', accent: '#fb923c' },
+  { id: 'intro', floor: '1F', name: '회사소개', href: '/corp/company/introduction', image: '/images/corp/introduction-day/morning.webp', line: `${SITE_MODE_NAMES.corp}가 어떤 회사인지, 네 브랜드와 하루 이야기.`, joke: '로비 커피는 셀프 (그뚠이 것만 무료)', accent: '#fb923c' },
   { id: 'sponsor', floor: 'B1', name: '후원 금고', href: '/corp/partnership/sponsorship', image: '/images/corp/partnership/gddooni/partner-sponsor.webp', line: '그뚠이 식대 90%를 책임지는 후원 창구.', joke: '금고 비밀번호: 아직 비어 있어서 없음', accent: '#f87171' },
 ];
 
@@ -104,18 +109,6 @@ const SIGH_GRID = WEEKDAYS.map((_, day) => HOURS.map((__, hour) => {
 
 /* ───────────── 공용 훅 ───────────── */
 
-function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-  return reduced;
-}
-
 function useInView<T extends HTMLElement>(threshold = 0.2) {
   const ref = useRef<T | null>(null);
   const [inView, setInView] = useState(false);
@@ -167,49 +160,127 @@ function Face({ person, size = 34 }: { person: Person; size?: number }) {
 }
 
 function scrollToId(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const section = document.getElementById(id);
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
 }
 
 /* ───────────── 1. 인트로: 엘리베이터 문이 열리는 로비 ───────────── */
 
-const TITLE = '어서 오세요, 그뚠상사입니다';
+const TITLE = `어서 오세요, ${SITE_MODE_NAMES.corp}입니다`;
 const TITLE_WORDS = TITLE.split(' ').reduce<{ text: string; start: number; hl: boolean }[]>((acc, text) => {
   const prev = acc[acc.length - 1];
-  acc.push({ text, start: prev ? prev.start + prev.text.length : 0, hl: text.startsWith('그뚠상사') });
+  acc.push({ text, start: prev ? prev.start + prev.text.length : 0, hl: text.startsWith(SITE_MODE_NAMES.corp) });
   return acc;
 }, []);
 
+// Keep one-shot entrance animations, but suspend repeating work outside the scrollport.
+function useLiveSection() {
+  const paused = useTourPaused();
+  const ref = useRef<HTMLElement>(null);
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    let onScreen = !('IntersectionObserver' in window);
+    const update = () => setActive(onScreen && !document.hidden);
+    const observer = onScreen ? null : new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      update();
+    }, { root: node.closest('main') });
+    observer?.observe(node);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  return [ref, active && !paused] as const;
+}
+
+function StaffPass() {
+  return (
+    <div className={styles.pass} data-tour-hero="01">
+      <div className={styles.passFold} aria-hidden="true">
+        {['hello', 'work', 'coffee', 'fighting', 'ok'].map((pose, i) => (
+          <span key={pose} style={{ '--i': i } as Style}>
+            <img src={'/images/corp/story/emoticons/thumb/' + pose + '.webp'} width="48" height="48" alt="" />
+          </span>
+        ))}
+      </div>
+      <div className={styles.passLog}>
+        <strong>101명 출근</strong>
+        <b>사람 1명 · AI 분신 100명</b>
+        <span>“나머지 백 명은 전기로 버텨요.”</span>
+      </div>
+      <span className={styles.passStamp} aria-hidden="true">2F</span>
+    </div>
+  );
+}
+
+function DeskBell() {
+  return (
+    <TourCue egg="01A" className={styles.bell} plain label="안내 데스크의 호출 종 누르기">
+      <svg aria-hidden="true" viewBox="0 0 100 90" stroke="#352433" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round">
+        <defs><linearGradient id="desk-brass"><stop stopColor="#cc8128" /><stop offset=".37" stopColor="#fff2a6"/><stop offset=".53" stopColor="#ffd652"/><stop offset="1" stopColor="#bd561d"/></linearGradient></defs>
+        <ellipse cx="50" cy="77" rx="48" ry="10" opacity=".37" fill="#241934" stroke="none" />
+        <path fill="#5e2730" d="M13 62H86Q108 79 89 80H11Q-8 76 13 62Z" />
+        <path fill="#ffdc51" d="M46 26V17H39Q33 10 39 8H61Q68 10 61 17H54V26Z" />
+        <path fill="url(#desk-brass)" d="M12 60Q13 22 50 22Q85 22 88 60Q99 67 88 70H11Q0 68 12 60Z" />
+        <path stroke="#fff8cd" d="M28 45Q32 36 41 34" fill="none" />
+        <path stroke="#ad6621" strokeWidth="3" d="M18 59H81M68 51L70 49M62 55L64 53" />
+        <path stroke="#fff3bb" d="M12 35L5 31M19 24L14 14M85 32L95 25" />
+      </svg>
+    </TourCue>
+  );
+}
+
+// A client-side return to the lobby should leave the doors open. No persisted
+// flag or forced scroll, so browser history can restore its original position.
+let greeted = false;
+
 function Intro({ reduced }: { reduced: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [returning] = useState(() => greeted);
+  const [open, setOpen] = useState(returning);
+  const ding = useRef<HTMLButtonElement>(null);
+  const [introRef, active] = useLiveSection();
   const [line, setLine] = useState(0);
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(TAGLINES[0]);
+  const progress = useRef({ line: 0, index: TAGLINES[0].length });
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
 
+  const openDoors = useCallback(() => {
+    const trigger = ding.current;
+    if (trigger && trigger === document.activeElement) {
+      trigger.parentElement?.querySelector<HTMLButtonElement>('[data-tour-egg]')?.focus({ preventScroll: true });
+    }
+    setOpen(true);
+  }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => setOpen(true), reduced ? 0 : 1300);
+    if (open) { greeted = true; return; }
+    if (!active) return;
+    const timer = window.setTimeout(openDoors, reduced ? 0 : 350);
     return () => window.clearTimeout(timer);
-  }, [reduced]);
+  }, [active, open, openDoors, reduced]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || reduced || !active) return undefined;
     const full = TAGLINES[line];
-    if (reduced) {
-      const frame = window.requestAnimationFrame(() => setTyped(full));
-      const next = window.setTimeout(() => setLine((value) => (value + 1) % TAGLINES.length), 3600);
-      return () => { window.cancelAnimationFrame(frame); window.clearTimeout(next); };
-    }
-    let index = 0;
-    let holdTimer = 0;
-    const typeTimer = window.setInterval(() => {
-      index += 1;
-      setTyped(full.slice(0, index));
-      if (index >= full.length) {
-        window.clearInterval(typeTimer);
-        holdTimer = window.setTimeout(() => setLine((value) => (value + 1) % TAGLINES.length), 2200);
+    if (progress.current.line !== line) progress.current = { line, index: 0 };
+    let timer = 0;
+    const type = () => {
+      if (progress.current.index < full.length) {
+        progress.current.index += 1;
+        setTyped(full.slice(0, progress.current.index));
+        timer = window.setTimeout(type, 55);
+      } else {
+        timer = window.setTimeout(() => setLine(value => (value + 1) % TAGLINES.length), 3300);
       }
-    }, 55);
-    return () => { window.clearInterval(typeTimer); window.clearTimeout(holdTimer); };
-  }, [line, open, reduced]);
+    };
+    type();
+    return () => window.clearTimeout(timer);
+  }, [line, open, reduced, active]);
 
   const onMove = (event: PointerEvent<HTMLDivElement>) => {
     if (reduced || event.pointerType !== 'mouse') return;
@@ -219,7 +290,8 @@ function Intro({ reduced }: { reduced: boolean }) {
 
 
   return (
-    <section className={styles.intro} aria-labelledby="corp-home-title" data-open={open ? '' : undefined}>
+    <section ref={introRef} className={styles.intro} aria-labelledby="corp-home-title"
+      data-open={open ? '' : undefined} data-returning={returning || undefined}>
       <div className={styles.introStage} onPointerMove={onMove} onPointerLeave={() => setTilt({ x: 0, y: 0 })}>
         <div className={styles.lobby} style={{ '--tx': tilt.x, '--ty': tilt.y } as Style}>
           <div className={styles.lobbyArt}>
@@ -227,6 +299,17 @@ function Intro({ reduced }: { reduced: boolean }) {
             <img src={homeImg('home-lobby')} alt="그뚠이가 회사 로비 안내 데스크 앞에서 두 팔 벌려 손님을 맞는 장면" />
             <span className={styles.lobbyBubble}>어서 오세요!</span>
             <span className={styles.sunbeam} aria-hidden="true" />
+            <div className={styles.doors} aria-hidden="true">
+              <span className={styles.doorLeft} />
+              <span className={styles.doorRight} />
+              <span className={styles.doorIndicator}><b>1F</b><i>▲</i></span>
+            </div>
+            {!open && !reduced && (
+              <button type="button" ref={ding} className={styles.dingButton} onClick={openDoors}>
+                <span>띵!</span> 문 열기
+              </button>
+            )}
+            <DeskBell />
           </figure>
           {LOBBY_BADGES.map((badge) => (
             <span key={badge.label} className={styles.lobbyBadge} style={{ '--x': `${badge.x}%`, '--y': `${badge.y}%`, '--d': `${badge.d}s` } as Style}>
@@ -234,21 +317,31 @@ function Intro({ reduced }: { reduced: boolean }) {
               <b>{badge.value}</b>
             </span>
           ))}
+          <StaffPass />
           </div>
           <div className={styles.introCopy}>
-            <p className={styles.introKicker}><span className={styles.liveDot} aria-hidden="true" />그뚠상사 본사 · 1층 로비</p>
+            <p className={styles.introKicker}><span className={styles.liveDot} aria-hidden="true" />{SITE_MODE_NAMES.corp} 본사 · 1층 로비</p>
             <h1 id="corp-home-title" className={styles.introTitle} aria-label={TITLE}>
               {TITLE_WORDS.map((word) => (
                 <span key={word.text} className={styles.titleWord} aria-hidden="true">
                   {Array.from(word.text).map((char, index) => (
-                    <span key={`${char}-${index}`} className={styles.titleChar} data-hl={word.hl && index < 4 ? '' : undefined} style={{ '--i': word.start + index } as Style}>{char}</span>
+                    <span key={`${char}-${index}`} className={styles.titleChar} data-hl={word.hl && index < SITE_MODE_NAMES.corp.length ? '' : undefined} style={{ '--i': word.start + index } as Style}>{char}</span>
                   ))}
                 </span>
               ))}
             </h1>
-            <p className={styles.typer} aria-live="polite">
-              {typed}<span className={styles.caret} aria-hidden="true" />
+            <p className={styles.typer} aria-hidden="true">
+              {reduced ? TAGLINES[0] : typed}<span className={styles.caret} />
             </p>
+            <Link href="/corp/company/product-introduction#product-catalog" prefetch={false} className={styles.shopLink}>
+              <PackageOpen aria-hidden="true" size={23} />
+              <span><b>제품 목록 바로 보기</b><small>웹·앱 개발 · ERP · IoT · 영상 · 업무 자동화</small></span>
+              <ArrowUpRight aria-hidden="true" size={20} />
+            </Link>
+            <div className={styles.quickLinks}>
+              <Link prefetch={false} href="/corp/partnership/business">제휴 문의 <ArrowUpRight size={16} aria-hidden="true" /></Link>
+              <Link prefetch={false} href="/corp/careers/jobs">채용정보 <ArrowUpRight size={16} aria-hidden="true" /></Link>
+            </div>
             <div className={styles.introActions}>
               <button type="button" className={styles.introPrimary} onClick={() => scrollToId('corp-home-dashboard')}>실시간 상황판 보기 ↓</button>
               <button type="button" className={styles.introGhost} onClick={() => scrollToId('corp-home-floors')}>층별 안내 받기 ↓</button>
@@ -256,16 +349,7 @@ function Intro({ reduced }: { reduced: boolean }) {
           </div>
         </div>
 
-        <div className={styles.doors} aria-hidden="true">
-          <span className={styles.doorLeft} />
-          <span className={styles.doorRight} />
-          <span className={styles.doorIndicator}><b>1F</b><i>▲</i></span>
-        </div>
-        {!open && (
-          <button type="button" className={styles.dingButton} onClick={() => setOpen(true)}>
-            <span>띵!</span> 문 열기
-          </button>
-        )}
+
       </div>
     </section>
   );
@@ -273,13 +357,14 @@ function Intro({ reduced }: { reduced: boolean }) {
 
 /* ───────────── 2. 대시보드 위젯들 ───────────── */
 
-function LiveClock() {
+function LiveClock({ active }: { active: boolean }) {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
+    if (!active) return;
     const frame = window.requestAnimationFrame(() => setNow(new Date()));
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => { window.cancelAnimationFrame(frame); window.clearInterval(timer); };
-  }, []);
+  }, [active]);
   const text = now
     ? now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Seoul' })
     : '--:--:--';
@@ -360,6 +445,11 @@ function SalesWidget({ run }: { run: boolean }) {
 
 function CoffeeWidget({ reduced }: { reduced: boolean }) {
   const [cups, setCups] = useState(3);
+  const { ref: artRef, near: artNear } = useNearbyArt<HTMLDivElement>();
+  const pour = (next: number) => {
+    setCups(next);
+    coffeeAtDesk(next);
+  };
   const level = Math.min(cups, 10);
   const angle = -120 + (level / 10) * 240;
   const over = cups >= 10;
@@ -367,8 +457,14 @@ function CoffeeWidget({ reduced }: { reduced: boolean }) {
   return (
     <article className={`${styles.widget} ${styles.wCoffee}`} data-over={over ? '' : undefined} style={{ '--w': 2 } as Style}>
       <header className={styles.wHead}><h3>카페인 게이지</h3><span className={styles.pill} data-tone="warm">{cups}잔째</span></header>
-      <div className={styles.coffee}>
-        <img src={homeImg('home-coffee')} alt="그뚠이가 거대한 머그컵으로 커피를 마시는 모습" loading="lazy" className={styles.coffeeImg} />
+      <div ref={artRef} className={styles.coffee}>
+        {cups !== 3 && (
+          <span key={cups} className={styles.cupAct} aria-hidden="true">
+            <svg viewBox="0 0 52 54"><path fill="#ffe19c" stroke="#432c2b" strokeWidth="3" d="M7 16H40V20Q51 19 50 30Q50 40 38 39Q36 49 24 49Q7 49 7 38ZM40 25V34Q49 29 40 25Z" /><path stroke="#fff" strokeWidth="3" fill="none" d="M16 12Q20 8 15 3M24 12Q28 8 23 3M32 12Q36 8 31 3" /></svg>
+            <img alt="" src={'/images/corp/story/emoticons/thumb/' + (cups === 0 ? 'sleep' : cups < 6 ? 'coffee' : cups < 10 ? 'shock' : 'cry') + '.webp'} />
+          </span>
+        )}
+        {artNear ? <img src={homeImg('home-coffee')} alt="그뚠이가 거대한 머그컵으로 커피를 마시는 모습" loading="lazy" className={styles.coffeeImg} /> : <span className={styles.coffeeImg} aria-hidden="true" />}
         <div className={styles.gauge} aria-hidden="true">
           <svg viewBox="0 0 120 80">
             <path d="M12 70 A50 50 0 1 1 108 70" className={styles.gaugeTrack} />
@@ -380,10 +476,10 @@ function CoffeeWidget({ reduced }: { reduced: boolean }) {
       </div>
       <p className={styles.wFoot} aria-live="polite">{comment}</p>
       <div className={styles.coffeeActions}>
-        <button type="button" className={styles.smallBtn} onClick={() => setCups((v) => Math.min(v + 1, 12))} disabled={cups >= 12}>
+        <button type="button" className={styles.smallBtn} onClick={() => pour(Math.min(cups + 1, 12))} disabled={cups >= 12}>
           {reduced ? '' : '☕ '}한 잔 더
         </button>
-        <button type="button" className={styles.smallGhost} onClick={() => setCups(0)}>디카페인 선언</button>
+        <button type="button" className={styles.smallGhost} onClick={() => pour(0)}>디카페인 선언</button>
       </div>
     </article>
   );
@@ -392,18 +488,30 @@ function CoffeeWidget({ reduced }: { reduced: boolean }) {
 function MoodWidget({ reduced }: { reduced: boolean }) {
   const [index, setIndex] = useState(0);
   const [auto, setAuto] = useState(true);
+  const { ref, visible } = useScene<HTMLElement>();
+  const { near } = useNearbyArt(ref);
+  const { resetVersion } = useTour();
+  const [ready, unlock] = useClue('01B');
+  const [last, setLast] = useState({ resetVersion, choice: -1 });
+  const first = resetVersion === last.resetVersion ? last.choice : -1;
+  const choose = (choice: number) => {
+    setIndex(choice);
+    setAuto(false);
+    if (first !== -1 && first !== choice) unlock();
+    setLast({ resetVersion, choice });
+  };
   useEffect(() => {
-    if (!auto || reduced) return undefined;
+    if (!auto || reduced || !visible) return undefined;
     const timer = window.setInterval(() => setIndex((v) => (v + 1) % MOODS.length), 3200);
     return () => window.clearInterval(timer);
-  }, [auto, reduced]);
+  }, [auto, reduced, visible]);
   const mood = MOODS[index];
   return (
-    <article className={`${styles.widget} ${styles.wMood}`} style={{ '--w': 3, '--mood': mood.color } as Style}>
+    <article ref={ref} className={`${styles.widget} ${styles.wMood}`} style={{ '--w': 3, '--mood': mood.color } as Style}>
       <header className={styles.wHead}><h3>사장님 기분 미터</h3><span className={styles.pill} data-tone="mood">{auto && !reduced ? '자동 감지 중' : '수동'}</span></header>
       <div className={styles.moodBody}>
         <span key={mood.id} className={styles.moodFace} style={{ '--col': mood.col, '--row': mood.row } as Style}>
-          <img src={homeImg('home-mood')} alt={`그뚠이 표정: ${mood.label}`} loading="lazy" />
+          {near && <img src={homeImg('home-mood')} alt={`그뚠이 표정: ${mood.label}`} loading="lazy" />}
         </span>
         <div className={styles.moodText}>
           <b key={`${mood.id}-label`} className={styles.moodLabel}>{mood.label}</b>
@@ -412,8 +520,20 @@ function MoodWidget({ reduced }: { reduced: boolean }) {
       </div>
       <div className={styles.moodBtns} role="group" aria-label="기분 고르기">
         {MOODS.map((m, i) => (
-          <button key={m.id} type="button" aria-pressed={i === index} style={{ '--c': m.color } as Style} onClick={() => { setIndex(i); setAuto(false); }}>{m.label}</button>
+          <button key={m.id} type="button" aria-pressed={i === index} style={{ '--c': m.color } as Style} onClick={() => choose(i)}>{m.label}</button>
         ))}
+      </div>
+      <div className={styles.chairHint}>
+        <span>직접 고른 표정 {ready ? 2 : first === -1 ? 0 : 1}/2</span>
+        {ready && <TourCue egg="01B" plain className={styles.chairTail} label="의자 옆 검은 꼬리 살펴보기">
+          <svg viewBox="0 0 84 55" fill="none" strokeLinecap="round" strokeWidth="5" stroke="#e5e7f5" aria-hidden="true">
+            <path d="M32 36V52M18 51H46"/><rect x="11" y="3" width="40" height="29" rx="8" fill="#578a9c"/>
+            <path d="M47 35Q77 46 67 20Q61 6 77 8" stroke="#ffd988" strokeWidth="13" />
+            <path d="M47 35Q77 46 67 20Q61 6 77 8" stroke="#302334" strokeWidth="10" />
+            <path d="M52 36Q77 46 67 20Q61 6 77 8" stroke="#988273" strokeWidth="9" strokeDasharray="5 14" />
+            <rect x="5" y="25" width="54" height="12" rx="5" fill="#ffb343" stroke="#6f3b2c" strokeWidth="2"/>
+          </svg>
+        </TourCue>}
       </div>
     </article>
   );
@@ -440,7 +560,13 @@ function OvertimeWidget({ run }: { run: boolean }) {
 type FeedItem = { id: number; person: Person; verb: string; time: string };
 
 function FeedWidget({ run, reduced }: { run: boolean; reduced: boolean }) {
-  const [items, setItems] = useState<FeedItem[]>([]);
+  // Keep the five rows in the initial layout so the elevator and rooftop stay put.
+  const [items, setItems] = useState<FeedItem[]>(() => FEED_VERBS.slice(0, 5).map((verb, index) => ({
+    id: -index - 1,
+    person: FEED_PEOPLE[index] ?? GENERAL_MANAGER,
+    verb,
+    time: '',
+  })));
   const counter = useRef(0);
   const push = useCallback(() => {
     counter.current += 1;
@@ -465,7 +591,7 @@ function FeedWidget({ run, reduced }: { run: boolean; reduced: boolean }) {
           <li key={item.id}>
             <Face person={item.person} />
             <p><b>{item.person.name}</b>{item.verb}</p>
-            <time>{item.time}</time>
+            {item.time ? <time>{item.time}</time> : <small>이전 활동</small>}
           </li>
         ))}
       </ol>
@@ -475,33 +601,57 @@ function FeedWidget({ run, reduced }: { run: boolean; reduced: boolean }) {
 }
 
 function SighWidget({ run }: { run: boolean }) {
-  const [hover, setHover] = useState<string | null>(null);
+  const [selected, setSelected] = useState(4 * HOURS.length + 7);
+  const describe = (index: number) => {
+    const row = Math.floor(index / HOURS.length);
+    const col = index % HOURS.length;
+    return `${WEEKDAYS[row]}요일 ${HOURS[col]} · 한숨 ${SIGH_GRID[row][col] * 7 + 2}회`;
+  };
   return (
     <article className={`${styles.widget} ${styles.wSigh}`} style={{ '--w': 6 } as Style}>
       <header className={styles.wHead}><h3>이번 주 한숨 히트맵</h3><span className={styles.pill} data-tone="mood">사람 기준</span></header>
-      <div className={styles.heat} data-run={run ? '' : undefined} onPointerLeave={() => setHover(null)}>
+      <div className={styles.heat} data-run={run ? '' : undefined} role="group" aria-label="한숨 횟수, 방향키로 요일과 시간 이동">
         <span />
         {HOURS.map((h) => <span key={h} className={styles.heatHour}>{h}</span>)}
         {WEEKDAYS.map((day, d) => (
           <div key={day} className={styles.heatRow}>
             <span className={styles.heatDay}>{day}</span>
             {SIGH_GRID[d].map((level, h) => (
-              <i
+              <button
                 key={h}
+                type="button"
                 data-l={level}
-                style={{ '--i': d * 8 + h } as Style}
-                onPointerEnter={() => setHover(`${day} ${HOURS[h]}: 한숨 ${level * 7 + 2}회`)}
+                aria-label={describe(d * HOURS.length + h)}
+                aria-pressed={selected === d * HOURS.length + h}
+                tabIndex={selected === d * HOURS.length + h ? 0 : -1}
+                style={{ '--i': d * HOURS.length + h } as Style}
+                onPointerEnter={e => {
+                  if (e.pointerType === 'mouse' && !e.currentTarget.closest('[role="group"]')?.querySelector(':focus-visible')) setSelected(d * HOURS.length + h);
+                }}
+                onClick={() => setSelected(d * HOURS.length + h)}
+                onKeyDown={e => {
+                  const keys: Record<string, number> = {
+                    ArrowLeft: h ? -1 : 0, ArrowRight: h < HOURS.length - 1 ? 1 : 0,
+                    ArrowUp: -HOURS.length, ArrowDown: HOURS.length, Home: -h, End: HOURS.length - h - 1,
+                  };
+                  if (!(e.key in keys)) return;
+                  e.preventDefault();
+                  const next = d * HOURS.length + h + keys[e.key];
+                  const cell = e.currentTarget.closest('[role="group"]')?.querySelectorAll('button')[next];
+                  if (cell) { setSelected(next); cell.focus(); }
+                }}
               />
             ))}
           </div>
         ))}
       </div>
-      <p className={styles.wFoot}>{hover ?? '칸에 마우스를 올려 보세요. 금요일 밤이 제일 진합니다.'}</p>
+      <p className={styles.wFoot}>{describe(selected)} · 칸을 누르거나 방향키로 이동</p>
     </article>
   );
 }
 
 function FortuneWidget({ reduced }: { reduced: boolean }) {
+  const { ref: artRef, near: artNear } = useNearbyArt<HTMLDivElement>();
   const [phase, setPhase] = useState<'idle' | 'crack' | 'open'>('idle');
   const [fortune, setFortune] = useState(FORTUNES[0]);
   const timer = useRef<number | undefined>(undefined);
@@ -518,8 +668,8 @@ function FortuneWidget({ reduced }: { reduced: boolean }) {
   return (
     <article className={`${styles.widget} ${styles.wFortune}`} data-phase={phase} style={{ '--w': 7 } as Style}>
       <header className={styles.wHead}><h3>오늘의 그뚠 운세</h3><span className={styles.pill} data-tone="warm">적중률 12%</span></header>
-      <div className={styles.fortune}>
-        <img src={homeImg('home-fortune')} alt="그뚠이가 포춘쿠키를 쪼개는 장면" loading="lazy" className={styles.fortuneImg} />
+      <div ref={artRef} className={styles.fortune}>
+        {artNear ? <img src={homeImg('home-fortune')} alt="그뚠이가 포춘쿠키를 쪼개는 장면" loading="lazy" className={styles.fortuneImg} /> : <span className={styles.fortuneImg} aria-hidden="true" />}
         <div className={styles.cookie} aria-hidden="true"><span /><span /></div>
         {phase === 'open' && <p key={fortune} className={styles.paper}>{fortune}</p>}
       </div>
@@ -531,26 +681,27 @@ function FortuneWidget({ reduced }: { reduced: boolean }) {
 }
 
 function Dashboard({ reduced }: { reduced: boolean }) {
-  const [ref, inView] = useInView<HTMLElement>(0.08);
+  const [ref, active] = useLiveSection();
+  const [gridRef, inView] = useInView<HTMLDivElement>(0.02);
   return (
-    <section id="corp-home-dashboard" ref={ref} className={styles.dash} data-in={inView ? '' : undefined} aria-labelledby="corp-home-dash-title">
+    <section id="corp-home-dashboard" tabIndex={-1} ref={ref} className={styles.dash} data-rest={!active || undefined} data-in={inView ? '' : undefined} aria-labelledby="corp-home-dash-title">
       <div className={styles.dashBanner}>
         <img src={homeImg('home-control')} alt="그뚠이가 관제실에서 감자칩을 먹으며 모니터 벽을 보는 장면" loading="lazy" />
         <span className={styles.scan} aria-hidden="true" />
         <div className={styles.dashBannerCopy}>
           <p className={styles.eyebrow}><span className={styles.liveDot} aria-hidden="true" />DASHBOARD · 관제실</p>
-          <h2 id="corp-home-dash-title">그뚠상사 실시간 상황판</h2>
+          <h2 id="corp-home-dash-title">{SITE_MODE_NAMES.corp} 실시간 상황판</h2>
           <p>회사의 모든 숫자를 한눈에. 대부분 의미 없습니다.</p>
         </div>
-        <LiveClock />
+        <LiveClock active={active} />
       </div>
-      <div className={styles.grid}>
+      <div ref={gridRef} className={styles.grid}>
         <AttendanceWidget run={inView} />
         <SalesWidget run={inView} />
         <CoffeeWidget reduced={reduced} />
-        <MoodWidget reduced={reduced} />
+        <MoodWidget reduced={reduced || !active} />
         <OvertimeWidget run={inView} />
-        <FeedWidget run={inView} reduced={reduced} />
+        <FeedWidget run={inView && active} reduced={reduced} />
         <SighWidget run={inView} />
         <FortuneWidget reduced={reduced} />
       </div>
@@ -564,46 +715,63 @@ function floorNumber(floor: string) {
   return floor === 'B1' ? 0 : Number(floor.replace('F', ''));
 }
 
+function FloorPreview({ floor }: { floor: Floor }) {
+  const [failed, setFailed] = useState(false);
+  const { ref, near } = useNearbyArt<HTMLElement>();
+  return (
+    <figure ref={ref}>
+      {failed ? (
+        <div className={styles.previewError}>
+          <span role="status">층 미리보기를 불러오지 못했어요.</span>
+          <button type="button" className={styles.smallGhost} onClick={() => setFailed(false)}>다시 불러오기</button>
+        </div>
+      ) : (
+        near && <img src={floor.image} alt={`${floor.name} 층 미리보기`} loading="lazy" onError={() => setFailed(true)} />
+      )}
+      <span className={styles.floorTag} data-staff={floor.id === 'staff' || undefined}>{floor.floor} · {floor.name}</span>
+    </figure>
+  );
+}
+
 function Floors({ reduced }: { reduced: boolean }) {
-  const [ref, inView] = useInView<HTMLElement>(0.15);
+  const { ref, seen: inView, visible } = useScene<HTMLElement>();
+  const { near } = useNearbyArt(ref);
   const [target, setTarget] = useState('intro');
-  const [shown, setShown] = useState('intro');
   const [display, setDisplay] = useState('1F');
-  const [moving, setMoving] = useState<'up' | 'down' | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearInterval(timer.current), []);
+  useEffect(() => {
+    // Restore only the history entry that the visitor left via "내리기".
+    const saved = window.history.state?.corpLift;
+    const previous = FLOORS.find(item => item.id === saved?.floor);
+    if (!previous || !Number.isFinite(saved.top) || window.location.hash) return;
+    let frame = window.requestAnimationFrame(() => {
+      setTarget(previous.id);
+      setDisplay(previous.floor);
+      frame = window.requestAnimationFrame(() => {
+        const main = ref.current?.closest('main');
+        if (!main) return;
+        main.scrollTo({ top: saved.top, behavior: 'instant' });
+        ref.current?.querySelector<HTMLElement>('article a')?.focus({ preventScroll: true });
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [ref]);
+  const floor = FLOORS.find(f => f.id === target) ?? FLOORS[6];
+  const from = floorNumber(display);
+  const to = floorNumber(floor.floor);
+  const moving = reduced || from === to ? null : to > from ? 'up' : 'down';
 
-  const go = (floor: Floor) => {
-    if (floor.id === target && !moving) return;
-    window.clearInterval(timer.current);
-    const current = FLOORS.find((f) => f.floor === display) ?? FLOORS[6];
-    const from = floorNumber(current.floor);
-    const to = floorNumber(floor.floor);
-    setTarget(floor.id);
-    if (reduced || from === to) {
-      setDisplay(floor.floor);
-      setShown(floor.id);
-      setMoving(null);
-      return;
-    }
-    const dir = to > from ? 1 : -1;
-    setMoving(dir > 0 ? 'up' : 'down');
-    let n = from;
-    timer.current = window.setInterval(() => {
-      n += dir;
-      setDisplay(n === 0 ? 'B1' : `${n}F`);
-      if (n === to) {
-        window.clearInterval(timer.current);
-        setMoving(null);
-        setShown(floor.id);
-      }
-    }, 260);
-  };
-
-  const floor = FLOORS.find((f) => f.id === shown) ?? FLOORS[6];
+  // One outstanding tick belongs to the current destination. A new choice,
+  // a hidden tab or a cutaway cancels it without queuing the old arrival.
+  useEffect(() => {
+    if (from === to || !visible) return;
+    const step = reduced ? to : from + Math.sign(to - from);
+    const wait = reduced ? 0 : Math.min(230, 520 / Math.abs(to - from));
+    const timer = window.setTimeout(() => setDisplay(step === 0 ? 'B1' : `${step}F`), wait);
+    return () => window.clearTimeout(timer);
+  }, [from, to, visible, reduced]);
 
   return (
-    <section id="corp-home-floors" ref={ref} className={styles.floors} data-in={inView ? '' : undefined} aria-labelledby="corp-home-floors-title">
+    <section id="corp-home-floors" tabIndex={-1} ref={ref} className={styles.floors} data-in={inView ? '' : undefined} aria-labelledby="corp-home-floors-title">
       <div className={styles.sectionHead}>
         <p className={styles.eyebrow}>FLOOR GUIDE · 층별 안내</p>
         <h2 id="corp-home-floors-title">어느 층으로 모실까요?</h2>
@@ -613,10 +781,10 @@ function Floors({ reduced }: { reduced: boolean }) {
         <div className={styles.cab}>
           <div className={styles.cabDisplay} data-moving={moving ?? undefined}>
             <i aria-hidden="true">{moving === 'down' ? '▼' : '▲'}</i>
-            <b key={display} aria-live="polite">{display}</b>
+            <b key={display}>{reduced ? floor.floor : display}</b>
           </div>
           <figure className={styles.cabFigure} data-moving={moving ? '' : undefined}>
-            <img src={homeImg('home-elevator')} alt="그뚠이가 엘리베이터 층 버튼을 한꺼번에 누르는 장면" loading="lazy" />
+            {near && <img src={homeImg('home-elevator')} alt="그뚠이가 엘리베이터 층 버튼을 한꺼번에 누르는 장면" loading="lazy" />}
           </figure>
           <div className={styles.panel} role="group" aria-label="층 버튼">
             {FLOORS.map((f) => (
@@ -626,7 +794,7 @@ function Floors({ reduced }: { reduced: boolean }) {
                 className={styles.floorBtn}
                 aria-pressed={target === f.id}
                 style={{ '--accent': f.accent } as Style}
-                onClick={() => go(f)}
+                onClick={() => setTarget(f.id)}
               >
                 <b>{f.floor}</b>
                 <small>{f.name}</small>
@@ -636,17 +804,23 @@ function Floors({ reduced }: { reduced: boolean }) {
         </div>
         <article key={floor.id} className={styles.floorCard} style={{ '--accent': floor.accent } as Style} aria-busy={moving ? true : undefined}>
           <div className={styles.floorDoors} aria-hidden="true"><span /><span /></div>
-          <figure>
-            <img src={floor.image} alt={`${floor.name} 층 미리보기`} loading="lazy" />
-            <span className={styles.floorTag}>{floor.floor} · {floor.name}</span>
-          </figure>
+          <FloorPreview floor={floor} />
           <div className={styles.floorBody}>
             <h3>{floor.name}</h3>
             <p>{floor.line}</p>
             <p className={styles.floorJoke}>※ {floor.joke}</p>
-            <Link href={floor.href} className={styles.floorGo} prefetch={false}>
-              {floor.floor}에서 내리기 · {floor.name} →
-            </Link>
+            {moving ? (
+              <span className={styles.inTransit} role="status">{floor.floor} {floor.name} 이동 중…</span>
+            ) : (
+              <Link href={floor.href} className={styles.floorGo} prefetch={false}
+                onNavigate={() => {
+                  const corpLift = { floor: floor.id, top: ref.current?.closest('main')?.scrollTop ?? 0 };
+                  window.history.replaceState({ ...window.history.state, corpLift }, '');
+                  if (floor.id === 'staff') markTransfer('staff');
+                }}>
+                {floor.floor}에서 내리기 · {floor.name} →
+              </Link>
+            )}
           </div>
         </article>
       </div>
@@ -658,11 +832,27 @@ function Floors({ reduced }: { reduced: boolean }) {
 
 function Bye({ appDownload }: { appDownload?: ReactNode }) {
   const [ref, inView] = useInView<HTMLElement>(0.2);
+  const { near } = useNearbyArt(ref);
   return (
     <section ref={ref} className={styles.bye} data-in={inView ? '' : undefined} aria-labelledby="corp-home-bye-title">
+      <div className={styles.farewell}>
       <figure className={styles.byeFigure}>
-        <img src={homeImg('home-bye')} alt="노을 진 옥상에서 그뚠이와 홀로그램 분신들이 손 흔드는 장면" loading="lazy" />
+        {near && <img src={homeImg('home-bye')} alt="노을 진 옥상에서 그뚠이와 홀로그램 분신들이 손 흔드는 장면" loading="lazy" />}
       </figure>
+        <button type="button" data-tour-roof="" aria-haspopup="dialog" className={styles.print}
+          onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            showTour('roof');
+          }}>
+          {near ? <img alt="" src={homeImg('home-bye')} loading="lazy" width="82" height="54" /> : <span aria-hidden="true" style={{ width: 72, height: 48 }} />}
+          <span><b>옥상 단체사진</b>뒤집어 보기 ↗</span>
+          <svg aria-hidden="true" viewBox="0 0 46 40" fill="#13172a">
+            <ellipse cx="6" cy="16" rx="4" ry="6" /><ellipse cx="16" cy="9" rx="4" ry="6" />
+            <ellipse cx="27" cy="9" rx="4" ry="6" /><ellipse cx="37" cy="16" rx="4" ry="6" />
+            <path d="M12 25Q21 7 31 25Q41 36 29 37Q21 34 14 37Q3 36 12 25" />
+          </svg>
+        </button>
+      </div>
       <div className={styles.byeBody}>
         <p className={styles.eyebrow}>SEE YOU · 옥상</p>
         <h2 id="corp-home-bye-title">오늘도 둘러봐 주셔서 감사합니다</h2>
@@ -673,15 +863,17 @@ function Bye({ appDownload }: { appDownload?: ReactNode }) {
           <Link href="/corp/careers/jobs" prefetch={false}>채용정보</Link>
         </div>
         {appDownload && <div className={styles.byeApp}>{appDownload}</div>}
+        <TourBookButton />
       </div>
     </section>
   );
 }
 
 export function CorpHomeGddooniExperience({ appDownload }: { appDownload?: ReactNode }) {
-  const reduced = usePrefersReducedMotion();
+  const reduced = useQuietMotion();
+  const root = useMotionPage();
   return (
-    <main id="content-area" className={styles.page}>
+    <main ref={root} id="content-area" className={styles.page}>
       <div className={styles.inner}>
         <Intro reduced={reduced} />
         <Dashboard reduced={reduced} />

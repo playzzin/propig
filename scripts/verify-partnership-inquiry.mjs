@@ -58,17 +58,22 @@ async function resolveExecutablePath() {
 
 async function readSupportMail(link) {
   const href = await link.getAttribute('href');
-  assert.ok(href?.startsWith('mailto:support@propig.com?'), 'Inquiry CTA must target the support email.');
+  assert.ok(href?.startsWith('mailto:playzzin@gmail.com?'), 'Inquiry CTA must target the support email.');
   return new URL(href).searchParams;
 }
 
 async function verifyProductContext(page, inquiryPath, productName) {
   const response = await page.goto(new URL(inquiryPath, baseUrl).href, { waitUntil: 'domcontentloaded' });
   assert.equal(response?.status(), 200, inquiryPath);
-  const contact = page.getByRole('link', { name: `${productName} 문의`, exact: true });
+  // Wait for the interactive board before Playwright touches the server-rendered inputs.
+  await page.locator('[data-partnership-hub][aria-busy="false"]').waitFor();
+  const contact = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-brief:visible')
+    .getByRole('link', { name: `${productName} 문의`, exact: true });
   const mail = await readSupportMail(contact);
-  assert.equal(mail.get('subject'), `[PRO PIG 제휴] ${productName} 문의`);
+  const category = inquiryPath.includes('/sponsorship') ? '후원' : '사업';
+  assert.equal(mail.get('subject'), `[제휴-${category}] ${productName} 문의`);
   assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${productName}`));
+  assert.ok(mail.get('body')?.includes(`제품 ID: ${new URL(inquiryPath, baseUrl).searchParams.get('product')}`));
   return contact;
 }
 
@@ -96,8 +101,9 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
       const detail = catalogPage.getByRole('dialog', { name: productName, exact: true });
       await detail.waitFor();
       const quote = await readSupportMail(detail.getByRole('link', { name: '견적서 메일로 받기', exact: true }));
-      assert.equal(quote.get('subject'), `[PRO PIG 패키지 구매 상담] ${productName}`);
+      assert.equal(quote.get('subject'), `[그뚠엔터 패키지 구매 상담] ${productName}`);
       assert.ok(quote.get('body')?.includes(`패키지: ${productName}`));
+      assert.ok(quote.get('body')?.includes(`제품 ID: ${id}`));
       const href = await detail.getByRole('link', { name: '구매 상담 신청', exact: true }).getAttribute('href');
       assert.equal(href, `${partnershipPath}?product=${id}`);
       await verifyProductContext(inquiryPage, href, productName);
@@ -126,7 +132,10 @@ async function verifyViewport(browser, viewport) {
   const contact = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
   assert.equal(await page.getByRole('link', { name: '제휴 구함 게시판으로 건너뛰기' }).getAttribute('href'), '#partnership-board');
   assert.equal(await page.locator('#partnership-inquiry').count(), 0);
-  const board = page.locator('#partnership-board');
+  // While React replaces the server fallback, only the interactive board owns the controls.
+  const board = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-board:visible');
+  assert.match(await page.locator('[data-story-chapter]:visible header').first().textContent(), /그뚠엔터 제휴극장/);
+  assert.match(await board.locator('[data-game="mou"]').textContent(), /그뚠엔터 제휴 양해각서/);
   const chapters = ['business', 'advertising', 'investment', 'sponsorship'];
   const posters = board.locator('button[data-partner-id]');
   assert.deepEqual(await posters.evaluateAll(buttons => buttons.map(button => button.dataset.partnerId)), chapters);
@@ -134,6 +143,7 @@ async function verifyViewport(browser, viewport) {
   await page.waitForFunction(() => document.activeElement?.id === 'partnership-board');
 
   const sheet = board.locator('#partnership-sheet');
+  const partnerLabels = { business: '사업 제휴', advertising: '광고 제휴', investment: '투자 제휴', sponsorship: '후원' };
   for (const chapter of chapters) {
     const poster = posters.and(page.locator(`[data-partner-id="${chapter}"]`));
     if (mobile) await poster.tap();
@@ -144,8 +154,44 @@ async function verifyViewport(browser, viewport) {
     await sheet.getByRole('heading', { level: 3 }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/corp/partnership/${chapter}`);
     assert.equal(new URL(page.url()).searchParams.get('product'), productId);
+    assert.equal(await page.locator('[data-story-chapter]:visible').count(), 1);
+    assert.equal(await page.locator('[data-ledger]:visible').count(), 1);
     const sheetMail = await readSupportMail(sheet.locator('a[href^="mailto:"]'));
+    const current = await readSupportMail(contact);
+    const ledger = page.locator(`[data-partnership-hub][aria-busy="false"] [data-ledger="${chapter}"]:visible`);
+    await ledger.waitFor();
+    assert.equal(await ledger.locator('[data-entry]').count(), 6);
+    const player = ledger.locator('#partnership-ledger');
+    const cuts = player.getByRole('group', { name: '장면 선택' }).getByRole('button');
+    assert.equal(await cuts.count(), chapter === 'sponsorship' ? 17 : 16);
+    assert.equal(await player.getAttribute('data-story-status'), 'manual');
+    assert.equal(await ledger.locator('details').getAttribute('open'), null);
+    assert.equal(await ledger.locator('table').isVisible(), false);
+    assert.equal(await ledger.locator('img[src*="/reality/"]').count(), 0);
+    await ledger.locator('summary').click();
+    await ledger.locator('table').waitFor();
+    await ledger.locator('summary').click();
+    await cuts.nth(2).click();
+    await player.locator('[data-current][src$="-hope.webp"]').waitFor();
+    await player.press('ArrowRight');
+    await player.locator('[data-current][src$="-real.webp"]').waitFor();
+    const actual = await player.locator('[data-amount]').textContent();
+    assert.equal(actual, await ledger.locator('tbody').first().locator('td').nth(1).textContent());
+    await player.press('End');
+    assert.equal(await player.getAttribute('data-kind'), chapter === 'sponsorship' ? 'receipt' : 'end');
+    await player.press('Home');
+    assert.equal(await player.getAttribute('data-step'), '0');
+    assert.ok(await ledger.getByText(/실제 실적·수익률이 아닙니다/).isVisible());
+    for (const draft of [sheetMail, current]) {
+      assert.ok(draft.get('subject')?.startsWith(`[제휴-${partnerLabels[chapter].split(' ')[0]}]`));
+      assert.ok(draft.get('body')?.includes('그뚠엔터 제휴 게시판'));
+      assert.ok(draft.get('body')?.includes(`관심 있는 제휴: ${partnerLabels[chapter]}`));
+      assert.ok(draft.get('body')?.includes(`제품 ID: ${productId}`));
+    }
+    await sheet.getByRole('button', { name: '주소 복사', exact: true }).waitFor();
+    await sheet.getByRole('button', { name: '문의 내용 복사', exact: true }).waitFor();
     assert.ok(sheetMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
+    assert.equal(await sheet.getByText('playzzin@gmail.com', { exact: true }).count(), 1);
   }
   const sponsorshipMail = await readSupportMail(contact);
   assert.match(sponsorshipMail.get('body') ?? '', /관심 있는 제휴: 후원/);
@@ -162,7 +208,20 @@ async function verifyViewport(browser, viewport) {
   const negotiatedMail = await readSupportMail(mou.getByRole('link', { name: /진짜 제안 보내기/ }));
   assert.match(negotiatedMail.get('body') ?? '', /농담 MOU: 5개 조항 모두 동의/);
   await verifyProductContext(page, `/corp/partnership/sponsorship?product=${productId}`, creEditorNames[productId]);
-  await page.getByRole('img', { name: /후원금 사용 비율: 식대 90%/ }).waitFor();
+  const film = page.locator('[data-ledger="sponsorship"]:visible');
+  await film.locator('#partnership-ledger').press('End');
+  await film.locator('#sponsor-ending').getByText('식대 90%').waitFor();
+  await film.getByRole('img', { name: /영수증 더미/ }).waitFor();
+  await film.locator('summary').click();
+  const ending = film.locator('details[open]');
+  for (const item of ['AI 도구 구독', 'OTT 구독', '클라우드 저장공간']) {
+    await ending.getByText(item, { exact: true }).waitFor();
+  }
+  const receipt = await ending.locator('dl dd').allTextContents();
+  const amounts = receipt.map(value => Number(value.replace(/\D/g, '')));
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  assert.equal(total, 1000000);
+  assert.equal(amounts.slice(0, 4).reduce((sum, amount) => sum + amount, 0), total * .9);
   const dimensions = await page.evaluate(() => ({
     viewport: window.innerWidth,
     documentWidth: document.documentElement.scrollWidth,

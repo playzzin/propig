@@ -32,6 +32,13 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
         HabitViews.Where(match).Select(view => HabitTracker with { HabitView = view.View }).FirstOrDefault();
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
+    internal string WindowName => Label;
+    internal string WidgetTitle => Id switch
+    {
+        "geuttun-xl" => Label,
+        "quick-launcher" => "그뚠 런처 · 그뚠뎃",
+        _ => $"그뚠뎃 {WindowName} 위젯"
+    };
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal string OpenActionLabel(bool open, bool hidden) =>
         Label + (hidden ? " · 숨김 · 다시 표시" : open ? " · 창 찾기" : " · 열기");
@@ -55,7 +62,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal static readonly string[] MainWindowScreenIds = ["dashboard", "store", "guide"];
     internal bool OpensInMainWindow => MainWindowScreenIds.Contains(Id);
     /// <summary>위젯 관리·트레이·메뉴에 보이고 다시 열리는 창. 메인 창 화면은 빠진다.</summary>
-    internal static IEnumerable<WidgetEntry> Listed => All.Where(entry => !entry.OpensInMainWindow);
+    internal static IEnumerable<WidgetEntry> Listed => DesktopWidgetCatalog.Windows.Listed;
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
     internal bool HasOfflineRecords => Surface is DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner;
@@ -73,7 +80,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
             "clock" => ["시계날씨", "월간달력", "날씨예보"],
             "quick-launcher" => ["빠른실행", "그룹실행", "앱런처", "launcher"],
-            "geuttun-xl" => ["그뚠엑스엘", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
+            "geuttun-xl" => ["그뚠XL", "그뚠엑스엘", "스트림독", "스트림덱", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
             "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
@@ -193,11 +200,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         return ForMenu(uri.AbsolutePath, System.Web.HttpUtility.ParseQueryString(uri.Query).Get("panel"));
     }
 
-    internal static IEnumerable<WidgetEntry> ToRestore(WidgetSelection choices, string? uid)
-    {
-        var saved = uid == null ? choices.GuestWidgets : choices.OpenWidgets.GetValueOrDefault(uid);
-        return Listed.Where(entry => entry.CanOpen(uid) && saved?.Contains(entry.Id) == true);
-    }
+    internal static IEnumerable<WidgetEntry> ToRestore(WidgetSelection choices, string? uid) =>
+        DesktopWidgetCatalog.Windows.ToRestore(choices, uid);
 
     internal void SetOpen(WidgetSelection choices, string? uid, bool open)
     {
@@ -207,6 +211,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
 internal sealed partial class WidgetManager : DockPanel
 {
+    private readonly bool compact;
     private readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly TextBox search = new();
     private readonly TextBlock title = new() { FontSize = 24, FontWeight = FontWeights.SemiBold,
@@ -274,8 +279,9 @@ internal sealed partial class WidgetManager : DockPanel
         Func<WidgetEntry, (string Label, string Detail)?> location, Func<WidgetEntry, string?> storageWarning, Action<WidgetEntry> openRecovery,
         Func<(string Label, bool Enabled)> groupFoldAction, Action toggleGroupFold,
         Func<(string Label, bool Enabled, string Help)> groupVisibilityAction, Action toggleGroupVisibility,
-        Action showSavedLayouts, Action<bool> applyPreset, FrameworkElement appearanceOptions)
+        Action showSavedLayouts, Action<bool> applyPreset, FrameworkElement appearanceOptions, bool compact = false)
     {
+        this.compact = compact;
         this.available = available;
         this.isOpen = isOpen;
         this.isHidden = isHidden;
@@ -299,7 +305,7 @@ internal sealed partial class WidgetManager : DockPanel
             if (Window.GetWindow(this)?.IsActive == true && !closeNotice.IsMouseOver &&
                 !closeNotice.IsKeyboardFocusWithin && --noticeSecondsLeft <= 0) dismissNotice?.Invoke();
         };
-        AutomationProperties.SetName(list, "위젯과 앱 창");
+        AutomationProperties.SetName(list, compact ? "그뚠뎃과 그뚠 런처" : "위젯과 앱 창");
         AutomationProperties.SetLiveSetting(desktopStatus, AutomationLiveSetting.Polite);
         desktopStatus.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
@@ -377,6 +383,7 @@ internal sealed partial class WidgetManager : DockPanel
             "위젯 단축키", MessageBoxButton.OK, MessageBoxImage.Information);
         AutomationProperties.SetName(moreActions, "위젯 관리 더 보기");
         managerMenu = new ContextMenu { Items = { savedLayouts, presets, groupFold, new Separator(), appearanceItem, shortcutItem } };
+        if (compact) managerMenu.Items.Remove(presets);
         AttachMenu(moreActions, managerMenu);
         var filters = new WrapPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count, searchScope } };
         var actions = new WrapPanel { Margin = new Thickness(0, 7, 0, 0),
@@ -404,6 +411,12 @@ internal sealed partial class WidgetManager : DockPanel
         desktopStatus.Margin = new Thickness(0, 4, 0, 0);
         var headerBody = new StackPanel { Margin = new Thickness(16, 12, 16, 5),
             Children = { new DockPanel { Children = { add, title } }, desktopStatus, actions, layoutHint, views, searchRow, filters, searchHint, closeNotice } };
+        if (compact)
+        {
+            headerBody.Children.Remove(searchRow);
+            headerBody.Children.Remove(filters);
+            headerBody.Children.Remove(searchHint);
+        }
         header = new ScrollViewer { Content = headerBody, Focusable = false, Style = (Style)FindResource("HabitScrollViewer") };
         // Keep the list's own viewport available when the window is shorter than its controls.
         SizeChanged += (_, e) => header.MaxHeight = Math.Max(0, e.NewSize.Height - 104);
@@ -611,6 +624,7 @@ internal sealed partial class WidgetManager : DockPanel
         var row = new ListBoxItem { Tag = entry, Content = line };
         AutomationProperties.SetAutomationId(row, "WidgetManagerRow-" + entry.Id);
         AutomationProperties.SetAutomationId(action, "WidgetManagerOpen-" + entry.Id);
+        AutomationProperties.SetAutomationId(closeButton, "WidgetManagerClose-" + entry.Id);
         AutomationProperties.SetAutomationId(gear, "WidgetManagerSettings-" + entry.Id);
         rows.Add(entry, (row, name, status, chip, position, action, expandButton, closeButton, more, pinButton, settings, gear, recovery));
     }
@@ -638,11 +652,11 @@ internal sealed partial class WidgetManager : DockPanel
             foreach (var entry in entries) AddRow(entry);
         }
         var query = WidgetEntry.SearchText(search.Text);
-        var browse = home.IsChecked != true;
+        var browse = !compact && home.IsChecked != true;
         var fullScreenFilter = webTools.IsChecked == true;
         var listing = browse || query.Length > 0;
-        title.Text = browse ? "위젯 추가" : "내 위젯";
-        add.Visibility = browse || editingLayout ? Visibility.Collapsed : Visibility.Visible;
+        title.Text = compact ? "내 프로그램" : browse ? "위젯 추가" : "내 위젯";
+        add.Visibility = compact || browse || editingLayout ? Visibility.Collapsed : Visibility.Visible;
         views.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
         openOnly.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
         var opened = entries.Count(isOpen);
@@ -680,13 +694,13 @@ internal sealed partial class WidgetManager : DockPanel
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
             var starter = signedIn ? entry.HasOfflineRecords : entry.Id == "clock";
-            var show = (!browse || query.Length > 0 && searchAcrossGroups || fullScreenFilter == entry.IsFullScreenTool)
+            var show = compact || (!browse || query.Length > 0 && searchAcrossGroups || fullScreenFilter == entry.IsFullScreenTool)
                 && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
                 && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
                     (WidgetEntry.SearchText(label).Contains(query, StringComparison.OrdinalIgnoreCase) ||
                      DetachedMemoSearch(query)));
             if (show) visible++;
-            groups[entry.IsMemoInstance ? OpenMemoGroup : active ? ActiveGroup :
+            groups[compact ? ActiveGroup : entry.IsMemoInstance ? OpenMemoGroup : active ? ActiveGroup :
                 !listing && opened == 0 && starter ? StarterGroup : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             var (glyph, state) = hiddenWindow ? ("◌", "숨김") : folded ? ("▸", "접힘") : active ? ("✓", "열림") : ("○", "닫힘");
@@ -726,7 +740,7 @@ internal sealed partial class WidgetManager : DockPanel
             if (category == OpenMemoGroup)
                 ((TextBlock)heading.Content).Text = $"{category} {group.Count(item => item.Visibility == Visibility.Visible)}개";
             heading.Visibility = group.Any(item => item.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
-            ordered.Add(heading);
+            if (!compact) ordered.Add(heading);
             ordered.AddRange(group);
         }
         if (!list.Items.Cast<ListBoxItem>().SequenceEqual(ordered))

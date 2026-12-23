@@ -17,7 +17,7 @@ internal sealed partial class HabitApp
         () => SessionRestored && firebase.Uid is { } uid && firebase.CanRegister(uid) ? uid : null,
         uid => (choices.PcDevices.GetValueOrDefault(uid) ?? UpdateDevice(uid, _ => { })).Id.ToString("N"),
         uid => DeviceRegistry.ReadReport(choices.PcDevices.GetValueOrDefault(uid)),
-        uid => DeviceRegistry.ReadWidgets(savedLayout, uid),
+        uid => DeviceRegistry.ReadWidgets(savedLayout, uid, catalog),
         SyncWindowsControls,
         lifetime.Token, clock: deviceRegistryClock,
         post: action => Application.Current?.Dispatcher.BeginInvoke(action), generation: () => firebase.DeviceSessionGeneration);
@@ -60,7 +60,7 @@ internal sealed partial class HabitApp
                 () => ControlDisplay.Collect(job.DeviceId, readControlMonitors()),
                 () => editingLayout || applyingSavedLayout || suspendingWidgets || memoTransition,
                 () => groupHiddenWidgets.Count == 0 && SaveMemoViews(reveal: false),
-                ShowWindowsControlResult, legacy, lastWindowsControlReport);
+                ShowWindowsControlResult, legacy, lastWindowsControlReport, catalog);
             var report = await controls.Run();
             rest.CheckSession();
             lastWindowsControlReport = report;
@@ -94,7 +94,7 @@ internal sealed partial class HabitApp
             var active = plan.Open?.ToHashSet();
             foreach (var id in plan.LocalBefore.Keys)
             {
-                if (WidgetEntry.ById(id) is not { } entry || entry.Id != id) continue;
+                if (WidgetEntry.ById(id) is not { } entry || entry.Id != id || !catalog.Includes(entry)) continue;
                 if (active != null && !active.Contains(id))
                 {
                     CloseManagedWidget(entry);
@@ -106,7 +106,7 @@ internal sealed partial class HabitApp
                     continue;
                 }
                 var placement = savedLayout.Placement(id);
-                if (plan.DisplaySignature != null)
+                if (plan.DisplaySignature != null && !window.TryApplyLauncherPlacement(placement))
                 {
                     var (_, work, bounds) = ResolveWidgetPosition(window, entry, placement);
                     var minimized = window.WindowState == WindowState.Minimized;

@@ -32,7 +32,8 @@ internal static class GeuttunDeckInspectorChecks
         var root = Directory.CreateTempSubdirectory("xl-inspector-");
         var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
         var page = store.AddPage("작업 배치").ActivePageId;
-        var original = new GeuttunDeckKey("기존 메모", "widget", "memo", "#40586A", "note", Hold: new("folder", root.FullName));
+        var original = new GeuttunDeckKey("기존 메모", "widget", "quick-launcher", "#40586A", "note", Hold: new("folder", root.FullName))
+            { Look = new DeckLook(2, 3, 1, 14) };
         var noAction = new GeuttunDeckKey("라벨", "none", "", "#42566A", "star");
         store.SetKey(page, 7, original);
         store.SetKey(page, 10, noAction);
@@ -55,6 +56,7 @@ internal static class GeuttunDeckInspectorChecks
         var noticeText = (TextBlock)view.FindName("LayoutNoticeText");
         var undoNotice = (Button)view.FindName("UndoNotice");
         var undo = (Button)view.FindName("InspectorUndo");
+        var feedback = (TextBlock)view.FindName("Feedback");
         Button Slot(int index) => (Button)grid.Children[index];
         Button Command(string name) => Named<Button>(panel, name);
         TextBox Title() => Named<TextBox>(panel, "키 이름");
@@ -64,7 +66,10 @@ internal static class GeuttunDeckInspectorChecks
         {
             Check(view.IsEditing && panel.IsVisible && GeuttunDeckView.GetInspectorSelected(Slot(index)) &&
                 !host.OwnedWindows.OfType<Window>().Any(w => w.IsVisible) &&
-                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1, "선택한 키를 기존 창의 패널에서 편집합니다.");
+                app.Windows.OfType<Window>().Count(w => w.IsVisible) == 1,
+                $"선택한 키를 기존 창의 패널에서 편집합니다. index={index} editing={view.IsEditing} panel={panel.IsVisible} " +
+                $"selected={GeuttunDeckView.GetInspectorSelected(Slot(index))} label={chip.Text} modifiers={Keyboard.Modifiers} " +
+                $"visible={app.Windows.OfType<Window>().Count(w => w.IsVisible)}");
             Check(chip.IsVisible && chip.Text == $"{index + 1}번 키", "편집 패널 상단에서 선택한 키 번호를 확인합니다.");
             var gridRight = viewport.TransformToAncestor(view).Transform(new Point(viewport.ActualWidth, 0)).X;
             var panelLeft = panel.TransformToAncestor(view).Transform(new Point(0, 0)).X;
@@ -81,10 +86,13 @@ internal static class GeuttunDeckInspectorChecks
             Check(bounds.Width < 900 && !panel.IsVisible && before.SequenceEqual(File.ReadAllBytes(store.FilePath)),
                 "기존 배치를 열어도 저장 파일이 바뀌지 않습니다.");
             Press(Slot(8));
+            Check(view.QuickAdd?.IsOpen == true && host.RestoreBounds == bounds && SavedKey(8) == null,
+                "빈칸을 누르면 기존 크기에서 바로 추가 메뉴를 엽니다.");
+            Press(ById<Button>(view.QuickAdd!.Child, "DeckQuickEditor"));
             CheckPanel(8);
             Check(host.ActualWidth > bounds.Width && host.Left < bounds.Left && host.Left + host.ActualWidth <= work.Right + 1 &&
                 view.InspectorHome?.Bounds == bounds && SavedKey(8) == null,
-                "좁은 창에서 빈 키를 누르면 창이 넓어지고 왼쪽으로 이동합니다.");
+                "좁은 창에서 더 많은 기능을 선택하면 편집 공간을 확보합니다.");
             Check(!Visuals<Button>(panel).Any(b => AutomationProperties.GetName(b) is "저장" or "저장 후 다음 키" or "되돌리기"),
                 "편집 패널은 자동 저장으로 동작합니다.");
             Press(edit);
@@ -110,6 +118,7 @@ internal static class GeuttunDeckInspectorChecks
             title.Text = "집중";
             Check(SavedKey(7) == original, "텍스트 입력마다 파일을 쓰지 않습니다.");
             Until(() => SavedKey(7)?.Title == "집중", "400ms 입력 지연 후 저장합니다.");
+            Check(SavedKey(7)?.Look == original.Look, "F2로 이름을 바꿔도 버튼 꾸미기를 유지합니다.");
             title.Text = "집중 메모";
             Until(() => SavedKey(7)?.Title == "집중 메모", "같은 칸에서 다시 멈추면 최신 이름을 저장합니다.");
             Check(SavedKey(7) == original with { Title = "집중 메모" } && SendKey(title, Key.Z, ModifierKeys.Control),
@@ -133,7 +142,15 @@ internal static class GeuttunDeckInspectorChecks
 
             Press(Command("▶ 실행해 보기"));
             CheckPanel(7);
-            Check(runs.SequenceEqual(["memo"]) && SavedKey(7) != null, "시험 실행은 기본 동작을 한 번 실행하고 편집 모드를 유지합니다.");
+            Check(runs.SequenceEqual(["quick-launcher"]) && SavedKey(7) != null, "시험 실행은 기본 동작을 한 번 실행하고 편집 모드를 유지합니다.");
+            using (BackupHistoryChecks.Block(store.FilePath))
+            {
+                Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete), "직전 백업을 만들 수 없을 때도 Delete를 받습니다.");
+                Pump();
+                Check(SavedKey(7) == original && !notice.IsVisible && feedback.Text.Contains("삭제 직전 백업을 만들지 못해"),
+                    "직전 백업을 만들지 못하면 키를 지우지 않고 이유를 계속 표시합니다. 표시=" + feedback.Text);
+                GeuttunDeckEditorFlowChecks.Capture(view, "xl-clear-blocked.png");
+            }
             Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete) && SavedKey(7) == null &&
                 notice.IsVisible && noticeText.Text == "비웠어요 ·" && Equals(undoNotice.Content, "실행 취소"),
                 "선택한 키 하나도 Delete로 바로 비우고 실행 취소를 표시합니다.");
@@ -163,9 +180,14 @@ internal static class GeuttunDeckInspectorChecks
             address.Text = "https://example.test/loaded";
             Press(Command("이전 키 ‹"));
             CheckPanel(7);
-            Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" } &&
+            Check(SavedKey(8) is { Action: "web", Icon: "globe", Target: "https://example.test/loaded" } &&
                 !Visuals<TextBlock>(Slot(8)).Any(t => AutomationProperties.GetAutomationId(t) == "XLKeyNeedsTarget"),
                 "다른 키로 이동하기 전에 주소를 저장하고 느낌표를 지웁니다.");
+            Press(Command("다음 키 ›"));
+            Named<TextBox>(panel, "동작 대상").Text = "";
+            Press(Command("이전 키 ‹"));
+            Check(SavedKey(8) is { Action: "web", Target: "https://example.test/loaded" },
+                "대상 입력을 취소했을 때 마지막으로 저장된 웹 주소를 보존합니다.");
             Press(edit);
 
             host.MaxWidth = 310;
@@ -199,7 +221,6 @@ internal static class GeuttunDeckInspectorChecks
             Check(Slot(8).Focus() && SendKey(Slot(8), Key.Z, ModifierKeys.Control) && SavedKey(8)?.Action == "web",
                 "알림이 사라진 뒤에도 변경은 실행 취소 기록에 남습니다.");
 
-            var feedback = (TextBlock)view.FindName("Feedback");
             const string pending = "자리를 바꿀 키를 선택";
             Press(MenuAction(Slot(7), "자리 바꾸기"));
             CheckPanel(7);
@@ -218,6 +239,11 @@ internal static class GeuttunDeckInspectorChecks
             Check(((ScrollViewer)view.FindName("InspectorViewport")).VerticalOffset == 0,
                 "새 키로 옮긴 뒤 이전 편집 위치 대신 미리보기부터 보여 줍니다.");
             var clear = (Button)view.FindName("InspectorClear");
+            var transfer = (Button)view.FindName("InspectorTransfer");
+            Check(transfer.IsVisible && transfer.ContentTemplate != null &&
+                AutomationProperties.GetName(transfer).Contains("10번 키") &&
+                Math.Abs(transfer.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1,
+                "좁은 패널의 복사 아이콘은 옮긴 키를 가리키며 실행 취소와 같은 줄에 있어야 합니다.");
             Check(Math.Abs(clear.TranslatePoint(new Point(), panel).Y - undo.TranslatePoint(new Point(), panel).Y) <= 1 &&
                 chip.ActualWidth >= 35, "좁은 패널에서도 키 번호와 비우기, 실행 취소가 한 줄에 들어갑니다.");
             Check(AutomationProperties.GetHelpText((Button)view.FindName("InspectorClear")).Contains("10번 키"),
@@ -255,7 +281,7 @@ internal static class GeuttunDeckInspectorChecks
         }
     }
 
-    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false)
+    internal static bool WithModifiers(ModifierKeys modifiers, Func<bool> action)
     {
         var original = new byte[256];
         Check(GetKeyboardState(original), "Read the private fixture thread's keyboard state.");
@@ -266,6 +292,14 @@ internal static class GeuttunDeckInspectorChecks
         try
         {
             Check(SetKeyboardState(keys) && Keyboard.Modifiers == modifiers, "Set modifiers on the fixture thread.");
+            return action();
+        }
+        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
+    }
+
+    internal static bool SendKey(UIElement source, Key key, ModifierKeys modifiers = ModifierKeys.None, bool imeProcessed = false) =>
+        WithModifiers(modifiers, () =>
+        {
             var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(source), Environment.TickCount, key)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = source };
             if (imeProcessed)
@@ -277,9 +311,7 @@ internal static class GeuttunDeckInspectorChecks
                 source.RaiseEvent(input);
             }
             return input.Handled;
-        }
-        finally { Check(SetKeyboardState(original), "Restore the fixture thread's keyboard state."); }
-    }
+        });
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -322,7 +354,13 @@ internal static class GeuttunDeckInspectorChecks
 
     private static void Press(Button button)
     {
-        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        // The inspector scenario specifies plain clicks. Never inherit a modifier key
+        // sampled when the worker thread entered its private desktop.
+        WithModifiers(ModifierKeys.None, () =>
+        {
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            return true;
+        });
         Pump();
     }
 

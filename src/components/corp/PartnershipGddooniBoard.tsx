@@ -1,47 +1,66 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { CopyInquiry } from './PartnershipBrief';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './PartnershipGddooniBoard.module.css';
-import { CHEMISTRY_QUIZ, MOU_CLAUSES, PARTNER_IMAGES, PARTNER_WANTED, getPartnerMailto, type PartnerWanted } from './partnershipGddooni';
+import { CHEMISTRY_QUIZ, MOU_CLAUSES, PARTNER_EMAIL, PARTNER_IMAGES, PARTNER_WANTED, getPartnerInquiry, type InquiryProduct, type PartnerWanted } from './partnershipGddooni';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
+import { SynergyBookmark } from './tour/PartnerExtras';
+import { useNearbyArt } from './motion/Motion';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
 const TAB_COUNT = 5;
 const ROTATIONS = [-2.5, 2, -1.5, 2.5];
 
-export default function PartnershipGddooniBoard({ chapter, scrollOnLoad, productName, onChapterChange }: {
-  chapter: PartnershipChapterId;
-  scrollOnLoad: boolean;
-  productName?: string;
+function reveal(target: HTMLElement | null, block: ScrollLogicalPosition) {
+  if (!target) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block });
+}
+
+export default function PartnershipGddooniBoard({ active, product, onChapterChange }: {
+  active: PartnerWanted;
+  product?: InquiryProduct;
   onChapterChange: (chapter: PartnershipChapterId) => void;
 }) {
   const [torn, setTorn] = useState<Record<string, number[]>>({});
-  const active = PARTNER_WANTED.find((item) => item.id === chapter) ?? (PARTNER_WANTED[0] as PartnerWanted);
+  const [note, setNote] = useState('');
+  const selected = useRef<PartnershipChapterId | null>(null);
+  const { ref: postersRef, near: postersNear } = useNearbyArt<HTMLUListElement>();
+  const { ref: endingRef, near: endingNear } = useNearbyArt<HTMLDivElement>();
 
   useEffect(() => {
-    if (!scrollOnLoad) return undefined;
-    const frame = window.requestAnimationFrame(() => document.getElementById('partnership-sheet')?.scrollIntoView({ block: 'start' }));
-    return () => window.cancelAnimationFrame(frame);
-  }, [scrollOnLoad]);
+    if (selected.current === active.id) {
+      selected.current = null;
+      reveal(document.getElementById('partnership-sheet'), 'start');
+    }
+  }, [active.id]);
 
   const select = (id: PartnershipChapterId) => {
+    if (id === active.id) {
+      reveal(document.getElementById('partnership-sheet'), 'start');
+      return;
+    }
+    selected.current = id;
     onChapterChange(id);
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.requestAnimationFrame(() => document.getElementById('partnership-sheet')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }));
   };
 
-  const tear = (id: string, tab: number) =>
+  const tear = ({ id, label }: PartnerWanted, tab: number) => {
+    setNote(`${label} 쪽지 ${tab + 1} · ${PARTNER_EMAIL}`);
     setTorn((current) => {
       const list = current[id] ?? [];
       return list.includes(tab) ? current : { ...current, [id]: [...list, tab] };
     });
+  };
 
   return (
     <section id="partnership-board" tabIndex={-1} className={styles.board} aria-labelledby="partnership-board-title">
-      <header className={styles.head}>
+      <header className={styles.head} data-motion-scene>
         <div className={styles.headCopy}>
-          <p className={styles.kicker}>그뚠상사 · 제휴 구함 게시판</p>
+          <p className={styles.kicker}>{SITE_MODE_NAMES.corp} · 제휴 구함 게시판</p>
           <h2 id="partnership-board-title" className={styles.title}>
             <span>같이 할 사람, 진짜로 구합니다.</span>
             <span className={styles.titleHot}>망해도 웃으면서.</span>
@@ -59,8 +78,13 @@ export default function PartnershipGddooniBoard({ chapter, scrollOnLoad, product
       </header>
 
       <div className={styles.cork}>
-        <p className={styles.corkLabel}>그뚠상사 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
-        <ul className={styles.posters}>
+        <p className={styles.corkLabel}>{SITE_MODE_NAMES.corp} 제휴 구함 <span>쪽지는 마음껏 뜯어 가세요</span></p>
+        {product && (
+          <p className={styles.product} data-inquiry-note="">
+            관심 제품 · {product.name}
+          </p>
+        )}
+        <ul ref={postersRef} className={styles.posters} data-motion-scene>
           {PARTNER_WANTED.map((item, index) => {
             const tornList = torn[item.id] ?? [];
             const left = TAB_COUNT - tornList.length;
@@ -74,43 +98,44 @@ export default function PartnershipGddooniBoard({ chapter, scrollOnLoad, product
                 <span className={styles.pin} aria-hidden="true" />
                 <button type="button" className={styles.posterHit} data-partner-id={item.id} aria-controls="partnership-sheet" aria-pressed={item.id === active.id} onClick={() => select(item.id)}>
                   <span className={styles.stamp}>{item.tag}</span>
-                  <span className={styles.posterImage}><img src={item.image} alt="" loading={index < 2 ? 'eager' : 'lazy'} /></span>
+                  <span className={styles.posterImage}>{postersNear && <img src={item.image} alt="" loading="lazy" />}</span>
                   <span className={styles.posterKicker}>{item.label}</span>
                   <strong className={styles.posterTitle}>{item.wanted}</strong>
                   <span className={styles.posterSpecs}>
                     {item.specs.map((spec) => <span key={spec.label}><b>{spec.label}</b>{spec.value}</span>)}
                   </span>
-                  <span className={styles.posterMore}>제휴 조건 자세히 보기 →</span>
+                  <span className={styles.posterMore}>{item.id === active.id ? '✓ 선택됨' : '자세히 보기 →'}</span>
                 </button>
                 <div className={styles.tabs} aria-label={`${item.wanted} 연락처 쪽지`}>
                   {Array.from({ length: TAB_COUNT }, (_, tab) => (
-                    <button key={tab} type="button" className={styles.tab} data-torn={tornList.includes(tab) || undefined} disabled={tornList.includes(tab)} aria-label={`연락처 쪽지 ${tab + 1} 뜯기`} onClick={() => tear(item.id, tab)}>
+                    <button key={tab} type="button" className={styles.tab} data-torn={tornList.includes(tab) || undefined} disabled={tornList.includes(tab)} aria-label={`연락처 쪽지 ${tab + 1} 뜯기`} onClick={() => tear(item, tab)}>
                       {item.tabLabel}
                     </button>
                   ))}
                   {left === 0 ? <span className={styles.soldOut}>쪽지 완판! 인기 제휴 🔥</span> : null}
-                  {tornList.length > 0 && left > 0 ? <span key={tornList.length} className={styles.tearToast}>찌익! 연락은… 기다릴게요</span> : null}
+                  {tornList.length > 0 && left > 0 ? <span key={tornList.length} className={styles.tearToast}>찌익! {PARTNER_EMAIL}</span> : null}
                 </div>
               </li>
             );
           })}
         </ul>
+        <p className={styles.note} role="status">{note || '쪽지를 뜯으면 제휴 이메일 주소가 나와요.'}</p>
       </div>
 
-      <PartnerSheet key={active.id} item={active} index={PARTNER_WANTED.indexOf(active)} productName={productName} />
+      <PartnerSheet key={active.id + (product?.id ?? '')} item={active} index={PARTNER_WANTED.indexOf(active)} product={product} />
 
       <div className={styles.duo}>
         <ChemistryTest />
-        <MouContract productName={productName} partner={active} />
+        <MouContract product={product} partner={active} />
       </div>
 
-      <div className={styles.ending}>
-        <img src={PARTNER_IMAGES.fail} alt="셔터 내린 가게 앞에서 컵라면을 먹으며 엄지를 든 그뚠이" loading="lazy" />
+      <div ref={endingRef} className={styles.ending} data-motion-scene>
+        {endingNear ? <img src={PARTNER_IMAGES.fail} alt="셔터 내린 가게 앞에서 컵라면을 먹으며 엄지를 든 그뚠이" loading="lazy" /> : <span aria-hidden="true" />}
         <div>
           <p className={styles.endingKicker}>그뚠이의 제휴 철학</p>
           <h3>망해도 웃으면서,<br />그래도 같이 해볼래요?</h3>
           <p>사업·광고·투자·후원 중 이름을 못 정했어도 괜찮습니다. 완벽한 제안서보다 진짜 고민 한 줄이면 충분합니다.</p>
-          <a className={styles.cta} href={getPartnerMailto({ productName })}>
+          <a className={styles.cta} href={getPartnerInquiry(product ? active : undefined, product).href}>
             <span className={styles.ctaStamp} aria-hidden="true">제휴</span>
             <span><strong>일단 이야기부터 시작하기</strong><small>이메일 앱이 열리고 다섯 줄 질문이 준비됩니다 →</small></span>
           </a>
@@ -125,35 +150,49 @@ export default function PartnershipGddooniBoard({ chapter, scrollOnLoad, product
   );
 }
 
-function PartnerSheet({ item, index, productName }: { item: PartnerWanted; index: number; productName?: string }) {
+function PartnerSheet({ item, index, product }: { item: PartnerWanted; index: number; product?: InquiryProduct }) {
+  const { ref: sheetArtRef, near: sheetArtNear } = useNearbyArt<HTMLDivElement>();
   const [real, setReal] = useState(false);
+  const inquiry = getPartnerInquiry(item, product);
   return (
-    <article id="partnership-sheet" className={styles.sheet} style={{ '--c': item.color, '--ink': item.ink } as Style} aria-labelledby="partnership-sheet-title">
-      <div className={styles.sheetGallery}>
+    <article id="partnership-sheet" tabIndex={-1} className={styles.sheet} style={{ '--c': item.color, '--ink': item.ink } as Style} aria-labelledby="partnership-sheet-title">
+      <header className={styles.sheetIntro}>
+        <div className={styles.sheetNav}>
+          <p className={styles.sheetKicker}>제휴 구함 No.{String(index + 1).padStart(3, '0')}</p>
+          <button type="button" onClick={() => reveal(document.querySelector(`[data-partner-id="${item.id}"]`), 'center')}>↑ 포스터로</button>
+        </div>
+        <h3 id="partnership-sheet-title" className={styles.sheetTitle}><span>{item.label}</span> · {item.wanted}</h3>
+        <p className={styles.brief}>{item.brief}</p>
+        {product && <p className={styles.product}>관심 제품 · {product.name}</p>}
+      </header>
+      <div ref={sheetArtRef} className={styles.sheetGallery}>
         <div className={styles.sheetImage}>
-          <img src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />
+          {sheetArtNear && <img loading="lazy" src={item.image} alt={`${item.wanted} 그뚠이: ${item.caption}`} />}
           <span className={styles.sheetStamp}>{item.tag}</span>
-          <span className={styles.sheetCaption}>{item.caption}</span>
         </div>
-        <div className={styles.sheetMeeting}>
-          <img src={PARTNER_IMAGES.meeting} alt="" loading="lazy" />
-          <p>미팅 전날 그뚠이는 거울 앞에서 넥타이와 싸웁니다. <b>편하게 오세요.</b></p>
-        </div>
+        <span className={styles.sheetCaption}>{item.caption}</span>
       </div>
       <div className={styles.sheetBody}>
-        <p className={styles.sheetKicker}>그뚠상사 제휴 구함 No.{String(index + 1).padStart(3, '0')}</p>
-        <h3 id="partnership-sheet-title" className={styles.sheetTitle}>{item.label} · {item.wanted}</h3>
+        <a className={styles.cta} href={inquiry.href}>
+          <span className={styles.ctaStamp} aria-hidden="true">제안</span>
+          <span><strong>{item.cta}</strong><small>이메일 앱에서 다섯 줄 문의 초안 열기 →</small></span>
+        </a>
+        <CopyInquiry text={inquiry.text} />
         <dl className={styles.sheetTable}>
           {item.specs.map((spec) => <div key={spec.label}><dt>{spec.label}</dt><dd>{spec.value}</dd></div>)}
           <div><dt>마감</dt><dd>{item.closing}</dd></div>
         </dl>
-        <a className={styles.cta} href={getPartnerMailto({ partner: item, productName })}>
-          <span className={styles.ctaStamp} aria-hidden="true">제안</span>
-          <span><strong>{item.cta}</strong><small>이메일 앱이 열리고 다섯 줄 질문이 준비됩니다 →</small></span>
-        </a>
+        <div className={styles.sheetMeeting}>
+          {sheetArtNear ? <img src={PARTNER_IMAGES.meeting} alt="" loading="lazy" /> : <span aria-hidden="true" />}
+          <p>미팅 전날 그뚠이는 거울 앞에서 넥타이와 싸웁니다. <b>편하게 오세요.</b></p>
+        </div>
         <div className={styles.sheetLists}>
           <section><h4>그뚠이가 드리는 것</h4><ul>{item.gives.map((line) => <li key={line}>{line}</li>)}</ul></section>
-          <section><h4>이런 파트너 찾아요</h4><ul>{item.wants.map((line) => <li key={line}>{line}</li>)}</ul></section>
+          <section>
+            <h4>이런 파트너 찾아요</h4>
+            <ul>{item.wants.map((line) => <li key={line}>{line}</li>)}</ul>
+            {item.id === 'business' && <SynergyBookmark />}
+          </section>
           <section><h4>우대 사항</h4><ul>{item.prefers.map((line) => <li key={line}>{line}</li>)}</ul></section>
         </div>
         <div className={styles.translator}>
@@ -167,8 +206,8 @@ function PartnerSheet({ item, index, productName }: { item: PartnerWanted; index
             {item.translations.map((line, i) => (
               <li key={line.ad} style={{ '--i': i } as Style}>
                 <span className={styles.flipInner}>
-                  <span className={styles.flipFront}>“{line.ad}”</span>
-                  <span className={styles.flipBack}>{line.real}</span>
+                  <span className={styles.flipFront} aria-hidden={real}>“{line.ad}”</span>
+                  <span className={styles.flipBack} aria-hidden={!real}>{line.real}</span>
                 </span>
               </li>
             ))}
@@ -191,7 +230,7 @@ function ChemistryTest() {
       : { image: PARTNER_IMAGES.fail, title: '망해도 웃으면서 · 그래도 얘기는 해 봐요', text: '궁합은 낮지만, 그뚠이는 원래 궁합 낮은 사업도 다 해 봤습니다.' };
 
   return (
-    <div className={styles.game} data-game="chemistry">
+    <div className={styles.game} data-motion-scene data-game="chemistry">
       <header><p>GAME 01</p><h3>제휴 궁합 테스트</h3></header>
       <ol className={styles.quiz}>
         {CHEMISTRY_QUIZ.map((item, i) => (
@@ -206,7 +245,7 @@ function ChemistryTest() {
       </ol>
       {done ? (
         <div key={score} className={styles.quizResult} role="status">
-          <img src={result.image} alt="" />
+          <img loading="lazy" src={result.image} alt="" />
           <div>
             <b>궁합 {score}%</b>
             <strong>{result.title}</strong>
@@ -223,7 +262,7 @@ function ChemistryTest() {
   );
 }
 
-function MouContract({ productName, partner }: { productName?: string; partner: PartnerWanted }) {
+function MouContract({ product, partner }: { product?: InquiryProduct; partner: PartnerWanted }) {
   const [checked, setChecked] = useState<boolean[]>(() => MOU_CLAUSES.map(() => false));
   const [stamped, setStamped] = useState(false);
   const count = checked.filter(Boolean).length;
@@ -238,10 +277,10 @@ function MouContract({ productName, partner }: { productName?: string; partner: 
   };
 
   return (
-    <div className={styles.game} data-game="mou" data-stamped={stamped || undefined}>
-      <header><p>GAME 02</p><h3>농담 MOU 도장 찍기</h3></header>
+    <div className={styles.game} data-motion-scene data-game="mou" data-stamped={stamped || undefined}>
+      <header><p>GAME 02 · 놀이 전용</p><h3>농담 MOU 도장 찍기</h3><p>도장을 찍어도 제안이나 계약이 접수되지 않아요.</p></header>
       <div className={styles.mou}>
-        <p className={styles.mouTitle}>그뚠상사 제휴 양해각서 <small>(농담 버전)</small></p>
+        <p className={styles.mouTitle}>{SITE_MODE_NAMES.corp} 제휴 양해각서 <small>(농담 버전)</small></p>
         <ol>
           {MOU_CLAUSES.map(([title, text], i) => (
             <li key={title}>
@@ -252,16 +291,16 @@ function MouContract({ productName, partner }: { productName?: string; partner: 
             </li>
           ))}
         </ol>
-        <p className={styles.mouSign}><span>갑: 그뚠상사 대표 그뚠이 <i>(인)</i></span><span>을: 당신 <i>{stamped ? '(쾅)' : '(  )'}</i></span></p>
+        <p className={styles.mouSign}><span>갑: {SITE_MODE_NAMES.corp} 대표 그뚠이 <i>(인)</i></span><span>을: 당신 <i>{stamped ? '(쾅)' : '(  )'}</i></span></p>
         {stamped ? <span className={styles.mouStamp} aria-hidden="true">체결</span> : null}
       </div>
       {stamped ? (
         <div className={styles.quizResult} role="status">
-          <img src={PARTNER_IMAGES.deal} alt="" />
+          <img loading="lazy" src={PARTNER_IMAGES.deal} alt="" />
           <div>
             <b>MOU 체결 (농담)</b>
             <strong>그뚠이가 콜라를 터뜨렸습니다 🎉</strong>
-            <p>이제 진짜 이야기를 나눌 차례예요. <a href={getPartnerMailto({ partner, productName, extra: ['농담 MOU: 5개 조항 모두 동의 · 도장 쾅'] })}>진짜 제안 보내기 →</a></p>
+            <p>도장은 놀이용이에요. 제안은 메일 앱에서 직접 보내 주세요. <a href={getPartnerInquiry(partner, product, '농담 MOU: 5개 조항 모두 동의 · 도장 쾅').href}>진짜 제안 보내기 →</a></p>
           </div>
         </div>
       ) : (

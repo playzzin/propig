@@ -1,7 +1,9 @@
 'use client';
 
 import { ClipboardList, HardHat, MapPin, Package, PenLine } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { useScene } from './motion/Motion';
+import BrandSceneControls from './BrandSceneControls';
 import styles from './CyengMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -385,8 +387,7 @@ export default function CyengMotion() {
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [reduced, setReduced] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
+  const { ref: rootRef, visible: inView } = useScene<HTMLDivElement>();
   const [screen, setScreen] = useState(0);
   const [phone, setPhone] = useState(0);
 
@@ -399,14 +400,6 @@ export default function CyengMotion() {
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, []);
-
-  useEffect(() => {
-    const node = rootRef.current;
-    if (!node) return undefined;
-    const observer = new IntersectionObserver(([entry]) => setInView(Boolean(entry?.isIntersecting)), { threshold: 0.35 });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -443,7 +436,7 @@ export default function CyengMotion() {
   const scene = SCENES[step] ?? SCENES[0];
 
   return (
-    <div ref={rootRef} className={styles.motion} aria-label="청연 ERP 소개 모션그래픽">
+    <div data-motion-scene ref={rootRef} className={styles.motion} aria-label="청연 ERP 소개 모션그래픽">
       <div className={styles.stage} data-step={step} aria-hidden="true">
         <svg className={styles.flows} viewBox="0 0 100 100" preserveAspectRatio="none">
           <path className={styles.flowWeb} d="M 24 50 C 38 50, 44 30, 58 30" />
@@ -529,28 +522,19 @@ export default function CyengMotion() {
       </div>
 
       <div className={styles.caption}>
-        <div key={step} className={styles.captionText} aria-live="polite">
+        <div key={step} className={styles.captionText} aria-live={playing && !reduced ? 'off' : 'polite'}>
           <strong>{scene.title}</strong>
           <span>{scene.sub}</span>
         </div>
-        <div className={styles.controls}>
-          <div className={styles.dots} role="group" aria-label="장면 선택">
-            {SCENES.map((item, index) => (
-              <button
-                key={item.title}
-                type="button"
-                aria-label={`${index + 1}번 장면: ${item.title}`}
-                aria-pressed={index === step}
-                onClick={() => goTo(index)}
-              >
-                {index === step && playing && !reduced ? <i key={`p-${step}`} style={{ '--d': `${item.ms}ms` } as Style} /> : null}
-              </button>
-            ))}
-          </div>
-          <button type="button" className={styles.play} onClick={() => setPlaying((value) => !value)} aria-label={playing ? '모션 일시정지' : '모션 재생'}>
-            {playing ? 'Ⅱ' : '▶'}
-          </button>
-        </div>
+        <BrandSceneControls
+          scenes={SCENES}
+          step={step}
+          playing={playing}
+          visible={inView}
+          reduced={reduced}
+          onSelect={goTo}
+          onPlay={setPlaying}
+        />
       </div>
     </div>
   );

@@ -39,6 +39,7 @@ export default function Header({
     const { currentUser, isConfigured, error } = useAuth();
     const { currentSite, siteData } = useMenuContext();
     const pathname = usePathname();
+    const Title = /^\/corp\/(?:company\/(?:introduction|ceo-intro|staff-intro|product-introduction)|partnership\/(?:business|advertising|investment|sponsorship)|careers\/(?:jobs|apply))\/?$/.test(pathname ?? '') ? 'span' : 'h1';
     const homePath = getSiteHomePath(currentSite, siteData);
     const { settings } = useSystem();
     const [isLoginOpen, setIsLoginOpen] = useState(false);
@@ -112,9 +113,7 @@ export default function Header({
 
                     {title && (
                         <div className="header-title-block">
-                            <h1>
-                                {title}
-                            </h1>
+                            <Title className="route-title">{title}</Title>
                             {description && (
                                 <p>
                                     {description}

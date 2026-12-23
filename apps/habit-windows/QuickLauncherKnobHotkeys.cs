@@ -30,17 +30,31 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
     {
         if (GeuttunDeckHotkey.Named(value) is not { } key || GeuttunDeckHotkey.IsBlocked(key.Key, key.With) ||
             key.NeedsConfirmation) return "Windows에서 사용할 수 없는 조합입니다.";
+        if (key.IsShelfShortcut) return "그뚠뎃 보관함 호출과 겹치는 조합입니다.";
         if (key.With is GeuttunDeckHotkey.Modifiers.None or GeuttunDeckHotkey.Modifiers.Shift &&
             key.Key is not (>= 0x70 and <= 0x87)) return "일반 입력을 보호하려면 Ctrl 또는 Alt를 함께 누르세요.";
         return null;
     }
 
-    internal QuickLauncherKnobHotkeys(Action<int> dispatch, LauncherKnobKeys? keys = null)
+    private readonly int actionCount;
+
+    internal QuickLauncherKnobHotkeys(Action<int> dispatch, LauncherKnobKeys? keys = null, bool single=false)
     {
         this.dispatch = dispatch;
         Keys = keys ?? new();
-        for (int id = 1; id <= 3; id++)
+        actionCount = single ? 1 : 3;
+        RetryMissing();
+        receiver.AddHook(Receive);
+    }
+
+    // Keep the working chords reserved. Refreshing one direction must not open a race for the others.
+    internal void RetryMissing()
+    {
+        if (receiver.IsDisposed) return;
+        for (int id = 1; id <= actionCount; id++)
         {
+            if (registered.ContainsKey(id)) continue;
+            errors.Remove(id);
             var chord = Keys.For(id);
             if (Invalid(chord) is { } reason) { errors[id] = reason; continue; }
             var key = GeuttunDeckHotkey.Named(chord)!;
@@ -59,7 +73,6 @@ internal sealed class QuickLauncherKnobHotkeys : IDisposable
                     $"Windows 등록 실패 ({code}) · 다른 조합을 기록하세요.";
             }
         }
-        receiver.AddHook(Receive);
     }
 
     private nint Receive(nint window, int message, nint id, nint data, ref bool handled)

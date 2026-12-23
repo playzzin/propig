@@ -118,14 +118,14 @@ try {
   }
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
-    // Existing documents without a placement default to top for 그냥돼지.
+    // The old company label upgrades without changing the default top placement.
     await seedCompanyMenu(context);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${baseUrl}/corp/company/introduction`, { waitUntil: 'domcontentloaded' });
     const sidebar = page.locator('#sidebar[data-menu-placement="top"]');
-    await sidebar.locator('.sidebar-brand[aria-label="그냥돼지 홈"]').waitFor({ state: 'attached' });
+    await sidebar.locator('.sidebar-brand[aria-label="그뚠엔터 홈"]').waitFor({ state: 'attached' });
     const header = page.locator('#header');
     const mobileToggle = page.locator('#mobile-menu-toggle');
     if (width < 821) {
@@ -147,7 +147,9 @@ try {
       assert.ok(bar && headerBox && main, 'navigation, header and content are visible');
       assert.ok(Math.abs(bar.y - headerBox.y) <= 1 && Math.abs(bar.height - headerBox.height) <= 1, 'navigation and header share one row');
       assert.ok(Math.abs(bar.width + headerBox.width - width) <= 1 && main.y >= bar.y + bar.height - 1, 'content starts below the combined header');
-      const title = await header.locator('.header-title-block h1').boundingBox();
+      const title = await header.locator('.header-title-block .route-title').boundingBox();
+      await page.locator('main h1#company-introduction-title:visible').waitFor();
+      assert.equal(await page.locator('h1:visible').count(), 1, 'Only the page content has a visible primary heading');
       const login = await header.getByRole('button', { name: '로그인' }).boundingBox();
       assert.ok(title && login && Math.abs(title.y + title.height / 2 - login.y - login.height / 2) <= 2, 'title and login are on the same line');
       const group = sidebar.getByRole('button', { name: '회사소개', exact: true });

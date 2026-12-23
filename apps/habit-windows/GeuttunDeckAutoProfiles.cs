@@ -138,7 +138,7 @@ internal sealed class GeuttunDeckAutoProfiles
 
     private void Observe(GeuttunDeckForegroundWindow window)
     {
-        if (subscription == null || window.App() is not { } app) return;
+        if (LauncherWorkspaceSession.Busy || subscription == null || window.App() is not { } app) return;
         if (LatestApp != app)
         {
             LatestApp = app;
@@ -170,6 +170,7 @@ internal sealed class GeuttunDeckAutoProfiles
             return;
         }
 
+        if (LauncherWorkspaceSession.Busy) pending=false;
         if (!pending || displayed.SwitchingBlocked || LatestApp is not { } app)
         {
             timer.Interval = OwnerCheck;

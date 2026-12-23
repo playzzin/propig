@@ -1,0 +1,19 @@
+.tail, .head, .blink, .sniff, .camera, .stride { transform-box: fill-box; transform-origin: center; }
+.pads g { fill: #ed8e92; }
+.press { transform-box: fill-box; transform-origin: right bottom; }
+@media (prefers-reduced-motion: no-preference) {
+ .press { animation: press .49s ease-in-out; }
+ .head { transform-origin: 52% 86%; animation: regard .68s cubic-bezier(.21,.85,.32,1) 1 both; }
+ .blink { animation: blink .8s .25s; }
+ .tail { transform-origin: 25% 94%; animation: tip .75s ease-out; }
+ .camera { animation: click .54s .08s; }
+ .sniff { animation: sniff .85s .18s; }
+ .stride { animation: run .35s linear 2; }
+}
+@keyframes blink { 44%,63% { scale: 1; } 51%,56% { scale: 1 .06; } }
+@keyframes regard { from { rotate: 7deg; } 44% { rotate: -4deg; } }
+@keyframes tip { 0% { rotate: -14deg; } 52% { rotate: 9deg; } 74% { rotate: -3deg; } }
+@keyframes click { 28%,54% { translate: 0 4%; rotate: -3deg; } }
+@keyframes press { 0% { rotate: 27deg; } 49% { rotate: -12deg; } 76% { rotate: 3deg; } }
+@keyframes sniff { 18%,65% { scale: 1.04 .94; } 45%,100% { scale: 1; } }
+@keyframes run { 0%,100% { rotate: -17deg; } 50% { rotate: 17deg; } }

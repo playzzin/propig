@@ -13,14 +13,14 @@ import {
   Lightbulb,
   ListTodo,
   Mic,
-  Pause,
-  Play,
   StickyNote,
   Tv,
   Wifi,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useQuietMotion, useScene } from './motion/Motion';
+import BrandSceneControls from './BrandSceneControls';
 import styles from './GeuttunAppMotion.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
@@ -146,18 +146,6 @@ const SCENES_GALLERY = [
   { img: 'app-jarvis', title: '"그뚠아, 퇴근 모드!"', line: '말 한마디에 조명 · 커튼 · 청소기가 움직입니다.' },
   { img: 'app-sofa', title: '엄지 하나로 집 전체를', line: '소파에 누운 채로 휴대폰 위젯을 톡.' },
 ];
-
-function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-  return reduced;
-}
 
 function pad(n: number) {
   return String(n).padStart(2, '0');
@@ -303,9 +291,8 @@ function IotWidget({ state, onToggle }: { state: IotState; onToggle: (id: string
 /* ───────── 본체 ───────── */
 
 export default function GeuttunAppMotion() {
-  const reduced = usePrefersReducedMotion();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
+  const reduced = useQuietMotion();
+  const { ref: rootRef, visible: inView } = useScene<HTMLDivElement>();
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [now, setNow] = useState<Date>(FALLBACK_NOW);
@@ -321,28 +308,21 @@ export default function GeuttunAppMotion() {
   const focus = feature.id;
 
   useEffect(() => {
-    const node = rootRef.current;
-    if (!node) return undefined;
-    const io = new IntersectionObserver(([entry]) => setInView(Boolean(entry?.isIntersecting)), { threshold: 0.3 });
-    io.observe(node);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
+    if (!inView) return;
     const frame = window.requestAnimationFrame(() => setNow(new Date()));
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => { window.cancelAnimationFrame(frame); window.clearInterval(timer); };
-  }, []);
+  }, [inView]);
 
   useEffect(() => {
-    if (!inView) return undefined;
+    if (!inView || reduced || !playing) return undefined;
     const timer = window.setInterval(() => {
       const jitter = (v: number, lo: number, hi: number, amp: number) => Math.max(lo, Math.min(hi, Math.round(v + (Math.random() - 0.5) * amp)));
       setSys((p) => ({ cpu: jitter(p.cpu, 8, 96, 26), ram: jitter(p.ram, 40, 88, 8), gpu: jitter(p.gpu, 5, 90, 22), disk: p.disk, temp: jitter(p.temp, 42, 78, 6) }));
       setNet((p) => [...p.slice(1), Math.max(1, Math.round(4 + Math.random() * 12))]);
-    }, reduced ? 3000 : 1200);
+    }, 1200);
     return () => window.clearInterval(timer);
-  }, [inView, reduced]);
+  }, [inView, reduced, playing]);
 
   // 장면 자동 진행
   useEffect(() => {
@@ -353,7 +333,7 @@ export default function GeuttunAppMotion() {
 
   // 할 일 장면: 하나씩 체크
   useEffect(() => {
-    if (focus !== 'todo') return undefined;
+    if (!inView || focus !== 'todo') return undefined;
     if (reduced) {
       const frame = window.requestAnimationFrame(() => setDone(4));
       return () => window.cancelAnimationFrame(frame);
@@ -366,10 +346,11 @@ export default function GeuttunAppMotion() {
       if (n >= 4) window.clearInterval(timer);
     }, 700);
     return () => { window.cancelAnimationFrame(frame); window.clearInterval(timer); };
-  }, [focus, reduced]);
+  }, [focus, reduced, inView]);
 
   // 음성 비서 장면: 듣기 → 받아쓰기 → 실행 → 대답
   useEffect(() => {
+    if (!inView) return;
     if (focus !== 'voice') {
       const frame = window.requestAnimationFrame(() => { setVoicePhase(0); setHeard(''); setReply(''); });
       return () => window.cancelAnimationFrame(frame);
@@ -387,13 +368,16 @@ export default function GeuttunAppMotion() {
     timers.push(window.setTimeout(() => setVoicePhase(3), heardEnd + 1300));
     Array.from(VOICE_REPLY).forEach((_, i) => timers.push(window.setTimeout(() => setReply(VOICE_REPLY.slice(0, i + 1)), heardEnd + 1400 + i * 38)));
     return () => { window.cancelAnimationFrame(frame); timers.forEach((t) => window.clearTimeout(t)); };
-  }, [focus, reduced]);
+  }, [focus, reduced, inView]);
 
-  const goTo = useCallback((index: number) => setStep(index), []);
+  const goTo = useCallback((index: number) => {
+    setPlaying(false);
+    setStep(index);
+  }, []);
   const toggleIot = useCallback((id: string) => setIot((p) => ({ ...p, [id]: !p[id] })), []);
   const focusWidget = (id: FeatureId) => {
     const index = FEATURES.findIndex((f) => f.id === id);
-    if (index >= 0) setStep(index);
+    if (index >= 0) goTo(index);
   };
 
   const widget = (id: FeatureId, title: string, Icon: LucideIcon, body: ReactNode, extra?: string) => (
@@ -411,7 +395,7 @@ export default function GeuttunAppMotion() {
   );
 
   return (
-    <div ref={rootRef} className={styles.root} aria-label="그뚠앱 기능 소개 모션그래픽">
+    <div data-motion-scene ref={rootRef} className={styles.root} aria-label="그뚠앱 기능 소개 모션그래픽">
       <div className={styles.stage} data-focus={focus} data-voice={voicePhase} data-lights={iot.light ? 'on' : 'off'}>
         <div className={styles.room} aria-hidden="true">
           <span className={styles.lamp} />
@@ -440,7 +424,7 @@ export default function GeuttunAppMotion() {
               <span className={styles.waves} aria-hidden="true">
                 {Array.from({ length: 18 }, (_, i) => <i key={i} style={{ '--i': i } as Style} />)}
               </span>
-              <span className={styles.transcript} aria-live="polite">
+              <span className={styles.transcript} aria-live={playing && !reduced ? 'off' : 'polite'}>
                 {focus === 'voice' && heard ? (
                   <>
                     <q>{heard}</q>
@@ -467,18 +451,16 @@ export default function GeuttunAppMotion() {
           <strong>{feature.title}</strong>
           <span>{feature.line}</span>
         </div>
-        <div className={styles.controls}>
-          <div className={styles.dots} role="group" aria-label="기능 선택">
-            {FEATURES.map((f, i) => (
-              <button key={f.id} type="button" aria-label={f.title} aria-pressed={i === step} onClick={() => goTo(i)}>
-                {i === step && playing && !reduced && inView ? <i style={{ '--d': `${f.ms}ms` } as Style} /> : null}
-              </button>
-            ))}
-          </div>
-          <button type="button" className={styles.play} onClick={() => setPlaying((v) => !v)} aria-label={playing ? '일시정지' : '재생'}>
-            {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-          </button>
-        </div>
+        <BrandSceneControls
+          scenes={FEATURES}
+          step={step}
+          playing={playing}
+          visible={inView}
+          reduced={reduced}
+          onSelect={goTo}
+          onPlay={setPlaying}
+          label="기능 선택"
+        />
       </div>
 
       <ul className={styles.features}>
@@ -501,7 +483,9 @@ export default function GeuttunAppMotion() {
       <div className={styles.gallery}>
         {SCENES_GALLERY.map((g, i) => (
           <figure key={g.img} style={{ '--i': i } as Style}>
-            <img src={sceneImg(g.img)} alt={g.title} loading="lazy" />
+            {/* This gallery mounts only after choosing the app. Start all three
+                shots together so rapid scrolling never reaches a dormant image. */}
+            <img src={sceneImg(g.img)} alt={g.title} width={1200} height={900} decoding="async" />
             <figcaption><b>{g.title}</b><span>{g.line}</span></figcaption>
           </figure>
         ))}

@@ -22,7 +22,11 @@ internal static class GeuttunDeckHistoryChecks
         try
         {
             CheckRoundTrip(root.FullName);
+            CheckProfileEdits(root.FullName);
             CheckExternalChange(root.FullName);
+            CheckMatchingMetadata(root.FullName);
+            CheckStalePageDialog(root.FullName);
+            CheckRetiredBindings(root.FullName);
             CheckIsolation(root.FullName);
             CheckForgottenSessions(root.FullName);
             CheckExistingBackups(root.FullName);
@@ -36,6 +40,138 @@ internal static class GeuttunDeckHistoryChecks
         finally { root.Delete(recursive: true); }
         if (args[0] == "--xl-history") DesktopLayerChecks.RunOnFixtureDesktop("--xl-history-view-child");
         return true;
+    }
+
+    private static void CheckRetiredBindings(string root)
+    {
+        const string account = "preserve-gestures";
+        var old = Store(root, account);
+        var current = new GeuttunDeckStore(root, account, GeuttunDeckKind.XL);
+        var page = old.AddPage("기존 키").ActivePageId;
+        var first = Web("업무") with { Hold = new("widget", "clock") };
+        var second = Web("일정") with { Double = new("widget", "system") };
+        var hidden = Web("이전 위젯") with { Action = "widget", Target = "clock" };
+        old.SetKey(page, 2, first);
+        old.SetKey(page, 3, second);
+        old.SetKey(page, 4, hidden);
+        GeuttunDeckKey? Full(string id, int slot) => old.Read().Pages.Single(p => p.Id == id).Keys.GetValueOrDefault(slot);
+        var shown = current.Read();
+        var profile = current.ActiveProfile(shown);
+        var keys = shown.Pages.Single(p => p.Id == page).Keys;
+        Need(keys[2].Hold == null && keys[3].Double == null && !keys.ContainsKey(4), "Only installed gestures are visible.");
+        var visible = shown.Pages.Single(p => p.Id == page);
+        Need(visible.IsReserved(4) && !visible.IsReserved(5) &&
+            GeuttunDeckDropData.Plan([first, second], true, 2, 32, keys, visible.Unavailable)
+                .Select(entry => entry.Slot).SequenceEqual([5, 6]), "Batch drop skips protected older bindings.");
+        var unchanged = File.ReadAllBytes(old.FilePath);
+        try { current.SwapKeys(page, 2, 4); } catch (InvalidOperationException) { }
+        try { current.ApplySlotChanges(profile, page, [new(4, null, Web("금지"))]); } catch (InvalidOperationException) { }
+        SameFile(current, unchanged, "A hidden standalone binding is not a vacancy.");
+        var swapped = current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[3]), new(3, keys[3], keys[2])], restoring: true);
+        Need(Full(page, 2) == second && Full(page, 3) == first, "Swapping in edit mode moves both hidden gestures.");
+        current.ApplyHistory(false, swapped);
+        Need(Full(page, 2) == first && Full(page, 3) == second, "Undo moves both originals back.");
+        var restored = current.ApplyHistory(true)!.Value.State;
+        keys = restored.Pages.Single(p => p.Id == page).Keys;
+        var styled = current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[2] with { Icon = "star" }),
+            new(3, keys[3], keys[3] with { Color = "#24555B" })]);
+        var a = second with { Icon = "star" };
+        var b = first with { Color = "#24555B" };
+        Need(Full(page, 2) == a && Full(page, 3) == b && Full(page, 4) == hidden, "Batch styling keeps hidden actions.");
+        keys = styled.Pages.Single(p => p.Id == page).Keys;
+        // A real pre-compact profile can contain gestures that the current UI cannot display.
+        var look = new DeckLook(2, 3, 1, 14);
+        var decorated = current.ApplySlotChanges(profile, page, [
+            new(2, keys[2], keys[2] with { Look = look }),
+            new(3, keys[3], keys[3] with { ButtonLocked = true })]);
+        Need(Full(page, 2) == (a with { Look = look }) && Full(page, 3) == (b with { ButtonLocked = true }),
+            "Decorating or locking a key must keep its hidden double/hold gesture on disk.");
+        current.ApplyHistory(false, decorated);
+        Need(Full(page, 2) == a && Full(page, 3) == b, "Undo restores both hidden gestures.");
+        var redone = current.ApplyHistory(true)!.Value.State;
+        Need(Full(page, 2) == (a with { Look = look }) && Full(page, 3) == (b with { ButtonLocked = true }),
+            "Redo preserves both hidden gestures.");
+        keys = redone.Pages.Single(p => p.Id == page).Keys;
+        current.ApplySlotChanges(profile, page, [new(2, keys[2], keys[2] with { Look = null }),
+            new(3, keys[3], keys[3] with { ButtonLocked = false })]);
+        Need(Full(page, 2) == a && Full(page, 3) == b, "Reset and unlock leave hidden actions intact.");
+        keys = current.Read().Pages.Single(p => p.Id == page).Keys;
+        Console.WriteLine("PASS styled and locked keys keep retired gestures through edit, undo, redo and unlock.");
+        var grouped = current.CreateGroup(profile, page, new Dictionary<int, GeuttunDeckKey?> { [2] = keys[2] });
+        var group = grouped.Pages.Single(p => p.Id == page).Keys[2];
+        var open = current.OpenGroup(profile, page, 2, group);
+        var target = open.Pages.Single(p => p.Id == group.Target).Keys[1];
+        var moved = current.MoveIntoGroup(profile, page, 3, keys[3], group.Target, 1, target);
+        Need(Full(page, 3) == a && Full(group.Target, 1) == b, "Folder entry swaps both gestures across dictionaries.");
+        current.ApplyHistory(false, moved);
+        Need(Full(page, 3) == b && Full(group.Target, 1) == a && Full(page, 4) == hidden,
+            "Folder undo restores both original bindings.");
+        var shelf = first with { Action = GeuttunDeckActions.Shelf, Target = Guid.NewGuid().ToString("N") };
+        old.SetKey(page, 7, shelf);
+        var visibleShelf = current.SelectPage(page).Pages.Single(p => p.Id == page).Keys[7];
+        var next = visibleShelf with { Target = Guid.NewGuid().ToString("N") };
+        var retargeted = current.ApplySlotChanges(profile, page, [new(7, visibleShelf, next)]);
+        Need(Full(page, 7) == (shelf with { Target = next.Target }), "Shelf relink keeps hidden secondary gestures.");
+        current.ApplyHistory(false, retargeted);
+        Need(Full(page, 7) == shelf, "Shelf relink undo restores the original target and gestures.");
+        Console.WriteLine("PASS retired key isolation, gesture preservation on batch style, swaps, folders, undo and redo.");
+    }
+
+    private static void CheckStalePageDialog(string root)
+    {
+        var first = Store(root, "page-dialog");
+        var second = Store(root, "page-dialog");
+        var visible = first.AddPage("회의 자료");
+        var ticket = first.BeginPageEdit(visible);
+        var page = visible.ActivePageId;
+        second.SetKey(page, 7, Web("다른 창의 편집"));
+        var before = File.ReadAllBytes(first.FilePath);
+        void Reject(Action action)
+        {
+            try { action(); throw new Exception("Stale dialog accepted."); }
+            catch (InvalidOperationException error) when (error.Message.Contains("최신 페이지")) { }
+            SameFile(first, before, "Stale page dialog keeps the newer file.");
+        }
+        Reject(() => first.RemovePage(page, ticket));
+        Reject(() => first.RenamePage(page, "이전 제목", ticket));
+        Reject(() => first.AddPage("오래된 창", ticket));
+        Reject(() => first.RemovePage(page, first.BeginPageEdit(visible)));
+        var fresh = first.BeginPageEdit(first.Read());
+        first.RemovePage(page, fresh);
+        Need(Directory.GetFiles(Path.Combine(GeuttunDeckSnapshots.FolderFor(first.FilePath), "recent"), "*.json")
+            .Any(file => File.ReadAllBytes(file).SequenceEqual(before)), "Immediate backup before page removal.");
+        Need(first.ApplyHistory(false)?.State.Pages.Single(p => p.Id == page).Keys[7].Title == "다른 창의 편집",
+            "Undo restores the current page, including the later edit.");
+        Console.WriteLine("PASS page dialog revision, stale visible layout, pre-delete backup and undo.");
+    }
+
+    private static void CheckProfileEdits(string root)
+    {
+        var store = Store(root, "profile-preservation");
+        var original = store.ActiveProfile(store.Read());
+        var work = store.ActiveProfile(store.AddProfile("업무"));
+        var paste = store.PasteProfiles(store.CopyProfiles(new HashSet<string> { work }), store.ProfileRevision);
+        var clone = store.ActiveProfile(paste);
+        store.RenameProfile(original, "계속 사용");
+        var latest = store.SetProfileApps(work, ["editor.exe"]);
+        var undone = store.ApplyHistory(false, latest)!.Value.State;
+        bool Preserved(GeuttunDeckState saved) =>
+            saved.Profiles!.Single(p => p.Id == original).Name == "계속 사용" &&
+            saved.Profiles!.Single(p => p.Id == work).Apps is ["editor.exe"];
+        Need(Preserved(undone) && undone.Profiles!.Count == 2,
+            "Undo paste must preserve later names and app links on surviving profiles.");
+        var again = store.ApplyHistory(true)!.Value.State;
+        Need(Preserved(again) && store.ActiveProfile(again) == clone, "Redo must preserve later changes.");
+        var configured = store.SetProfileApps(clone, ["explorer.exe"]);
+        var bytes = File.ReadAllBytes(store.FilePath);
+        try { store.ApplyHistory(false, configured); }
+        catch (InvalidOperationException) { }
+        Need(bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)), "Undo must not discard a newly assigned app.");
+        var afterRemoval = store.RemoveProfile(work);
+        Need(afterRemoval.Profiles!.Count == 2 && store.ApplyHistory(false, afterRemoval)?.State.Profiles?.Count == 3,
+            "Single profile removal has the same undo path as batch removal.");
+        Need(store.ApplyHistory(true)?.State.Profiles?.Count == 2, "Redo only removes the chosen profile.");
+        Console.WriteLine("PASS Profile undo preserves newer metadata, protects new links and covers single deletion.");
     }
 
     private static void CheckRoundTrip(string root)
@@ -130,14 +266,61 @@ internal static class GeuttunDeckHistoryChecks
         Need(replacement != text && replacement.Length == text.Length, "Prepare an edit without changing the file length.");
         File.WriteAllText(store.FilePath, replacement);
         File.SetLastWriteTimeUtc(store.FilePath, writeTime);
+        modified = File.ReadAllBytes(store.FilePath);
         Need(store.HistoryLabel(edited) == null, "The file identity detects an edit that preserves length and write time.");
         ExpectStale(() => store.ApplyHistory(redo: false));
+        SameFile(store, modified, "Undo preserves an external edit with unchanged length and write time.");
 
         store.SetKey("home", 13, Web("추가 편집"));
         File.WriteAllText(store.FilePath, "{");
         ExpectStale(() => store.ApplyHistory(redo: false));
         Need(File.ReadAllText(store.FilePath) == "{" && store.ApplyHistory(redo: false) == null, "An unreadable external change is preserved.");
         Console.WriteLine("PASS XL history refuses external writes and drops stale undo and redo.");
+    }
+
+    private static void CheckMatchingMetadata(string root)
+    {
+        foreach (var action in new[] { "undo", "redo", "edit" })
+        {
+            var store = Store(root, "metadata-" + action);
+            Seed(store);
+            store.SetKey("home", 12, Web("가"));
+            store.SetKey("home", 13, Web("later"));
+            var state = store.ApplyHistory(redo: false)!.Value.State;
+            Need(store.HistoryLabel(state) != null && store.HistoryLabel(state, redo: true) != null,
+                "Fixture has both undo and redo before the external change.");
+
+            // Change only the encoding of a JSON escape. Even the parsed layout still matches.
+            var path = store.FilePath;
+            var original = File.ReadAllText(path);
+            var modified = original.Replace(@"\uAC00", @"\uac00", StringComparison.Ordinal);
+            Need(original != modified, "Fixture requires an escaped title.");
+            var written = File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path, modified);
+            File.SetLastWriteTimeUtc(path, written);
+            var bytes = File.ReadAllBytes(path);
+            // Simulate a coarse filesystem clock deterministically, retaining the original fingerprint.
+            var history = GeuttunDeckHistory.For(path);
+            var revision = history.Revision!.Value;
+            Need(revision.WriteTime == File.GetLastWriteTimeUtc(path) && revision.Length == bytes.Length,
+                "External write keeps length and time.");
+            history.Revision = revision with { Identity = WindowsLaunchTarget.ReadFileIdentity(path) };
+
+            if (action == "edit")
+            {
+                store.SetKey("home", 14, Web("new branch"));
+                Need(store.ApplyHistory(redo: false) != null && store.ApplyHistory(redo: false) == null,
+                    "An ordinary edit cannot inherit history from different bytes.");
+                continue;
+            }
+            Need(store.HistoryLabel(state) == null && store.HistoryLabel(state, redo: true) == null,
+                "Byte changes hide undo and redo even when all metadata matches.");
+            ExpectStale(() => store.ApplyHistory(redo: action == "redo"));
+            SameFile(store, bytes, "A stale replay preserves the exact external bytes.");
+            Need(store.ApplyHistory(redo: false) == null && store.ApplyHistory(redo: true) == null,
+                "A stale replay clears both directions.");
+        }
+        Console.WriteLine("PASS XL rejects matching-metadata changes before undo, redo and new edits.");
     }
 
     private static void CheckIsolation(string root)
@@ -248,6 +431,22 @@ internal static class GeuttunDeckHistoryChecks
             linked.GroupChoices().Single().Target, "#223344", "globe"));
         Need(next.Version == 9 && File.ReadAllBytes(Path.Combine(folder, "xl.json.v8.bak")).SequenceEqual(prior),
             "Linking a group takes a v8 recovery copy.");
+        var timed = store.SetKey(grid.ActivePageId, 11, new("집중", "timer", "15", "#223344", "clock"));
+        var v11 = File.ReadAllBytes(store.FilePath);
+        var shelf = new GeuttunDeckKey("문구", GeuttunDeckActions.Shelf, Guid.NewGuid().ToString("N"), "#223344", "note");
+        var withShelf = store.SetKey(grid.ActivePageId, 12, shelf);
+        var backup11 = Path.Combine(folder, "xl.json.v11.bak");
+        Need(timed.Version == 11 && withShelf.Version == 12 && File.ReadAllBytes(backup11).SequenceEqual(v11),
+            "A shelf key must first preserve an exact v11 copy.");
+        var recovered = JsonSerializer.Deserialize<GeuttunDeckState>(File.ReadAllBytes(backup11))!;
+        Need(recovered.Version == 11 && recovered.Pages.Single(p => p.Id == grid.ActivePageId).Keys[11].Action == "timer",
+            "The previous layout stays readable without the new key.");
+        store.ApplyHistory(false, withShelf);
+        Need(store.Read().Version == 11, "Undo restores the earlier schema.");
+        store.ApplyHistory(true);
+        Need(store.Read().Version == 12 && File.ReadAllBytes(backup11).SequenceEqual(v11),
+            "Redo keeps the first v11 backup.");
+        Console.WriteLine("PASS shelf layout v11 to v12, pre-write copy, undo, redo and retained backup.");
         var blocked = Store(root, "blocked-promotion");
         var original = Seed(blocked);
         var bytes = File.ReadAllBytes(blocked.FilePath);
@@ -255,6 +454,17 @@ internal static class GeuttunDeckHistoryChecks
         try { blocked.SetKey(original.ActivePageId, 15, next.Pages.Single(p => p.Id == grid.ActivePageId).Keys[10]); }
         catch (IOException) { }
         SameFile(blocked, bytes, "A required version backup cannot silently fail.");
+        var damaged = Store(root, "damaged-version");
+        var versionOne = Seed(damaged);
+        var saved = File.ReadAllBytes(damaged.FilePath);
+        var permanent = Path.Combine(Directory.CreateDirectory(GeuttunDeckSnapshots.FolderFor(damaged.FilePath)).FullName,
+            $"xl.json.v{versionOne.Version}.bak");
+        var invalid = $"{{\"Version\":{versionOne.Version}}}";
+        File.WriteAllText(permanent, invalid);
+        try { damaged.SetKey(versionOne.ActivePageId, 15, next.Pages.Single(p => p.Id == grid.ActivePageId).Keys[10]); }
+        catch (IOException) { }
+        SameFile(damaged, saved, "A version number without intact pages is not a recovery copy.");
+        Need(File.ReadAllText(permanent) == invalid, "Preserve the original damaged copy for inspection.");
         Console.WriteLine("PASS XL previous reader compatibility, v8/v9 pre-write copies, repeat promotion and failure protection.");
     }
 
@@ -452,6 +662,17 @@ internal static class GeuttunDeckHistoryChecks
         store.SetKey("home", 10, Web("다시 저장 성공"));
         Need(store.Read().Pages[0].Keys[10].Title == "다시 저장 성공" && !store.TakeSnapshotWarning(),
             "Repeated backup failures do not repeat the session warning.");
+        var folder = GeuttunDeckSnapshots.FolderFor(store.FilePath);
+        File.Move(folder, folder + "-blocked");
+        clock.Advance(TimeSpan.FromSeconds(59));
+        store.SetKey("home", 10, Web("잠깐 대기"));
+        Need(!Directory.Exists(folder), "Do not retry IO on each keystroke during a failure.");
+        var original = File.ReadAllBytes(store.FilePath);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        store.SetKey("home", 10, Web("정상화"));
+        Need(new[] { "recent", "daily" }.All(name =>
+                File.ReadAllBytes(Directory.GetFiles(Path.Combine(folder, name), "*.json").Single()).SequenceEqual(original)),
+            "A transient failure must not prevent backups for an hour.");
         Console.WriteLine("PASS XL snapshot failures remain nonblocking and warn once per account per session.");
     }
 
@@ -596,7 +817,7 @@ internal static class GeuttunDeckHistoryChecks
     }
 
     private static GeuttunDeckStore Store(string root, string account, TimeProvider? clock = null) =>
-        new(root, account, GeuttunDeckKind.XL, clock);
+        new(root, account, GeuttunDeckKind.XL, clock, widgetCatalog: LegacyWidgetFixtures.Catalog);
 
     private static GeuttunDeckState Seed(GeuttunDeckStore store) =>
         new WidgetSettingsFile<GeuttunDeckState>(store.FilePath).ReadOrUpdate(store.Model.Defaults, persistNew: true);

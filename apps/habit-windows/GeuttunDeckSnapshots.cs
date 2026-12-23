@@ -21,22 +21,29 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
     internal string Counts => $"페이지 {PageCount}개 · 키 {KeyCount}개";
 }
 
-internal sealed class GeuttunDeckSnapshots
+// Its own type, so the deck and the launcher can show why a deletion stopped.
+internal sealed class BackupRequiredException(Exception cause) :
+    IOException("삭제 직전 백업을 만들지 못해 변경을 중단했어요. 저장 공간과 폴더 권한을 확인하세요.", cause);
+
+internal sealed partial class GeuttunDeckSnapshots
 {
-    // The root is read-only for pre-upgrade JSON and permanent version copies.
-    // Only the two new subdirectories participate in rotation.
+    // Shared by the deck and the launcher. The root keeps the JSON copies made before the
+    // split and the permanent .v<version>.bak files; both stay restorable and are never
+    // rotated. Only the two subdirectories take part in rotation.
     internal const int Limit = 20, DailyLimit = 14;
     private static readonly TimeSpan LayoutIdle = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan TemporaryLifetime = TimeSpan.FromMinutes(5);
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'.'fffffff'Z'";
     private static readonly ConcurrentDictionary<string, Session> Sessions = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class Session
     {
-        internal long? LastAttempt, LastLayout;
+        internal long? LastSuccess, LastFailure, LastLayout, DailyFailure;
         internal DateOnly? SavedDay;
         internal bool WarningPending;
         internal bool WarningReported;
+        internal void Warn() { if (!WarningReported) WarningPending = true; }
     }
 
     private readonly string filePath;
@@ -62,7 +69,7 @@ internal sealed class GeuttunDeckSnapshots
         if (!Sessions.TryGetValue(Path.GetFullPath(deckFilePath), out var session)) return;
         lock (session)
         {
-            session.LastAttempt = session.LastLayout = null;
+            session.LastSuccess = session.LastFailure = session.LastLayout = session.DailyFailure = null;
             session.SavedDay = null;
             session.WarningPending = session.WarningReported = false;
         }
@@ -78,7 +85,7 @@ internal sealed class GeuttunDeckSnapshots
 
     // Called under the live file's mutex. Version copies are permanent, separate
     // from the rolling restore list. Never promote a file if its copy fails.
-    internal void ProtectUpgrade(int previous, int next)
+    internal void ProtectUpgrade(int previous, int next, Func<Stream, int> readValidatedVersion)
     {
         if (next <= previous || !File.Exists(filePath)) return;
         CheckDirectory();
@@ -91,79 +98,114 @@ internal sealed class GeuttunDeckSnapshots
             using var existing = File.OpenRead(copy);
             try
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(existing);
-                if (doc.RootElement.TryGetProperty("Version", out var value) && value.TryGetInt32(out var v) && v == previous) return;
+                // A version field alone does not make a usable recovery file.
+                if (readValidatedVersion(existing) == previous) return;
             }
-            catch (System.Text.Json.JsonException) { }
+            catch (Exception error) when (error is System.Text.Json.JsonException or InvalidDataException or ArgumentException) { }
             throw new IOException("이전 버전 백업을 확인할 수 없어 저장을 중단했습니다. 백업 폴더를 확인해 주세요.");
         }
         Publish(directory, copy);
     }
 
-    // The caller holds the source file mutex until the replacement has finished.
-    internal void BeforeWrite(bool whileEditing, bool force = false, bool layout = false)
+    // The caller holds the live file's mutex until the replacement has finished.
+    // force: always take a recent copy. layout: a run of grid or shape changes keeps only the
+    // state before it began. required: refuse the edit (a deletion) if that copy fails.
+    internal void BeforeWrite(bool whileEditing, bool force = false, bool layout = false, bool required = false)
     {
-        if (!File.Exists(filePath)) return;
+        if (Save(whileEditing, force || required, layout, out var failure) != null || !required || failure == null) return;
+        // The refusal says why. The general warning would only replace it on screen.
+        lock (session) session.WarningPending = false;
+        throw new BackupRequiredException(failure);
+    }
+
+    internal DateTimeOffset SaveNow() => Save(whileEditing: true, force: true, layout: false, out var failure) ??
+        throw new IOException("백업을 확인할 수 없어요. 저장 공간과 폴더 권한을 확인하세요.", failure);
+
+    private DateTimeOffset? Save(bool whileEditing, bool force, bool layout, out Exception? failure)
+    {
+        failure = null;
+        if (!File.Exists(filePath)) return null;
         lock (session)
         {
             var now = clock.GetTimestamp();
-            var stamp = clock.GetUtcNow();
-            var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(stamp, clock.LocalTimeZone).DateTime);
-            bool inBurst = layout && session.LastLayout is { } last && clock.GetElapsedTime(last, now) < LayoutIdle;
-            bool periodic = session.LastAttempt is not { } prior ||
-                whileEditing && clock.GetElapsedTime(prior, now) >= TimeSpan.FromHours(1);
-            bool capture = force || (layout ? !inBurst : periodic);
+            var wallTime = clock.GetUtcNow();
+            var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(wallTime, clock.LocalTimeZone).DateTime);
+            bool Passed(long? since, TimeSpan wait) => since is not { } start || clock.GetElapsedTime(start, now) >= wait;
+
+            bool due = session.LastFailure != null ? Passed(session.LastFailure, RetryDelay) :
+                session.LastSuccess == null || whileEditing && Passed(session.LastSuccess, TimeSpan.FromHours(1));
+            bool capture = force || (layout ? Passed(session.LastLayout, LayoutIdle) : due);
+            // Any other edit ends a run of layout changes. Turning a page does not.
             if (whileEditing || force) session.LastLayout = layout && !force ? now : null;
-            if (!capture && (!whileEditing || session.SavedDay == day)) return;
-            try
+
+            DateTimeOffset? verified = null;
+            if (capture)
             {
-                CheckDirectory();
-                RejectRedirect(filePath);
-                if (capture)
+                try
                 {
-                    WriteRecent(stamp);
-                    session.LastAttempt = now;
+                    CheckDirectory();
+                    RejectRedirect(filePath);
+                    var (stamp, expired) = WriteRecent(wallTime);
+                    verified = stamp;
+                    session.LastSuccess = now;
+                    session.LastFailure = null;
+                    // Only a verified copy may push out an earlier recovery point.
+                    foreach (var old in expired) TryDelete(old.FullName);
+                    CleanupTemps(recent, wallTime);
+                    CleanupTemps(directory, wallTime);
+                }
+                catch (Exception error) when (BackupFailure(error))
+                {
+                    if (verified == null)
+                    {
+                        failure = error;
+                        session.LastFailure = now;
+                        // The state before this run was not kept, so the next change tries again.
+                        session.LastLayout = null;
+                    }
+                    session.Warn();
                 }
             }
-            catch (Exception error) when (BackupFailure(error))
-            {
-                session.LastLayout = null;
-                if (force) throw new IOException("삭제 직전 백업을 만들 수 없어 변경을 중단했습니다. 저장 공간과 권한을 확인하세요.", error);
-                if (!session.WarningReported) session.WarningPending = true;
-            }
 
-            if (session.SavedDay == day) return;
-            try
+            // Tracked apart from the recent copies: a failing daily folder must not
+            // make every edit add, and so rotate, a recent copy.
+            if (session.SavedDay != day && (capture || whileEditing) && (force || Passed(session.DailyFailure, RetryDelay)))
             {
-                CheckDirectory();
-                RejectRedirect(filePath);
-                WriteDaily(stamp, day);
-                session.SavedDay = day;
+                try
+                {
+                    CheckDirectory();
+                    RejectRedirect(filePath);
+                    WriteDaily(wallTime, day);
+                    session.SavedDay = day;
+                    session.DailyFailure = null;
+                }
+                catch (Exception error) when (BackupFailure(error))
+                {
+                    session.DailyFailure = now;
+                    session.Warn();
+                }
             }
-            catch (Exception error) when (BackupFailure(error))
-            {
-                if (!session.WarningReported) session.WarningPending = true;
-            }
+            return verified;
         }
     }
 
     private static bool BackupFailure(Exception error) =>
         error is IOException or UnauthorizedAccessException or NotSupportedException or SecurityException;
 
-    private void WriteRecent(DateTimeOffset wallTime)
+    private (DateTimeOffset Stamp, FileInfo[] Expired) WriteRecent(DateTimeOffset wallTime)
     {
         RejectRedirect(recent);
         Directory.CreateDirectory(recent);
         var existing = OrderedSnapshots(recent);
         var stamp = wallTime;
         while (File.Exists(PathFor(recent, stamp)) || File.Exists(PathFor(directory, stamp))) stamp = stamp.AddTicks(1);
-        // Monotonic write order even on coarse file systems or after the clock goes backwards.
+        // Persist the creation order separately from the displayed wall time.
+        // Leave a gap even on file systems with coarse time resolution.
         var writtenAt = wallTime.UtcDateTime;
-        if (existing.Length > 0 && writtenAt < existing[0].File.LastWriteTimeUtc.AddSeconds(2))
-            writtenAt = existing[0].File.LastWriteTimeUtc.AddSeconds(2);
+        foreach (var (_, file) in existing.Take(1).Concat(OrderedSnapshots(directory).Take(1)))
+            if (writtenAt < file.LastWriteTimeUtc.AddSeconds(2)) writtenAt = file.LastWriteTimeUtc.AddSeconds(2);
         Publish(recent, PathFor(recent, stamp), writtenAt);
-        foreach (var expired in existing.Skip(Limit - 1)) TryDelete(expired.File.FullName);
-        CleanupTemps(recent, wallTime);
+        return (stamp, existing.Skip(Limit - 1).Select(snapshot => snapshot.File).ToArray());
     }
 
     private void WriteDaily(DateTimeOffset stamp, DateOnly day)
@@ -174,7 +216,7 @@ internal sealed class GeuttunDeckSnapshots
         // The first pre-edit copy for a local date wins, including after a restart.
         if (!previous.Any(point => point.Day == day))
             Publish(daily, DailyPath(stamp, day), stamp.UtcDateTime);
-        foreach (var old in previous.Where(p => p.Day != day).Skip(DailyLimit - 1))
+        foreach (var old in previous.Where(point => point.Day != day).Skip(DailyLimit - 1))
             TryDelete(DailyPath(old.Stamp, old.Day!.Value));
         CleanupTemps(daily, stamp);
     }
@@ -184,13 +226,19 @@ internal sealed class GeuttunDeckSnapshots
         var temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            using (var input = File.OpenRead(filePath))
-            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var source = File.OpenRead(filePath))
             {
-                input.CopyTo(output);
-                output.Flush(flushToDisk: true);
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    source.CopyTo(output);
+                    output.Flush(flushToDisk: true);
+                }
+                // Read the copy back before it counts as a recovery point.
+                using var copy = File.OpenRead(temporary);
+                if (source.Length != copy.Length || Digest(source) != Digest(copy))
+                    throw new IOException("백업 파일이 원본과 다릅니다.");
             }
-            if (writtenAt.HasValue) File.SetLastWriteTimeUtc(temporary, writtenAt.Value);
+            if (writtenAt is { } time) File.SetLastWriteTimeUtc(temporary, time);
             File.Move(temporary, target);
         }
         finally { TryDelete(temporary); }
@@ -214,17 +262,30 @@ internal sealed class GeuttunDeckSnapshots
         }
     }
 
+    // Newest first, including root copies an older build may have added since.
     internal DateTimeOffset[] Dates()
     {
         CheckDirectory();
-        return OrderedSnapshots(recent).Concat(OrderedSnapshots(directory)).Select(snapshot => snapshot.Stamp).ToArray();
+        return OrderedSnapshots(recent).Concat(OrderedSnapshots(directory))
+            .OrderByDescending(snapshot => snapshot.File.LastWriteTimeUtc).Select(snapshot => snapshot.Stamp).ToArray();
     }
 
+    // For the restore lists: recent copies, one per day, then the copies made before the split.
     internal BackupPoint[] History()
     {
         CheckDirectory();
-        return OrderedSnapshots(recent).Select(s => new BackupPoint(s.Stamp))
-            .Concat(DailyPoints()).Concat(OrderedSnapshots(directory).Select(s => new BackupPoint(s.Stamp))).ToArray();
+        return OrderedSnapshots(recent).Select(snapshot => new BackupPoint(snapshot.Stamp)).Concat(DailyPoints())
+            .Concat(OrderedSnapshots(directory).Select(snapshot => new BackupPoint(snapshot.Stamp))).ToArray();
+    }
+
+    // Every copy, newest first. A damaged file can still fall back to a daily or older one.
+    private BackupPoint[] RecoveryPoints()
+    {
+        CheckDirectory();
+        return OrderedSnapshots(recent).Concat(OrderedSnapshots(directory))
+            .Select(snapshot => (Point: new BackupPoint(snapshot.Stamp), Time: snapshot.File.LastWriteTimeUtc))
+            .Concat(DailyPoints().Select(point => (Point: point, Time: point.Stamp.UtcDateTime)))
+            .OrderByDescending(item => item.Time).Select(item => item.Point).ToArray();
     }
 
     private BackupPoint[] DailyPoints()
@@ -239,7 +300,7 @@ internal sealed class GeuttunDeckSnapshots
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && TryStamp(name[9..], out var stamp))
                 points.Add(new(stamp, day));
         }
-        return points.OrderByDescending(p => p.Day).ToArray();
+        return points.OrderByDescending(point => point.Day).ToArray();
     }
 
     private static bool TryStamp(string name, out DateTimeOffset stamp) =>
@@ -260,7 +321,7 @@ internal sealed class GeuttunDeckSnapshots
     private static void TryDelete(string path)
     {
         try { File.Delete(path); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or SecurityException)
+        catch (Exception error) when (BackupFailure(error))
         {
             // A menu can still be reading a snapshot. Retry on the next rotation.
         }

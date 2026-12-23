@@ -398,7 +398,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException or IOException or JsonException or COMException)
         {
-            if (navigation == document) Fail("ProPig 계정에 연결하지 못했습니다.");
+            if (navigation == document) Fail("그뚠뎃 계정에 연결하지 못했습니다.");
         }
     }
 

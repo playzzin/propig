@@ -1,3 +1,5 @@
+import { CORP_CONTACT_EMAIL } from '@/constants/corpContact';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import type { PartnershipChapterId } from './PartnershipHubExperience';
 
 const img = (name: string) => `/images/corp/partnership/gddooni/${name}.webp`;
@@ -12,6 +14,7 @@ export interface PartnerWanted {
   id: PartnershipChapterId;
   label: string;
   wanted: string;
+  brief: string;
   tag: string;
   color: string;
   ink: string;
@@ -27,21 +30,29 @@ export interface PartnerWanted {
   cta: string;
 }
 
-export function getPartnerMailto({ partner, productName, extra = [] }: {
-  partner?: PartnerWanted;
-  productName?: string;
-  extra?: readonly string[];
-} = {}): string {
-  const subject = productName
-    ? `[PRO PIG 제휴] ${productName} 문의`
-    : partner ? `[그뚠상사 제휴] ${partner.label} · ${partner.wanted} 보고 연락드립니다`
-    : '[그뚠상사 제휴] 유형은 몰라도 같이 해보고 싶어요';
+export type InquiryProduct = { id: string; name: string };
+export const PARTNER_EMAIL = CORP_CONTACT_EMAIL;
+
+export const PARTNER_SUBJECTS = {
+  business: '[제휴-사업]',
+  advertising: '[제휴-광고]',
+  investment: '[제휴-투자]',
+  sponsorship: '[제휴-후원]',
+} satisfies Record<PartnershipChapterId, string>;
+
+export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: InquiryProduct, extra?: string) {
+  const prefix = partner ? PARTNER_SUBJECTS[partner.id] : '[제휴-기타]';
+  const subject = product
+    ? `${prefix} ${product.name} 문의`
+    : partner ? `${prefix} ${partner.wanted} 보고 연락드립니다`
+      : `${prefix} 유형은 몰라도 같이 해보고 싶어요`;
   const body = [
-    '안녕하세요. 그뚠상사 제휴 게시판을 보고 연락드립니다.',
+    partner ? `안녕하세요. ${SITE_MODE_NAMES.corp} 제휴 게시판을 보고 연락드립니다.`
+      : '안녕하세요. 아직 제휴의 이름은 못 정했지만 함께 풀고 싶은 문제가 있어 연락드립니다.',
     '',
     `관심 있는 제휴: ${partner?.label ?? '아직 못 정함'}`,
-    ...(productName ? [`관심 제품·서비스: ${productName}`] : []),
-    ...extra,
+    ...(product ? [`관심 제품·서비스: ${product.name}`, `제품 ID: ${product.id}`] : []),
+    ...(extra ? [extra] : []),
     '',
     '1. 저희는 누구인가요?',
     '2. 함께 해결하고 싶은 문제는 무엇인가요?',
@@ -51,15 +62,19 @@ export function getPartnerMailto({ partner, productName, extra = [] }: {
     '',
     '담당자 이름 / 연락처:',
   ].join('\n');
-  return `mailto:support@propig.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return {
+    href: `mailto:${PARTNER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
+    text: `${subject}\n\n${body}`,
+  };
 }
 
-/** 그뚠상사 제휴 구함 게시판 — 사업·광고·투자·후원 */
+/** 제휴 구함 게시판 — 사업·광고·투자·후원 */
 export const PARTNER_WANTED: PartnerWanted[] = [
   {
     id: 'business',
     label: '사업 제휴',
     wanted: '동업자 구함',
+    brief: '함께 사업을 시험해 볼 팀이라면 고객이 겪는 문제와 서로 맡을 역할을 알려 주세요.',
     tag: '동업자 급구',
     color: '#2bb673',
     ink: '#15803d',
@@ -86,6 +101,7 @@ export const PARTNER_WANTED: PartnerWanted[] = [
     id: 'advertising',
     label: '광고 제휴',
     wanted: '광고주 구함',
+    brief: '그뚠이와 웹툰·쇼츠를 만들 브랜드를 찾습니다. 소개할 상품과 원하는 채널을 알려 주세요.',
     tag: '광고주 대환영',
     color: '#ff7a45',
     ink: '#c2410c',
@@ -112,6 +128,7 @@ export const PARTNER_WANTED: PartnerWanted[] = [
     id: 'investment',
     label: '투자 제휴',
     wanted: '투자자 구함',
+    brief: '긴 호흡으로 함께할 투자자라면 관심 분야와 사업에서 먼저 확인하고 싶은 내용을 알려 주세요.',
     tag: '투자자 모심',
     color: '#6d7cff',
     ink: '#3f48cc',
@@ -138,6 +155,7 @@ export const PARTNER_WANTED: PartnerWanted[] = [
     id: 'sponsorship',
     label: '후원',
     wanted: '후원자 구함',
+    brief: '그뚠이를 응원하고 싶다면 어떤 방식으로 함께하고 싶은지 알려 주세요. 여기서는 문의만 받습니다.',
     tag: '후원자 상시',
     color: '#ff6f9f',
     ink: '#db2777',
@@ -171,7 +189,7 @@ export const CHEMISTRY_QUIZ: { q: string; good: boolean }[] = [
 ];
 
 export const MOU_CLAUSES = [
-  ['갑과 을', '갑(그뚠상사)과 을(당신)은 서로에게 거짓말하지 않는다'],
+  ['갑과 을', `갑(${SITE_MODE_NAMES.corp})과 을(당신)은 서로에게 거짓말하지 않는다`],
   ['나쁜 소식', '나쁜 소식은 24시간 안에, 좋은 소식은 바로 공유한다'],
   ['망했을 때', '망하면 같이 라면을 먹고, 다음 판을 같이 고민한다'],
   ['잘됐을 때', '잘되면 그뚠이가 국밥을 산다 (특 사이즈)'],

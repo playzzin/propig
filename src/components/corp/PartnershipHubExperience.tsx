@@ -1,10 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { CorpGuide } from '@/components/corp/CorpGuide';
+import { useCorpHydrated, useMotionPage } from './motion/Motion';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
 import PartnershipGddooniBoard from './PartnershipGddooniBoard';
 import { Page, PageInner, SkipLink } from './PartnershipHubExperience.styles';
-import { PARTNER_WANTED, getPartnerMailto } from './partnershipGddooni';
+import { PARTNER_WANTED } from './partnershipGddooni';
 import { findProductById } from './productCatalogData';
 
 export type PartnershipChapterId = 'business' | 'advertising' | 'investment' | 'sponsorship';
@@ -15,28 +18,35 @@ interface PartnershipHubExperienceProps {
   initialChapter?: PartnershipChapterId;
 }
 
-/** 제휴하기: 그뚠이 제휴 스토리와 그뚠상사 제휴 구함 게시판. */
+/** 제휴하기: 그뚠이 제휴 스토리와 제휴 구함 게시판. */
 export function PartnershipHubExperience({ initialChapter = 'business' }: PartnershipHubExperienceProps) {
-  const [chapter, setChapter] = useState(initialChapter);
-  const [productId, setProductId] = useState('');
-  const productName = findProductById(productId)?.name;
-  const partner = PARTNER_WANTED.find((item) => item.id === chapter);
+  return (
+    <Suspense fallback={<PartnershipPage chapter={initialChapter} pending />}>
+      <PartnershipRoute initialChapter={initialChapter} />
+    </Suspense>
+  );
+}
 
-  useEffect(() => {
-    const readProduct = () => setProductId(new URLSearchParams(window.location.search).get('product') ?? '');
-    const frame = window.requestAnimationFrame(readProduct);
-    window.addEventListener('popstate', readProduct);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener('popstate', readProduct);
-    };
-  }, []);
+function PartnershipRoute({ initialChapter }: { initialChapter: PartnershipChapterId }) {
+  const path = usePathname()?.split('/').filter(Boolean).at(-1);
+  const products = useSearchParams()?.getAll('product');
+  const chapter = path && isPartnershipChapterId(path) ? path : initialChapter;
+  return <PartnershipPage chapter={chapter} productId={products?.length === 1 ? products[0] : undefined} />;
+}
+
+function PartnershipPage({ chapter, productId, pending = false }: { chapter: PartnershipChapterId; productId?: string; pending?: boolean }) {
+  const hydrated = useCorpHydrated();
+  const busy = pending || !hydrated;
+  const product = findProductById(productId ?? '');
+  const partner = PARTNER_WANTED.find((item) => item.id === chapter) ?? PARTNER_WANTED[0]!;
+  const page = useMotionPage();
 
   const selectChapter = (next: PartnershipChapterId) => {
-    setChapter(next);
+    if (chapter === next) return;
     const url = new URL(window.location.href);
     url.pathname = '/corp/partnership/' + next;
-    window.history.replaceState(window.history.state, '', url);
+    if (url.hash === '#sponsor-ending' && next !== 'sponsorship') url.hash = '';
+    window.history.replaceState(null, '', url);
   };
 
   const scrollToBoard = useCallback(() => {
@@ -48,23 +58,23 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
   }, []);
 
   return (
-    <Page id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub>
+    <Page ref={page} id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub inert={busy} aria-busy={busy}>
       <SkipLink href="#partnership-board" onClick={(event) => { event.preventDefault(); scrollToBoard(); }}>
         제휴 구함 게시판으로 건너뛰기
       </SkipLink>
       <PageInner>
         <PartnershipStoryHero
-          initialChapter={initialChapter}
+          onChapterChange={selectChapter}
           onInquiry={scrollToBoard}
-          mailHref={getPartnerMailto({ partner: productName ? partner : undefined, productName })}
-          productName={productName}
+          partner={partner}
+          product={product}
         />
         <PartnershipGddooniBoard
-          chapter={chapter}
-          scrollOnLoad={initialChapter !== 'business'}
-          productName={productName}
+          active={partner}
+          product={product}
           onChapterChange={selectChapter}
         />
+        <CorpGuide page="partnership" />
       </PageInner>
     </Page>
   );

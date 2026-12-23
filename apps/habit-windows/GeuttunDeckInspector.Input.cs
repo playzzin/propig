@@ -59,20 +59,60 @@ internal sealed partial class GeuttunDeckView
         {
             if (button?.IsKeyboardFocused != true || InWidgetSettings || IsBackSlot(focused)) return;
             e.Handled = true;
-            if (!e.IsRepeat) ClearSelection(HasMultiSelection ? null : focused);
+            if (!e.IsRepeat) ClearSelection(UsesCheckedKeys ? null : focused);
+            return;
+        }
+        if (!editing && !InWidgetSettings && button?.IsKeyboardFocused == true && slot is int active && buttons.Contains(button))
+        {
+            if (key == Key.Escape && modifiers == ModifierKeys.None && !IsSequenceRunning && copiedBinding?.Cut != null)
+            {
+                e.Handled = true;
+                copiedBinding = null;
+                RefreshDragSource();
+                Say("이동을 취소했어요.");
+                return;
+            }
+            if (modifiers == ModifierKeys.Control && key is Key.C or Key.X or Key.V)
+            {
+                e.Handled = true;
+                if (e.IsRepeat || !CanUseLayoutHistory() || IsBackSlot(active)) return;
+                if (key == Key.V && Page?.Keys.ContainsKey(active) == true)
+                {
+                    Say("이미 키가 있어요. 빈칸을 Ctrl+클릭하거나 우클릭 메뉴에서 교체해 주세요.", warning: true);
+                    return;
+                }
+                if (key == Key.X) CutBinding(active);
+                else
+                {
+                    var command = key == Key.C ? ApplicationCommands.Copy : ApplicationCommands.Paste;
+                    if (command.CanExecute(null, button)) command.Execute(null, button);
+                }
+                return;
+            }
+            if (modifiers != ModifierKeys.None || key is not (Key.Left or Key.Right or Key.Up or Key.Down) ||
+                !CanUseLayoutHistory()) return;
+            e.Handled = true;
+            // In "모아 보기" gaps are collapsed and columns describe the packed visual row.
+            var visible = Gathered ? buttons.Where(b => b.IsVisible).ToList() : buttons;
+            int indexInView = Gathered ? visible.IndexOf(button) : active;
+            if (indexInView >= 0)
+                visible[AdjacentSlot(indexInView, key, visible.Count)].Focus();
             return;
         }
         if (!CanSelectKeys) return;
-        if (selectedSlots.Count != 0 && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
+        // A toolbar, page or profile can take focus without changing the grid selection.
+        // Only the grid and explicit selection actions own the destructive shortcuts.
+        if (!IsSelectionInput(source)) return;
+        if ((selectedSlots.Count != 0 || pickingKeys) && modifiers == ModifierKeys.None && key is Key.Delete or Key.Back)
         {
             e.Handled = true;
             if (!e.IsRepeat) ClearSelection();
             return;
         }
-        if (HasMultiSelection && modifiers == ModifierKeys.Control && key == Key.C)
+        if (UsesCheckedKeys && modifiers == ModifierKeys.Control && key == Key.C)
         {
             e.Handled = true;
-            CopySelection();
+            if (!e.IsRepeat) CopySelection();
             return;
         }
         if (key == Key.A && modifiers == ModifierKeys.Control &&
@@ -87,6 +127,7 @@ internal sealed partial class GeuttunDeckView
         {
             e.Handled = true;
             if (IsBackSlot(index)) LeaveCurrentGroup();
+            else if (pickingKeys) { if (!e.IsRepeat) ToggleKeySelection(index); }
             else EditSlot(index, focusSearch: true);
             return;
         }
@@ -94,15 +135,7 @@ internal sealed partial class GeuttunDeckView
             modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
         e.Handled = true;
 
-        var columns = Keys.Columns;
-        var destination = key switch
-        {
-            Key.Left when index % columns > 0 => index - 1,
-            Key.Right when index % columns < columns - 1 => index + 1,
-            Key.Up when index >= columns => index - columns,
-            Key.Down when index + columns < buttons.Count => index + columns,
-            _ => index
-        };
+        var destination = AdjacentSlot(index, key, buttons.Count);
         if (destination == index) return;
         if (IsBackSlot(destination))
         {
@@ -113,11 +146,26 @@ internal sealed partial class GeuttunDeckView
         {
             if (SelectKeyRectangle(selectionAnchor ?? index, destination)) buttons[destination].Focus();
         }
-        else if (HasMultiSelection || SelectKeys([destination], destination, destination))
+        else if (UsesCheckedKeys || SelectKeys([destination], destination, destination))
         {
             buttons[destination].Focus();
         }
     }
+
+    private int AdjacentSlot(int index, Key key, int count) => key switch
+    {
+        Key.Left when index % Keys.Columns > 0 => index - 1,
+        Key.Right when index % Keys.Columns < Keys.Columns - 1 && index + 1 < count => index + 1,
+        Key.Up when index >= Keys.Columns => index - Keys.Columns,
+        Key.Down when index + Keys.Columns < count => index + Keys.Columns,
+        _ => index
+    };
+
+    private bool IsSelectionInput(DependencyObject? source) =>
+        ReferenceEquals(source, this) || ReferenceEquals(source, Edit) ||
+        InputAncestor<SlotButton>(source) != null || InspectorOwnsInput(source) ||
+        InputAncestor<Button>(source) is { } action && (action == PickKeys || action == MovePicked ||
+            action == CopyPicked || action == ClearPicked);
 
     private bool InspectorOwnsInput(DependencyObject? source) =>
         InspectorHost.IsKeyboardFocusWithin || InputAncestor<GroupBox>(source) == InspectorHost ||

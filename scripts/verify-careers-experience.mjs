@@ -29,6 +29,11 @@ async function resolveExecutablePath() {
 function observe(page) {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && entry.text().includes('Encountered two children with the same key')) {
+      pageErrors.push('Duplicate React key');
+    }
+  });
   return { pageErrors };
 }
 
@@ -60,7 +65,14 @@ async function inspectJobs(browser, viewport) {
     assert.equal(await poster.getAttribute('aria-pressed'), 'true');
     const photos = main.getByRole('group', { name: '공고 사진 넘기기' }).getByRole('button');
     assert.equal(await photos.count(), 4);
-    await photos.last().click();
+    for (let i = 0; i < 4; i += 1) {
+      await photos.nth(i).click();
+      await photos.nth(i).and(page.locator('[aria-pressed="true"]')).waitFor();
+      const active = main.getByRole('img', { name: new RegExp(`${title} 그뚠이:`) });
+      await active.evaluate(image => image.decode());
+      assert.equal(await active.getAttribute('src'), `/images/corp/careers/gddooni/${id}-${i + 1}.webp`);
+    }
+    assert.ok(await main.locator(`a[href="/corp/careers/apply?job=${id}"]`).first().isVisible());
     const activePhoto = main.getByRole('img', { name: new RegExp(`${title} 그뚠이:`) });
     assert.equal(await activePhoto.getAttribute('src'), `/images/corp/careers/gddooni/${id}-4.webp`);
     assert.ok(await activePhoto.evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
@@ -98,6 +110,15 @@ async function inspectJobs(browser, viewport) {
   assert.equal(evidence.hasSiteModeSwitcher, false, 'site selection belongs in the login dialog');
   assert.ok(evidence.scrollMax > 100, 'careers jobs must expose a scrollable content area');
   assert.deepEqual(evidence.tooSmall, [], `${viewport.width}px careers jobs has undersized controls`);
+  await apply.click();
+  await page.waitForURL('**/corp/careers/apply?job=girlfriend');
+  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-step="interview"] > header').getByText(/^여자친구 ·/).waitFor();
+  await page.goBack();
+  await main.locator('#poster-girlfriend[aria-pressed="true"]').waitFor();
+  await main.getByRole('group', { name: '공고 사진 넘기기' })
+    .getByRole('button').last().and(page.locator('[aria-pressed="true"]')).waitFor();
   assert.deepEqual(observed.pageErrors, [], 'careers jobs emitted page errors');
   await context.close();
   return evidence;
@@ -130,6 +151,17 @@ async function inspectApply(browser, viewport) {
   const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const observed = observe(page);
+  await page.addInitScript(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.protocol !== 'mailto:') return click.call(this);
+      const mail = new URL(this.href);
+      // Keep only the result, never the applicant's draft.
+      window.validCareerMail = mail.pathname === 'playzzin@gmail.com'
+        && mail.searchParams.get('subject')?.startsWith('[지원-경력직] 그뚠상사 · ')
+        && mail.searchParams.get('body')?.includes('지원 공고: 경력직');
+    };
+  });
   const response = await page.goto(`${baseUrl}/corp/careers/apply?track=creative`, {
     waitUntil: 'domcontentloaded',
     timeout: 30_000,
@@ -164,13 +196,23 @@ async function inspectApply(browser, viewport) {
   const progressLabel = await main.locator('[aria-label^="그뚠이 감동 게이지"]:visible').getAttribute('aria-label');
   assert.equal(progressLabel, '그뚠이 감동 게이지 100%', 'completed application draft must report 100% progress');
   await openEmailDraft.click();
-  await form.getByRole('status').filter({ hasText: '이메일 앱을 열었습니다' }).waitFor();
+  await form.getByRole('status').filter({ hasText: '이메일 앱 열기를 요청했습니다. 아직 접수되지 않았습니다.' }).waitFor();
+  assert.equal(await page.evaluate(() => window.validCareerMail), true, 'The application must prepare the selected role for the correct recipient');
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.equal(overflow, 0, `${viewport.width}px careers apply overflowed horizontally`);
 
   assert.deepEqual(observed.pageErrors, [], 'careers apply emitted page errors');
 
+  const otherJob = await context.newPage();
+  await otherJob.goto(`${baseUrl}/corp/careers/apply?job=tech`, { waitUntil: 'domcontentloaded' });
+  const tech = otherJob.locator('main:visible input[name="job"][value="tech"]:checked');
+  await tech.waitFor({ state: 'attached' });
+  await otherJob.locator('[data-step="covenant"] header').getByText(/^기술직 ·/).waitFor();
+  await otherJob.getByRole('button', { name: '← 이전', exact: true }).click();
+  await openApplicationForm(otherJob.locator('main:visible'), false);
+  assert.equal(await otherJob.locator('form:visible #career-name').inputValue(), '', 'An unrelated role must not adopt another draft');
+  await otherJob.close();
   const restoredResponse = await page.goto(`${baseUrl}/corp/careers/apply`, {
     waitUntil: 'domcontentloaded',
     timeout: 30_000,

@@ -156,23 +156,23 @@ internal partial class WindowsLaunchMonitor
 {
     internal sealed record QuickWindow(nint Handle, uint Pid, string Executable, string ClassName, string Title);
 
-    internal static bool QuickVisible(nint handle, uint expectedPid)
+    internal static bool QuickVisible(nint handle, uint expectedPid, bool includeMinimized = false)
     {
         if (GetWindowThreadProcessId(handle, out var pid) == 0 || expectedPid != pid || pid == Environment.ProcessId ||
-            GetWindow(handle, 4) != 0 || !IsWindowVisible(handle) || IsIconic(handle) || !IsLaunchWindow(handle)) return false;
+            GetWindow(handle, 4) != 0 || !IsWindowVisible(handle) || !includeMinimized && IsIconic(handle) || !IsLaunchWindow(handle)) return false;
         return DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(uint)) == 0 && cloaked == 0;
     }
 
-    internal static List<QuickWindow> QuickLauncherWindows(CancellationToken cancel)
+    internal static List<QuickWindow> QuickLauncherWindows(CancellationToken cancel, bool includeMinimized = false)
     {
         var windows = new List<QuickWindow>();
         // The monitor's old DesktopWindows() also reads hidden windows' titles for launch matching.
         // The chooser applies visibility/ownership/PID filters first, then reads cap-limited metadata.
         EnumWindows((handle, _) =>
         {
-            if (cancel.IsCancellationRequested || windows.Count >= 80) return false;
+            if (cancel.IsCancellationRequested || windows.Count >= (includeMinimized ? 256 : 80)) return false;
             GetWindowThreadProcessId(handle, out var pid);
-            if (!QuickVisible(handle, pid) || ReadProcess(pid)?.Image is not {} image) return true;
+            if (!QuickVisible(handle, pid, includeMinimized) || ReadProcess(pid)?.Image is not {} image) return true;
             var className = new StringBuilder(128);
             var title = new StringBuilder(512);
             if (GetClassName(handle, className, className.Capacity) > 0 && GetWindowText(handle, title, title.Capacity) > 0)

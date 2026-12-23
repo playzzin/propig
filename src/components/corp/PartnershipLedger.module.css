@@ -1,0 +1,25 @@
+.sheet { margin-top: 4px; color: #172637; font-size: clamp(12px, 1.2vw, 16px); }
+.sheet summary { width: fit-content; padding: 12px 10px 10px 2px; min-height: 44px; font-size: 15px; font-weight: 900; cursor: pointer; }
+.sheet summary:focus-visible { outline: 3px solid #005879; }
+.sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
+.sheet caption { text-align: left; padding-bottom: 12px; font-weight: 700; }
+.sheet th, .sheet td {
+  padding: 8px 4px;
+  overflow-wrap: anywhere;
+  text-align: right;
+  color: #172637;
+  background: transparent;
+  font-size: inherit;
+  font-weight: 800;
+  border: 0;
+}
+.sheet th:first-child, .sheet td[colspan] { text-align: left; }
+.sheet td[colspan] { padding-top: 0; font-weight: 600; color: #63523d; border-bottom: 1px dashed #9d8e79; }
+.sheet td[data-loss] { color: #aa2d1c; font-weight: 800; }
+.sheet thead, .sheet tfoot { background: #fffbf5; font-weight: 900; }
+.ticket { max-width: 420px; margin: 16px auto 0; background: #fffaf0; padding: 14px; border-block: 2px dashed #a38b6b; }
+.ticket h3, .ticket p { margin: 0; font-weight: 900; }
+.ticket dl { display: grid; gap: 5px; padding-block: 10px; margin-block: 8px; border-block: 1px dashed #a38b6b; }
+.ticket dl div, .ticket p { display: flex; justify-content: space-between; align-items: center; }
+.ticket dt { display: flex; align-items: center; gap: 6px; }
+.ticket dd { margin: 0; }

@@ -4,6 +4,7 @@
 //    규칙 문장이 바뀌면 실패하므로, 그때 src/app/propig/manage/devices/detail/windowsPlacement.ts를 함께 고친다.
 // 3. 웹 구현으로 검토에서 재현한 경우를 계산한다: 125% 오른쪽 끝, 150% 작업 영역 폭, 습관 트래커 최소, 반올림,
 //    화면 이름 없는 절대 배치, 대기 축과 합친 뒤의 보정, C#이 거절하는 Geuttun 극단 비율.
+// 4. 런처 전용 최소 크기, 비율, 배율, 이동 요청과 표시 옵션을 확인한다.
 //   node scripts/verify-geuttun-windows-placement-parity.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -37,7 +38,7 @@ const manager = await cs('WidgetManager.cs');
 const panelsSource = await cs('PcWidgetWindows.cs');
 
 check('plan minimum (WindowsControlPlan.Place) matches WINDOWS_PLAN_MINIMUM', () => {
-  const [, width, height] = match(plan, /var minimum = new Size\((\d+), (\d+)\);/, 'Place minimum');
+  const [, width, height] = match(plan, /var minimum = entry\.Surface == DesktopSurface\.QuickLauncher\s*\? ProPigWindow\.LauncherBaseSize\(\.5\)\s*:\s*new Size\((\d+),\s*(\d+)\);/, 'Place minimum');
   assert.deepEqual(web.WINDOWS_PLAN_MINIMUM, { width: Number(width), height: Number(height) });
 });
 
@@ -78,10 +79,12 @@ check('Geuttun decks (GeuttunDeckRoutes.IsDeck) match WINDOWS_DECK_IDS', () => {
 check('widget catalog (WidgetEntry.All + Panels) matches WINDOWS_WIDGET_IDS', () => {
   const [, all] = match(manager, /internal static readonly WidgetEntry\[\] All = \[([\s\S]*?)\n {4}\];/, 'WidgetEntry.All');
   const direct = [...all.matchAll(/new\("([a-z0-9-]+)"/g)].map(([, id]) => id);
-  const [, tracker] = match(manager, /HabitTracker = new\("([a-z0-9-]+)"/, 'HabitTracker');
-  assert.match(all, /HabitTracker,/, 'the tracker is in All');
+  const aliases = [...all.matchAll(/^\s*(\w+),\s*$/gm)].map(([, symbol]) => symbol);
+  assert.ok(aliases.includes('HabitTracker'), 'the tracker is in All');
+  assert.ok(aliases.includes('QuickLauncher'), 'the launcher is in All');
+  const ids = aliases.map(symbol => match(manager, new RegExp('\\b' + symbol + ' = new\\("([a-z0-9-]+)"'), symbol)[1]);
   assert.match(all, /PcWidgetWindows\.Panels\.Select/, 'the panels are in All');
-  const catalog = [...direct, tracker, ...panels.map(panel => panel.id)];
+  const catalog = [...direct, ...ids, ...panels.map(panel => panel.id)];
   assert.deepEqual([...catalog].sort(), [...web.WINDOWS_WIDGET_IDS].sort());
 });
 
@@ -206,6 +209,62 @@ check('Geuttun: an input C# rejects (2400 × 240 into 800 × 400) is rejected, n
   assert.equal(web.fitMergedPlacement({ width: 2400, height: 240 }, { monitor: 'SMALL', x: 0, y: 0, width: 800, height: 400 }, 'geuttun-xl', [small]), null);
   assert.deepEqual(web.fitWindowsPlacement({ monitor: 'SMALL', x: 0, y: 0, width: 1600, height: 800 }, 'geuttun-xl', [small]),
     { monitor: 'SMALL', x: 0, y: 0, width: 800, height: 400 }, 'a proportional fit that stays above the minimum is kept');
+});
+
+const registry = await cs('DeviceRegistry.cs');
+const launcherSource = await cs('ProPigWindow.QuickLauncher.cs');
+const arrangement = await cs('QuickLauncherArrangement.cs');
+const quick = 'quick-launcher';
+const strip = { monitor: 'PRIMARY', x: 20, y: 20, width: 44, height: 187 };
+const desktop = { ...screen125, name: 'PRIMARY', scale: 1 };
+const fitStrip = (values = {}, display = desktop) => web.fitWindowsPlacement({ ...strip, ...values }, quick, [display]);
+
+check('launcher base size, minimum and fallback match the native vertical strip', () => {
+  match(launcherSource, /LauncherBaseSize\(double scale = 1\) =>\s*Scaled\(QuickLauncherArrangement\.Desired\("vertical",\s*4,\s*QuickLauncherSkins\.DefaultMascot\),\s*scale\)/, 'launcher baseline');
+  match(launcherSource, /Scaled\(size,\s*Math\.Min\(1,\s*Math\.Min\(work\.Width\s*\/\s*size\.Width,\s*work\.Height\s*\/\s*size\.Height\)\)\)/, 'FitLauncherRectangle');
+  match(arrangement, /StripCell = 34, StripGap = 3, StripBreadth = 44, StripRim = 2, StripSectionGap = 4/, 'launcher cells');
+  match(arrangement, /new\(5, 28, StripSectionGap, 0, 5\)/, 'default rail');
+  match(arrangement, /double length = n \* StripCell \+ \(n - 1\) \* StripGap \+ chrome/, 'launcher height');
+  match(presentation, /w is >= \.49 and <= 3\.01 && Math\.Abs\(w\s*-\s*h\)\s*<\s*\.06/, 'launcher preset tolerance');
+  match(presentation, /ProPigWindow\.FitLauncherRectangle\(preset \? requested : baseline,\s*work\)/, 'launcher fallback');
+  assert.deepEqual(web.windowsMinimum(quick), { width: 22, height: 93.5 });
+  assert.deepEqual(fitStrip(), strip);
+  assert.deepEqual(fitStrip({ width: 1, height: 3 }), { ...strip, width: 22, height: 94 });
+});
+
+check('moving the launcher leaves size and unrelated options intact', () => {
+  match(registry, /double Round\(double value\) => Math\.Round\(value,\s*1,\s*MidpointRounding\.AwayFromZero\)/, 'device copy precision');
+  assert.deepEqual(web.fitMergedPlacement({ x: 30 }, strip, quick, [desktop]), { x: 30 });
+  assert.deepEqual(web.fitMergedPlacement({ x: 40, locked: true }, { ...strip, width: 88, height: 374 }, quick, [desktop]), { x: 40, locked: true });
+});
+
+check('launcher keeps proportionate sizes and falls back on unsuitable presets', () => {
+  assert.deepEqual(fitStrip({ width: 88, height: 374 }), { ...strip, width: 88, height: 374 });
+  assert.deepEqual(fitStrip({ width: 132, height: 561 }), { ...strip, width: 132, height: 561 });
+  assert.deepEqual(fitStrip({ width: 176, height: 748 }), strip);
+  assert.deepEqual(fitStrip({ width: 240, height: 230 }), strip);
+  assert.deepEqual(fitStrip({ height: 198 }), { ...strip, height: 198 });
+  assert.deepEqual(fitStrip({ height: 199 }), strip);
+});
+
+check('launcher rounding and negative display origins', () => {
+  const scaled = { ...screen125, name: 'PRIMARY', bounds: { ...screen125.bounds, x: -1500 }, workArea: { ...screen125.workArea, x: -1500 } };
+  assert.deepEqual(fitStrip({}, scaled), { ...strip, height: 187.2 });
+  assert.deepEqual(fitStrip({}, { ...desktop, scale: 1.5 }), { ...strip, height: 186.666667 });
+  assert.deepEqual(fitStrip({ monitor: null }), { ...strip, monitor: null });
+});
+
+check('launcher respects work area and rejects undersized and disconnected displays', () => {
+  const tiny = width => ({ ...desktop, workArea: { ...desktop.workArea, width } });
+  assert.deepEqual(fitStrip({}, tiny(35)), { ...strip, x: 0, width: 35, height: 149 });
+  assert.equal(fitStrip({}, tiny(21)), null);
+  assert.equal(fitStrip({ monitor: 'missing' }), null);
+});
+
+check('launcher stays identifiable without a copy and exposes the native switch', () => {
+  assert.equal(web.isWindowsWidgetId(quick), true);
+  assert.equal(web.isWindowsWidgetId('not-a-window'), false);
+  assert.deepEqual(partsModule.windowsParts(quick), [{ key: 'drop-hint', label: '드롭 안내 문구' }]);
 });
 
 console.log(`${results.length} placement parity checks passed`);

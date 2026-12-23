@@ -1,8 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEventHandler, type ReactNode } from 'react';
-import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, List, Pause, Play } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEventHandler, type ReactNode } from 'react';
+import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, Pause, Play } from 'lucide-react';
 import styled from 'styled-components';
+import { useScene } from './motion/Motion';
+import { ParcelDispatch, useDiscoveryPair } from './tour/WorkshopExtras';
+import { ProductBrief } from './ProductBrief';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import ProductContentStudio from './ProductContentStudio';
 import ProductServiceExplorer from './ProductServiceExplorer';
 import { RESELLER_EPISODES } from './productResellerEpisodes';
@@ -29,15 +33,6 @@ const CHAPTER_RANGES = new Map(CHAPTERS.map(({ id }) => {
   return [id, { start: SHOWREEL_STARTS[start], duration }];
 }));
 
-function updateProgress(root: HTMLElement | null, frame: PlaybackFrame) {
-  if (!root) return;
-  const elapsed = SHOWREEL_STARTS[frame.index] + frame.elapsedMs;
-  const range = CHAPTER_RANGES.get(frame.step.chapterId)!;
-  root.style.setProperty('--scene-progress', String(frame.elapsedMs / frame.step.durationMs));
-  root.style.setProperty('--chapter-progress', String((elapsed - range.start) / range.duration));
-  root.style.setProperty('--tour-progress', String(elapsed / SHOWREEL_TOTAL_MS));
-}
-
 // Keep the selected platform and its film together in the page's own scroll area.
 function revealAd() {
   const figure = document.querySelector('#reseller-film figure');
@@ -57,7 +52,10 @@ function revealAd() {
 
 export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink: MouseEventHandler<HTMLAnchorElement> }) {
   const rootRef = useRef<HTMLElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const sceneBar = useRef<HTMLElement>(null);
+  const chapterBar = useRef<HTMLElement>(null);
+  const tourBar = useRef<HTMLElement>(null);
+  const { ref: stageRef, visible } = useScene<HTMLDivElement>();
   const timelineRef = useRef<PlaybackFrame>(INITIAL_FRAME);
   const pendingFilmScroll = useRef<'ad' | 'youtube' | null>(null);
   const lastLocation = useRef('');
@@ -65,20 +63,42 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const preloadedImages = useRef(new Set<string>());
   const [frame, setFrame] = useState<PlaybackFrame>(INITIAL_FRAME);
   const [playing, setPlaying] = useState(true);
-  const [visible, setVisible] = useState(false);
-  const [pageVisible, setPageVisible] = useState(true);
   const [staticScene, setStaticScene] = useState(false);
+  const selections = useDiscoveryPair('05B');
   const reducedMotion = useSyncExternalStore(subscribeMotion, getMotion, getServerMotion);
-  const running = playing && visible && pageVisible && !reducedMotion;
+  const running = playing && visible && !reducedMotion;
   const chapter = CHAPTERS.findIndex(item => item.id === frame.step.chapterId);
   const current = CHAPTERS[chapter];
   const episode = frame.step.platform === undefined ? undefined : RESELLER_EPISODES[frame.step.platform];
   const webJourney = current.id === 'web-app';
   const title = episode ? [episode.label, `${episode.item} 편`] : current.title;
+  const description = current.id === 'iot'
+    ? '조명부터 냉난방·보안까지, 휴대폰과 음성으로 여러 기기를 한 번에 제어하세요.'
+    : current.description;
   const categoryHref = `#${current.id}`;
   const nextStep = SHOWREEL_STEPS[(frame.index + 1) % SHOWREEL_STEPS.length];
   const preloadNext = running && frame.elapsedMs >= frame.step.durationMs - NEXT_SCENE_PRELOAD_MS;
   const second = Math.floor((SHOWREEL_STARTS[frame.index] + frame.elapsedMs) / 1000);
+
+  const updateProgress = useCallback((position: PlaybackFrame) => {
+    const { step, elapsedMs, index } = position;
+    const elapsed = SHOWREEL_STARTS[index] + elapsedMs;
+    const range = CHAPTER_RANGES.get(step.chapterId)!;
+    const scene = String(elapsedMs / step.durationMs);
+    // Updating inherited variables across the room, parcel and package list
+    // took longer than a frame on slow phones. Only the bars need all three.
+    sceneBar.current?.style.setProperty('--scene-progress', scene);
+    chapterBar.current?.style.setProperty('--chapter-progress', String((elapsed - range.start) / range.duration));
+    tourBar.current?.style.setProperty('--tour-progress', String(elapsed / SHOWREEL_TOTAL_MS));
+    // The other films use this clock for video and storyboard synchronization.
+    if (step.chapterId !== 'iot') rootRef.current?.style.setProperty('--scene-progress', scene);
+  }, []);
+
+  useLayoutEffect(() => {
+    // A manual jump can mount a different chapter's controls while paused.
+    if (current.id === 'iot') rootRef.current?.style.removeProperty('--scene-progress');
+    updateProgress(timelineRef.current);
+  }, [current.id, frame.cycle, updateProgress]);
 
   useEffect(() => {
     if (chapterFocusRef.current !== null) {
@@ -88,23 +108,10 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   }, [chapter]);
 
   useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    updateProgress(rootRef.current, timelineRef.current);
-    const observer = new IntersectionObserver(entries => {
-      const entry = entries.filter(item => item.target === stage).at(-1);
-      if (entry) setVisible(entry.isIntersecting);
-    }, { threshold: 0 });
-    observer.observe(stage);
-    const updateVisibility = () => setPageVisible(!document.hidden);
     const motion = window.matchMedia(motionQuery);
     const stopForMotionPreference = () => { setPlaying(false); setStaticScene(true); };
-    updateVisibility();
-    document.addEventListener('visibilitychange', updateVisibility);
     motion.addEventListener('change', stopForMotionPreference);
     return () => {
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', updateVisibility);
       motion.removeEventListener('change', stopForMotionPreference);
     };
   }, []);
@@ -124,7 +131,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
         next = { index, step: SHOWREEL_STEPS[index], elapsedMs: 0, cycle: old.cycle + 1, tourCycle: old.tourCycle + (index === 0 ? 1 : 0) };
       }
       timelineRef.current = next;
-      updateProgress(rootRef.current, next);
+      updateProgress(next);
       if (next.cycle !== old.cycle || Math.floor(next.elapsedMs / 1000) !== Math.floor(old.elapsedMs / 1000)) {
         setFrame({ ...next, elapsedMs: Math.floor(next.elapsedMs / 1000) * 1000 });
       }
@@ -132,7 +139,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     };
     request = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(request);
-  }, [running]);
+  }, [running, updateProgress]);
 
   useEffect(() => {
     if (!preloadNext || !nextStep.images) return;
@@ -154,7 +161,6 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     const next = { ...resolved, elapsedMs, cycle: timelineRef.current.cycle + 1, tourCycle: timelineRef.current.tourCycle };
     timelineRef.current = next;
     setFrame(next);
-    updateProgress(rootRef.current, next);
     const animate = resume && !getMotion();
     setStaticScene(!animate);
     setPlaying(animate);
@@ -239,13 +245,17 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     else setPlaying(value => !value);
   };
   const pauseForContent = () => setPlaying(false);
+  const inspectWebScreen = () => {
+    setPlaying(false);
+    setStaticScene(true);
+  };
   const selectFilmShot = (elapsedMs: number) => {
     const next = { ...timelineRef.current, elapsedMs };
     timelineRef.current = next;
     setPlaying(false);
     setStaticScene(false);
     setFrame(next);
-    updateProgress(rootRef.current, next);
+    updateProgress(next);
   };
   const controlContentPlayback = (next: boolean) => {
     // A viewer can explicitly play a film with reduced motion while the tour stays still.
@@ -263,14 +273,15 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     if (index === null) return;
     event.preventDefault();
     chapterFocusRef.current = index === chapter ? null : index;
+    selections.record(index);
     seek({ chapterId: CHAPTERS[index].id }, false);
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
 
-  const introduction = <Story data-product-story data-project-intro={webJourney || undefined}>
+  const introduction = <Story data-product-story data-project-intro={webJourney || undefined} data-web-story-intro={webJourney || undefined}>
     <div>
       <h3>{title[0]} <em>{title[1]}</em></h3>
-      <p>{episode?.teaser ?? current.description}</p>
+      <p>{episode?.teaser ?? description}</p>
     </div>
     {current.cta && <SceneLink href={categoryHref} onClick={onCatalogLink}>{current.cta}<ArrowUpRight size={15} aria-hidden="true" /></SceneLink>}
   </Story>;
@@ -284,13 +295,14 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
         aria-pressed={chapter === index}
         onClick={event => {
           if (chapter !== index && document.activeElement === event.currentTarget) chapterFocusRef.current = index;
+          selections.record(index);
           seek({ chapterId: item.id });
         }}
         data-active={chapter === index}
         data-complete={index < chapter}
       >
         <strong>{item.label}</strong>
-        <span className="chapter-line" aria-hidden="true"><i /></span>
+        <span className="chapter-line" aria-hidden="true"><i ref={chapter === index ? chapterBar : undefined} /></span>
         <ChevronRight size={16} aria-hidden="true" />
       </ChapterButton>
       )}
@@ -301,15 +313,15 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   return (
     <Showcase ref={rootRef} id="product-business-panorama" aria-labelledby="product-film-title" data-chapter={chapter} data-chapter-id={current.id} data-showreel-product-id={frame.step.productId} data-step={frame.index} data-step-id={frame.step.id} data-running={running} data-reduced-motion={reducedMotion} data-playback-mode="tour" data-cycle={frame.cycle} data-tour-cycle={frame.tourCycle}>
       <Inner>
-        <Cinema aria-label="프로피그 제품 모션 쇼릴">
+        <Cinema aria-label={`${SITE_MODE_NAMES.corp} 제품 모션 쇼릴`}>
           <FilmTop data-product-header>
             <FilmSummary>
-              <h2 id="product-film-title">프로피그 제품 쇼릴</h2>
+              <h2 id="product-film-title">{SITE_MODE_NAMES.corp} 제품 쇼릴</h2>
               <SequenceStatus aria-live={running ? 'off' : 'polite'}>
                 <div>
                   <span>NOW</span><strong data-current-step-label>{frame.step.label}</strong>
                   <small>{timecode(frame.elapsedMs / 1000)} / {timecode(frame.step.durationMs / 1000)}</small>
-                  <i className="scene-progress" aria-hidden="true"><i /></i>
+                  <i className="scene-progress" aria-hidden="true"><i ref={sceneBar} /></i>
                 </div>
                 <div><span>다음</span><b data-next-step-label>{nextStep.label}</b></div>
               </SequenceStatus>
@@ -319,7 +331,6 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                   event.preventDefault();
                   selectAd(0);
                 }}><Clapperboard size={16} aria-hidden="true" />광고 4편 보기</ReelLink>
-                <CatalogJump href="#product-catalog" onClick={onCatalogLink}><List size={17} aria-hidden="true" />제품 목록</CatalogJump>
               </SummaryLinks>
             </FilmSummary>
             <Transport data-product-transport>
@@ -338,10 +349,12 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
               </Playback>
               <ExecutionLink href="#company-introduction-execution" aria-label="실행 과정 살펴보기"><span>실행 과정</span><ArrowDown size={15} aria-hidden="true" /></ExecutionLink>
             </Transport>
-            <TourProgress role="progressbar" aria-label="전체 상세 장면 진행률" aria-valuemin={0} aria-valuemax={SHOWREEL_TOTAL_MS / 1000} aria-valuenow={second} aria-valuetext={`${SHOWREEL_STEPS.length}개 중 ${frame.index + 1}번째 장면, ${frame.step.label}`}><i /></TourProgress>
+            <TourProgress role="progressbar" aria-label="전체 상세 장면 진행률" aria-valuemin={0} aria-valuemax={SHOWREEL_TOTAL_MS / 1000} aria-valuenow={second} aria-valuetext={`${SHOWREEL_STEPS.length}개 중 ${frame.index + 1}번째 장면, ${frame.step.label}`}><i ref={tourBar} /></TourProgress>
           </FilmTop>
+          <ParcelDispatch category={current.id} count={selections.count} playing={playing} still={staticScene} onCatalogLink={onCatalogLink} />
           <Stage
             ref={stageRef}
+            data-motion-scene
             data-running={running}
             data-reduced-motion={reducedMotion || staticScene}
             onFocusCapture={event => {
@@ -357,7 +370,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
               <ProductContentStudio
                 introduction={introduction}
                 renderNavigation={renderNavigation}
-                playing={playing && visible && pageVisible}
+                playing={playing && visible}
                 reducedMotion={reducedMotion}
                 selectedChannel={frame.step.channel}
                 onChannelChange={channel => seek({ chapterId: current.id, channel })}
@@ -379,6 +392,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                 selection={{ variant: frame.step.variant ?? 0, platform: frame.step.platform }}
                 onSelectShot={selectFilmShot}
                 onToggleFilmPlayback={reducedMotion ? undefined : togglePlayback}
+                onInspectWebScreen={inspectWebScreen}
                 onSelectionChange={selection => {
                   if (current.id === 'partner' && selection.variant === 1) selectAd(selection.platform ?? 0);
                   else seek({ chapterId: current.id, ...selection });
@@ -389,6 +403,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
             )}
           </Stage>
         </Cinema>
+        <ProductBrief key={frame.step.productId} initialId={frame.step.productId} onInspect={pauseForContent} />
       </Inner>
     </Showcase>
   );
@@ -402,10 +417,10 @@ const SequenceStatus = styled.div`
   min-width: 0;
 
   > div { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; }
-  span { font-size: 10px; font-weight: 700; color: #8fb5dd; white-space: nowrap; }
+  span { font-size: 12px; font-weight: 700; color: #8fb5dd; white-space: nowrap; }
   strong, b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   strong { font-size: 16px; color: #f3f7ff; }
-  small { font-size: 11px; color: #adbed4; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  small { font-size: 12px; color: #adbed4; font-variant-numeric: tabular-nums; white-space: nowrap; }
   b { font-size: 13px; color: #c2d5ed; font-weight: 550; }
   .scene-progress { position: absolute; inset: auto 0 -5px; height: 2px; background: #243e57; }
   .scene-progress > i { display: block; height: 100%; background: #5eead4; transform: scaleX(var(--scene-progress, 0)); transform-origin: left; }
@@ -435,7 +450,7 @@ const Showcase = styled.section`
   --film-line: #29405e;
   --chapter-progress: 0;
   --showcase-background: linear-gradient(#94a3b80e 1px, transparent 1px), linear-gradient(90deg, #94a3b80e 1px, transparent 1px), linear-gradient(145deg, #07101f 0%, #0a1830 52%, #081221 100%);
-  width: 100%; padding: 18px 24px 0; color: var(--film-paper); background-color: #07101f; container-type: inline-size; container-name: product-showreel;
+  width: 100%; padding: 0 24px; color: var(--film-paper); background-color: #07101f; container-type: inline-size; container-name: product-showreel;
   #content-area &#product-business-panorama { background-image: var(--showcase-background) !important; background-size: 56px 56px, 56px 56px, 100% 100%; }
   a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   button { font: inherit; cursor: pointer; }
@@ -475,25 +490,6 @@ const FilmSummary = styled.div`
     h2 { font-size: 13px; }
   }
 `;
-const CatalogJump = styled.a`
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding-inline: 14px;
-  border-radius: 8px;
-  background: #9de6d6;
-  color: #092620;
-  font-size: 13px;
-  font-weight: 750;
-  text-decoration: none;
-  white-space: nowrap;
-
-  &:hover { background: #c6f5e9; }
-  &:focus-visible { outline-color: #092620; }
-  @container product-showreel (max-width: 680px) { gap: 5px; padding-inline: 10px; font-size: 12px; }
-`;
 const SummaryLinks = styled.div`
   display: flex; align-items: center; gap: 8px;
   @container product-showreel (max-width: 680px) { gap: 4px; }
@@ -510,7 +506,7 @@ const Stage = styled.div`
   position: relative;
   &[data-running='false'] *, &[data-running='false'] *::before, &[data-running='false'] *::after { animation-play-state: paused !important; }
   &[data-reduced-motion='true'] * { animation: none !important; }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 `;
 const Story = styled.div`
   min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 0 14px; color: #f3f7ff;
@@ -518,9 +514,9 @@ const Story = styled.div`
   h3 { font-size: 28px; font-weight: 750; line-height: 1.32; margin: 0; word-break: keep-all; text-wrap: balance; }
   h3 em { font-style: normal; color: #93c5fd; }
   p { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #bdc9da; word-break: keep-all; }
-  @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: 22px; margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
+  @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: clamp(18px, 5.5cqw, 22px); margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
   @container (max-width: 620px) {
-    &[data-project-intro] {
+    &:has(> a) {
       display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px;
       > div { display: contents; }
       > a { grid-column: 2; grid-row: 1; }
@@ -529,7 +525,7 @@ const Story = styled.div`
   }
 `;
 const SceneLink = styled.a`
-  min-height: 44px; display: inline-flex; align-items: center; gap: 8px; color: #dbeafe; font-size: 11px; font-weight: 650; text-decoration: none; white-space: nowrap; flex-shrink: 0;
+  min-height: 44px; display: inline-flex; align-items: center; gap: 8px; color: #dbeafe; font-size: 12px; font-weight: 650; text-decoration: none; white-space: nowrap; flex-shrink: 0;
   svg { color: #93c5fd; transition: transform 180ms ease; }
   &:hover svg { transform: translate(3px, -3px); }
 `;
@@ -550,11 +546,11 @@ const Playback = styled.div`
   align-items: center;
   gap: 14px;
   color: #dbeafe;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 
-  @container product-showreel (max-width: 680px) { gap: 8px; font-size: 10px; }
+  @container product-showreel (max-width: 680px) { gap: 8px; font-size: 12px; }
   @container product-showreel (max-width: 340px) { gap: 5px; }
 `;
 const Control = styled.button``;
@@ -574,7 +570,7 @@ const Time = styled.span`
   font-family: ui-monospace, monospace;
   color: #adbed4;
   > span:first-child { color: #f3f7ff; }
-  @container product-showreel (max-width: 340px) { > span:last-child { display: none; } }
+  @container product-showreel (max-width: 420px) { > span:last-child { display: none; } }
 `;
 const Navigation = styled.div`
   display: flex;
@@ -595,7 +591,7 @@ const Navigation = styled.div`
   }
   > button:hover { background: #1e4166; }
   > ${Control} { padding-inline: 11px; font-size: 12px; font-weight: 700; background: #173b62; border-color: #5079a1; }
-  @container product-showreel (max-width: 680px) { gap: 3px; > ${Control} { padding-inline: 8px; font-size: 11px; } }
+  @container product-showreel (max-width: 680px) { gap: 3px; > ${Control} { padding-inline: 8px; font-size: 12px; } }
 `;
 const ChapterNav = styled.div`
   display: grid;
@@ -653,7 +649,7 @@ const ChapterButton = styled.button`
     justify-content: center;
     padding: 4px;
     text-align: center;
-    strong { font-size: 11px; }
+    strong { font-size: 12px; }
     svg { display: none; }
   }
 `;
@@ -669,7 +665,7 @@ const ExecutionLink = styled.a`
   border: 1px solid #344b68;
   border-radius: 8px;
   color: #b9d9ff;
-  font-size: 11px;
+  font-size: 12px;
   text-decoration: none;
   white-space: nowrap;
 

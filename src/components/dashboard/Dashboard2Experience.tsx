@@ -1,5 +1,12 @@
 'use client';
 
+import { PageTrail, TypeLine, useMotionPage, useQuietMotion } from '@/components/corp/motion/Motion';
+import { ActCurtain, CareerIcon, ResumeSeal, Vehicle } from '@/components/corp/motion/CeoMotion';
+import { CeoCareerCard, CeoCowardCard, CeoHeightCard, CeoScaleCard, CeoSurpriseCard } from '@/components/corp/motion/CeoResumeScenes';
+import CeoDragonSkill from '@/components/corp/motion/CeoDragonSkill';
+import { motion as animated } from 'framer-motion';
+import { Hand } from 'lucide-react';
+
 import dynamic from 'next/dynamic';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
@@ -11,6 +18,8 @@ import {
 import styled from 'styled-components';
 import { BarChart3, PieChart, Scale } from 'lucide-react';
 import FounderStory from '@/components/corp/FounderStory';
+import { CorpGuide } from '@/components/corp/CorpGuide';
+import CeoQuickIntro from '@/components/corp/CeoQuickIntro';
 import CeoGreeting from '@/components/corp/CeoGreeting';
 import { ceoCharacterStages } from '@/components/corp/ceoCharacterStages';
 import { getDashboardStyleCorpVariant } from '@/constants/dashboardStyleCorpRoutes';
@@ -389,6 +398,10 @@ const ceoHeroAccordionItems: CeoHeroAccordionItem[] = [
     summary: '2m에는 조금 못 미치는, 존재감은 대형급',
     detail: (
       <>
+        <div className="resume-quotes" style={{ marginBottom: 20 }}>
+          <CeoHeightCard />
+          <CeoScaleCard />
+        </div>
         <dl className="resume-facts">
           <div><dt>키</dt><dd><b>176<span> cm</span></b><small>2m 조금 안 됨. ‘조금’의 기준은 본인 마음.</small></dd></div>
           <div><dt>몸무게</dt><dd><b>MAX 0.15<span> ton</span></b><small>최대 150kg. 존재감도 묵직하게.</small></dd></div>
@@ -407,8 +420,8 @@ const ceoHeroAccordionItems: CeoHeroAccordionItem[] = [
     detail: (
       <>
         <div className="resume-quotes">
-          <p><span>생존 본능</span><b>뚠뚠하지만 비겁해서<br />도망이 빠르다.</b><small>몸은 중량급, 위기 감지 후 퇴장은 경량급.</small></p>
-          <p><span>본인 피셜 · 성격 어록</span><b>귀찮아서 시작을 안 할 뿐,<br />시작하면 1px까지 집착한다.</b><small>시동 거는 데 3주, 한번 걸리면 새벽 4시까지 완벽주의 모드.</small></p>
+          <CeoCowardCard />
+          <CeoSurpriseCard />
         </div>
         <ol className="resume-principles" aria-label="그뚠이의 업무 삼박자">
           <li><span>계획은</span><b>장엄하게</b></li>
@@ -426,16 +439,17 @@ const ceoHeroAccordionItems: CeoHeroAccordionItem[] = [
     detail: (
       <>
         <ul className="resume-careers">
-          <li><b>건설 일용직</b><span>현장에서 시작한 실전 튜토리얼.</span></li>
-          <li><b>택배 · 배달 · 대리운전</b><span>물건도, 음식도, 사람도 목적지까지.</span></li>
-          <li><b>사행성 오락실 운영</b><span>이력서에서 빼지 않은 인생의 한 챕터.</span></li>
-          <li><b>광고회사 부장</b><span>이번에는 사람의 시선을 움직이는 일.</span></li>
-          <li><b>휴대폰 TM 사무실 운영</b><span>전화기 너머의 세상과 영업 중.</span></li>
-          <li><b>직업소개소 소장</b><span>일을 하다가, 사람과 일을 연결하는 쪽으로.</span></li>
-          <li><b>건설 시공 운영</b><span>다시 현장으로. 이번에는 운영까지.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '0ms' }}><b><CareerIcon index={0} />건설 일용직</b><span>현장에서 시작한 실전 튜토리얼.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '90ms' }}><b><CareerIcon index={1} />택배 · 배달 · 대리운전</b><span>물건도, 음식도, 사람도 목적지까지.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '180ms' }}><b><CareerIcon index={2} />사행성 오락실 운영</b><span>이력서에서 빼지 않은 인생의 한 챕터.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '270ms' }}><b><CareerIcon index={3} />광고회사 부장</b><span>이번에는 사람의 시선을 움직이는 일.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '360ms' }}><b><CareerIcon index={4} />휴대폰 TM 사무실 운영</b><span>전화기 너머의 세상과 영업 중.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '450ms' }}><b><CareerIcon index={5} />직업소개소 소장</b><span>일을 하다가, 사람과 일을 연결하는 쪽으로.</span></li>
+          <li tabIndex={0} style={{ animationDelay: '540ms' }}><b><CareerIcon index={6} />건설 시공 운영</b><span>다시 현장으로. 이번에는 운영까지.</span></li>
         </ul>
+        <CeoCareerCard />
         <p className="resume-aside">어릴 때 와레즈 사이트와 XX 게임 프리서버를 구축한 경험까지 합치면, 나도 개발 경력 30년쯤….</p>
-        <div className="resume-current"><span>현재 하는 일</span><b>외주개발 프리랜서 PM</b><p>현장에서 쌓은 이야기를, 이제 프로젝트로 풀어가는 중.</p></div>
+        <div className="resume-current"><span>현재 하는 일</span><b><TypeLine text="외주개발 프리랜서 PM" /></b><p>현장에서 쌓은 이야기를, 이제 프로젝트로 풀어가는 중.</p></div>
       </>
     ),
   },
@@ -447,15 +461,17 @@ const ceoHeroAccordionItems: CeoHeroAccordionItem[] = [
       <>
         <p className="resume-label">보유 운전면허</p>
         <ul className="resume-licenses">
-          <li><b>1종 대형</b><span>큰 차 담당</span></li>
-          <li><b>1종 보통</b><span>일상의 기동력</span></li>
-          <li><b>2종 소형</b><span>두 바퀴까지</span></li>
+          <li tabIndex={0}><Vehicle index={0} /><b>1종 대형</b><span>큰 차 담당</span></li>
+          <li tabIndex={0}><Vehicle index={1} /><b>1종 보통</b><span>일상의 기동력</span></li>
+          <li tabIndex={0}><Vehicle index={2} /><b>2종 소형</b><span>두 바퀴까지</span></li>
         </ul>
         <dl className="resume-skills">
           <div><dt>프로젝트 운영</dt><dd>외주개발 PM · 현장 요구 파악 · 업무 조율</dd></div>
           <div><dt>디지털 실무</dt><dd>AI 서비스 기획 · 웹·앱 구축 · 업무 자동화 · 콘텐츠 제작</dd></div>
           <div><dt>현장 실무</dt><dd>건설 시공 운영 · 영업 · 사무실 운영 · 인력 연결</dd></div>
         </dl>
+        <p className="resume-label" style={{ marginTop: 22, marginBottom: 0 }}>특수 기술 · 도룡지기(屠龍之技)</p>
+        <CeoDragonSkill />
         <p className="resume-footnote">운전면허는 종류별로, 실무 경험은 장르별로. 기타 생존 기술은 현장에서 업데이트.</p>
       </>
     ),
@@ -651,8 +667,44 @@ export default function Dashboard2Experience({
   const [activeCeoProfileIndex, setActiveCeoProfileIndex] = useState(0);
   const [failedCeoProfileImages, setFailedCeoProfileImages] = useState<Record<string, boolean>>({});
   const [activeCeoDocumentTab, setActiveCeoDocumentTab] = useState<CeoDocumentTab>('greeting');
+  const quiet = useQuietMotion();
+  const [act, setAct] = useState<CeoDocumentTab | null>(null);
+  const [changedPhoto, setChangedPhoto] = useState(false);
   const barInView = true;
   const isCeoVariant = resolvedVariant === 'ceo';
+  useMotionPage(pageRef, isCeoVariant);
+  useEffect(() => {
+    if (!isCeoVariant) return;
+    const sync = () => {
+      const id = window.location.hash.slice(1);
+      const tab = ceoDocumentTabs.find(option => option.id === id);
+      setAct(null);
+      setActiveCeoDocumentTab(tab?.id ?? 'greeting');
+    };
+    const frame = requestAnimationFrame(sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, [isCeoVariant]);
+  useEffect(() => {
+    if (!act) return;
+    const swap = window.setTimeout(() => setActiveCeoDocumentTab(act), quiet ? 0 : 286);
+    const finish = window.setTimeout(() => setAct(null), quiet ? 0 : 925);
+    return () => {
+      window.clearTimeout(swap);
+      window.clearTimeout(finish);
+    };
+  }, [act, quiet]);
+  const selectDocument = (id: CeoDocumentTab) => {
+    if (window.location.hash !== '#' + id) window.history.pushState(window.history.state, '', '#' + id);
+    if (quiet || act) {
+      setAct(null);
+      setActiveCeoDocumentTab(id);
+    } else if (id !== activeCeoDocumentTab) setAct(id);
+  };
+  const actIndex = ceoDocumentTabs.findIndex(tab => tab.id === act);
   const isBrandStoryActive = enableBrandStory && !isCeoVariant;
   const shouldRenderIntroductionHero = isCeoVariant || showIntroductionHero;
   const activeCeoProfile = ceoHeroProfiles[activeCeoProfileIndex] ?? ceoHeroProfiles[0]!;
@@ -732,7 +784,7 @@ export default function Dashboard2Experience({
   }, [brandStorySlideIndex, isBrandStoryActive]);
 
   useEffect(() => {
-    if (!isCeoVariant || typeof window === 'undefined') return undefined;
+    if (!isCeoVariant || activeCeoDocumentTab !== 'resume' || typeof window === 'undefined') return undefined;
 
     const nextProfile = ceoHeroProfiles[(activeCeoProfileIndex + 1) % ceoHeroProfiles.length];
     if (!nextProfile || nextProfile.media.type !== 'image') return undefined;
@@ -748,7 +800,7 @@ export default function Dashboard2Experience({
         nextCeoProfileImageRef.current = null;
       }
     };
-  }, [activeCeoProfileIndex, isCeoVariant]);
+  }, [activeCeoProfileIndex, activeCeoDocumentTab, isCeoVariant]);
 
   useEffect(() => {
     const root = pageRef.current;
@@ -942,6 +994,7 @@ export default function Dashboard2Experience({
   };
 
   const handleNextCeoProfile = () => {
+    setChangedPhoto(true);
     setActiveCeoProfileIndex((currentIndex) => (currentIndex + 1) % ceoHeroProfiles.length);
   };
 
@@ -974,10 +1027,8 @@ export default function Dashboard2Experience({
     const nextTab = ceoDocumentTabs[nextIndex];
     if (!nextTab) return;
 
-    setActiveCeoDocumentTab(nextTab.id);
-    window.requestAnimationFrame(() => {
-      document.getElementById(`ceo-document-tab-${nextTab.id}`)?.focus();
-    });
+    selectDocument(nextTab.id);
+    document.getElementById(`ceo-document-tab-${nextTab.id}`)?.focus();
   };
 
   const handleOperatingSelection = (index: number, fromFooter = false) => {
@@ -1290,6 +1341,7 @@ export default function Dashboard2Experience({
               ) : isBrandStoryActive || isCeoVariant ? (
                 <HeroImageButton
                   type="button"
+                  data-motion-scene={isCeoVariant || undefined}
                   data-ceo-hero-profile-trigger={isCeoVariant ? activeCeoProfileIndex : undefined}
                   onClick={isCeoVariant ? handleNextCeoProfile : handleNextBrandStorySlide}
                   onKeyDown={handleHeroImageKeyDown}
@@ -1301,6 +1353,7 @@ export default function Dashboard2Experience({
                 >
                   <img
                     key={heroImageSrc}
+                    className={isCeoVariant && changedPhoto ? 'costume' : undefined}
                     src={heroImageSrc}
                     alt={heroImageAlt}
                     onError={() => {
@@ -1315,7 +1368,8 @@ export default function Dashboard2Experience({
                     loading="eager"
                     fetchPriority="high"
                   />
-                  {isCeoVariant ? <span className="ceo-profile-caption" aria-hidden="true">사진을 누르면 다음 소개를 볼 수 있어요.</span> : <HeroStoryCue aria-hidden="true">
+                  {isCeoVariant && changedPhoto ? <span aria-hidden="true" className="pouf" key={activeCeoProfileIndex} /> : null}
+                  {isCeoVariant ? <span className="ceo-profile-caption" aria-hidden="true"><Hand size={16} /> 사진을 누르면 다음 소개를 볼 수 있어요.</span> : <HeroStoryCue aria-hidden="true">
                     <span>
                       <small>
                         {isCeoVariant
@@ -1360,7 +1414,17 @@ export default function Dashboard2Experience({
                         data-ceo-hero-accordion-trigger={index}
                         aria-expanded={isOpen}
                         aria-controls={panelId}
-                        onClick={() => setOpenCeoHeroAccordionState({ variant: resolvedVariant, index: isOpen ? -1 : index })}
+                        onClick={(event) => {
+                          const trigger = event.currentTarget;
+                          setOpenCeoHeroAccordionState({ variant: resolvedVariant, index: isOpen ? -1 : index });
+                          if (!isOpen) requestAnimationFrame(() => {
+                            const bounds = trigger.getBoundingClientRect();
+                            const viewport = pageRef.current?.getBoundingClientRect();
+                            if (viewport && (bounds.top < viewport.top || bounds.bottom > viewport.bottom - 180)) {
+                              trigger.scrollIntoView({ block: 'start', behavior: 'instant' });
+                            }
+                          });
+                        }}
                       >
                         <span className="resume-heading">
                           <span className="resume-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
@@ -1375,12 +1439,13 @@ export default function Dashboard2Experience({
                         </i>
                       </button>
                       <div id={panelId} role="region" aria-labelledby={`ceo-resume-heading-${index}`} aria-hidden={!isOpen} className={isOpen ? 'is-open' : undefined}>
-                        <div className="resume-detail">{item.detail}</div>
+                        <div key={String(isOpen)} className="resume-detail" inert={!isOpen}>{isOpen ? item.detail : null}</div>
                       </div>
                     </article>
                   );
                 })}
               </CeoHeroAccordionList>
+              <ResumeSeal />
             </CeoHeroAccordionColumn>
           ) : (
             <motion.div
@@ -1442,25 +1507,20 @@ export default function Dashboard2Experience({
       aria-label={shouldRenderIntroductionHero ? undefined : '회사소개'}
       $squareSections={isBrandStoryActive}
     >
+      {isCeoVariant && <PageTrail />}
       {!isCeoVariant && !isBrandStoryActive && showIntroductionHero ? (
         <TopNotice>SIMPLYPIG의 AI 기술과 실행 역량을 기존 대시보드 스타일 안에 구성했습니다.</TopNotice>
       ) : null}
 
       {isCeoVariant ? (
         <BusinessSection id="ceo-document-section" aria-labelledby="ceo-document-title">
-        <SectionInner initial={shouldReduceMotion ? false : 'hidden'} whileInView="visible" viewport={{ once: true, amount: 0.18 }} variants={staggerVariant}>
-          <SectionHeading>
-            <motion.p variants={revealVariant}>CEO PROFILE</motion.p>
-            <motion.h1 id="ceo-document-title" variants={revealVariant}>대표소개서</motion.h1>
-            <motion.span variants={revealVariant}>
-              방문자에게는 대표의 방향을, 구성원에게는 판단 기준을, 파트너에게는 신뢰의 근거를 보여줍니다.
-            </motion.span>
-          </SectionHeading>
+        <SectionInner>
+          <CeoQuickIntro />
 
-          <CeoDocumentHub variants={revealVariant}>
+          <CeoDocumentHub>
             <CeoDocumentTabs role="tablist" aria-label="대표소개서 탭 선택">
               {ceoDocumentTabs.map((tab, index) => {
-                const isActive = activeCeoDocumentTab === tab.id;
+                const isActive = (act ?? activeCeoDocumentTab) === tab.id;
 
                 return (
                   <button
@@ -1471,9 +1531,11 @@ export default function Dashboard2Experience({
                     aria-selected={isActive}
                     aria-controls="ceo-document-panel"
                     tabIndex={isActive ? 0 : -1}
-                    onClick={() => setActiveCeoDocumentTab(tab.id)}
+                    onClick={() => selectDocument(tab.id)}
                     onKeyDown={(event) => handleCeoDocumentTabKeyDown(event, index)}
                   >
+                    {isActive && <animated.span className="tab-slider" aria-hidden="true" layoutId="ceo-selected"
+                      transition={quiet ? { duration: 0 } : { type: 'spring', stiffness: 480, damping: 36 }} />}
                     <small>{tab.eyebrow}</small>
                     <strong>{tab.label}</strong>
                   </button>
@@ -1489,6 +1551,7 @@ export default function Dashboard2Experience({
               aria-labelledby={`ceo-document-tab-${activeCeoDocumentTab}`}
               tabIndex={0}
             >
+              {act && <ActCurtain title={`${actIndex + 1}막 · ${ceoDocumentTabs[actIndex].label}`} />}
               {activeCeoDocumentTab === 'greeting' ? <CeoGreeting /> : null}
 
               {activeCeoDocumentTab === 'resume' ? introductionHero : null}
@@ -1499,7 +1562,19 @@ export default function Dashboard2Experience({
 
               {activeCeoDocumentTab === 'history' ? <CompanyHistoryExperience embedded id="ceo-company-history" /> : null}
             </CeoDocumentPanel>
+            <button
+              type="button"
+              className="return-to-tabs"
+              onClick={() => {
+                const tab = document.getElementById(`ceo-document-tab-${activeCeoDocumentTab}`);
+                tab?.focus({ preventScroll: true });
+                tab?.scrollIntoView({ block: 'center', behavior: 'instant' });
+              }}
+            >
+              ↑ 대표소개서 탭으로
+            </button>
           </CeoDocumentHub>
+          <CorpGuide page="ceo" />
         </SectionInner>
         </BusinessSection>
       ) : null}
@@ -2033,6 +2108,16 @@ const HeroImageButton = styled.button`
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 
+  .ceo-profile-caption svg { display: inline; vertical-align: middle; color: #2563eb; }
+  @media (prefers-reduced-motion: no-preference) {
+    .costume { animation: costume .62s var(--settle) both; }
+    .pouf { position: absolute; left: 48%; top: 50%; width: 32px; height: 32px; border-radius: 50%; background: white; box-shadow: 24px 8px 0 6px white,-19px 8px 0 4px #eaf2ff,-5px -21px 0 #fff; animation: pouf .58s ease-out both; }
+    .ceo-profile-caption svg { animation: handCue 4.6s ease-in-out infinite; }
+  }
+  @keyframes costume { 0% { transform: scale(.74) rotateY(-300deg); } 75% { transform: scale(1.04) rotateY(12deg); } 100% { transform: none; } }
+  @keyframes pouf { 0% { scale: .1; } 40% { opacity: .93; } 100% { scale: 3.8; opacity: 0; } }
+  @keyframes handCue { 12%,23% { translate: 0 -4px; rotate: 14deg; } 17%,28% { translate: 0 1px; } }
+
   .ceo-profile-caption { display: block; margin-top: 12px; color: #64748b; font-size: 12px; line-height: 1.7; text-align: left; }
 
   img {
@@ -2426,6 +2511,8 @@ const CeoHeroAccordionList = styled.div`
   box-shadow: 0 20px 48px rgba(15, 23, 42, 0.08);
 
   .resume-heading { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  [data-ceo-hero-accordion-trigger] { scroll-margin-top: 24px; }
+  .resume-heading, .resume-detail { overflow-wrap: anywhere; }
   .resume-number { width: 36px; height: 36px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: #eaf1ff; color: #1d4ed8; font-size: 0.72rem; font-weight: 950; }
 
 
@@ -2562,6 +2649,23 @@ const CeoHeroAccordionList = styled.div`
   .resume-principles b { display: block; margin-top: 5px; color: #163d83; font-size: 1.07rem; }
   .resume-detail .resume-footnote { margin-top: 18px; color: #52627a; font-size: 0.78rem; }
   .resume-careers li { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid #e1e7f0; }
+  .resume-careers li:focus-visible, .resume-licenses li:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .resume-careers li { animation: careerIn .49s var(--settle) both; }
+    .resume-careers li b { display: flex; align-items: center; }
+    .resume-careers li:not(:hover, :focus-visible) b > i { animation: propLand .55s var(--pop) both; }
+    .resume-careers li:nth-child(2) i { animation-delay: 90ms !important; }
+    .resume-careers li:nth-child(3) i { animation-delay: 180ms !important; }
+    .resume-careers li:nth-child(n+4) i { animation-delay: 300ms !important; }
+    .resume-licenses { padding: 8px 2px 2px; }
+    .resume-licenses li { transform-origin: 50% 115%; animation: fanIn .6s var(--settle) both; box-shadow: 0 5px 10px #24529b14; }
+    .resume-licenses li:first-child { --fan: -5deg; }
+    .resume-licenses li:nth-child(2) { animation-delay: 80ms; }
+    .resume-licenses li:last-child { --fan: 5deg; animation-delay: 160ms; }
+  }
+  @keyframes careerIn { from { opacity: 0; translate: 0 10px; } }
+  @keyframes propLand { 0% { transform: translateY(-12px) rotate(-24deg); } 68% { transform: translateY(2px) scale(1.2,.8); } }
+  @keyframes fanIn { from { rotate: 0deg; opacity: 0; translate: 0 13px; } 74% { rotate: calc(var(--fan, 0deg) * 1.3); } to { rotate: var(--fan, 0deg); } }
   .resume-careers li:first-child { padding-top: 0; }
   .resume-careers b { color: #182d4c; font-size: 0.87rem; }
   .resume-careers li > span { color: #52627a; font-size: 0.8rem; }
@@ -3514,42 +3618,6 @@ const _SystemSection = styled.section`
   padding: 80px 20px;
 `;
 
-const SectionHeading = styled.div`
-  text-align: center;
-
-  p {
-    margin: 0;
-    color: #1d4ed8;
-    font-size: 1rem;
-    font-weight: 950;
-  }
-
-  h1, h2 {
-    margin: 16px 0 0;
-    color: #24242a;
-    font-size: 3rem;
-    font-weight: 950;
-    line-height: 1.18;
-    word-break: keep-all;
-  }
-
-  span {
-    display: block;
-    max-width: 720px;
-    margin: 20px auto 0;
-    color: #475569;
-    font-size: 1rem;
-    line-height: 1.75;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 720px) {
-    h1, h2 {
-      font-size: 2.15rem;
-    }
-  }
-`;
-
 const _StepGrid = styled.div`
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3848,11 +3916,31 @@ const _SiteGrid = styled.div`
 const BusinessSection = styled.section`
   background: #ffffff;
   padding: 80px 20px;
+
+  &#ceo-document-section {
+    padding: clamp(20px, 3vw, 40px) clamp(12px, 3vw, 20px) 48px;
+  }
 `;
 
 
-const CeoDocumentHub = styled(motion.section)`
-  margin-top: 36px;
+const CeoDocumentHub = styled.section`
+  margin-top: 20px;
+
+  .return-to-tabs {
+    display: block;
+    margin: 24px auto 0;
+    min-height: 44px;
+    padding: 8px 20px;
+    background: #eff5ff;
+    color: #1e40af;
+    border-radius: 999px;
+    border: 1px solid #c9daf5;
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  .return-to-tabs:hover { background: #dbeafe; }
+  .return-to-tabs:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
 `;
 
 const StatisticsPresentation = styled.section`
@@ -4003,12 +4091,10 @@ const CeoDocumentTabs = styled.div`
     color: #1d4ed8;
   }
 
-  button[aria-selected='true'] {
-    border-color: #d7e2f2;
-    background: #ffffff;
-    color: #172554;
-    box-shadow: 0 8px 22px rgba(30, 64, 175, 0.1);
-  }
+  button { position: relative; isolation: isolate; }
+  button[aria-selected='true'] { color: #172554; }
+  .tab-slider { position: absolute; inset: 0; z-index: -1; border-radius: inherit; border: 1px solid #d7e2f2; background: white; box-shadow: 0 6px 16px #1e40af16; }
+  .tab-slider::after { content: ''; position: absolute; bottom: 2px; left: 18%; width: 64%; height: 3px; border-radius: 3px; background: #3267dc; }
 
   button:focus-visible {
     outline: 3px solid rgba(37, 99, 235, 0.32);
@@ -4017,7 +4103,7 @@ const CeoDocumentTabs = styled.div`
 
   small {
     color: #2563eb;
-    font-size: 0.68rem;
+    font-size: 12px;
     font-weight: 950;
     letter-spacing: 0.12em;
   }
@@ -4027,42 +4113,23 @@ const CeoDocumentTabs = styled.div`
     font-weight: 950;
   }
 
-  @media (max-width: 620px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  @media (max-width: 720px) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 5px;
     padding: 5px;
 
-    button:last-child {
-      grid-column: 1 / -1;
-    }
+    button:nth-child(-n+2) { grid-column: span 3; }
 
     button {
-      min-height: 62px;
+      grid-column: span 2;
+      min-height: 46px;
       align-items: center;
-      padding: 10px 7px;
+      padding: 7px 3px;
       text-align: center;
     }
 
-    small {
-      font-size: 0.59rem;
-    }
-
-    strong {
-      font-size: 0.86rem;
-    }
-  }
-
-  @media (max-width: 480px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    button {
-      min-height: 58px;
-      padding: 9px 10px;
-    }
-
-    strong {
-      font-size: 0.9rem;
-    }
+    small { display: none; }
+    strong { font-size: 0.9rem; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -4073,6 +4140,7 @@ const CeoDocumentTabs = styled.div`
 `;
 
 const CeoDocumentPanel = styled.div<{ $statistics?: boolean; $history?: boolean }>`
+  position: relative; isolation: isolate;
   margin-top: 16px;
   border: 1px solid #dfe6ef;
   border-radius: 16px;

@@ -52,6 +52,15 @@ internal static class WindowsControlChecks
         var project = (string?)settings["project"] ?? DefaultProject;
         if (!System.Text.RegularExpressions.Regex.IsMatch(project, "^demo-[a-z0-9-]{1,40}$"))
             throw new InvalidOperationException("Fixture project must be a demo-* emulator project.");
+        // The launcher test uses a local Firestore mock user, never an Auth account.
+        var launcher = (string?)settings["launcherMock"] is { Length: > 0 };
+        if (launcher && (!DesktopLayerChecks.OnFixtureDesktop() || project != "demo-propig-launcher" ||
+            uid != "fixture-launcher" || !Path.GetFileName(root).StartsWith("geuttun-launcher-", StringComparison.Ordinal) ||
+            !string.Equals(Path.GetDirectoryName(Path.GetFullPath(root)), Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
+                StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("An isolated launcher desktop and synthetic profile are required.");
+        var catalog = launcher ? DesktopWidgetCatalog.Windows : LegacyWidgetFixtures.Catalog;
+        var widget = launcher ? WidgetEntry.QuickLauncher.Id : "calendar";
         var database = "projects/" + project + "/databases/pppp";
         var profile = Path.Combine(root, "profile");
         Directory.CreateDirectory(profile);
@@ -69,14 +78,22 @@ internal static class WindowsControlChecks
                 try { await run(new WindowsControlRest(http, Firestore, database, token, guard, ct)); }
                 catch (Exception error) { Console.Error.WriteLine(error); throw; }
             },
-            refreshResponse: (token, ct) => http.PostAsync(Auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
-                new FormUrlEncodedContent(new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = token }), ct),
+            refreshResponse: (token, ct) => launcher
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        user_id = uid, id_token = (string)settings["launcherMock"]!, refresh_token = token, expires_in = "3600",
+                    })),
+                })
+                : http.PostAsync(Auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
+                    new FormUrlEncodedContent(new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = token }), ct),
             readControlMonitors: () => ProPigWindow.WidgetMonitors(identifyDisplays: true)
                 .Where(screen => detached != DeviceRegistry.MonitorId(screen.Device))
                 .Select(screen => replacement == DeviceRegistry.MonitorId(screen.Device)
                     ? screen with { StableId = "fixture-replacement-monitor" } : screen).ToArray(),
             // The script triggers each flush, so timer callbacks must not mix in additional reads.
-            deviceRegistryClock: new DeviceRegistryChecks.ManualClock());
+            deviceRegistryClock: new DeviceRegistryChecks.ManualClock(), widgetCatalog: catalog);
         var firebase = Get<FirebaseHabits>(controller, "firebase");
         var store = Get<WidgetLayoutStore>(controller, "layoutStore");
         var first = !File.Exists(Path.Combine(profile, "widget-state.json"));
@@ -85,11 +102,16 @@ internal static class WindowsControlChecks
             choices.PcDevices[uid] = new PcDeviceLink { Id = id, Alias = (string?)settings["alias"] };
             if (first) { choices.Theme = WidgetTheme.Minimal; choices.AccentId = "rose"; }
         }));
-        if (first) store.ReadOrUpdate(layout => layout.SetOpen("calendar", uid, true));
+        if (first) store.ReadOrUpdate(layout => layout.SetOpen(widget, uid, true));
         await SignIn();
         typeof(HabitApp).GetProperty("SessionRestored", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(controller, true);
         Invoke(controller, "RestoreWindowsControlScope");
         OpenSavedWindows();
+        if (launcher)
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Find(widget) is { IsVisible: true, HasLauncherDock: true }, "Native launcher opened on fixture desktop.");
+        }
         var registry = (DeviceRegistry)typeof(HabitApp).GetProperty("Devices", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(controller)!;
         RunPlanning();
         var sequence = int.Parse((string)settings["sequence"]!, System.Globalization.CultureInfo.InvariantCulture);
@@ -122,7 +144,7 @@ internal static class WindowsControlChecks
             }
             if (mode == "edit")
             {
-                var window = Find("calendar")!;
+                var window = Find(widget)!;
                 window.Left += 49;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             }
@@ -152,7 +174,7 @@ internal static class WindowsControlChecks
 
         void OpenSavedWindows()
         {
-            foreach (var entry in WidgetEntry.ToRestore(store.ReadOrUpdate(), uid).ToArray())
+            foreach (var entry in catalog.ToRestore(store.ReadOrUpdate(), uid).ToArray())
                 Invoke(controller, "OpenManagedWidget", entry, true, false);
         }
 
@@ -162,8 +184,8 @@ internal static class WindowsControlChecks
         object Snapshot(DeviceRegistry registry)
         {
             var layout = store.ReadOrUpdate();
-            var window = Find("calendar");
-            var calendar = layout.FindPlacement(uid, "calendar");
+            var window = Find(widget);
+            var placement = layout.FindPlacement(uid, widget);
             var pixels = window == null ? Rect.Empty : ProPigWindow.WidgetScreenBounds(window);
             var alpha = window == null ? null : Alpha(window);
             return new
@@ -173,11 +195,14 @@ internal static class WindowsControlChecks
                 pending = layout.ControlState(uid)?.Pending?.RequestId,
                 deviceTheme = layout.ControlState(uid)?.DeviceTheme,
                 accountTheme = layout.ControlState(uid)?.AccountTheme,
-                calendarOpen = window != null, topmost = window?.Topmost, locked = window?.IsLayoutLocked, dark = window?.ChromeAppearance.IsDark,
+                calendarOpen = !launcher && window != null, topmost = window?.Topmost, locked = window?.IsLayoutLocked, dark = window?.ChromeAppearance.IsDark,
+                launcherOpen = window is { HasLauncherDock: true, IsVisible: true }, zoom = window?.LauncherZoom,
+                dpi = window == null ? (double?)null : VisualTreeHelper.GetDpi(window).DpiScaleX,
+                dropHint = launcher && window != null && Get<bool>(Get<QuickLauncherView>(controller, "searchLauncher"), "showDropHint"),
                 pixels = pixels.IsEmpty ? null : new double[] { pixels.X, pixels.Y, pixels.Width, pixels.Height },
-                opacity = calendar?.Window.OpacityPercent, alpha,
+                opacity = placement?.Window.OpacityPercent, alpha,
                 accent = (window?.TryFindResource("HabitMint") as SolidColorBrush)?.Color.ToString(),
-                theme = calendar?.ControlTheme, copy = calendar?.Width == null ? null : DeviceRegistry.Copy("calendar", calendar),
+                theme = placement?.ControlTheme, copy = placement?.Width == null ? null : DeviceRegistry.Copy(widget, placement),
             };
         }
 
@@ -223,7 +248,7 @@ internal static class WindowsControlChecks
             WindowsControlPlanning.Build(new("id", "", "", new()
             {
                 ["target"] = "widget", ["widgetId"] = "clock", ["baseVersion"] = 1, ["changes"] = changes,
-            }), device, copies, layout, owner, screenSet, false, true);
+            }), device, copies, layout, owner, screenSet, false, true, catalog: LegacyWidgetFixtures.Catalog);
         var moved = Build(new() { ["monitor"] = "DISPLAY2", ["x"] = 140, ["y"] = 80, ["opacity"] = 25 }, displays);
         var bounds = moved.Placements["clock"];
         Check(bounds.Left == -1364 && bounds.Top == 80 && bounds.Width == 360 && bounds.Window.OpacityPercent == 25,
@@ -240,14 +265,22 @@ internal static class WindowsControlChecks
             ["type"] = type, ["monitorSlot"] = 0, ["options"] = new JsonObject(),
             ["rect"] = new JsonObject { ["x"] = x, ["y"] = 0.1, ["width"] = 0.3, ["height"] = 0.4 },
         });
-        WindowsControlPlan ApplyPreset(params ControlDocument[] rows) =>
+        WindowsControlPlan ApplyPreset(params ControlDocument[] rows) => BuildPreset(LegacyWidgetFixtures.Catalog, rows);
+        WindowsControlPlan BuildPreset(DesktopWidgetCatalog catalog, params ControlDocument[] rows) =>
             WindowsControlPlanning.Build(new("preset", "", "", new()
             {
                 ["target"] = "device", ["baseVersion"] = 0, ["changes"] = new JsonObject
                 {
                     ["presetId"] = "preset-1", ["presetGeneration"] = "generation-0001", ["presetVersion"] = 1,
                 },
-            }), device, copies, layout, owner, displays, false, true, rows);
+            }), device, copies, layout, owner, displays, false, true, rows, catalog);
+        var currentCatalog = DesktopWidgetCatalog.Windows;
+        Reject(() => BuildPreset(currentCatalog, Row("clock", 0.1)), "unsupported");
+        var two = BuildPreset(currentCatalog, Row("clock", 0.1), Row("quick-launcher", 0.3), Row("geuttun-xl", 0.5));
+        Check(two.Placements.Count == 2 && two.Open!.Order().SequenceEqual(["geuttun-xl", "quick-launcher"]) &&
+            !two.Versions.ContainsKey("clock") &&
+            two.Placements["quick-launcher"].Width == ProPigWindow.LauncherBaseSize().Width,
+            "A mixed preset only touches the two installed windows and fits the native launcher.");
         var today = Row("habit", 0.1);
         today.Fields["options"] = new JsonObject { ["items"] = new JsonArray("progress", "habit-completed"),
             ["locked"] = true, ["opacity"] = 75 };
@@ -269,10 +302,11 @@ internal static class WindowsControlChecks
         layout.SetRemotePlacement(owner, "habit-daily", habitPlacement);
         foreach (var id in new[] { "habit", "habit-daily" })
             copies[id] = new(id, "", "", WindowsControlPlanning.CopyFields(DeviceRegistry.Copy(id, habitPlacement), 1));
-        WindowsControlPlan WidgetPlan(string id) => WindowsControlPlanning.Build(new("id", "", "", new()
+        WindowsControlPlan WidgetPlan(string id, DesktopWidgetCatalog? catalog = null) => WindowsControlPlanning.Build(new("id", "", "", new()
         {
             ["target"] = "widget", ["widgetId"] = id, ["baseVersion"] = 1, ["changes"] = new JsonObject { ["opacity"] = 75 },
-        }), device, copies, layout, owner, displays, false, true);
+        }), device, copies, layout, owner, displays, false, true, catalog: catalog ?? LegacyWidgetFixtures.Catalog);
+        Reject(() => WidgetPlan("clock", currentCatalog), "unsupported");
         Reject(() => WidgetPlan("habit"), "conflict");
         Reject(() => WidgetPlan("bucket"), "unsupported");
         Check(WidgetPlan("habit-daily").Placements["habit-daily"].Window.OpacityPercent == 75 &&
@@ -286,6 +320,35 @@ internal static class WindowsControlChecks
             "A mixed preset keeps its current widgets and atomically removes versioned old copies.");
         Reject(() => ApplyPreset(Row("bucket", 0.1)), "unsupported");
         Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display, retired widget requests and legacy presets.");
+
+        var launcher = WidgetEntry.QuickLauncher.Id;
+        var compact = new DesktopLayout();
+        compact.SetOpen(launcher, owner, true);
+        var original = compact.Placement(launcher);
+        original.Width = 44;
+        original.Height = 187;
+        original.MonitorAnchor = new(@"\\.\DISPLAY1", 20, 20);
+        var launcherCopies = new Dictionary<string, ControlDocument>
+        {
+            [launcher] = new(launcher, "", "", WindowsControlPlanning.CopyFields(DeviceRegistry.Copy(launcher, original), 1)),
+        };
+        DesktopWidgetPlacement PlaceLauncher(JsonObject changes) =>
+            WindowsControlPlanning.Build(new("move", "", "", new()
+            {
+                ["target"] = "widget", ["widgetId"] = launcher, ["baseVersion"] = 1, ["changes"] = changes,
+            }), device, launcherCopies, compact, owner, displays, false, true).Placements[launcher];
+        var left = PlaceLauncher(new() { ["monitor"] = "DISPLAY2", ["x"] = 140, ["y"] = 80 });
+        Check(left.Left == -1364 && left.Top == 80 && left.Width == 44 && left.Height == 187.2,
+            "Launcher move to the 125% screen is -1705,100 and 55 x 234 pixels.");
+        var above = PlaceLauncher(new() { ["monitor"] = "DISPLAY3", ["x"] = 20, ["y"] = 20 });
+        Check(above.Left == 20 && above.Top == -780 && above.Width == 44 && above.Height == 280 / 1.5,
+            "Launcher on the upper 150% screen rounds half pixels to even.");
+        var virtualDesktop = PlaceLauncher(new()
+            { ["monitor"] = null, ["x"] = -1705, ["y"] = 100, ["width"] = 55, ["height"] = 234 });
+        Check(virtualDesktop.ControlAbsolute == new ControlAbsolute(-1705, 100, 55, 234),
+            "Launcher absolute placement uses primary DIP across the 125% boundary.");
+        Reject(() => PlaceLauncher(new() { ["monitor"] = "DISPLAY99" }), "invalid");
+        Console.WriteLine("PASS launcher placement on synthetic 100/125/150% monitors and missing monitor.");
     }
 
     private static void Reject(Action action, string reason)

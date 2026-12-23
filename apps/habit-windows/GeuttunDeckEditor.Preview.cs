@@ -88,7 +88,8 @@ internal static partial class GeuttunDeckEditor
             AutomationProperties.SetHelpText(this, help);
 
             var brand=draft.Image==null?GeuttunDeckBrandFace.Brand(draft):null;
-            var next=(draft.Icon,brand,draft.Action=="previous-page",draft.Image,ink);
+            var media=GeuttunDeckMedia.Face(draft);
+            var next=(draft.Icon,brand??media,draft.Action=="previous-page",draft.Image,ink);
             if(face==next)return;
             face=next;
             if (custom != null) symbol.Content = custom.Create(36);
@@ -97,6 +98,7 @@ internal static partial class GeuttunDeckEditor
                 var image=new Image{Source=bundled.Source,Width=36,Height=36,Stretch=Stretch.Uniform};
                 RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);symbol.Content=image;
             }
+            else if (media != null) symbol.Content=Glyph(media,27,ink);
             else symbol.Content=Graphic(draft.Icon,27,ink,draft.Action=="previous-page");
         }
     }

@@ -15,16 +15,25 @@ internal sealed partial class GeuttunDeckView
         {
             if (GridPicker.IsOpen && state != null) PopulateGridPicker();
         };
-        GridChoices.PreviewKeyDown += (_,e) =>
+        GridPanel.PreviewKeyDown += (_,e) =>
         {
             if (e.Key != Key.Escape) return;
             GridPicker.IsOpen = false;
             ModelPitch.Focus();
             e.Handled = true;
         };
+        GridPicker.Closed += (_,_) => { if (!GridPicker.IsOpen) GridStyleChoices.Content = null; };
         Unloaded += (_,_) => GridPicker.IsOpen = false;
         FirstFreeKey.Click += (_,_) => AddToFirstFree();
         FirstFreeLauncher.Click += (_,_) => AddToFirstFree("launcher-group");
+        FullPage.Click += (_,_) =>
+        {
+            if (FullPage.IsVisible && FirstFreeSlot() < 0) ManagePages(addPage: true);
+        };
+        FullGrid.Click += (_,_) =>
+        {
+            if (FullGrid.IsVisible && FirstFreeSlot() < 0) OpenGridPicker();
+        };
         foreach (var (id, label, glyph) in GeuttunDeckEditor.QuickActions)
         {
             var face = new StackPanel();
@@ -32,7 +41,7 @@ internal sealed partial class GeuttunDeckView
                 FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0,0,0,4) });
             face.Children.Add(new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center });
             var button = new Button { Style = (Style)FindResource("XlChip"), Content = face, Margin = new(2),
-                Padding = new(2,7,2,7), ToolTip = $"첫 빈 키에 {label} 추가" };
+                MinHeight = 44, Padding = new(2,4,2,4), ToolTip = $"첫 빈 키에 {label} 추가" };
             AutomationProperties.SetName(button, (string)button.ToolTip);
             AutomationProperties.SetAutomationId(button, "XLFirstFree-" + id);
             button.Click += (_,_) => AddToFirstFree(id);
@@ -41,15 +50,23 @@ internal sealed partial class GeuttunDeckView
     }
 
     private int FirstFreeSlot() => Page is {} page
-        ? Enumerable.Range(0,buttons.Count).FirstOrDefault(i=>!IsBackSlot(i) && !page.Keys.ContainsKey(i), -1) : -1;
+        ? Enumerable.Range(0,buttons.Count).FirstOrDefault(i=>!IsBackSlot(i) && !page.Keys.ContainsKey(i) && !page.IsReserved(i), -1) : -1;
 
     private void RefreshFirstFree()
     {
         var first = FirstFreeSlot();
-        EmptyKeyActions.Visibility = editing && first >= 0 ? Visibility.Visible : Visibility.Collapsed;
-        FirstFreeKey.Content = $"+  {first+1}번 빈 키에 추가";
-        InspectorEmpty.Text = first < 0 ? "바꿀 키를 선택하거나 왼쪽 위에서 배열을 늘려 보세요." :
-            "편집할 키를 선택하거나 아래에서 바로 추가하세요. 파일과 링크는 키에 끌어 놓아도 돼요.";
+        EmptyKeyActions.Visibility = editing && Page != null ? Visibility.Visible : Visibility.Collapsed;
+        FreeSlotActions.Visibility = first >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool full = editing && first < 0 && Page != null && state != null;
+        bool addPage = full && Page?.IsGroup == false && GeuttunDeckStore.VisiblePages(state!).Count < GeuttunDeckStore.MaxPages;
+        bool expand = full && buttons.Count < GeuttunDeckGrid.Maximum;
+        FullPage.Visibility = addPage ? Visibility.Visible : Visibility.Collapsed;
+        FullGrid.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+        if (first >= 0) FirstFreeKey.Content = $"+  {first+1}번 빈 키에 추가";
+        InspectorEmpty.Text = first >= 0 ? "빈 키에 파일·링크 놓기" :
+            addPage ? "빈 키가 없어요.\n새 페이지를 추가해도 현재 키는 그대로 남아요." :
+            expand ? "현재 배열에 빈 키가 없어요.\n더 큰 배열에서 빈 키를 확인해 보세요." :
+            "빈 키가 없어요. 사용하지 않는 키를 선택한 뒤 ‘비우기’를 눌러 주세요.";
     }
 
     private void AddToFirstFree(string? action = null)
@@ -64,6 +81,19 @@ internal sealed partial class GeuttunDeckView
     {
         if (state == null || !current() || InWidgetSettings || RegistrationInProgress || editorDialogOpen) return;
         if (GridPicker.IsOpen) { GridPicker.IsOpen = false; return; }
+        var openedAt = revision;
+        DeckPreferences? styles = null;
+        if (!editing && Page?.Background == null)
+            styles = host?.CreateDeckStylePicker(this, () =>
+            {
+                if (!GridPicker.IsOpen || GridStyleChoices.Content != styles || !current() || editing ||
+                    openedAt != revision || RegistrationInProgress) return false;
+                GridPicker.IsOpen = false;
+                ModelPitch.Focus();
+                return true;
+            });
+        GridStyleChoices.Content = styles;
+        GridStyleChoices.Margin = styles == null ? default : new Thickness(0,0,0,14);
         GridPinNext.IsChecked = GeuttunDeckGrid.Pinned(state);
         PopulateGridPicker();
     }
@@ -136,13 +166,16 @@ internal sealed partial class GeuttunDeckView
         focus?.Focus();
     }
 
+    private GeuttunDeckGrid boundGrid;
     private void FitKeyGrid()
     {
         var grid = state == null ? GeuttunDeckGrid.Default : GeuttunDeckGrid.For(state);
         ModelPitch.IsEnabled = state != null;
-        GridLabel.Text = grid.Label;
-        AutomationProperties.SetName(ModelPitch,$"키 배열 {grid.Label} 변경");
-        if (grid.Columns == Keys.Columns && grid.Rows == Keys.Rows && buttons.Count == grid.Capacity) return;
+        GridLabel.Text = Gathered ? "모아 보기" : grid.Label;
+        AutomationProperties.SetName(ModelPitch, Gathered ? $"모아 보기 · 키 배열 {grid.Label} 변경" : $"키 배열 {grid.Label} 변경");
+        ModelPitch.ToolTip = editing ? "현재 프로필의 키 배열 변경" : "실행 화면 구성 · 키 배열 변경";
+        if (grid == boundGrid) return;
+        boundGrid = grid;
         GridPicker.IsOpen = false;
         if (buttons.Count != 0)
         {
@@ -154,6 +187,7 @@ internal sealed partial class GeuttunDeckView
             moving=null;
             dragStart=null;
             liveFaces.Clear();
+            foreach (SlotButton button in buttons) button.Painted = null;
             slotLight=null;
         }
         Keys.Columns=grid.Columns;
@@ -170,7 +204,7 @@ internal sealed partial class GeuttunDeckView
             buttons.Add(button);
         }
         keySize=MeasureKeyBand();
-        foreach (var button in buttons) button.Margin=new Thickness(keySize==0 ? 1 : 2);
+        foreach (var button in buttons) button.Margin = KeyInset;
     }
 
     // A cap's intrinsic width changes with its caption. At fractional DPI the UniformGrid can

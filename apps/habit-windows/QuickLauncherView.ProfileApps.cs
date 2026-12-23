@@ -21,19 +21,20 @@ internal sealed partial class QuickLauncherView
         catch (Exception error) when (Expected(error))
         {
             routing = null;
-            Say("XL 설정을 읽을 수 없어 자동 전환을 멈췄습니다.", true);
+            Say("그뚠뎃 설정을 읽을 수 없어 자동 전환을 멈췄습니다.", true);
         }
     }
 
     private void OnRoutingChanged(string path, GeuttunDeckState next, bool switched, bool automatic)
     {
         if (Dispatcher.HasShutdownStarted || !string.Equals(path, store.LinkedDeck.FilePath, StringComparison.OrdinalIgnoreCase)) return;
+        bool restoringWorkspace=LauncherWorkspaceSession.Busy;
         Dispatcher.InvokeAsync(() =>
         {
             if (!Live || !IsVisible || state == null) return;
             routing = next;
             RefreshAppSwitch();
-            if (next.SwitchingBlocked || dockFolded) return;
+            if (restoringWorkspace || LauncherWorkspaceSession.Busy || next.SwitchingBlocked || dockFolded) return;
             if (switched)
             {
                 pendingPartner = next.Profiles?.FirstOrDefault(p => p.Id == next.ActiveProfileId)?.LauncherProfileId;
@@ -71,7 +72,7 @@ internal sealed partial class QuickLauncherView
 
     private void ObserveApp(GeuttunDeckForegroundWindow window)
     {
-        if (appWatch == null || window.App() is not { } app) return;
+        if (LauncherWorkspaceSession.Busy || appWatch == null || window.App() is not { } app) return;
         if (foregroundExe != app.Exe) pendingPartner = null;
         foregroundExe = app.Exe;
         if (manualExe == foregroundExe) return;
@@ -89,7 +90,7 @@ internal sealed partial class QuickLauncherView
     private void SwitchForApp(object? sender, EventArgs args)
     {
         appDelay?.Stop();
-        if (state == null || !Live || !IsVisible || routing == null || routing.SwitchingBlocked) return;
+        if (LauncherWorkspaceSession.Busy || state == null || !Live || !IsVisible || routing == null || routing.SwitchingBlocked) return;
         if (pendingPartner == null && (foregroundExe == null || foregroundExe == manualExe)) return;
         var match = store.LinkedDeck.ProfileForApp(routing, foregroundExe);
         var linked = routing.Profiles?.FirstOrDefault(p => p.Id == match)?.LauncherProfileId;
@@ -103,7 +104,7 @@ internal sealed partial class QuickLauncherView
         { pendingPartner = null; return; }
         // Never replace an editor, an in-flight drop, or the target under a pressed pointer.
         if (busy || knobGroup != null || editingLayout || dockFolded || ManagerWindow != null || menu?.IsOpen == true ||
-            drag != null || highlighted != null || importing != null ||
+            ProgramFinder?.IsOpen == true || drag != null || highlighted != null || importing != null ||
             Mouse.LeftButton == MouseButtonState.Pressed || IsMouseCaptureWithin)
         {
             if (!dockFolded) appDelay?.Start();
@@ -112,7 +113,7 @@ internal sealed partial class QuickLauncherView
         if (Position() is not { } at) return;
         var name = state.Profiles.First(p => p.Id == target).Name;
         pendingPartner = null;
-        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, target, automatic),
+        ChangeConfiguration(at, () => store.SelectProfile(at.Revision, target, automatic, at.SourceProof),
             $"‘{name}’ 프로필로 전환했습니다.", false, automatic: automatic);
     }
 

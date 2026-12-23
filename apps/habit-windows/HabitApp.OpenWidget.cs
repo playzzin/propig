@@ -92,7 +92,8 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
+        if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !catalog.CanOpen(entry, uid)) return;
+        using var coordinates = UseMonitorDpi();
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
         {
@@ -112,7 +113,9 @@ internal sealed partial class HabitApp
         var localRecords = entry.OpensCompactRecords(placement, uid);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var windowTitle = surface is DesktopSurface.GeuttunXL or DesktopSurface.QuickLauncher
+            ? entry.WidgetTitle : $"그뚠뎃 {surfaceName} 위젯";
+        var window = new ProPigWindow(windowTitle, initialSize.Width, initialSize.Height, surfaceName);
         var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
         void NameMemo(string title)
         {
@@ -122,7 +125,6 @@ internal sealed partial class HabitApp
             window.Title = $"{label} · 그뚠뎃 메모 위젯";
         }
         if (memo != null) NameMemo("");
-        if (surface == DesktopSurface.QuickLauncher) window.Title = "그뚠 런처 · 그뚠뎃";
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         QuickLauncherStore? currentLauncher = null;
@@ -137,12 +139,14 @@ internal sealed partial class HabitApp
                 profile != null && profile.Profiles.Count > 1, profile != null && QuickLauncherArrangement.HasOverflow(profile));
             // The original profile's placement file can predate its first v2 group edit.
             window.RestoreLauncherZoom(placement.Width, placement.ScalePercent, profile?.ActiveProfileId == QuickLauncherStore.DefaultProfileId,
-                placement.Height, profile?.Groups.Count ?? 0);
+                placement.Height, profile?.Groups.Count ?? 0, placement.LauncherSizing);
         }
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
+        if (!market && memo == null && catalog.HasRecords) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
+        else if (surface == DesktopSurface.QuickLauncher)
+            window.AddWidgetAction("그뚠뎃 열기", () => ActivatePanel("geuttun-xl"), "\uE80F");
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -154,7 +158,6 @@ internal sealed partial class HabitApp
         if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
-            window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor(), "\uE70F");
             window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher), "\uE8FD");
         }
         else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
@@ -236,7 +239,7 @@ internal sealed partial class HabitApp
             {
                 if (!SessionRestored)
                 {
-                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠XL 키가 표시됩니다.", 15);
+                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠뎃 키가 표시됩니다.", 15);
                     status.HorizontalAlignment = HorizontalAlignment.Center;
                     status.VerticalAlignment = VerticalAlignment.Center;
                     status.Margin = new Thickness(18);
@@ -266,7 +269,9 @@ internal sealed partial class HabitApp
                     desktopWidgets.GetValueOrDefault(surface) == window;
                 bool Current() => SameWindow() && !window.IsWidgetCollapsed;
                 var launcherStore = currentLauncher!;
-                var native = new QuickLauncherView(launcherStore, Current);
+                var native = new QuickLauncherView(launcherStore, Current) { WebLogos = new(launcherStore.FilePath) };
+                searchLauncher=native;
+                window.Closed+=(_,_)=> { if(searchLauncher==native) searchLauncher=null; };
                 renderer = native;
                 body.Content = native;
                 native.ConfigureDock(folded => { if (SameWindow()) window.SetWidgetCollapsed(folded); },

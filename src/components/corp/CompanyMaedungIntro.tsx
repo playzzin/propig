@@ -1,15 +1,10 @@
 'use client';
 
 import Image from 'next/image';
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
+import CompanyWhyGeuttun, { preloadWhyGeuttun } from './CompanyWhyGeuttun';
+import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import styles from './CompanyMaedungIntro.module.css';
-
-const brandChips = [
-  { id: 'cyeng', label: '청연 ERP' },
-  { id: 'jeonguk', label: '전국시스템인력' },
-  { id: 'geuttun', label: '그뚠' },
-  { id: 'geuttun-story', label: '그뚠스토리' },
-] as const;
 
 const marqueeWords = ['현장 ERP', '인력 연결', '대시보드 위젯', '창업 웹툰', '업무 자동화', '웃음 한 스푼'];
 
@@ -25,9 +20,17 @@ const confetti = Array.from({ length: 22 }, (_, index) => {
   };
 });
 
-export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: string; onShowMap: () => void }) {
+export default function CompanyMaedungIntro({ logoUrl, onShowMap, onStart }: {
+  logoUrl?: string; onShowMap: () => void; onStart: () => void;
+}) {
   const [take, setTake] = useState(0);
-  const name = Array.from('그냥돼지');
+  const [why, setWhy] = useState(false);
+  const startRef = useRef<HTMLButtonElement>(null);
+  const closeWhy = () => {
+    setWhy(false);
+    requestAnimationFrame(() => startRef.current?.focus({ preventScroll: true }));
+  };
+  const name = Array.from(SITE_MODE_NAMES.corp);
   const tagline = 'Maedung Entertainer';
 
   return (
@@ -43,9 +46,9 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
         <span className={styles.halo} aria-hidden="true" />
         <div className={styles.logo}>
           {logoUrl ? (
-            <img src={logoUrl} alt="그냥돼지 로고" />
+            <img src={logoUrl} alt={`${SITE_MODE_NAMES.corp} 로고`} />
           ) : (
-            <Image src="/images/corp/global-intro/orbit.webp" alt="그냥돼지 캐릭터 그뚠이" width={760} height={695} />
+            <Image src="/images/corp/global-intro/orbit.webp" alt="그뚠 캐릭터 그뚠이" width={760} height={695} />
           )}
         </div>
         <div className={styles.confetti} aria-hidden="true">
@@ -60,7 +63,7 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
 
       <div className={styles.copy}>
         <p className={styles.kicker}>Company Intro</p>
-        <h3 className={styles.name} aria-label="그냥돼지">
+        <h3 className={styles.name} aria-label={SITE_MODE_NAMES.corp}>
           {name.map((letter, index) => (
             <span key={letter + index} style={{ '--i': index } as CSSProperties} aria-hidden="true">{letter}</span>
           ))}
@@ -69,14 +72,21 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
           <span>{tagline}</span>
         </p>
         <p className={styles.tagline}>방구석에서 만든 도구와 이야기로, 일하는 하루를 조금 더 재미있게.</p>
-        <ul className={styles.brands} aria-label="그냥돼지의 브랜드">
-          {brandChips.map((brand, index) => (
-            <li key={brand.id} style={{ '--i': index } as CSSProperties}>
-              <Image src={`/images/corp/introduction-day/${brand.id}.webp`} alt="" width={64} height={64} />
-              <span>{brand.label}</span>
-            </li>
-          ))}
-        </ul>
+        <button
+          ref={startRef}
+          type="button"
+          className={styles.start}
+          aria-expanded={why}
+          onPointerEnter={preloadWhyGeuttun}
+          onFocus={preloadWhyGeuttun}
+          onClick={() => { onStart(); setWhy(true); }}
+        >
+          <span className={styles.startIcon} aria-hidden="true">▶</span>
+          <span className={styles.startText}>
+            <b>START</b>
+            <small>왜 {SITE_MODE_NAMES.corp}를 선택해야 할까요?</small>
+          </span>
+        </button>
       </div>
 
       <div className={styles.marquee} aria-hidden="true">
@@ -92,11 +102,13 @@ export default function CompanyMaedungIntro({ logoUrl, onShowMap }: { logoUrl?: 
       <div className={styles.valance} aria-hidden="true" />
 
       <div className={styles.actions}>
-        <button type="button" onClick={() => setTake(value => value + 1)}>
+        <button type="button" onClick={() => { setWhy(false); setTake(value => value + 1); }}>
           <span aria-hidden="true">↺</span> 다시 보기
         </button>
         <button type="button" onClick={onShowMap}>지도 보기</button>
       </div>
+
+      {why ? <CompanyWhyGeuttun onClose={closeWhy} /> : null}
     </div>
   );
 }

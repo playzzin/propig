@@ -13,6 +13,20 @@ internal sealed class GeuttunDeckHistory
     private static readonly ConcurrentDictionary<string, GeuttunDeckHistory> Files = new(StringComparer.OrdinalIgnoreCase);
     internal static GeuttunDeckHistory For(string path) => Files.GetOrAdd(Path.GetFullPath(path), _ => new());
 
+    // Save, replay and recovery share the in-process journal as well as a
+    // file mutex. Bound the wait *before* the file mutex, too. Nested replay
+    // calls re-enter this same monitor.
+    internal readonly ref struct Lease(GeuttunDeckHistory journal)
+    {
+        public void Dispose() => Monitor.Exit(journal);
+    }
+
+    internal Lease Enter()
+    {
+        if (!Monitor.TryEnter(this, WidgetSettingsBusyException.TimeoutMs(true))) throw new WidgetSettingsBusyException();
+        return new(this);
+    }
+
     internal static void Forget(string deckFilePath)
     {
         if (!Files.TryGetValue(Path.GetFullPath(deckFilePath), out var history)) return;
@@ -22,11 +36,16 @@ internal sealed class GeuttunDeckHistory
 
     internal readonly record struct FileRevision(WindowsLaunchTarget.FileIdentity? Identity, long Length, DateTime WriteTime);
 
-    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup);
+    internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration, object? EditGroup,
+        GeuttunDeckStore.ProfileBundle? ProfilesBefore = null, GeuttunDeckStore.ProfileBundle? ProfilesAfter = null);
 
     internal sealed record Layout(int Version, string ActivePageId, string? SelectedMonitorId, GeuttunDeckPage[] Pages, GeuttunDeckGrid Grid, bool PinNext)
     {
-        internal static Layout Capture(GeuttunDeckState state, Layout? previous)
+        // History compares the visible layout. Replacing the page dictionaries on undo/redo
+        // also needs the unprojected bindings from that exact side of the edit.
+        private Dictionary<(string Page, int Slot), GeuttunDeckKey>? originals;
+
+        internal static Layout Capture(GeuttunDeckState state, Layout? previous, IReadOnlyList<ReservedDeckKey> reserved)
         {
             // Share unchanged pages and immutable keys, including thumbnail strings, across edits.
             var pages = state.Pages.Select(page =>
@@ -41,7 +60,20 @@ internal sealed class GeuttunDeckHistory
                     Background = old?.Background is { } kept && kept == page.Background ? kept : page.Background
                 };
             }).ToArray();
-            return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages, GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
+            var layout = new Layout(state.Version, state.ActivePageId, state.SelectedMonitorId, pages,
+                GeuttunDeckGrid.For(state), GeuttunDeckGrid.Pinned(state));
+            if (reserved.Count == 0) return layout;
+            // Inactive profiles may use identical page IDs. Use the active dictionaries
+            // to select the bindings but never retain those dictionaries in history.
+            var active = state.Pages.ToDictionary(p => p.Keys, p => p.Id);
+            foreach (var key in reserved)
+            {
+                if (!key.Unchanged || !active.TryGetValue(key.Keys, out var page)) continue;
+                var location = (page, key.Slot);
+                var old = previous?.originals?.GetValueOrDefault(location);
+                (layout.originals ??= [])[location] = old == key.Original ? old : key.Original;
+            }
+            return layout;
         }
 
         internal bool Matches(GeuttunDeckState state) =>
@@ -51,8 +83,14 @@ internal sealed class GeuttunDeckHistory
         private static bool SamePage(GeuttunDeckPage left, GeuttunDeckPage right) =>
             left.Id == right.Id && left.Name == right.Name && left.Background == right.Background && left.Group == right.Group && left.Keys.SequenceEqual(right.Keys);
 
-        internal List<GeuttunDeckPage> CopyPages() =>
-            Pages.Select(page => page with { Keys = new(page.Keys) }).ToList();
+        internal List<GeuttunDeckPage> CopyPages()
+        {
+            var pages = Pages.Select(page => page with { Keys = new(page.Keys) }).ToList();
+            if (originals == null) return pages;
+            var byId = pages.ToDictionary(page => page.Id);
+            foreach (var ((page, slot), key) in originals) byId[page].Keys[slot] = key;
+            return pages;
+        }
     }
 
     private readonly List<Entry> entries = [];
@@ -84,7 +122,11 @@ internal sealed class GeuttunDeckHistory
         Profile = profile;
     }
 
-    internal void Advance(bool redo) => cursor += redo ? 1 : -1;
+    internal void Advance(bool redo, string profile)
+    {
+        cursor += redo ? 1 : -1;
+        Profile = profile;
+    }
 
     internal void Clear()
     {
@@ -97,7 +139,7 @@ internal sealed class GeuttunDeckHistory
 
 internal sealed partial class GeuttunDeckStore
 {
-    private const string HistoryChanged = "XL 배치 파일이 변경되어 되돌리기 기록을 지웠습니다. 최신 배치를 확인해 주세요.";
+    private const string HistoryChanged = "그뚠뎃 배치 파일이 변경되어 되돌리기 기록을 지웠습니다. 최신 배치를 확인해 주세요.";
     private readonly GeuttunDeckHistory history;
 
     private GeuttunDeckHistory.FileRevision? ReadHistoryRevision()
@@ -106,8 +148,12 @@ internal sealed partial class GeuttunDeckStore
         return info.Exists ? new(WindowsLaunchTarget.ReadFileIdentity(FilePath), info.Length, info.LastWriteTimeUtc) : null;
     }
 
+    // In-place writes can preserve length, last-write time and even the Windows
+    // change time. A matching revision is a fast rejection filter, not proof.
     private bool HistoryFileMatches() =>
-        history.Revision is { } expected && ReadHistoryRevision() == expected;
+        history.Revision is { } expected && history.Fingerprint is { } fingerprint &&
+        ReadHistoryRevision() == expected && ReadFileFingerprint() == fingerprint &&
+        ReadHistoryRevision() == expected;
 
     private string? ReadFileFingerprint()
     {
@@ -129,20 +175,24 @@ internal sealed partial class GeuttunDeckStore
         return new(HistoryChanged);
     }
 
-    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null, bool destructive = false)
+    private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null,
+        List<ReservedDeckKey>? protectedSlots = null, bool forceSnapshot = false, bool destructive = false)
     {
         GeuttunDeckHistory.Layout? before = null;
+        List<ReservedDeckKey> reserved = protectedSlots ?? [];
         string? label = null;
         bool changed = false;
         return displayed = Load(state =>
         {
-            before = GeuttunDeckHistory.Layout.Capture(state, history.Current);
+            before = GeuttunDeckHistory.Layout.Capture(state, history.Current, reserved);
             label = edit(state);
             RefreshGroups(state);
+            PreserveAppearanceEdits(reserved);
             changed = !before.Matches(state);
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
-                GeuttunDeckHistory.Layout.Capture(state, before), registration, editGroup)), forceSnapshot: destructive);
+                GeuttunDeckHistory.Layout.Capture(state, before, reserved), registration, editGroup)), historyKeys: reserved,
+            forceSnapshot: forceSnapshot, destructive: destructive);
     }
 
     internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>
@@ -150,16 +200,19 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckHistory.Entry? HistoryEntry(GeuttunDeckState state, bool redo = false, bool registrationOnly = false)
     {
-        lock (history)
+        // A menu hint does not justify blocking the dispatcher during a save.
+        if (!Monitor.TryEnter(history)) return null;
+        try
         {
             return history.Profile == ActiveProfile(state) && history.Peek(redo) is { } entry &&
                 (!registrationOnly || entry.Registration) && HistoryFileMatches() ? entry : null;
         }
+        finally { Monitor.Exit(history); }
     }
 
     internal (GeuttunDeckState State, string Label)? ApplyHistory(bool redo, GeuttunDeckState? visible = null)
     {
-        lock (history)
+        using (history.Enter())
         {
             if (history.Peek(redo) is not { } entry) return null;
             bool loaded = false;
@@ -172,9 +225,13 @@ internal sealed partial class GeuttunDeckStore
                     loaded = true;
                     if (!expected.Matches(state)) throw StaleHistory();
                     if (visible != null && (ActiveProfile(visible) != ActiveProfile(state) || !expected.Matches(visible)))
-                        throw new InvalidOperationException("화면을 표시한 뒤 XL 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
-                    RestoreLayout(state, expected, target);
-                }, afterWrite: _ => history.Advance(redo), replayingHistory: true);
+                        throw new InvalidOperationException("화면을 표시한 뒤 그뚠뎃 배치가 바뀌었습니다. 최신 배치를 확인해 주세요.");
+                    if (entry.ProfilesBefore is { } before && entry.ProfilesAfter is { } after)
+                        (redo ? after : before).Restore(state, redo ? before : after);
+                    else RestoreLayout(state, expected, target);
+                }, afterWrite: s => history.Advance(redo, ActiveProfile(s)), replayingHistory: true,
+                    keepProfileHistory: entry.ProfilesBefore != null, forceSnapshot: entry.ProfilesBefore != null,
+                    notifyRouting: entry.ProfilesBefore != null);
                 return (displayed = saved, entry.Label);
             }
             catch (Exception error) when (!loaded && error is

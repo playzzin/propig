@@ -40,6 +40,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
             _ = new WidgetThemeResources(app);
+            CheckImageReuse(root.FullName);
             CheckHistoricalLayout(root.FullName);
             CheckGroupFormats(root.FullName);
             CheckDamagedArt(root.FullName);
@@ -87,7 +88,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
 
     private static GeuttunDeckStore Seed(string root, string owner, JsonObject fixture)
     {
-        var store = new GeuttunDeckStore(root, owner, GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(root, owner, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
         File.WriteAllText(store.FilePath, fixture.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         return store;
@@ -99,6 +100,72 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<string> ReadOldImage(GeuttunDeckStore deck)
+    {
+        var image = Art(deck.Read()).Keys[7].Image!;
+        Check(image.Length > 19_000, "The test needs the previous large image.");
+        return new(image);
+    }
+
+    private static void CheckImageReuse(string root)
+    {
+        // Deliberately give two long values the same length and middle bytes.
+        // A legacy, unreadable thumbnail must be preserved in its original slot.
+        var input = OldLayout();
+        string first = "+" + new string('a', 19_000) + "z";
+        string second = first[..^1] + "y";
+        Slot(input, 2, "7")["Image"] = first;
+        var deck = Seed(root, "first-image-owner", input);
+        var other = Seed(root, "second-image-owner", input);
+        var before = File.ReadAllBytes(deck.FilePath);
+        var time = File.GetLastWriteTimeUtc(deck.FilePath);
+        var start = Art(deck.Read()).Keys[7];
+        var again = Art(deck.Read()).Keys[7];
+        Check(start.Image == first && ReferenceEquals(start.Image, again.Image) && !ReferenceEquals(start, again),
+            "An unchanged embedded image can reuse its text, never a mutable layout or a key.");
+        var separate = Art(other.Read()).Keys[7];
+        Check(separate.Image == first && !ReferenceEquals(separate.Image, start.Image) &&
+            File.ReadAllBytes(deck.FilePath).SequenceEqual(before), "Each account reads its own file without rewriting it.");
+
+        Slot(input, 2, "7")["Image"] = second;
+        Slot(input, 2, "7")["Title"] = "Example 3-X";
+        File.WriteAllText(deck.FilePath, input.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.SetLastWriteTimeUtc(deck.FilePath, time);
+        Check(new FileInfo(deck.FilePath).Length == before.Length, "The fixture should preserve file length.");
+        var updated = Art(deck.Read()).Keys[7];
+        Check(updated.Title == "Example 3-X" && updated.Image == second && start.Image == first &&
+            Art(other.Read()).Keys[7].Image == first, "A same-size replacement must win even when the sample matches.");
+
+        Slot(input, 2, "8")["Image"] = first;
+        File.WriteAllText(deck.FilePath, input.ToJsonString());
+        var both = Art(deck.Read());
+        Check(both.Keys[7].Image == second && both.Keys[8].Image == first,
+            "A candidate collision must never change a different key.");
+        var repeated = Art(deck.Read());
+        Check(ReferenceEquals(both.Keys[7].Image, repeated.Keys[7].Image) &&
+            ReferenceEquals(both.Keys[8].Image, repeated.Keys[8].Image),
+            "Two different, unchanged pictures with the same sample should not evict each other on every read.");
+        File.WriteAllBytes(deck.FilePath, before[..^2]);
+        try
+        {
+            deck.Read();
+            throw new InvalidOperationException("A truncated profile unexpectedly succeeded.");
+        }
+        catch (JsonException) { }
+        File.WriteAllBytes(deck.FilePath, before);
+        Check(Art(deck.Read()).Keys[7].Image == first, "An earlier read never masks a broken file or a recovery.");
+        Slot(input, 2, "8").AsObject().Remove("Image");
+        var retired = Seed(root, "replaced-image", input);
+        var previous = ReadOldImage(retired);
+        File.WriteAllText(retired.FilePath, OldLayout().ToJsonString());
+        Check(Art(retired.Read()).Keys[7].Image == null, "A removed image must not return on reload.");
+        GC.Collect();
+        Check(!previous.TryGetTarget(out _), "An unused image must not be kept alive by its reader.");
+        GC.KeepAlive(retired);
+        Console.WriteLine("PASS artwork text reuse, same-size collision, changed title, separate accounts, recovery and release.");
     }
 
     private static void CheckHistoricalLayout(string root)
@@ -141,7 +208,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
 
     private static void CheckGroupFormats(string root)
     {
-        var onlyGroups = new GeuttunDeckStore(root, "old-group", GeuttunDeckKind.XL);
+        var onlyGroups = new GeuttunDeckStore(root, "old-group", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         var original = onlyGroups.Read();
         var groupOnly = onlyGroups.CreateGroup(onlyGroups.ActiveProfile(original), original.ActivePageId,
             new Dictionary<int, GeuttunDeckKey?> { [15] = null });
@@ -174,7 +241,7 @@ internal static class GeuttunDeckArtworkCompatibilityChecks
         Check(JsonNode.Parse(File.ReadAllBytes(path))!["Version"]!.GetValue<int>() == expectedPortableVersion,
             $"Wrong portable version for {name}.");
         var portable = GeuttunDeckTransfer.Read(path);
-        var target = new GeuttunDeckStore(root, "target-" + name, GeuttunDeckKind.XL);
+        var target = new GeuttunDeckStore(root, "target-" + name, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         target.AddImportedProfile(portable.Name, portable.Pages, portable.ActivePageId);
         return target.Read();
     }

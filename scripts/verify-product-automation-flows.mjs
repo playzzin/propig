@@ -96,13 +96,13 @@ try {
       await explorer.scrollIntoViewIfNeeded();
       await playback(showcase, false);
       assert.ok(!(await showcase.innerText()).includes('가능성을 설계하고,'), 'The removed introductory copy no longer occupies the showcase.');
-      assert.equal((await showcase.locator('#product-film-title').innerText()).trim(), '프로피그 제품 쇼릴');
-      const story = await showcase.locator('h3').evaluate(element => element.parentElement.getBoundingClientRect().toJSON());
+      assert.equal((await showcase.locator('#product-film-title').innerText()).trim(), '그뚠엔터 제품 쇼릴');
+      const story = await showcase.locator('[data-product-story] h3').evaluate(element => element.parentElement.getBoundingClientRect().toJSON());
       const preview = await showcase.locator('[data-product-canvas]').boundingBox();
       const navigation = await showcase.locator('[data-product-navigation]').boundingBox();
       if (viewport.width === 1440) assert.ok(preview.width >= navigation.width * 2.2, 'Desktop layout gives the product content the dominant share beside the unified navigation.');
       result.layout = { storyWidth: story.width, previewWidth: preview.width };
-      assert.equal(await showcase.locator('[id^="product-film-chapter-"]').count(), 4, 'The four main service chapters remain intact.');
+      assert.equal(await showcase.locator('[id^="product-film-chapter-"]').count(), 5, 'All five service chapters including the IoT room remain intact.');
       assert.equal(await explorer.locator('[data-automation-category-option]').count(), 3);
       assert.equal(await explorer.getAttribute('data-automation-category'), 'documents');
       await explorer.locator('[data-service-option="0"]').click();
@@ -195,10 +195,11 @@ try {
       const cycle = Number(await showcase.getAttribute('data-cycle'));
       await page.waitForFunction(previous => Number(document.querySelector('#product-business-panorama')?.getAttribute('data-cycle')) > previous, cycle, { timeout: 15_000 });
       assert.equal(await showcase.getAttribute('data-chapter'), '2');
-      assert.equal(await showcase.getAttribute('data-step-id'), 'youtube', 'The last automation flow continues into content creation.');
+      assert.equal(await showcase.getAttribute('data-step-id'), 'dev-errors', 'The last automation flow continues into web and app development.');
       result.automaticChapterTransition = 'pass';
 
-      await showcase.locator('#product-film-chapter-2').click();
+      await showcase.locator('#product-film-chapter-3').click();
+      await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-step-id') === 'youtube');
       const studio = showcase.locator('[data-content-studio]');
       await studio.scrollIntoViewIfNeeded();
       result.contentSmoke = [];
@@ -229,9 +230,14 @@ try {
       await page.screenshot({ path: path.join(output, `content-${viewport.width}-blog.png`) });
       result.contentSmoke.push({ channel: '블로그', keyboardScroll: 'pass' });
       await studio.getByRole('tab', { name: 'Instagram', exact: true }).click();
+      const sheet = await studio.locator('[data-comic-panel] img').elementHandle();
       await studio.getByRole('button', { name: '웹툰 이전 컷', exact: true }).click();
       const comic = studio.locator('[data-comic-panel="12"]');
       await comic.waitFor();
+      const panelImage = comic.locator('img');
+      assert.equal(await panelImage.evaluate((image, previous) => image === previous, sheet), true, 'Changing crops retains the original comic sheet.');
+      await sheet.dispose();
+      await panelImage.evaluate(image => image.decode());
       const comicGeometry = await comic.evaluate(element => {
         const box = element.getBoundingClientRect();
         const image = element.querySelector('img');

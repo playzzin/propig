@@ -43,12 +43,22 @@ function inspect(path, visit) {
   }
 }
 
+// A local build sees untracked media too. Keep editor sources and the local DB switch out of Hosting.
+function isLocalOnlyInput(file) {
+  const name = relative(root, file).split(sep).join('/');
+  return name === 'src/app/propig/live-data' || name.startsWith('src/app/propig/live-data/') ||
+    name === 'public/videos/corp/flow' || name.startsWith('public/videos/corp/flow/') ||
+    name === 'public/images/corp/products/packages/layers/layers.json' ||
+    /^public\/images\/corp\/products\/packages\/pkg-[^/]+-on\.webp$/.test(name);
+}
+
 function copyTree(source, target, allowEnv = false) {
   inspect(source, (file, stat) => {
     const name = basename(file);
     if (!allowEnv && (/^\.env(?:\.|$)/i.test(name) || /\.(?:pem|key|p12|pfx|jks)$/i.test(name) || name === '.git')) {
       throw new Error(`Private input is not allowed in a build tree: ${file}`);
     }
+    if (isLocalOnlyInput(file)) return;
     const destination = join(target, relative(source, file));
     if (stat.isDirectory()) mkdirSync(destination, { recursive: true, mode: 0o700 });
     else copyFileSync(file, destination);

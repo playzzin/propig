@@ -147,7 +147,7 @@ const Option = styled.button`
   @media (max-width: 600px) {
     padding: 8px 6px;
     gap: 4px;
-    font-size: 11px;
+    font-size: 12px;
     svg { width: 13px; height: 13px; }
   }
   @media (prefers-reduced-motion: reduce) { transition: none; }
@@ -162,14 +162,14 @@ const Caption = styled.div`
   border-top: 1px solid #314c6b;
   padding: 5px 0;
 
-  > span { color: #93c5fd; font-size: 10px; font-weight: 700; line-height: 20px; }
+  > span { color: #93c5fd; font-size: 12px; font-weight: 700; line-height: 20px; }
   > div { display: flex; align-items: baseline; gap: 4px 12px; }
-  strong { flex-shrink: 0; font-size: 13px; line-height: 1.5; font-weight: 650; }
+  strong { flex: 0 1 auto; min-width: 0; word-break: keep-all; font-size: 13px; line-height: 1.5; font-weight: 650; }
   p { margin: 0; color: #adbed4; font-size: 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
   @media (max-width: 600px) {
     > div { display: block; }
     strong { display: block; font-size: 12px; }
-    p { font-size: 11px; margin-top: 2px; }
+    p { font-size: 12px; margin-top: 2px; }
   }
 `;
 
@@ -194,7 +194,7 @@ const PlatformPicker = styled.div`
     background: #0a1830;
     color: #b9cbe2;
     font: inherit;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 650;
     cursor: pointer;
     transition: transform 180ms ease, background 180ms ease, border-color 180ms ease;
@@ -222,17 +222,21 @@ const NavigationControls = styled.div<{ $docked: boolean }>`
     ${Option} { min-width: 0; justify-content: flex-start; text-align: left; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
     ${Categories} {
       margin: 0 0 8px; padding: 0 0 8px;
-      button { min-height: 48px; padding: 6px 3px; font-size: 10px; }
+      button { min-height: 48px; padding: 6px 3px; font-size: 12px; }
     }
     &[data-service-controls='1'] ${Options} { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     &[data-service-controls='4'] ${Options} { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    &[data-service-controls='4'] ${Option} { padding-inline: 3px; gap: 3px; justify-content: center; font-size: 12px; svg { width: 12px; height: 12px; } }
+    @container product-showreel (min-width: 761px) and (max-width: 960px) {
+      &[data-service-controls='4'] ${Option} svg { display: none; }
+    }
     &[data-service-controls='1'] ${Option} {
-      justify-content: center; padding: 7px 5px; text-align: center; font-size: 11px; line-height: 1.4;
+      justify-content: center; padding: 7px 5px; text-align: center; font-size: 12px; line-height: 1.4;
       svg { display: none; }
     }
     ${PlatformPicker} {
       grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0;
-      button { min-height: 60px; padding: 6px 4px; gap: 5px; font-size: 10px; line-height: 1.4; word-break: keep-all; }
+      button { min-height: 60px; padding: 6px 4px; gap: 5px; font-size: 12px; line-height: 1.4; word-break: keep-all; }
       img { width: 24px; height: 24px; }
       [data-commerce-option='coupang'] img { width: min(92px, 100%); height: 24px; }
     }
@@ -240,7 +244,7 @@ const NavigationControls = styled.div<{ $docked: boolean }>`
       &[data-service-controls='0'] ${Options} { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       &[data-service-controls='3'] ${Options} { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       &[data-service-controls='4'] ${Options} { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      ${Option} { justify-content: center; padding: 7px 5px; text-align: center; font-size: 11px; }
+      ${Option} { justify-content: center; padding: 7px 5px; text-align: center; font-size: 12px; }
     }
   `}
 `;
@@ -253,6 +257,7 @@ type ProductServiceExplorerProps = {
   sceneElapsedMs: number;
   onSelectShot: (milliseconds: number) => void;
   onToggleFilmPlayback?: () => void;
+  onInspectWebScreen: () => void;
   onInteract: () => void;
   selection?: { variant: number; platform?: number };
   onSelectionChange?: (selection: { variant: number; platform?: number }) => void;

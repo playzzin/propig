@@ -8,6 +8,8 @@
   --invest: #fbbf24;
   --fee: #fb923c;
   --sub: #22d3ee;
+  --dev: #f472b6;
+  --ad: #a3e635;
   container-type: inline-size;
   display: grid;
   overflow: hidden;
@@ -18,7 +20,7 @@
 }
 
 .stage { --u: 1cqw; position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; background: #0b1530; }
-.stage[data-layout='narrow'] { --u: 2cqw; aspect-ratio: 3 / 4; }
+.stage[data-layout='narrow'] { --u: 2cqw; aspect-ratio: 3 / 5.2; }
 .stage::before {
   position: absolute;
   z-index: -1;
@@ -33,26 +35,34 @@
 .edges { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; }
 .edges line { stroke: #ffffff1c; stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke 400ms ease, opacity 400ms ease; }
 .edges line[data-kind='req'] { --c: var(--req); }
-.edges line:is([data-kind='rent'], [data-kind='rentPeer']) { --c: var(--rent); }
-.edges line:is([data-kind='build'], [data-kind='buildPeer']) { --c: var(--build); }
+.edges line:is([data-kind='rent'], [data-kind='rentPeer'], [data-kind='rentSupply']) { --c: var(--rent); }
+.edges line:is([data-kind='build'], [data-kind='buildPeer'], [data-kind='buildSupply']) { --c: var(--build); }
+.edges line:is([data-kind='rentPartner'], [data-kind='buildPartner']) { --c: var(--ad); }
+.edges line[data-kind='dev'] { --c: var(--dev); }
 .edges line[data-kind='invest'] { --c: var(--invest); }
-.edges line:is([data-kind$='Peer'], [data-kind='invest']) { opacity: 0; }
-.stage[data-step='5'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']) { --c: var(--erp); }
-.stage[data-step='7'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']) { --c: var(--sub); }
-.stage[data-step='0'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']),
-.stage[data-step='1'] .edges line:is([data-kind='req'], [data-kind='rent']),
-.stage[data-step='2'] .edges line:is([data-kind='req'], [data-kind='build']),
-.stage[data-step='3'] .edges line[data-kind='buildPeer'],
-.stage[data-step='4'] .edges line[data-kind='rentPeer'],
-.stage[data-step='5'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']),
-.stage[data-step='6'] .edges line[data-kind='invest'],
-.stage[data-step='7'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build'], [data-kind='invest']) {
+.edges line:is([data-kind$='Peer'], [data-kind$='Supply'], [data-kind$='Partner'], [data-kind='invest']) { opacity: 0; }
+.stage[data-scene='erp'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']) { --c: var(--erp); }
+.stage[data-scene='auto'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']) { --c: var(--dev); }
+.stage[data-scene='dividend'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']) { --c: var(--sub); }
+.stage[data-scene='request'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build']),
+.stage[data-scene='rentQuote'] .edges line:is([data-kind='req'], [data-kind='rent']),
+.stage[data-scene='buildQuote'] .edges line:is([data-kind='req'], [data-kind='build']),
+.stage[data-scene='crew'] .edges line[data-kind='buildPeer'],
+.stage[data-scene='material'] .edges line[data-kind='rentPeer'],
+.stage[data-scene='rentPartner'] .edges line:is([data-kind='rentSupply'], [data-kind='rentPartner']),
+.stage[data-scene='buildPartner'] .edges line:is([data-kind='buildSupply'], [data-kind='buildPartner']),
+.stage:is([data-scene='erp'], [data-scene='auto']) .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build'], [data-kind='dev']),
+.stage[data-scene='equity'] .edges line[data-kind='invest'],
+.stage[data-scene='dividend'] .edges line:is([data-kind='req'], [data-kind='rent'], [data-kind='build'], [data-kind='rentPartner'], [data-kind='buildPartner'], [data-kind='invest']) {
   opacity: 1;
   stroke: var(--c);
   stroke-width: 2;
   stroke-dasharray: 5 5;
-  animation: dash 700ms linear infinite;
+  animation: dash 2100ms linear infinite;
 }
+/* 그물 공유선: 열 가닥을 다 깔아 두고, 지금 보내는 업체의 두 가닥만 밝힌다 */
+.stage[data-scene='crew'] .edges line[data-kind='buildPeer'],
+.stage[data-scene='material'] .edges line[data-kind='rentPeer'] { opacity: 0.3; animation: dash 2100ms linear infinite, peerGlow var(--t) var(--d) ease-in-out infinite; }
 
 /* ---------- nodes ---------- */
 .groupLabel {
@@ -98,8 +108,24 @@
 .node[data-kind='rent'] { --c: var(--rent); }
 .node[data-kind='build'] { --c: var(--build); }
 .node[data-kind='invest'] { --c: var(--invest); }
+.node[data-kind='dev'] { --c: var(--dev); }
 .node[data-kind='client'] .nodeIcon { width: calc(var(--u) * 5); height: calc(var(--u) * 5); }
 .node[data-kind='invest'] .nodeIcon { width: calc(var(--u) * 5.4); height: calc(var(--u) * 5.4); }
+.node[data-kind='dev'] .nodeIcon { width: calc(var(--u) * 5); height: calc(var(--u) * 5); }
+/* 업무자동화가 적용된 업체에는 ERP 딱지 반대편에 '자동' 딱지가 붙는다 */
+.node[data-auto] .nodeIcon::before {
+  position: absolute;
+  top: calc(var(--u) * -0.5);
+  left: calc(var(--u) * -1.3);
+  padding: 0 calc(var(--u) * 0.35);
+  border-radius: 4px;
+  background: var(--dev);
+  color: #3d0a24;
+  content: '자동';
+  font-size: calc(var(--u) * 0.6);
+  font-weight: 950;
+  animation: erpPop 420ms calc(var(--i, 0) * 140ms + 600ms) cubic-bezier(0.2, 1.8, 0.4, 1) both;
+}
 .node[data-erp] .nodeIcon::after {
   position: absolute;
   top: calc(var(--u) * -0.5);
@@ -126,14 +152,45 @@
   font-style: normal;
   font-weight: 950;
   white-space: nowrap;
-  animation: erpPop 480ms 200ms cubic-bezier(0.2, 1.8, 0.4, 1) both, badgeBlink 1400ms 900ms ease-in-out infinite;
+  animation: erpPop 480ms 200ms cubic-bezier(0.2, 1.8, 0.4, 1) both, badgeBlink 2600ms 900ms ease-in-out infinite;
 }
 .node[data-investor] .nodeIcon { border-color: var(--invest); box-shadow: 0 0 calc(var(--u) * 2) #fbbf24aa; }
 .investors { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--u) * 0.3); grid-column: 1 / -1; }
 .investors i { padding: 1px calc(var(--u) * 0.5); border-radius: 999px; background: #fff7d6; color: #8a6a1f; font-size: calc(var(--u) * 0.68); font-style: normal; font-weight: 900; animation: moneyIn 420ms 1300ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
-.node[data-active] .nodeIcon { animation: nodePulse 1600ms calc(var(--i, 0) * 200ms) ease-in-out infinite; }
+.node[data-active] .nodeIcon { animation: nodePulse 2400ms calc(var(--i, 0) * 200ms) ease-in-out infinite; }
 .node b { color: #fff; font-size: calc(var(--u) * 0.88); font-weight: 900; white-space: nowrap; }
 .node small { padding: 0 calc(var(--u) * 0.45); border-radius: 999px; background: var(--c, var(--req)); color: #0b1530; font-size: calc(var(--u) * 0.62); font-weight: 900; white-space: nowrap; }
+
+/* 협력업체: 플랫폼과 임대사 · 시공사 사이에 중간부터 등장한다 */
+.partner {
+  position: absolute;
+  z-index: 3;
+  left: var(--x);
+  top: var(--y);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.7) calc(var(--u) * 0.22) calc(var(--u) * 0.32);
+  border: calc(var(--u) * 0.16) solid var(--c);
+  border-radius: 999px;
+  background: #0f2147;
+  color: #fff;
+  white-space: nowrap;
+  translate: -50% -50%;
+  opacity: 0;
+  scale: 0.3;
+  transition:
+    opacity 420ms ease calc(var(--i) * 110ms),
+    scale 520ms cubic-bezier(0.2, 1.7, 0.4, 1) calc(var(--i) * 110ms),
+    left 600ms ease,
+    top 600ms ease;
+}
+.partner[data-side='rent'] { --c: var(--rent); }
+.partner[data-side='build'] { --c: var(--build); }
+.partner[data-shown] { opacity: 0.5; scale: 1; }
+.partner[data-active] { opacity: 1; box-shadow: 0 0 calc(var(--u) * 1.4) color-mix(in srgb, var(--c), transparent 45%); }
+.partner i { display: grid; place-items: center; width: calc(var(--u) * 1.7); height: calc(var(--u) * 1.7); border-radius: 50%; background: #1b3266; font-size: calc(var(--u) * 1); font-style: normal; line-height: 1; }
+.partner b { font-size: calc(var(--u) * 0.8); font-weight: 900; }
 
 .hub {
   position: absolute;
@@ -205,9 +262,9 @@
   font-size: calc(var(--u) * 0.85);
   font-weight: 950;
   white-space: nowrap;
-  animation: badgeBlink 1400ms ease-in-out infinite;
+  animation: badgeBlink 2600ms ease-in-out infinite;
 }
-.stage[data-step='5'] .hubBadge { background: #ff6f9f; color: #fff; scale: 1.15; }
+.stage[data-scene='equity'] .hubBadge { background: #ff6f9f; color: #fff; scale: 1.15; }
 
 /* ---------- moving packets ---------- */
 .packets { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
@@ -230,6 +287,8 @@
   box-shadow: 0 0 calc(var(--u) * 1.2) var(--c);
   animation: travel var(--t) var(--d) cubic-bezier(0.45, 0, 0.35, 1) infinite;
 }
+/* 인력 · 자재 공유: 보내는 업체 순서대로 짧게 지나가고 쉬었다가 다시 돈다 */
+.packet[data-burst] { animation-name: travelBurst; }
 .packet[data-label] { width: auto; height: auto; padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8); box-shadow: 0 calc(var(--u) * 0.4) calc(var(--u) * 1) #0008; }
 .packet[data-tone='req'] { --c: var(--req); }
 .packet[data-tone='rent'] { --c: var(--rent); }
@@ -239,6 +298,8 @@
 .packet[data-tone='invest'] { --c: var(--invest); }
 .packet[data-tone='fee'] { --c: var(--fee); }
 .packet[data-tone='sub'] { --c: var(--sub); }
+.packet[data-tone='dev'] { --c: var(--dev); }
+.packet[data-tone='ad'] { --c: var(--ad); }
 .packet[data-label] { font-size: calc(var(--u) * 0.78); }
 
 /* ---------- side panels ---------- */
@@ -260,9 +321,13 @@
 }
 .reqPanel { left: 2%; translate: -20% 0; border-top: calc(var(--u) * 0.45) solid var(--req); }
 .dataPanel { right: 2%; translate: 20% 0; border-top: calc(var(--u) * 0.45) solid var(--build); }
-.dataPanel:is([data-step='1'], [data-step='4']) { border-top-color: var(--rent); }
-.dataPanel[data-step='5'] { border-top-color: var(--erp); }
-.dataPanel:is([data-step='6'], [data-step='7']) { border-top-color: var(--invest); }
+.dataPanel:is([data-scene='rentQuote'], [data-scene='material'], [data-scene='rentPartner']) { border-top-color: var(--rent); }
+.dataPanel[data-scene='buildPartner'], .reqPanel[data-scene='rentPartner'] { border-top-color: var(--ad); }
+.reqPanel[data-scene='buildPartner'] { border-top-color: var(--build); }
+.dataPanel[data-scene='erp'], .reqPanel[data-scene='erp'] { border-top-color: var(--erp); }
+.dataPanel[data-scene='auto'], .reqPanel[data-scene='auto'] { border-top-color: var(--dev); }
+.dataPanel:is([data-scene='equity'], [data-scene='dividend']) { border-top-color: var(--invest); }
+.reqPanel[data-scene='crew'] { border-top-color: var(--build); }
 .reqPanel[data-on], .dataPanel[data-on] { opacity: 1; translate: 0 0; }
 .dataPanel[data-on] { animation: panelIn 520ms cubic-bezier(0.2, 1.2, 0.3, 1) both; }
 .panelHead { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 0.4); padding-bottom: calc(var(--u) * 0.35); border-bottom: 2px solid #17243b; }
@@ -286,35 +351,54 @@
 .help em { color: #2c4f95; font-size: calc(var(--u) * 0.75); font-style: normal; font-weight: 900; }
 .share { display: grid; gap: calc(var(--u) * 0.2); animation: rowIn 420ms calc(var(--i) * 300ms + 300ms) cubic-bezier(0.2, 1.3, 0.4, 1) both; }
 .share > span:first-child { display: flex; justify-content: space-between; gap: calc(var(--u) * 0.4); font-size: calc(var(--u) * 0.78); }
-.share b { font-weight: 900; }
+.share b { min-width: 0; overflow: hidden; font-weight: 900; text-overflow: ellipsis; white-space: nowrap; }
 .share em { color: #047857; font-style: normal; font-weight: 850; white-space: nowrap; }
 .balance { display: flex; gap: 2px; height: calc(var(--u) * 0.6); }
 .balance i { display: block; border-radius: 2px; }
 .balance i[data-side='a'] { width: var(--a); background: #34d399; animation: toHalfA 1400ms calc(var(--i) * 700ms + 900ms) ease-in-out both; }
 .balance i[data-side='b'] { width: var(--b); background: #fbbf24; animation: toHalfB 1400ms calc(var(--i) * 700ms + 900ms) ease-in-out both; }
 .panelFoot { margin-top: calc(var(--u) * 0.2); padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5); border-radius: calc(var(--u) * 0.5); background: #17243b; color: #fff; font-size: calc(var(--u) * 0.75); font-weight: 900; text-align: center; animation: fadeUp 400ms 1900ms ease-out both; }
-.panelFoot[data-invest] { background: #ff6f9f; animation: fadeUp 400ms 900ms ease-out both, badgeBlink 1400ms 1400ms ease-in-out infinite; }
+.panelFoot[data-invest] { background: #ff6f9f; animation: fadeUp 400ms 900ms ease-out both, badgeBlink 2600ms 1400ms ease-in-out infinite; }
 
-.stage[data-layout='narrow'] .reqPanel, .stage[data-layout='narrow'] .dataPanel { top: 66%; width: 46.5%; }
-.stage[data-layout='narrow'] .reqPanel { left: 2%; }
-.stage[data-layout='narrow'] .dataPanel { right: 2%; }
+.stage[data-layout='narrow'] .reqPanel, .stage[data-layout='narrow'] .dataPanel { top: 62%; width: 47.5%; }
+.stage[data-layout='narrow'] .reqPanel { left: 1.5%; }
+.stage[data-layout='narrow'] .dataPanel { right: 1.5%; }
 .stage[data-layout='narrow'] .reqPanel:not([data-on]) + .dataPanel { right: 26%; }
 .stage[data-layout='narrow'] .nodeIcon { width: calc(var(--u) * 3.4); height: calc(var(--u) * 3.4); font-size: calc(var(--u) * 1.5); }
 .stage[data-layout='narrow'] .node b { font-size: calc(var(--u) * 0.72); }
 .stage[data-layout='narrow'] .node small { display: none; }
 .stage[data-layout='narrow'] .hub { width: calc(var(--u) * 11); }
+/* 좁은 화면에서는 협력업체를 알약 대신 작은 동그라미 + 이름으로 */
+.stage[data-layout='narrow'] .partner { flex-direction: column; gap: calc(var(--u) * 0.1); padding: 0; border: 0; background: transparent; box-shadow: none; }
+.stage[data-layout='narrow'] .partner i { width: calc(var(--u) * 2.5); height: calc(var(--u) * 2.5); border: calc(var(--u) * 0.2) solid var(--c); background: #12254a; font-size: calc(var(--u) * 1.25); }
+.stage[data-layout='narrow'] .partner b { padding: 0 calc(var(--u) * 0.3); border-radius: 999px; background: #0b1530cc; font-size: calc(var(--u) * 0.62); }
+.stage[data-layout='narrow'] .partner[data-active] i { box-shadow: 0 0 calc(var(--u) * 1.2) var(--c); }
 
 .kv { animation: rowIn 380ms calc(var(--i, 0) * 120ms + 200ms) ease-out both; }
 .erpRow { display: grid; grid-template-columns: auto 1fr; gap: 0 calc(var(--u) * 0.5); align-items: center; padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5); border-radius: calc(var(--u) * 0.5); background: #f4f1ff; animation: rowIn 420ms calc(var(--i, 0) * 220ms + 200ms) cubic-bezier(0.2, 1.3, 0.4, 1) both; }
 .erpRow i { grid-row: span 2; font-size: calc(var(--u) * 1.3); font-style: normal; }
 .erpRow b { font-size: calc(var(--u) * 0.85); font-weight: 950; }
 .erpRow small { color: #5b5680; font-size: calc(var(--u) * 0.66); font-weight: 750; }
+.erpRow[data-compact] { padding: calc(var(--u) * 0.2) calc(var(--u) * 0.5); background: #f1f5fd; }
+.erpRow[data-compact] i { font-size: calc(var(--u) * 1.1); }
+.erpRow[data-tone='dev'] { background: #fdf2f8; }
+.erpRow[data-tone='dev'] small { color: #80465f; }
+.team { display: grid; grid-template-columns: 2.4em 1fr auto; align-items: center; gap: 0 calc(var(--u) * 0.4); font-size: calc(var(--u) * 0.8); animation: rowIn 380ms calc(var(--i) * 420ms + 300ms) ease-out both; }
+.team b { font-weight: 950; }
+.team i { height: calc(var(--u) * 0.6); border-radius: 999px; background: #e6ecf8; overflow: hidden; }
+.team i::after { display: block; width: var(--w); height: 100%; background: var(--build); content: ''; animation: growW 800ms calc(var(--i) * 420ms + 500ms) ease-out both; }
+.team em { font-style: normal; font-weight: 900; font-variant-numeric: tabular-nums; }
+.team small { grid-column: 1 / -1; overflow: hidden; color: #6a7790; font-size: calc(var(--u) * 0.64); font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.autoDocs { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 0.3); }
+.autoDoc { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 0.2); min-width: 0; padding: calc(var(--u) * 0.26) calc(var(--u) * 0.5); border-radius: calc(var(--u) * 0.5); background: #fdf2f8; font-size: calc(var(--u) * 0.78); animation: rowIn 380ms calc(var(--i) * 240ms + 300ms) ease-out both; }
+.autoDoc b { overflow: hidden; font-weight: 900; text-overflow: ellipsis; white-space: nowrap; }
+.autoDoc em { color: #be185d; font-style: normal; font-weight: 950; animation: moneyIn 420ms calc(var(--i) * 240ms + 800ms) cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .bigMoney { padding: calc(var(--u) * 0.3) 0; color: #b7791f; font-size: calc(var(--u) * 1.7); font-weight: 950; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; animation: moneyIn 700ms 200ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .rank { display: grid; grid-template-columns: 3.4em 1fr auto; align-items: center; gap: calc(var(--u) * 0.4); font-size: calc(var(--u) * 0.8); animation: rowIn 380ms calc(var(--i) * 160ms + 200ms) ease-out both; }
 .rank b { font-weight: 900; }
 .rank i { height: calc(var(--u) * 0.6); border-radius: 999px; background: #e6ecf8; overflow: hidden; }
 .rank i::after { display: block; width: var(--w); height: 100%; background: var(--build); content: ''; animation: growW 800ms calc(var(--i) * 160ms + 400ms) ease-out both; }
-.dataPanel[data-step='5'] .rank i::after { background: var(--erp); }
+.dataPanel[data-scene='erp'] .rank i::after { background: var(--erp); }
 .rank em { font-style: normal; font-weight: 900; font-variant-numeric: tabular-nums; }
 .year { position: relative; display: grid; grid-template-columns: 3.4em 1fr; gap: calc(var(--u) * 0.4); padding: calc(var(--u) * 0.4) calc(var(--u) * 0.5); overflow: hidden; border-radius: calc(var(--u) * 0.5); background: #f1f5fd; animation: rowIn 420ms calc(var(--i) * 500ms + 200ms) cubic-bezier(0.2, 1.3, 0.4, 1) both; }
 .year > b { font-size: calc(var(--u) * 0.85); font-weight: 950; }
@@ -325,10 +409,11 @@
 .year[data-last] { background: #fff7d6; }
 .year[data-last] em { color: #b7791f; }
 .year[data-last] > i { background: var(--invest); }
-.flow { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; gap: calc(var(--u) * 0.25); }
+.flow { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; gap: calc(var(--u) * 0.25); }
 .flow i { padding: calc(var(--u) * 0.3) calc(var(--u) * 0.7); border-radius: 999px; font-size: calc(var(--u) * 0.8); font-style: normal; font-weight: 950; animation: moneyIn 500ms calc(var(--n, 0) * 350ms + 200ms) cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .flow i[data-k='fee'] { --n: 0; background: #ffedd5; color: #c2410c; }
 .flow i[data-k='sub'] { --n: 0; background: #cffafe; color: #0e7490; }
+.flow i[data-k='ad'] { --n: 0; background: #ecfccb; color: #3f6212; }
 .flow i[data-k='hub'] { --n: 1; background: #17243b; color: #ffc83d; }
 .flow i[data-k='inv'] { --n: 2; background: var(--invest); color: #3b2a05; }
 .flow em { color: #8a97b0; font-size: calc(var(--u) * 0.9); font-style: normal; font-weight: 950; animation: fadeUp 300ms 600ms ease-out both; }
@@ -340,27 +425,25 @@
 .captionText { display: grid; gap: 2px; min-width: 0; animation: captionIn 480ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 .captionText strong { color: #fff; font-size: 17px; font-weight: 900; word-break: keep-all; }
 .captionText span { color: #aab8d4; font-size: 13px; word-break: keep-all; }
-.controls { display: flex; flex: none; align-items: center; gap: 10px; }
-.dots { display: flex; gap: 6px; }
-.dots button { position: relative; overflow: hidden; width: 24px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: #ffffff33; cursor: pointer; }
-.dots button[aria-pressed='true'] { background: #ffffff66; }
-.dots button i { position: absolute; inset: 0; background: var(--req); transform-origin: left; animation: progress var(--d) linear both; }
-.play { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 2px solid #ffffff55; border-radius: 50%; background: transparent; color: #fff; font-size: 13px; font-weight: 900; cursor: pointer; }
-.dots button:focus-visible, .play:focus-visible { outline: 2px solid var(--req); outline-offset: 2px; }
 @container (max-width: 560px) {
   .caption { flex-direction: column; align-items: flex-start; }
+  /* 장면마다 자막 줄 수가 달라도 아래 내용이 들썩이지 않게: 제목 2줄 + 설명 2줄 높이를 잡아 둔다 */
+  .captionText { align-content: start; min-height: 92px; }
 }
 
 .corp { display: flex; align-items: center; gap: calc(var(--u) * 0.5); animation: moneyIn 520ms 150ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
 .corp i { display: grid; place-items: center; width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2); border: 2px solid #d9343b; border-radius: 50%; color: #d9343b; font-size: calc(var(--u) * 0.62); font-style: normal; font-weight: 950; rotate: -12deg; }
 .corp b { font-size: calc(var(--u) * 1.15); font-weight: 950; }
+.equityBody { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: calc(var(--u) * 0.7); }
+.stage[data-layout='narrow'] .equityBody { grid-template-columns: minmax(0, 1fr); gap: calc(var(--u) * 0.4); }
 .equity { position: relative; display: grid; place-items: center; }
-.equityPie { width: calc(var(--u) * 8.5); height: calc(var(--u) * 8.5); rotate: -90deg; }
+.equityPie { width: calc(var(--u) * 7); height: calc(var(--u) * 7); rotate: -90deg; }
+.stage[data-layout='narrow'] .equityPie { width: calc(var(--u) * 8.5); height: calc(var(--u) * 8.5); }
 .equityPie circle { fill: none; stroke-width: 7; opacity: 0; animation: segIn 500ms calc(var(--i) * 380ms + 300ms) ease-out forwards; }
 .equityPie circle[data-tone='req'] { stroke: var(--req); }
 .equityPie circle[data-tone='rent'] { stroke: var(--rent); }
 .equityPie circle[data-tone='build'] { stroke: var(--build); }
-.equityPie circle[data-tone='ops'] { stroke: #9aa6bf; }
+.equityPie circle[data-tone='dev'] { stroke: var(--dev); }
 .equityCenter { position: absolute; display: grid; justify-items: center; line-height: 1.1; }
 .equityCenter b { font-size: calc(var(--u) * 1.2); font-weight: 950; }
 .equityCenter small { color: #6a7790; font-size: calc(var(--u) * 0.6); font-weight: 800; }
@@ -370,9 +453,10 @@
 .equityLegend [data-tone='req'] i { background: var(--req); }
 .equityLegend [data-tone='rent'] i { background: var(--rent); }
 .equityLegend [data-tone='build'] i { background: var(--build); }
-.equityLegend b { font-weight: 850; white-space: nowrap; }
+.equityLegend [data-tone='dev'] i { background: var(--dev); }
+.equityLegend b { overflow: hidden; font-weight: 850; text-overflow: ellipsis; white-space: nowrap; }
 .equityLegend em { font-style: normal; font-weight: 950; }
-.investors i[data-ops] { background: #eef1f6; color: #5a6475; }
+.investors i[data-dev] { background: #fce7f3; color: #9d174d; }
 @keyframes segIn { to { opacity: 1; } }
 @keyframes erpPop { from { opacity: 0; transform: scale(0.2); } to { opacity: 1; transform: none; } }
 @keyframes moneyIn { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
@@ -392,6 +476,14 @@
   86% { left: var(--x2); top: var(--y2); opacity: 1; scale: 1; }
   100% { left: var(--x2); top: var(--y2); opacity: 0; scale: 0.5; }
 }
+@keyframes travelBurst {
+  0% { left: var(--x1); top: var(--y1); opacity: 0; scale: 0.5; }
+  4% { opacity: 1; scale: 1; }
+  20% { left: var(--xm); top: var(--ym); }
+  36% { left: var(--x2); top: var(--y2); opacity: 1; scale: 1; }
+  40%, 100% { left: var(--x2); top: var(--y2); opacity: 0; scale: 0.5; }
+}
+@keyframes peerGlow { 0% { opacity: 0.3; } 5%, 36% { opacity: 1; } 42%, 100% { opacity: 0.3; } }
 @keyframes panelIn { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes stampIn { from { opacity: 0; transform: scale(2.4); } 70% { opacity: 1; transform: scale(0.9); } to { opacity: 1; transform: none; } }
 @keyframes rowIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
@@ -400,9 +492,53 @@
 @keyframes toHalfB { from { width: var(--b); } to { width: 46%; } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes captionIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* 휴대폰(좁은 화면)에서 글씨가 너무 작아지지 않도록 최소 크기 보장 */
+.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { top: calc(var(--u) * 1.5); left: calc(var(--u) * -1.7); }
+.stage[data-layout='narrow'] .reqSeal { width: max(26px, calc(var(--u) * 3)); height: max(26px, calc(var(--u) * 3)); white-space: nowrap; }
+.stage[data-layout='narrow'] .corp i { flex-shrink: 0; width: max(24px, calc(var(--u) * 2.2)); height: max(24px, calc(var(--u) * 2.2)); white-space: nowrap; }
+.stage[data-layout='narrow'] .groupLabel { font-size: max(11px, calc(var(--u) * 1)); }
+.stage[data-layout='narrow'] .node[data-auto] .nodeIcon::before { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .node[data-erp] .nodeIcon::after { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .investTag { font-size: max(10.5px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .investors i { font-size: max(10.5px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .node b { font-size: max(11px, calc(var(--u) * 0.72)); }
+.stage[data-layout='narrow'] .partner b { font-size: max(10px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .hubLabel { font-size: max(11.5px, calc(var(--u) * 0.95)); }
+.stage[data-layout='narrow'] .hubBadge { font-size: max(11px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet { font-size: max(11px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .packet[data-label] { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelHead b { font-size: max(11.5px, calc(var(--u) * 1.1)); }
+.stage[data-layout='narrow'] .panelHead em { font-size: max(10.5px, calc(var(--u) * 0.7)); }
+.stage[data-layout='narrow'] .kv { font-size: max(10.5px, calc(var(--u) * 0.82)); }
+.stage[data-layout='narrow'] .reqSeal { font-size: max(10px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote > span { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .quote[data-best] em::after { font-size: max(10px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .help small { font-size: max(10px, calc(var(--u) * 0.68)); }
+.stage[data-layout='narrow'] .help b { font-size: max(10.5px, calc(var(--u) * 0.88)); }
+.stage[data-layout='narrow'] .help em { font-size: max(10px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .share > span:first-child { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .panelFoot { font-size: max(10.5px, calc(var(--u) * 0.75)); }
+.stage[data-layout='narrow'] .erpRow b { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .erpRow small { font-size: max(10px, calc(var(--u) * 0.66)); }
+.stage[data-layout='narrow'] .team { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .team small { font-size: max(10px, calc(var(--u) * 0.64)); }
+.stage[data-layout='narrow'] .autoDoc { font-size: max(10.5px, calc(var(--u) * 0.78)); }
+.stage[data-layout='narrow'] .rank { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .year > b { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year em { font-size: max(10.5px, calc(var(--u) * 0.85)); }
+.stage[data-layout='narrow'] .year small { font-size: max(10px, calc(var(--u) * 0.65)); }
+.stage[data-layout='narrow'] .flow i { font-size: max(10.5px, calc(var(--u) * 0.8)); }
+.stage[data-layout='narrow'] .flow em { font-size: max(10.5px, calc(var(--u) * 0.9)); }
+.stage[data-layout='narrow'] .corp i { font-size: max(10px, calc(var(--u) * 0.62)); }
+.stage[data-layout='narrow'] .corp b { font-size: max(11.5px, calc(var(--u) * 1.15)); }
+.stage[data-layout='narrow'] .equityCenter small { font-size: max(10.5px, calc(var(--u) * 0.6)); }
+.stage[data-layout='narrow'] .equityLegend > span { font-size: max(10.5px, calc(var(--u) * 0.78)); }
 
 @media (prefers-reduced-motion: reduce) {
   .motion *, .motion *::before, .motion *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .packets { display: none; }
+  .stage[data-scene='crew'] .edges line[data-kind='buildPeer'], .stage[data-scene='material'] .edges line[data-kind='rentPeer'] { opacity: 0.9; }
 }
+
+.stage[data-layout='narrow'] .kv small { font-size: 10px; color: #685e48; }

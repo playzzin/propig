@@ -4,6 +4,7 @@ import Script from 'next/script';
 import { RouteProviders } from './RouteProviders';
 import { Toaster } from 'sonner';
 import { RouteAppLayout } from '@/components/RouteAppLayout';
+import { SITE_BRAND, SITE_ORIGIN, siteMetadata } from '@/lib/corpMetadata';
 import StyledComponentsRegistry from '@/lib/registry';
 
 const developmentCacheResetScript = `
@@ -52,14 +53,17 @@ const developmentCacheResetScript = `
 `;
 
 export const metadata: Metadata = {
-  title: 'propig',
-  description: '자기관리 대시보드와 목표 실행 워크스페이스',
+  metadataBase: new URL(SITE_ORIGIN),
+  ...siteMetadata(),
+  applicationName: SITE_BRAND,
   manifest: '/manifest.json',
+  appleWebApp: { title: SITE_BRAND },
 };
 
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
+  themeColor: '#0b1226',
 };
 
 export default function RootLayout({

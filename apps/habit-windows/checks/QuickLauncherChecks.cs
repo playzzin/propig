@@ -25,17 +25,27 @@ internal static partial class QuickLauncherChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--quick-launcher"]) Run();
+        else if (args is ["--program-library"]) RunLibrary();
+        else if (args is ["--duo"]) RunScenario("--duo-child", 90_000);
+        else if (args is ["--duo-child"]) Native(CheckDuo);
+        else if (args is ["--program-library-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, library: true));
         else if (args is ["--launcher-clipboard"]) RunClipboard();
         else if (args is ["--launcher-clipboard-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, clipboard: true));
         else if (args is ["--desktop-shortcut-drop"]) RunShortcutDrop();
         else if (args is ["--desktop-shortcut-drop-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, shortcuts: true));
-        else if (args is ["--launcher-knob"]) DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
+        else if (args is ["--launcher-wheel"]) RunScenario("--launcher-wheel-child", 90_000);
+        else if (args is ["--launcher-wheel-child"]) Native(CheckWheel);
+        else if (args is ["--launcher-knob"]) RunKnob();
         else if (args is ["--launcher-knob-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, knobOnly:true));
         else if (args is ["--quick-launcher-dock"]) RunDock();
         else if (args is ["--quick-launcher-skins"]) RunSkins();
         else if (args is ["--quick-launcher-layouts"]) RunLayouts();
-        else if (args is ["--quick-launcher-layouts-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, layouts: true));
-        else if (args is ["--quick-launcher-skins-child"]) DesktopLayerChecks.RunSta(() => RunChild(false, skins: true));
+        else if (args is ["--quick-launcher-profiles-child"]) Native(CheckProfiles);
+        else if (args is ["--quick-launcher-sizes-child"]) Native(CheckLauncherSizePresets);
+        else if (args is ["--quick-launcher-layouts-child"]) Native(CheckLayoutWindows);
+        else if (args is ["--quick-launcher-strips-child"]) Native(CheckCompactStrips);
+        else if (args is ["--quick-launcher-portraits-child"]) Native(root => { CheckSkinState(root); CheckSkinRendering(); });
+        else if (args is ["--quick-launcher-skins-child"]) Native(CheckSkinDock);
         else if (args is ["--quick-launcher-child"]) DesktopLayerChecks.RunSta(() => RunChild(false));
         else if (args is ["--quick-launcher-dock-child"]) DesktopLayerChecks.RunSta(() => RunChild(true));
         else return false;
@@ -47,24 +57,66 @@ internal static partial class QuickLauncherChecks
         DesktopLayerChecks.RunOnFixtureDesktop("--launcher-stability-child", 90_000);
         RunShortcutDrop();
         RunClipboard();
+        RunLibrary();
+        RunScenario("--duo-child", 90_000);
         DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-child");
         RunDock();
         RunSkins();
         RunLayouts();
     }
 
+    private static void RunLibrary() => DesktopLayerChecks.RunOnFixtureDesktop("--program-library-child", 90_000);
     private static void RunClipboard() => DesktopLayerChecks.RunOnFixtureDesktop("--launcher-clipboard-child", 90_000);
     private static void RunShortcutDrop() => DesktopLayerChecks.RunOnFixtureDesktop("--desktop-shortcut-drop-child", 90_000);
     private static void RunDock() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-dock-child");
 
-    private static void RunSkins() => DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-skins-child");
-    private static void RunLayouts()
+    private static void Native(Action<string> test) => DesktopLayerChecks.RunSta(() => RunChild(false, scenario: test));
+
+    // Independent scenarios should not share a process-wide deadline, cached
+    // portraits, an active window or the preceding scenario's saved preferences.
+    private static void RunScenario(string scenario, uint timeout)
     {
-        DesktopLayerChecks.RunOnFixtureDesktop("--quick-launcher-layouts-child", 90_000);
-        DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        DesktopLayerChecks.RunOnFixtureDesktop(scenario, timeout);
+        Console.WriteLine($"INFO {scenario} completed in {timer.ElapsedMilliseconds} ms.");
     }
 
-    private static void RunChild(bool dockOnly, bool skins = false, bool layouts = false, bool knobOnly = false, bool shortcuts = false, bool clipboard = false)
+    private static void RunSkins()
+    {
+        RunScenario("--quick-launcher-portraits-child", 45_000);
+        RunScenario("--quick-launcher-skins-child", 45_000);
+        Console.WriteLine("PASS launcher artwork: five bundled Geuttun poses, retired selections, native rendering, tint, group tiles and dock menus.");
+    }
+
+    private static void RunLayouts()
+    {
+        RunScenario("--quick-launcher-profiles-child", 90_000);
+        RunScenario("--quick-launcher-sizes-child", 90_000);
+        RunScenario("--quick-launcher-layouts-child", 90_000);
+        RunScenario("--quick-launcher-strips-child", 90_000);
+        RunScenario("--launcher-wheel-child", 90_000);
+        Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
+        RunKnob();
+    }
+
+    private static void RunKnob()
+    {
+        // The desktops are isolated, but parallel checkouts can contend for the same
+        // Windows hotkeys. Only serialize their registration and conflict checks.
+        using var exclusive = new Mutex(false, "Geuttun.Checks.LauncherKnob",
+            new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true });
+        try
+        {
+            if (!exclusive.WaitOne(TimeSpan.FromMinutes(3)))
+                throw new TimeoutException("Another launcher hotkey fixture did not finish.");
+        }
+        catch (AbandonedMutexException) { }
+        try { DesktopLayerChecks.RunOnFixtureDesktop("--launcher-knob-child", 90_000); }
+        finally { exclusive.ReleaseMutex(); }
+    }
+
+    private static void RunChild(bool dockOnly, bool knobOnly = false, bool shortcuts = false,
+        bool clipboard = false, bool library = false, Action<string>? scenario = null)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "The launcher window requires a private desktop.");
         var fixture = Directory.CreateTempSubdirectory("propig-quick-launcher-");
@@ -77,25 +129,21 @@ internal static partial class QuickLauncherChecks
                 Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
             });
             _ = new WidgetThemeResources(app);
-            if (clipboard) { CheckClipboard(fixture.FullName); return; }
+            if (library)
+            {
+                CheckProgramLibrary(fixture.FullName);
+                CheckRunDrag(fixture.FullName);
+                return;
+            }
+            if (clipboard)
+            {
+                CheckClipboard(fixture.FullName);
+                CheckNormalShortcuts(fixture.FullName);
+                return;
+            }
             if (shortcuts) { CheckShortcutDrops(fixture.FullName); return; }
             if (knobOnly) { CheckKnob(fixture.FullName); return; }
-            if (layouts)
-            {
-                CheckProfiles(fixture.FullName);
-                CheckLauncherSizePresets(fixture.FullName);
-                CheckLayoutWindows(fixture.FullName);
-                Console.WriteLine("PASS launcher profiles and layouts: v1 preservation, signed-out isolation, slots, shape hit testing, paging, settings and stale controls.");
-                return;
-            }
-            if (skins)
-            {
-                CheckSkinState(fixture.FullName);
-                CheckSkinRendering();
-                CheckSkinDock(fixture.FullName);
-                Console.WriteLine("PASS launcher artwork: five bundled Geuttun poses, retired selections, native rendering, tint, group tiles and dock menus.");
-                return;
-            }
+            if (scenario != null) { scenario(fixture.FullName); return; }
             var files = MakeFiles(fixture.FullName);
             if (dockOnly)
             {
@@ -390,6 +438,8 @@ internal static partial class QuickLauncherChecks
             QuickLauncherEntry.IsBundledKey(Path.Combine(AppContext.BaseDirectory, companion)) && QuickLauncherEntry.IsBundledKey(previous) &&
             !QuickLauncherEntry.IsBundledKey(companion) && !QuickLauncherEntry.IsBundledKey(Path.Combine(root, companion)),
             "Only an app key in this bundle or a matching previous preview routes internally.");
+        // A new deck now ships with a native launcher key. Remove it to isolate the older companion format.
+        store.SetKey(page, 0, null);
         store.SetKey(page, 16, key with { Action = "app", Target = appFixture });
         Check(store.Read().Version < 7, "The ordinary app-key format remains compatible with earlier XL readers.");
         // Model a previously installed app key after the old preview was removed. Create nothing in the preview folder.

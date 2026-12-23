@@ -14,12 +14,9 @@ assert.ok(process.env.CHROME_PATH, 'Set CHROME_PATH to an installed Chromium exe
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
 const results = [];
 
-async function switchMode(page, mobile, name, pathname, heading) {
-  await page.getByRole('button', { name: '로그인', exact: true }).click();
-  await page.getByRole('radio', { name: new RegExp(name) }).check();
-  const button = page.getByRole('button', { name: new RegExp(`로그인 없이 ${name} 둘러보기`) });
+// The static login and mode controls can be visible before their handlers attach.
+async function waitForHandler(page, button) {
   await button.waitFor({ state: 'visible' });
-  // Wait for the actual handler, not a fixed hydration/stabilization delay.
   const buttonHandle = await button.elementHandle();
   try {
     await page.waitForFunction((element) => {
@@ -27,6 +24,18 @@ async function switchMode(page, mobile, name, pathname, heading) {
       return props && typeof element[props]?.onClick === 'function';
     }, buttonHandle, { timeout: 15000 });
   } finally { await buttonHandle.dispose(); }
+}
+
+async function switchMode(page, mobile, label, pathname, heading) {
+  const login = page.getByRole('button', { name: '로그인', exact: true });
+  await waitForHandler(page, login);
+  await login.click();
+  const mode = page.getByRole('radio', { name: new RegExp(`^${label}(?:\\s|$)`) })
+    .and(page.locator(`input[name="login-site-mode"][value="${pathname.slice(1)}"]`));
+  await mode.check();
+  assert.ok(await mode.isChecked());
+  const button = page.getByRole('button', { name: new RegExp(`^로그인 없이 ${label} 둘러보기$`) });
+  await waitForHandler(page, button);
   await page.evaluate(({ pathname, heading }) => {
     window.__corpModeMeasurement = null;
     document.addEventListener('click', () => {
@@ -38,7 +47,15 @@ async function switchMode(page, mobile, name, pathname, heading) {
         if (matched && urlMs === undefined) urlMs = now - start;
         const main = document.querySelector('main#content-area');
         const h1 = main?.querySelector('h1');
-        const ready = matched && h1?.textContent === heading && main.getBoundingClientRect().height > 0;
+        // The shared header owns the route title. The lobby has its own illustrated heading.
+        const titleReady = pathname === '/corp'
+          ? document.querySelector('header .header-title-block h1')?.textContent === heading
+            && h1?.id === 'corp-home-title'
+            && h1.getAttribute('aria-label') === '어서 오세요, 그뚠엔터입니다'
+            && h1.textContent.replace(/\s/g, '') === '어서오세요,그뚠엔터입니다'
+            && main.querySelector('[data-open] a[href="/corp/company/product-introduction#product-catalog"]')
+          : h1?.textContent === heading;
+        const ready = matched && titleReady && main.getBoundingClientRect().height > 0;
         if (ready) {
           window.__corpModeMeasurement = { start, end: now, urlMs, readyMs: now - start };
         } else requestAnimationFrame(check);
@@ -88,17 +105,22 @@ try {
         await page.goto(`${baseUrl}/blog`, { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '블로그 작업 대시보드', exact: true }).waitFor();
         for (let run = 0; run <= warmRuns; run += 1) {
-          const measurement = await switchMode(page, mobile, '기업 관리', '/corp', '기업 사이트 홈');
+          const measurement = await switchMode(page, mobile, '그뚠엔터', '/corp', '그뚠엔터 홈');
           const result = { viewport: mobile ? 'mobile' : 'desktop', sample: sample + 1, cache: run === 0 ? 'cold' : 'warm', ...measurement };
           results.push(result);
           console.log(JSON.stringify(result));
           const main = page.locator('main#content-area');
           assert.ok(await main.locator('a[href="/corp/company/introduction"]').count(), 'public company content must survive');
           // Scroll the existing owner and verify the final content remains reachable.
-          assert.ok(await main.evaluate((element) => {
-            element.scrollTop = element.scrollHeight;
-            return Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2;
-          }), 'home scroll owner must reach its endpoint');
+          await main.evaluate(element => { element.scrollTop = element.scrollHeight; });
+          // A smooth scroll reaches the same endpoint over several frames, after the timing sample.
+          await page.waitForFunction(() => {
+            const element = document.querySelector('main#content-area');
+            return element && Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2;
+          }, null, { timeout: 5_000 });
+          assert.ok(await main.evaluate(element =>
+            Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2
+          ), 'home scroll owner must reach its endpoint');
           if (run < warmRuns) await switchMode(page, mobile, '블로그', '/blog', '블로그 작업 대시보드');
         }
         assert.deepEqual(errors, [], 'browser runtime errors');

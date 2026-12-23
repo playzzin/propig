@@ -4,22 +4,26 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
-    private readonly record struct WidgetGeometry(Rect Bounds, WidgetMonitorAnchor? Monitor)
+    private readonly record struct WidgetGeometry(Rect Bounds, WidgetMonitorAnchor? Monitor, double? LauncherZoom = null)
     {
         internal static WidgetGeometry? Read(ProPigWindow window)
         {
+            if (window.ShowingLauncherRecovery) return null;
             if (window.SurfaceName == WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label && DeckView(window)?.InspectorHome is { } home)
                 return new(home.Bounds, home.Monitor);
             var bounds = window.WidgetBounds;
             return bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
                 !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) ||
-                bounds.Width <= 0 || bounds.Height <= 0 ? null : new(bounds, window.CaptureMonitorAnchor(bounds));
+                bounds.Width <= 0 || bounds.Height <= 0 ? null : new(bounds, window.CaptureMonitorAnchor(bounds), window.LauncherZoom);
         }
     }
 
-    private sealed class TrackedPlacement(string id)
+    private sealed class TrackedPlacement(string id, bool followDisplay)
     {
         internal string Id { get; } = id;
+        internal bool FollowDisplay { get; } = followDisplay;
+        internal bool WaitingForDisplay;
+        internal bool ResumeQueued;
         internal WidgetGeometry? Observed;
         internal WidgetGeometry? BeforeEdit;
         internal Rect OriginalWork;
@@ -28,21 +32,108 @@ internal sealed partial class HabitApp
 
     private readonly Dictionary<ProPigWindow, TrackedPlacement> trackedPlacements = [];
     private bool editingLayout;
+    private bool displaySettling;
+    private IReadOnlyList<WidgetMonitor>? knownWidgetDisplays;
+
+    private WidgetGeometry IdentifyDisplay(WidgetGeometry geometry)
+    {
+        if (geometry.Monitor is not { IsValid: true, StableId: null } anchor) return geometry;
+        knownWidgetDisplays ??= ProPigWindow.WidgetMonitors(identifyDisplays: true);
+        return anchor.Match(knownWidgetDisplays)?.StableId is { } id
+            ? geometry with { Monitor = anchor with { StableId = id } } : geometry;
+    }
 
     private void QueueBounds(TrackedPlacement placement, WidgetGeometry geometry)
     {
-        changedBounds[placement.Id] = (geometry.Bounds, geometry.Monitor);
+        placement.WaitingForDisplay = false;
+        if (placement.FollowDisplay) geometry = IdentifyDisplay(geometry);
+        changedBounds[placement.Id] = geometry;
         changedSizes.Remove(placement.Id);
     }
 
-    private bool RememberBounds(ProPigWindow window)
+    private bool RememberBounds(ProPigWindow window, bool userMove = false)
     {
-        if (applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
-            WidgetGeometry.Read(window) is not { } geometry || placement.Observed == geometry) return false;
+        if (activeDeckPlacement?.Holds(window) == true || applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
+            WidgetGeometry.Read(window) is not { } geometry) return false;
+        if (placement.FollowDisplay && !editingLayout)
+        {
+            if (userMove)
+            {
+                placement.WaitingForDisplay = false;
+                knownWidgetDisplays = null;
+            }
+            else if (displaySettling || placement.WaitingForDisplay) return false;
+            else if (placement.Observed?.Monitor is { IsValid: true } home &&
+                (home.Device != geometry.Monitor?.Device || home.StableId != null))
+            {
+                // Location can precede WM_DISPLAYCHANGE. A KVM may even reuse the
+                // original DISPLAY number. Cache same-screen checks while dragging.
+                if (home.Device != geometry.Monitor?.Device) knownWidgetDisplays = null;
+                knownWidgetDisplays ??= ProPigWindow.WidgetMonitors(identifyDisplays: true);
+                if (home.WaitingForHome(geometry.Monitor?.Device, knownWidgetDisplays))
+                {
+                    placement.WaitingForDisplay = true;
+                    return false;
+                }
+            }
+            geometry = IdentifyDisplay(geometry);
+        }
+        if (placement.Observed == geometry) return false;
         placement.Observed = geometry;
         if (editingLayout) return false;
         QueueBounds(placement, geometry);
         return true;
+    }
+
+    private void ResumeWaitingPlacement(ProPigWindow window, TrackedPlacement track)
+    {
+        if (!track.WaitingForDisplay || track.ResumeQueued || displaySettling || exiting) return;
+        track.ResumeQueued = true;
+        _ = window.Dispatcher.InvokeAsync(() =>
+        {
+            track.ResumeQueued = false;
+            if (!track.WaitingForDisplay || displaySettling || workspaceSuspended || exiting ||
+                !window.IsVisible || window.WindowState == WindowState.Minimized || window.IsDeckFullscreen ||
+                !trackedPlacements.ContainsKey(window)) return;
+            try { RestoreConnectedWidgets(window); }
+            catch (Exception error) when (WorkspaceRestore.Recoverable(error))
+            {
+                System.Diagnostics.Trace.TraceWarning("Deferred display restore failed ({0}).", error.GetType().Name);
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private bool RestoreConnectedWidgets(ProPigWindow? resumed = null)
+    {
+        displaySettling = false;
+        knownWidgetDisplays = null;
+        if (editingLayout || applyingSavedLayout || suspendingWidgets || !SessionRestored) return true;
+        bool settled = true;
+        foreach (var (window, track) in trackedPlacements.ToArray())
+        {
+            if (resumed != null && window != resumed) continue;
+            if (!track.FollowDisplay || !window.IsLoaded || HoldsSummonPlacement(window) ||
+                activeDeckPlacement?.Holds(window) == true || track.Observed is not { Monitor: { IsValid: true } home } saved)
+                continue;
+            knownWidgetDisplays ??= ProPigWindow.WidgetMonitors(identifyDisplays: true);
+            var display = home.Match(knownWidgetDisplays);
+            if (display == null || home.StableId is { Length: 32 } && display.StableId == null)
+            {
+                track.WaitingForDisplay = true;
+                settled = false;
+                continue;
+            }
+            if (!track.WaitingForDisplay && display.Device == home.Device && ProPigWindow.GetMonitor(window) == display.Handle)
+                continue;
+            track.WaitingForDisplay = true;
+            if (!window.IsVisible || window.WindowState == WindowState.Minimized || window.IsDeckFullscreen) continue;
+            var anchor = home with { Device = display.Device, StableId = display.StableId ?? home.StableId };
+            window.RestoreWidgetGeometry(saved.Bounds, anchor, Rect.Empty, window.WidgetWasMaximized, saved.LauncherZoom);
+            if (ProPigWindow.GetMonitor(window) != display.Handle) { settled = false; continue; }
+            track.WaitingForDisplay = false;
+            if (RememberBounds(window, userMove: true)) SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
+        }
+        return settled;
     }
 
     private void BeginLayoutEdit()
@@ -78,7 +169,8 @@ internal sealed partial class HabitApp
                 if (!commit)
                 {
                     var minimized = window.WindowState == WindowState.Minimized;
-                    save = window.RestoreWidgetGeometry(original.Bounds, original.Monitor, placement.OriginalWork, placement.WasMaximized);
+                    save = window.RestoreWidgetGeometry(original.Bounds, original.Monitor, placement.OriginalWork,
+                        placement.WasMaximized, original.LauncherZoom);
                     if (minimized) window.WindowState = WindowState.Minimized;
                 }
                 if (save && WidgetGeometry.Read(window) is { } final && final != original)
@@ -95,6 +187,7 @@ internal sealed partial class HabitApp
 
     private void ApplyWidgetPreset(bool monitoring)
     {
+        if (catalog.Compact) return;
         if (editingLayout || !SessionRestored || exiting) return;
         if (groupHiddenWidgets.Count != 0)
         {

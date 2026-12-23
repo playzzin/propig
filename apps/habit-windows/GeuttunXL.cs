@@ -5,17 +5,16 @@ internal sealed class GeuttunXL : GeuttunDeckModel
     internal static readonly GeuttunXL Model = new();
     private GeuttunXL() : base("xl.json", columns: 8, rows: 4) { }
 
-    internal override GeuttunDeckState Defaults() => new(1, "home",
+    internal override GeuttunDeckState Defaults() => new(GeuttunDeckStore.NativeLauncherVersion, "home",
     [
         new("home", "홈", new()
         {
-            [0] = Widget("clock", "#164A42", "clock"), [1] = Widget("system", "#23445B", "chart"),
-            [2] = Widget("memo-workspace", "#51412C", "note"), [3] = Widget("todo-planner", "#403A5B", "star"),
-            [4] = Widget("habit-daily", "#314C50", "grid"), [31] = Next,
+            [0] = Widget("quick-launcher", "#225248", "app"), [31] = Next,
         }),
         new("tools", "도구", new()
         {
-            [0] = Widget("usage", "#403A5B", "chart"), [1] = Widget("market", "#23445B", "globe"), [31] = Previous,
+            [0] = new("탐색기", "hotkey", "Win+E", "#23445B", "folder"),
+            [1] = new("화면 캡처", "hotkey", "Win+Shift+S", "#51412C", "grid"), [31] = Previous,
         }),
-    ]);
+    ]) { ActiveProfileId = "default", Profiles = [new("default", "기본 프로필")] };
 }

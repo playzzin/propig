@@ -118,7 +118,7 @@ internal static class GeuttunDeckBackgroundChecks
         var root = Directory.CreateTempSubdirectory("xl-background-");
         try
         {
-            var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
+            var store = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
             var pageId = store.AddPage("배경 검사").ActivePageId;
             var bright = new GeuttunDeckKey("어두운 키", "widget", "memo", "#606060", "note");
             var light = new GeuttunDeckKey("밝은 키", "widget", "clock", "#FFFFFF", "clock");
@@ -160,7 +160,7 @@ internal static class GeuttunDeckBackgroundChecks
                 "Undo removes a background that was added and the file returns to its previous version.");
             store.ApplyHistory(redo: true, cleared);
             var saved = File.ReadAllText(store.FilePath);
-            Check(new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL).Read().Pages.Single(p => p.Id == pageId).Background == background,
+            Check(new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog).Read().Pages.Single(p => p.Id == pageId).Background == background,
                 "The background survives a reopen.");
             var portable = Path.Combine(root.FullName, "background.geuttun-xl.json");
             GeuttunDeckTransfer.Write(portable, store, () => true);
@@ -173,7 +173,7 @@ internal static class GeuttunDeckBackgroundChecks
             File.WriteAllText(store.FilePath, saved.Replace("\"/9j/", "\"AAAA"));
             try
             {
-                new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL).Read();
+                new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog).Read();
                 Check(false, "A damaged background must not be loaded.");
             }
             catch (InvalidDataException) { }

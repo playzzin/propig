@@ -5,9 +5,28 @@ using System.Windows;
 
 namespace ProPig.Habits;
 
-internal sealed record WidgetMonitorAnchor(string? Device, double? X, double? Y)
+internal sealed record WidgetMonitorAnchor(string? Device, double? X, double? Y,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StableId = null)
 {
     internal bool IsValid => !string.IsNullOrEmpty(Device) && X is double x && double.IsFinite(x) && Y is double y && double.IsFinite(y);
+
+    internal WidgetMonitor? Match(IReadOnlyList<WidgetMonitor> screens)
+    {
+        // Windows can reuse the same DISPLAY number for a different panel after a KVM switch.
+        if (StableId is { Length: 32 } id && id.All(char.IsAsciiHexDigit) && screens.Any(s => s.StableId != null))
+            return screens.FirstOrDefault(s => string.Equals(s.StableId, id, StringComparison.OrdinalIgnoreCase));
+        return screens.FirstOrDefault(s => s.Device == Device);
+    }
+
+    internal bool WaitingForHome(string? observedDevice, IReadOnlyList<WidgetMonitor> screens)
+    {
+        var home = Match(screens);
+        // Some USB docks expose the DISPLAY number before the interface ID.
+        // Keep the last identified display while that scan is incomplete.
+        if (home == null || StableId is { Length: 32 } && home.StableId == null) return true;
+        // A restored window may already be on its original panel under the new name.
+        return home.Device != Device && home.Device != observedDevice;
+    }
 }
 
 internal sealed record WidgetMonitor(nint Handle, string Device, Rect Pixels, Rect WorkPixels, double Scale, bool Primary,
@@ -19,7 +38,7 @@ internal sealed record WidgetMonitor(nint Handle, string Device, Rect Pixels, Re
     {
         if (placement.MonitorAnchor is { IsValid: true } anchor)
         {
-            var target = monitors.FirstOrDefault(monitor => monitor.Device == anchor.Device);
+            var target = anchor.Match(monitors);
             if (target == null) return null;
             var work = target.Work;
             return (target, new Point(work.Left + anchor.X!.Value, work.Top + anchor.Y!.Value));

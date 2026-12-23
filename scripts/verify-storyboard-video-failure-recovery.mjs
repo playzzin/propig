@@ -35,10 +35,10 @@ const recoverySource = await readFile(
   "src/lib/storyboard-video-recovery.ts",
   "utf8",
 );
-const sceneEditorSource = await readFile(
+const sceneEditorSource = (await readFile(
   "src/components/image-generator/StoryboardSceneProductionEditor.tsx",
   "utf8",
-);
+)).replaceAll("\r\n", "\n");
 const videoStudioServiceSource = await readFile(
   "src/services/videoStudioService.ts",
   "utf8",

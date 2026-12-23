@@ -22,6 +22,23 @@ internal static class XLStartScreenChecks
     internal static bool TryRun(string[] args)
     {
         if (args is ["--xl-start-screen"]) { Run(); return true; }
+        if (args is ["--deck-activation"]) { Run(activationOnly: true); return true; }
+        if (args is ["--deck-edge" or "--deck-launcher-only"])
+        {
+            string scenario = args[0] == "--deck-edge" ? "edge" : "pair";
+            var profile = Directory.CreateTempSubdirectory(Prefix);
+            try
+            {
+                var root = profile.FullName;
+                File.WriteAllText(Path.Combine(root, Marker), profile.Name);
+                File.WriteAllText(Path.Combine(root,"widget.json"), """{"DesktopShortcutCreated":true}""");
+                try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen {scenario} \"{root}\"",60_000); }
+                catch (Exception error) when (File.Exists(Path.Combine(root,".failure")))
+                { throw new InvalidOperationException(File.ReadAllText(Path.Combine(root,".failure")), error); }
+            }
+            finally { profile.Delete(true); }
+            return true;
+        }
         if (args is not ["--xl-start-screen", var phase, var path]) return false;
         var directory = new DirectoryInfo(Path.GetFullPath(path));
         if (!DesktopLayerChecks.OnFixtureDesktop() || !string.Equals(directory.Parent?.FullName,
@@ -41,18 +58,19 @@ internal static class XLStartScreenChecks
         return true;
     }
 
-    internal static void Run()
+    internal static void Run(bool activationOnly = false)
     {
         bool Route(string[] args, bool automatic, string? expected) => PcWidgetWindows.LaunchTarget(args, automatic) == expected;
         if (!Route([],false,PcWidgetWindows.StartScreen) || !Route([],true,null) || !Route(["--startup-widgets"],true,null) ||
-            !Route(["propig-widgets:main"],false,"main") || !Route(["propig-widgets:calendar"],false,"calendar") ||
-            !Route(["propig-widgets:settings/calendar"],false,"settings/calendar") || !Route(["propig-widgets:mirabox-n4"],false,null) ||
+            !Route(["propig-widgets:main"],false,"main") || !Route(["propig-widgets:calendar"],false,null) ||
+            !Route(["propig-widgets:settings/calendar"],false,null) || !Route(["propig-widgets:mirabox-n4"],false,null) ||
             !Route(["--unknown"],false,"main")) throw new InvalidOperationException("Bare starts and explicit activation routes must stay distinct.");
         foreach (var value in new[]{"{}", """{"StartScreen":false}""", """{"StartScreen":"future"}""", """{"StartScreen":["main"]}"""})
             if (JsonSerializer.Deserialize<Choices>(value)!.StartInManager) throw new InvalidOperationException("Legacy or unknown preferences should open XL.");
-        foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"],
+        foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"], ["activation"], ["deck-first"], ["launcher-first"],
                     ["delayed-account"], ["delayed-success"], ["delayed-revoked"], ["delayed-close"], ["delayed-hot"], ["summon"] })
         {
+            if (activationOnly && phases[0] is not ("activation" or "deck-first" or "launcher-first" or "delayed-close")) continue;
             var profile = Directory.CreateTempSubdirectory(Prefix);
             try
             {
@@ -64,7 +82,7 @@ internal static class XLStartScreenChecks
                 {
                     var xl = l.Placement("geuttun-xl");
                     xl.Width = 843; xl.Height = 429;
-                    if (phases[0] == "auto") WidgetEntry.ForSurface(DesktopSurface.Calendar).SetOpen(l,null,true);
+                    if (phases[0] == "auto") WidgetEntry.QuickLauncher.SetOpen(l,null,true);
                 });
                 var stores = new[] {new GeuttunDeckStore(root,null,GeuttunDeckKind.XL),new GeuttunDeckStore(root,Uid,GeuttunDeckKind.XL)};
                 foreach (var (store,title) in stores.Zip(new[]{GuestKey,AccountKey}))
@@ -119,7 +137,7 @@ internal static partial class WidgetSessionChecks
                 return gate.Task.WaitAsync(cancel);
             }, firebaseEndpoints: new(local, "projects/demo-xl-start/databases/pppp", local, local, "unused", local));
         Rect? expectedBounds = null;
-        if (phase is "manual" or "summon")
+        if (phase is "manual" or "summon" or "edge")
         {
             var monitor = ProPigWindow.WidgetMonitors().First(m => m.Primary);
             var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
@@ -133,21 +151,24 @@ internal static partial class WidgetSessionChecks
                 position.MonitorAnchor = new(monitor.Device, bounds.Left-monitor.Work.Left, bounds.Top-monitor.Work.Top);
             });
         }
+        if (phase == "pair") SeedDesktopPair(directory);
         var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
-        var automatic = phase is "auto" or "delayed-hot";
-        var args = phase switch { "explicit" => new[]{"propig-widgets:clock"}, "settings" => ["propig-widgets:settings/clock"],
+        var automatic = phase is "auto" or "delayed-hot" or "pair";
+        var args = phase switch { "explicit" or "launcher-first" => new[]{"propig-widgets:quick-launcher"}, "settings" => ["propig-widgets:settings/quick-launcher"],
             _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
         controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
+        if (phase == "launcher-first") controller.QueueStartupPanel(PcWidgetWindows.StartScreen);
+        if (phase == "deck-first") controller.QueueStartupPanel(WidgetEntry.QuickLauncher.Id);
         controller.Attach(app,automatic);
         int mainShows = 0;
         app.MainWindow.IsVisibleChanged += (_,_)=>{ if(app.MainWindow.IsVisible) mainShows++; };
         using var receiver = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name);
         Check(receiver.Primary,"The fixture must be the primary process in its isolated scope.");
-        receiver.Listen(app.Dispatcher,id=>{ forwards++; controller.ActivatePanel(id); });
+        receiver.Listen(app.Dispatcher,id=>{ forwards++; controller.ActivatePanel(id); }, controller.WindowRequests);
         Exception? failure = null;
         app.Startup += (_,_)=>app.Dispatcher.InvokeAsync(async () =>
         {
-            try { await Exercise(); Check(webSessions == 0,"XL and calendar startup cannot require a web session."); }
+            try { await Exercise(); Check(webSessions == 0,"XL and launcher startup cannot require a web session."); }
             catch(Exception error) { failure = error; }
             finally { gate.TrySetCanceled(); app.Shutdown(); }
         },DispatcherPriority.ApplicationIdle);
@@ -155,8 +176,7 @@ internal static partial class WidgetSessionChecks
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
 
         ProPigWindow? XL() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label);
-        // The standalone calendar is retired; its saved window and links open the combined clock.
-        bool Calendar() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.Clock).Label && w.IsVisible);
+        bool Launcher() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName==WidgetEntry.QuickLauncher.Label && w.IsVisible);
         bool OpenFor(string? owner) => WidgetEntry.ToRestore(new WidgetLayoutStore(directory,null).ReadOrUpdate(),owner).Any(e=>e.Id=="geuttun-xl");
         ComboBox Preference() { app.MainWindow.UpdateLayout(); return Visuals<ComboBox>(app.MainWindow).Single(c=>AutomationProperties.GetName(c)=="앱 시작 화면"); }
         bool HasKey(ProPigWindow? window,string title) => window is { IsVisible:true } &&
@@ -226,6 +246,38 @@ internal static partial class WidgetSessionChecks
                 Check(ReferenceEquals(xl,XL()) && xl.IsVisible && !xl.Topmost && Near(Dips(xl),home),"Esc must return the XL to its saved placement.");
             }
             var middle = ((int)(work.Left + work.Width/2), (int)(work.Top + work.Height/2));
+            controller.ToggleXLSummon(middle, true);
+            Check(xl.CurrentDeck?.VisibleShelf == true && xl.Topmost, "Summon images directly.");
+            controller.ToggleXLSummon(middle, false);
+            Check(ReferenceEquals(xl,XL()) && xl.CurrentDeck?.VisibleShelf == false, "Switch to clipboard in the same visit.");
+            Escape(xl);
+            Check(xl.CurrentDeck?.VisibleShelf == null && !xl.Topmost && Near(Dips(xl),home) && Saved()==saved,
+                "Shelf summons restore the keys and never persist the pointer location.");
+            xl.CurrentDeck!.VisitShelf(false);
+            controller.ToggleXLSummon(middle, true);
+            Escape(xl);
+            Check(xl.CurrentDeck.VisibleShelf == false && Near(Dips(xl),home), "Return to the prior shelf after a visit.");
+            xl.CurrentDeck.VisitShelf(null);
+            xl.ApplyPresentation(new DesktopWidgetPlacement { Window = new(LockPosition: true) });
+            var locked = Dips(xl);
+            foreach (var previous in new bool?[] { false, true, null })
+            {
+                xl.CurrentDeck.VisitShelf(previous);
+                bool target = previous != true;
+                controller.ToggleXLSummon(middle, target);
+                Check(xl.CurrentDeck.VisibleShelf == target && Near(Dips(xl), locked) && xl.IsLayoutLocked,
+                    "A locked visit shows its destination in place.");
+                if (previous == null)
+                {
+                    controller.ToggleXLSummon(middle, !target);
+                    Check(xl.CurrentDeck.VisibleShelf == !target, "A locked visit can switch shelves.");
+                }
+                Check(GeuttunDeckInspectorChecks.SendKey(xl.CurrentDeck, System.Windows.Input.Key.Escape),
+                    "The shelf handles Esc.");
+                Check(xl.CurrentDeck.VisibleShelf == previous && Near(Dips(xl), locked) && xl.IsLayoutLocked && Saved()==saved,
+                    "Esc must restore the previous locked shelf or key page without moving the window.");
+            }
+            xl.ApplyPresentation(new DesktopWidgetPlacement { Window = new(LockPosition: false) });
             controller.ToggleWidgetVisibility();
             Check(!xl.IsVisible,"The group hide shortcut must hide the XL fixture.");
             controller.ToggleXLSummon(middle);
@@ -234,13 +286,13 @@ internal static partial class WidgetSessionChecks
             Check(!xl.IsVisible,"Ending the visit must hide the XL again.");
             controller.ToggleWidgetVisibility();
             Check(xl.IsVisible && Near(Dips(xl),home),"Showing hidden widgets must bring the XL back to its saved placement.");
-            controller.ActivatePanel("calendar");
-            await WaitFor(()=>Calendar(),"The fixture needs a second widget in the hidden group.");
+            controller.ActivatePanel("quick-launcher");
+            await WaitFor(()=>Launcher(),"The fixture needs a second widget in the hidden group.");
             controller.ToggleWidgetVisibility();
-            Check(!xl.IsVisible && !Calendar(),"Both widgets must be group-hidden.");
+            Check(!xl.IsVisible && !Launcher(),"Both widgets must be group-hidden.");
             controller.ToggleXLSummon(middle);
             controller.ToggleWidgetVisibility();
-            Check(Calendar(),"Show All during a visit must show the other hidden widgets.");
+            Check(Launcher(),"Show All during a visit must show the other hidden widgets.");
             Escape(xl);
             Check(xl.IsVisible && Near(Dips(xl),home),"Show All during a visit must leave the XL shown at home afterwards.");
             xl.WindowState = WindowState.Maximized;
@@ -266,16 +318,20 @@ internal static partial class WidgetSessionChecks
             Check(XL()==null && !OpenFor(null),"Ending a visit to a closed XL must close it again without changing the saved list.");
             await Task.Delay(700);
             Check(Saved()==saved,"Opening and closing a summoned XL must preserve its saved placement.");
+            controller.ToggleXLSummon(middle, false);
+            await WaitFor(() => XL()?.CurrentDeck?.VisibleShelf == false, "Direct clipboard visit from a closed XL.");
+            Escape(XL()!);
+            Check(XL()==null && !OpenFor(null), "Clipboard summons must not reopen a previously closed deck on startup.");
 
             controller.ToggleXLSummon(middle);
             Check(XL() is {IsVisible:true} && !OpenFor(null),"A second visit to the closed XL must again be temporary.");
             var editingVisit = Visuals<GeuttunDeckView>(XL()!).Single();
             editingVisit.OpenEditor();
-            Check(editingVisit.IsEditing, "호출된 XL에서 오른쪽 편집 패널을 엽니다.");
+            Check(editingVisit.IsEditing, "호출된 그뚠뎃에서 오른쪽 편집 패널을 엽니다.");
             await SendManual();
             var kept = XL();
             Check(kept is {IsVisible:true} && !kept.Topmost && OpenFor(null) && editingVisit.IsEditing,
-                "편집 중 다시 실행하면 같은 XL과 편집 상태를 유지합니다.");
+                "편집 중 다시 실행하면 같은 그뚠뎃과 편집 상태를 유지합니다.");
             ClickButton((Button)editingVisit.FindName("Edit"));
             Check(kept != null && Near(Dips(kept), home), "편집 완료 후 호출 위치 대신 저장한 창 위치와 크기로 복원합니다.");
             Escape(kept!);
@@ -309,7 +365,12 @@ internal static partial class WidgetSessionChecks
                     "Before refresh, the native XL window must explain its status without binding keys or committing a speculative open.");
                 await SendManual();
                 Check(!controller.SessionRestored && ReferenceEquals(early,XL()),"Repeated activation during refresh must reuse the status window.");
-                if(phase=="delayed-close") { early.RequestClose(); Check(XL()==null,"A pending XL must be closable."); }
+                if (phase == "delayed-close")
+                {
+                    controller.ActivatePanel("geuttun-xl");
+                    early.RequestClose();
+                    Check(XL() == null, "A pending XL must be closable.");
+                }
                 if(phase=="delayed-success") gate.SetResult(new(HttpStatusCode.OK)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new
@@ -347,13 +408,121 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             await WaitFor(()=>controller.SessionRestored,"Guest restore did not finish.");
+            if (phase is "deck-first" or "launcher-first")
+            {
+                Check(XL()?.CurrentDeck != null && Launcher() && mainShows == 0,
+                    "Launching both entry points must keep both windows without showing the manager. Order " + phase);
+                return;
+            }
+            if (phase == "activation")
+            {
+                using (var cold = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name + "-cold"))
+                {
+                    using var sender = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name + "-cold");
+                    Check(cold.Primary && !sender.Primary, "The two entry points must elect a single cold-start owner.");
+                    List<string> opened = [];
+                    await Task.Run(() =>
+                    {
+                        sender.Forward(PcWidgetWindows.StartScreen);
+                        sender.Forward("geuttun-xl/page/next");
+                        sender.Forward(WidgetEntry.QuickLauncher.Id);
+                    });
+                    cold.Listen(app.Dispatcher, opened.Add, new PcWidgetWindows.OpenRequests());
+                    await WaitFor(() => opened.Count >= 2, "Both entry points must survive a slow UI start.");
+                    Check(opened.SequenceEqual([PcWidgetWindows.StartScreen, WidgetEntry.QuickLauncher.Id]),
+                        "Do not replay a hardware request issued before the windows were ready.");
+                    Console.WriteLine("PASS cold activation accepts the deck and launcher before UI startup without replaying a device key.");
+                }
+                var inbox = controller.WindowRequests;
+                void Queue(string id) => inbox.Post(app.Dispatcher, controller.ActivatePanel, id);
+                async Task Drain() => await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                ProPigWindow Dock() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == WidgetEntry.QuickLauncher.Label);
+                await WaitFor(() => XL()?.CurrentDeck != null, "Deck must be ready before a close.");
+                Queue(PcWidgetWindows.StartScreen);
+                Queue("geuttun-xl");
+                Queue("mirabox");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                XL()!.RequestClose();
+                await Drain();
+                Check(XL() == null && Launcher(), "A queued open resurrected the closed deck or lost the other launch.");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                Queue(PcWidgetWindows.StartScreen);
+                Dock().RequestClose();
+                await Drain();
+                Check(!Launcher() && XL()?.CurrentDeck != null, "A stale launcher request survived close or a new app request was dropped.");
+                Queue(WidgetEntry.QuickLauncher.Id);
+                await Drain();
+                Check(Launcher(), "A fresh launch must work immediately.");
+                // The native window can disappear well before WPF finishes cleanup.
+                // A launch from this point on should reopen it, even if a pre-close
+                // activation is still in the dispatcher queue.
+                async Task ReopenWhileClosing(ProPigWindow window, string id, Func<ProPigWindow?> find)
+                {
+                    bool queued = false;
+                    window.IsVisibleChanged += (_, _) =>
+                    {
+                        if (window.IsVisible || queued) return;
+                        queued = true;
+                        Queue(id);
+                    };
+                    Queue(id);
+                    window.RequestClose();
+                    await Drain();
+                    Check(queued && find() is { IsVisible: true } next && !ReferenceEquals(window, next),
+                        $"A new {id} launch after the old window disappeared must survive cleanup.");
+                }
+                await ReopenWhileClosing(Dock(), WidgetEntry.QuickLauncher.Id, () => Launcher() ? Dock() : null);
+                await ReopenWhileClosing(XL()!, PcWidgetWindows.StartScreen, XL);
+
+                var kept = Dock();
+                var pending = new List<string>();
+                void Cancel(object? sender, System.ComponentModel.CancelEventArgs args) => args.Cancel = true;
+                kept.Closing += Cancel;
+                inbox.Post(app.Dispatcher, pending.Add, WidgetEntry.QuickLauncher.Id);
+                kept.RequestClose();
+                kept.Closing -= Cancel;
+                await Drain();
+                Check(ReferenceEquals(kept, Dock()) && kept.IsVisible &&
+                    pending.SequenceEqual([WidgetEntry.QuickLauncher.Id]),
+                    "A cancelled close cannot invalidate a pending launch.");
+                Console.WriteLine("PASS fresh deck and launcher opens during teardown, and cancelled close preserves queued requests.");
+                var deck = XL();
+                var dock = Dock();
+                for (int i = 0; i < 20; i++) { Queue(PcWidgetWindows.StartScreen); Queue(WidgetEntry.QuickLauncher.Id); }
+                await Drain();
+                Check(ReferenceEquals(deck, XL()) && ReferenceEquals(dock, Dock()), "Repeated launches replaced existing windows.");
+                List<string> delivered = [];
+                var separate = new PcWidgetWindows.OpenRequests();
+                void Record(string id) => separate.Post(app.Dispatcher, delivered.Add, id);
+                Record(PcWidgetWindows.StartScreen);
+                Record("geuttun-xl/page/next");
+                Record("main");
+                Record("settings/quick-launcher");
+                Record("geuttun-xl");
+                Record(WidgetEntry.QuickLauncher.Id);
+                separate.Dismiss(DesktopSurface.GeuttunXL, startInManager: true);
+                separate.Dismiss(DesktopSurface.QuickLauncher);
+                Record("geuttun-xl");
+                await Drain();
+                Check(delivered.SequenceEqual([PcWidgetWindows.StartScreen, "geuttun-xl/page/next", "main", "settings/quick-launcher", "geuttun-xl"]),
+                    "Closing both surfaces must preserve the manager, explicit settings, hardware actions and a fresh launch.");
+                Console.WriteLine("PASS closed windows reject older activations, other and fresh opens survive, and 40 repeats reuse the same windows.");
+                return;
+            }
+            if (phase == "pair")
+            {
+                await WaitFor(() => XL()?.CurrentDeck != null && Launcher(), "Restore deck and launcher together.");
+                Check(mainShows == 0, "Background launch must not open the manager.");
+                await ExerciseDesktopPair(app, controller, directory, XL()!);
+                return;
+            }
             if(phase=="auto")
             {
-                Check(Calendar() && XL()==null && mainShows==0,"Windows startup must restore just the saved windows."); return;
+                Check(Launcher() && XL()==null && mainShows==0,"Windows startup must restore just the saved windows."); return;
             }
             if(phase=="explicit")
             {
-                Check(Calendar() && XL()==null,"An explicit widget shortcut must not open XL."); return;
+                Check(Launcher() && XL()==null,"An explicit widget shortcut must not open XL."); return;
             }
             if(phase=="settings")
             {
@@ -371,6 +540,12 @@ internal static partial class WidgetSessionChecks
                 return;
             }
             if(phase=="summon") { await ExerciseSummon(); return; }
+            if (phase == "edge")
+            {
+                await WaitFor(() => XL()?.CurrentDeck != null, "Native deck must load for edge checks.");
+                await ExerciseDeckEdge(XL()!, directory, controller, Escape);
+                return;
+            }
             Check(phase=="manual","Unknown XL startup check phase.");
             await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Bare manual launch must open the saved guest XL.");
             var xl=XL()!;

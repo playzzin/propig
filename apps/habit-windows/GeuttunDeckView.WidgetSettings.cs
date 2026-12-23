@@ -24,6 +24,12 @@ internal sealed partial class GeuttunDeckView
     internal void SetWidgetSettingsSource(GeuttunDeckWidgetSettings source)
     {
         widgetSettings = source;
+        if (store.CompactCatalog)
+        {
+            WidgetMode.Content = "창 설정";
+            AutomationProperties.SetName(WidgetMode, "그뚠뎃과 런처 창 설정");
+            AddWidget.Visibility = Visibility.Collapsed;
+        }
         PaintWidgetMode();
     }
 
@@ -100,6 +106,11 @@ internal sealed partial class GeuttunDeckView
         }
         if (enabled && id != null && WidgetEntry.ById(id) is { } entry) SelectWidget(entry);
         Display();
+        if (store.CompactCatalog)
+        {
+            if (enabled) Say("");
+            else EditingHint();
+        }
         if (enabled && WidgetCards.IsKeyboardFocusWithin == false && !InspectorHost.IsKeyboardFocusWithin)
             widgetCards.FirstOrDefault(button => Equals(button.Tag, selectedWidget))?.Focus();
         else if (!enabled) FocusInspectorDeck();
@@ -107,17 +118,18 @@ internal sealed partial class GeuttunDeckView
 
     private void PaintWidgetMode()
     {
-        EditorModes.Visibility = editing && widgetSettings != null ? Visibility.Visible : Visibility.Collapsed;
+        EditorModes.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        KeyMode.Visibility = WidgetMode.Visibility = widgetSettings != null ? Visibility.Visible : Visibility.Collapsed;
+        EditActions.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         XlPager.Visibility = KeyViewport.Visibility = DeckBody.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
         WidgetCatalog.Visibility = InWidgetSettings ? Visibility.Visible : Visibility.Collapsed;
-        ModelPitch.Visibility = ProfileRail.Visibility = InWidgetSettings ? Visibility.Collapsed : Visibility.Visible;
-        ProfileLabel.Visibility = !InWidgetSettings && ActualWidth >= 430 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProfileVisibility();
         if (InWidgetSettings) GroupLocation.Visibility = Visibility.Collapsed;
         KeyMode.SetResourceReference(StyleProperty, InWidgetSettings ? "XlChip" : "HabitPrimaryButton");
         WidgetMode.SetResourceReference(StyleProperty, InWidgetSettings ? "HabitPrimaryButton" : "XlChip");
         AutomationProperties.SetItemStatus(KeyMode, InWidgetSettings ? "" : "선택됨");
         AutomationProperties.SetItemStatus(WidgetMode, InWidgetSettings ? "선택됨" : "");
-        AutomationProperties.SetName(InspectorHost, InWidgetSettings ? "XL 위젯 설정 패널" : "XL 키 편집 패널");
+        AutomationProperties.SetName(InspectorHost, InWidgetSettings ? "그뚠뎃 위젯 설정 패널" : "그뚠뎃 키 편집 패널");
     }
 
     private void SelectWidget(WidgetEntry entry)
@@ -187,6 +199,7 @@ internal sealed partial class GeuttunDeckView
         InspectorEmpty.Visibility = InspectorContent.Content == null ? Visibility.Visible : Visibility.Collapsed;
         InspectorEmpty.Text = "설정할 위젯을 선택하세요.";
         EmptyKeyActions.Visibility = Visibility.Collapsed;
+        InspectorTransfer.Visibility = Visibility.Collapsed;
         InspectorClear.Visibility = Visibility.Collapsed;
         SyncHistoryButtons();
         FitInspector();

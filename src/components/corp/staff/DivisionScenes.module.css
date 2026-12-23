@@ -1,0 +1,253 @@
+.divisions { container: divisions / inline-size; }
+.grid, .back ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.grid { grid-template-columns: repeat(5, minmax(0,1fr)); gap: 18px 14px; }
+.status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.card {
+  position: relative;
+  perspective: 880px;
+  border: 2px solid var(--accent);
+  border-radius: 17px;
+  background-color: var(--black);
+  box-shadow: 3px 4px 0 var(--strong);
+}
+.panels { position: relative; height: 220px; transform-style: preserve-3d; transition: transform .54s cubic-bezier(.25,.86,.32,1.18); }
+.card[data-motion-paused] .panels, [data-motion-paused] .card .panels { transition: none; }
+.card[data-flipped] .panels { transform: rotateY(180deg); }
+.front, .back {
+  position: absolute;
+  inset: 0;
+  border-radius: 15px 15px 0 0;
+  background-color: var(--panel);
+  backface-visibility: hidden;
+  transform: translateZ(1px);
+}
+.card button { border: 0; padding: 0; width: 100%; font: inherit; color: inherit; cursor: pointer; }
+.card button:focus-visible { outline: 3px solid white; outline-offset: -4px; }
+.card .sceneButton { display: block; border-radius: inherit; background: transparent; }
+/* Keep the hit target stable when replay swaps the entire miniature scene. */
+.sceneButton > *, .turn > * { pointer-events: none; }
+.card .sceneButton:focus-visible { outline-offset: 1px; }
+.card .replay {
+  position: relative;
+  display: grid;
+  height: 147px;
+  justify-items: center;
+  align-items: end;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: inherit;
+  background: #0a1020;
+  container-type: inline-size;
+}
+.replay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse at 47% 87%,color-mix(in srgb,var(--accent) 36%,transparent),transparent 78%),
+    radial-gradient(circle,#cddaff22 .8px,transparent 1px) 50% 50% / 10px 10px;
+}
+.icon, .repeat { position: absolute; z-index: 2; top: 10px; color: var(--accent); }
+.icon { left: 11px; }
+.repeat { right: 11px; top: 12px; color: #bfcae5; }
+.result { position: absolute; top: 10px; left: 30px; right: 30px; font-size: 12px; font-weight: 850; color: white; text-shadow: 0 1px 3px var(--black); }
+.sceneButton:is(:hover,:focus-visible) .repeat { color: white; }
+.caption { display: flex; align-items: center; gap: 10px; padding-inline: 4px; height: 73px; justify-content: center; }
+.caption > span:last-child { display: grid; }
+.caption b { font-size: clamp(14px,8cqw,18px); font-weight: 950; line-height: 1.4; }
+.caption small, .back small { color: #becbe7; font-size: 12px; font-weight: 750; }
+.card .turn {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 43px;
+  border-radius: 0 0 14px 14px;
+  background: var(--accent);
+  color: var(--black);
+  font-size: 13px;
+  font-weight: 950;
+}
+.card .turn:focus-visible { outline-color: var(--black); }
+.card .turn:hover { background: color-mix(in srgb,var(--accent),white 18%); }
+.back { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 10px 7px; text-align: center; transform: rotateY(180deg) translateZ(1px); }
+.back b { color: var(--accent); font-size: 14px; font-weight: 950; }
+.back ul { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5,1fr); gap: 3px; }
+.back li { display: grid; place-items: center; padding: 1px; color: #f7faff; background: color-mix(in srgb,var(--accent) 18%,transparent); border-radius: 5px; font-size: 12px; line-height: 1.12; font-weight: 750; }
+@container divisions (max-width: 930px) {
+  .grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@container divisions (max-width: 620px) {
+  .grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 10px; }
+  .caption { gap: 7px; }
+  .caption b { font-size: 15px; }
+  .back { gap: 4px; padding: 8px 4px; }
+}
+@container divisions (max-width: 308px) {
+  .grid { grid-template-columns: 1fr; }
+}
+
+/* 모든 소품은 무대 폭에 맞춰 함께 확대한다. 한 컷이 끝나면 마지막 포즈를 유지한다. */
+.stage { position: relative; display: block; width: min(100%,232px); aspect-ratio: 5/3; bottom: 5px; font-size: clamp(12px,8cqw,18px); line-height: 1; }
+.stage[data-performing] { animation: entrance 2.8s ease-out; }
+.actor { position: absolute; bottom: 0; left: -1%; width: 54%; }
+.actor::before { content: ''; position: absolute; bottom: 2%; left: 12%; width: 76%; height: 11%; border-radius: 50%; background: #07081669; }
+@keyframes entrance { from { transform: translateY(6px); } 12%,100% { transform: none; } }
+@keyframes pop { from { transform: scale(.3); opacity: 0; } 65% { transform: scale(1.15); opacity: 1; } }
+@keyframes drop { from { transform: translateY(-180%); opacity: 0; } 60% { transform: translateY(12%); opacity: 1; } 80% { transform: translateY(-12%); } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+/* 개발팀 */
+.terminal {
+  position: absolute;
+  right: 5%;
+  top: 26%;
+  width: 46%;
+  height: 58%;
+  border: 2px solid var(--accent);
+  border-radius: 7px;
+  background: #101726;
+  text-align: left;
+  padding: 4% 3%;
+}
+.terminal > span:first-child { display: flex; gap: 3px; }
+.terminal i { font-style: normal; }
+.terminal span i { width: 4px; height: 4px; border-radius: 50%; background: var(--red); }
+.terminal span i:nth-child(2) { background: var(--yellow); }
+.terminal span i:last-child { background: #5def94; }
+.terminal code { display: block; margin-top: 9%; color: #e7edff; font: bold max(12px, .82em)/1.2 monospace; white-space: nowrap; }
+.terminal code b { display: inline-block; width: 2px; height: .86em; margin-left: 1px; background: #fff; }
+.error, .success { display: flex; align-items: center; gap: 3px; position: absolute; bottom: 9%; color: #78fcb2; font-size: max(12px, .75em); font-weight: 900; }
+.error { color: #ff6577; opacity: 0; }
+.terminal svg { width: 1.14em; height: 1.14em; }
+.stage[data-performing] code i { animation: type .09s calc(.12s + var(--n) * .11s) steps(1) backwards; }
+.stage[data-performing] code b { animation: blink 1.28s ease-in-out 2, caret .77s .1s steps(7) backwards; }
+.stage[data-performing] .error { animation: bug .86s .93s both; }
+.stage[data-performing] .success { animation: pop .4s 1.86s backwards; }
+@keyframes caret { from { transform: translateX(-7ch); } }
+@keyframes type { from { opacity: 0; } }
+@keyframes bug { 12%,85% { transform: translateX(0); opacity: 1; } 22%,48% { transform: translateX(-3px); } 36%,59% { transform: translateX(3px); } }
+
+/* 자동화팀 */
+.factory { position: absolute; inset: 18% 4% 7% 43%; }
+.factory svg { position: absolute; color: var(--accent); }
+.factory .wheel { width: 35%; height: 43%; left: 2%; top: 7%; }
+.factory .gear { width: 29%; height: 36%; left: 31%; top: 0; color: #e1fcff; }
+.belt { position: absolute; bottom: 0; width: 100%; height: 17%; left: 0; overflow: hidden; border: 2px solid #99ddf2; border-radius: 10px; background: #274459; }
+.belt i, .belt i::before { position: absolute; inset: 0 -30%; }
+.belt i::before { content: ''; background: repeating-linear-gradient(115deg,transparent 0 4px,#93cbe0 4px 8px); }
+.document { position: absolute; bottom: 15%; width: 35%; left: 65%; }
+.document img { width: 100%; }
+.document b { position: absolute; top: 22%; left: 7%; padding: 1px; font-size: 12px; font-weight: 950; border: 1px solid; background: #fff; color: #bc2435; border-radius: 2px; rotate: -13deg; white-space: nowrap; }
+.factory .press { top: 9%; width: 32%; height: 35%; left: 60%; color: var(--yellow); }
+.stage[data-performing] .wheel { animation: spin 2.1s linear; }
+.stage[data-performing] .gear { animation: spin 1.75s linear reverse; }
+.stage[data-performing] .belt i { animation: conveyor .64s linear 2; }
+.stage[data-performing] .document { animation: deliver 1.42s ease-out both; }
+.stage[data-performing] .press { animation: press .66s 1.28s ease-in-out; }
+.stage[data-performing] .document b { animation: pop .35s 1.56s backwards; }
+@keyframes conveyor { from { transform: translateX(-18%); } }
+@keyframes deliver { from { transform: translateX(-195%); } }
+@keyframes press { 48% { transform: translateY(83%) scale(1.08,.89); } }
+
+/* 미디어팀 */
+.slate { position: absolute; right: 6%; bottom: 12%; width: 43%; height: 41%; padding-top: 9%; border-radius: 3px; background: #141526; border: 2px solid #fff; rotate: -7deg; }
+.slate i, .slate::before { content: ''; position: absolute; inset: 0 0 auto; height: 23%; }
+.slate::before, .slate i::before { background: repeating-linear-gradient(122deg, #fafafa 0 9px,#141526 9px 18px); }
+.slate i { top: -31%; transform-origin: bottom left; }
+.slate i::before { content: ''; position: absolute; inset: 0; border: 1px solid #fafafa; }
+.slate small { margin-left: 5%; font-size: 12px; font-weight: 800; }
+.rec { position: absolute; top: 17%; right: 21%; display: flex; align-items: center; gap: 4px; font: bold max(12px, .78em) monospace; }
+.rec::before { content: ''; width: .7em; height: .7em; border-radius: 50%; background: var(--red); }
+.clap { position: absolute; top: 23%; right: 6%; rotate: 12deg; color: var(--yellow); font-weight: 950; }
+.flash { position: absolute; inset: 0; opacity: 0; }
+.flash::before { content: ''; position: absolute; inset: -30%; background: radial-gradient(ellipse,#fff 20%,#fff0 70%); }
+.stage[data-performing] .slate i { animation: clack 1.06s ease-in-out; }
+.stage[data-performing] .clap { animation: pop .36s .8s backwards; }
+.stage[data-performing] .flash { animation: flash .38s .8s; }
+.stage[data-performing] .rec::before { animation: blink 1.35s ease-in-out 2; }
+@keyframes clack { 32%,55% { transform: rotate(-37deg); } 76%,100% { transform: none; } 86% { transform: rotate(-8deg); } }
+@keyframes flash { 28% { opacity: .48; } }
+
+/* 크리에디터팀 */
+.timeline { position: absolute; width: 48%; right: 4%; bottom: 15%; height: 36%; border: 2px solid #6181aa; border-radius: 5px; background: #10192b; }
+.timeline::before { content: ''; position: absolute; inset: 10% 5% auto; height: 14%; background: repeating-linear-gradient(90deg,#bfdeff 0 1px,transparent 1px 6px); }
+.timeline > span { position: absolute; inset: 37% 6% 12%; display: flex; justify-content: space-between; }
+.timeline i { width: 31%; border-radius: 3px; background: var(--accent); }
+.timeline i:nth-child(2) { background: var(--pink); }
+.timeline i:last-child { background: var(--yellow); }
+.timeline svg { position: absolute; left: 52%; bottom: 90%; width: 39%; height: auto; color: white; rotate: 90deg; }
+.bulb { position: absolute; top: 4%; left: 36%; width: 23%; rotate: 12deg; }
+.stage[data-performing] .timeline svg { animation: snip 1.22s ease-in; }
+.stage[data-performing] .timeline i:nth-child(2) { animation: swap 1.96s ease-in-out; }
+.stage[data-performing] .timeline i:last-child { animation: swap 1.96s ease-in-out; --x: -111%; --y: 86%; }
+.stage[data-performing] .bulb { animation: pop .44s 1.58s backwards; }
+@keyframes snip { 30% { transform: translateY(-30%); } 65% { transform: translateY(119%) scaleX(.67); } }
+@keyframes swap { 0%,44% { transform: translateX(var(--x,111%)); } 70% { transform: translateY(var(--y,-86%)); } }
+
+/* 마케팅팀 */
+.chart { position: absolute; inset: 24% 7% 11% 54%; display: flex; gap: 8%; align-items: end; border-bottom: 2px solid #afccde; }
+.chart i { width: 19%; background: #79f595; height: 27%; border-radius: 3px 3px 0 0; transform-origin: bottom; }
+.chart i:nth-child(2) { height: 48%; --n: 1; }
+.chart i:nth-child(3) { height: 69%; --n: 2; }
+.chart i:nth-child(4) { height: 95%; --n: 3; background: #fff899; }
+.horn { position: absolute; width: 22%; height: auto; bottom: 33%; right: 38%; color: white; fill: #24578c; rotate: -24deg; }
+.like { position: absolute; bottom: 56%; left: 56%; width: 15%; transform: translate(var(--dx),-48%); }
+.like:nth-last-child(2) { transform: translate(var(--dx),-72%); }
+.stage[data-performing] .chart i { animation: grow .65s calc(.5s + var(--n,0) * .34s) var(--pop) backwards; }
+.stage[data-performing] .like { animation: cheer 1.28s calc(.16s + var(--n) * .32s) ease-out backwards; }
+@keyframes cheer { from { transform: translate(-100%,80%) scale(.2); opacity: 0; } 65% { transform: translate(var(--dx),-83%) scale(1.1); opacity: 1; } }
+
+/* 전략기획부, 사업확장부 */
+.map { position: absolute; right: 4%; bottom: 16%; width: 49%; rotate: -7deg; }
+.map > svg:first-child { display: block; width: 100%; }
+.pin, .flag, .rocket { position: absolute; width: 23%; height: auto; color: #962038; fill: #ff4860; transform-origin: bottom; }
+.pin { margin-left: -11.5%; }
+.flag { width: 31%; left: 73%; bottom: 63%; }
+.rocket { width: 40%; right: 17%; bottom: 73%; color: white; fill: #5451bf; }
+.stage[data-performing] .map line { animation: path .37s calc(.36s + var(--n) * .46s) ease-out backwards; }
+.stage[data-performing] .flag { animation: drop .6s 1.62s backwards; }
+.stage[data-performing] .pin { animation: drop .44s calc(.1s + var(--n) * .46s) backwards; }
+.stage[data-performing] .rocket { animation: launch 1.05s 1.7s ease-out backwards; }
+@keyframes path { from { transform: scale(.01); opacity: 0; } }
+@keyframes launch { from { transform: translate(-125%,162%) scale(.5); opacity: 0; } 35% { opacity: 1; } 62% { transform: translate(-104%,132%) rotate(-18deg); } }
+
+/* 고객성공부 */
+.call { position: absolute; top: 37%; left: 48%; width: 17%; height: auto; color: var(--yellow); rotate: -14deg; }
+.answer { position: absolute; top: 6%; left: 42%; padding: 5% 6%; border-radius: 14px 14px 14px 2px; color: var(--ink); background: #fff; font-size: max(12px, .89em); }
+.rating { position: absolute; bottom: 20%; left: 47%; width: 50%; display: flex; gap: 1%; }
+.rating svg { width: 19%; height: auto; color: #ffe28d; fill: #ffbe00; }
+.stage[data-performing] .call { animation: ring .32s ease-in-out 3; }
+.stage[data-performing] .answer { animation: pop .36s .75s backwards; }
+.stage[data-performing] .rating svg { animation: pop .42s calc(1.34s + var(--n) * .19s) backwards; }
+@keyframes ring { 25% { transform: rotate(18deg) translateX(5%); } 75% { transform: rotate(-18deg) translateX(-5%); } }
+
+/* 재무관리부 */
+.calculator { position: absolute; right: 8%; bottom: 8%; width: 32%; height: 65%; display: grid; padding: 4%; gap: 7%; grid-template-columns: repeat(3,1fr); border-radius: 7px; background: #f6c485; rotate: 6deg; }
+.calculator > span { grid-column: span 3; height: 1.35em; border-radius: 2px; background: #293635; overflow: hidden; font: 800 max(12px, .77em)/1.35 monospace; color: #beffe1; }
+.calculator b { display: block; text-align: right; padding-right: 6%; transform: translateY(-80%); }
+.calculator i { background: #723c2b; border-radius: 2px; }
+.calculator i:last-child { background: #f24735; }
+.coin, .moth { position: absolute; width: 16%; left: calc(29% + var(--n) * 5%); bottom: 23%; opacity: 0; }
+.moth { width: 23%; left: 41%; top: 11%; opacity: 1; rotate: 14deg; }
+.stage[data-performing] .calculator b { animation: balance 1.7s .16s backwards; }
+.stage[data-performing] .coin { animation: cash .87s calc(var(--n) * .29s) ease-in both; }
+.stage[data-performing] .moth { animation: broke 1.14s 1.33s backwards; }
+@keyframes balance { from { transform: none; } }
+@keyframes cash { from { transform: translateY(-380%) rotate(-1turn); opacity: 1; } 82% { opacity: 1; } to { transform: translateY(15%) scale(.5); } }
+@keyframes broke { from { transform: translate(-45%,130%) scale(.2); opacity: 0; } 36% { transform: translate(22%,62%) rotate(-30deg); } 70% { transform: translate(-30%,-8%) rotate(21deg); } }
+
+/* 피플문화부 */
+.printer { position: absolute; right: 7%; top: 21%; width: 39%; height: 12%; background: #080919; border: 3px solid #ccb5fa; border-radius: 6px; }
+.pass { position: absolute; top: 1px; left: calc(-9% + var(--n) * 28%); display: grid; justify-items: center; gap: 3px; padding: 11% 5% 5%; border-radius: 4px; background: #fff9ea; border-top: 4px solid var(--accent); color: #3b2b54; transform: translateY(calc(var(--n) * 15%)) rotate(calc(var(--n) * 11deg - 11deg)); }
+.pass b { font: bold 12px monospace; white-space: nowrap; }
+.printer img { width: 51%; position: absolute; top: -195%; right: 0; rotate: 8deg; }
+.stage[data-performing] .pass { animation: issue .62s calc(.12s + var(--n) * .59s) backwards; }
+.stage[data-performing] .printer img { animation: pop .45s 1.89s backwards; }
+@keyframes issue { from { transform: translateY(-37%) scaleY(.2); opacity: 0; } 67% { transform: translateY(43%) rotate(-4deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .card *, .card *::before, .card *::after { animation: none !important; transition: none !important; }
+}

@@ -85,7 +85,7 @@ export const Page = styled.main`
 
   &, * { box-sizing: border-box; }
   button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-  button { font: inherit; }
+  button { font-family: inherit; }
 
   [data-reveal] {
     opacity: 1;
@@ -151,7 +151,7 @@ export const PageInner = styled.div`
   width: min(100%, 1480px);
   min-width: 0;
   margin: 0 auto;
-  padding: clamp(20px, 3.5vw, 52px);
+  padding: clamp(10px, 2vw, 30px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: clamp(28px, 5vw, 72px);

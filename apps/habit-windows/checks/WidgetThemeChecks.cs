@@ -108,7 +108,7 @@ internal static partial class WidgetThemeChecks
                 {
                     Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
                 });
-                var controller = new HabitApp(profile);
+                var controller = new HabitApp(profile, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 controller.Attach(app, startup: phase != "switch");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -441,7 +441,7 @@ internal static partial class WidgetThemeChecks
         JsonNode.Parse(File.ReadAllText(Path.Combine(profile, "widget-state.json")))!["Preferences"]!.AsObject();
 
     private static ProPigWindow FindWidget(Application app, string id) => app.Windows.OfType<ProPigWindow>()
-        .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+        .Single(window => window.Title == WidgetEntry.ById(id)!.WidgetTitle);
 
     private static RadioButton ThemeChoice(Window manager, string label) => Visuals<RadioButton>(manager)
         .Single(button => button.GroupName == "WidgetTheme" && Equals(button.Content, label));

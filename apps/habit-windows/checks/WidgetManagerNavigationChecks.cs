@@ -30,7 +30,7 @@ internal static class WidgetManagerNavigationChecks
             Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
         });
         var themeResources = new WidgetThemeResources(app);
-        var catalog = WidgetEntry.Listed.ToArray();
+        var catalog = LegacyWidgetFixtures.Catalog.Listed.ToArray();
         Need(catalog.Length == 12 && catalog.All(entry => !entry.OpensInMainWindow), "Exercise every current catalog tool.");
         var note = new WidgetEntry("memo/fixture", "개별 메모", DesktopSurface.Memo);
         const string noteTitle = "회의 준비";

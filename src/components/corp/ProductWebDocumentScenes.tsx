@@ -101,9 +101,9 @@ export function GlobalWebScene({ variant = 0 }: { variant?: number } = {}) {
         {[90, 103, 116].map((x, i) => <circle key={x} cx={x} cy="214" r="3.5" fill={i === 0 ? C.coral : C.muted} />)}
         <rect x="143" y="202" width="257" height="23" rx="5" fill={C.cream} />
         <path d="M154 212v-3a3 3 0 0 1 6 0v3m-7 0h8v7h-8Z" stroke={C.muted} fill="none" />
-        <text x="171" y="219" fontSize="16" fill={C.muted}>{global ? 'propig / global' : mobile ? 'propig / connected' : 'propig / workspace'}</text>
+        <text x="171" y="219" fontSize="16" fill={C.muted}>{global ? '그뚠 / global' : mobile ? '그뚠 / connected' : '그뚠 / workspace'}</text>
         <path d="M452 207h11m-11 6h11m-11 6h11" stroke={C.muted} strokeWidth="1.5" />
-        <text x="94" y="260" fill={C.pine} fontSize="17" fontWeight="800">PROPIG</text>
+        <text x="94" y="260" fill={C.pine} fontSize="17" fontWeight="800">그뚠</text>
         <text x="353" y="260" fill={C.muted} fontSize="16">{global ? 'KO / EN / JA' : '내 업무 공간'}</text>
         <path d="M94 273h383" stroke={C.muted} opacity=".2" />
         <text x="95" y="305" fill={C.pine} fontSize="25" fontWeight="750">{global ? 'Hello, world.' : mobile ? '하던 일을, 어디서나.' : '나의 일을 한 화면에서.'}</text>
@@ -147,7 +147,7 @@ export function GlobalWebScene({ variant = 0 }: { variant?: number } = {}) {
           <rect x="550" y="214" width="151" height="267" rx="25" fill={C.pine} stroke={mobile ? C.lime : C.muted} strokeWidth={mobile ? 3.5 : 2} />
           <rect x="558" y="222" width="135" height="251" rx="18" fill={C.cream} />
           <rect x="601" y="228" width="48" height="9" rx="4.5" fill={C.pine} />
-          <text x="572" y="262" fill={C.pine} fontSize="16" fontWeight="800">PROPIG</text>
+          <text x="572" y="262" fill={C.pine} fontSize="16" fontWeight="800">그뚠</text>
           <path d="M669 251h12m-12 5h12m-12 5h12" stroke={C.muted} strokeWidth="1.4" />
           <path d="M570 275h111" stroke={C.muted} opacity=".25" />
           <text x="572" y="301" fill={C.pine} fontSize="20" fontWeight="700">{global ? 'Hello,' : mobile ? '필요한 순간,' : '같은 업무,'}</text>

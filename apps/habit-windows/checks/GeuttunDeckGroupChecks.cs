@@ -52,7 +52,7 @@ internal static class GeuttunDeckGroupChecks
 
     private static void CheckStorage(string path)
     {
-        var store = new GeuttunDeckStore(path, "storage", GeuttunDeckKind.XL);
+        var store = new GeuttunDeckStore(path, "storage", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog);
         const string home = "home";
         var state = store.SetKey(home, 16, Audio("스피커"));
         var profile = store.ActiveProfile(state);
@@ -114,7 +114,7 @@ internal static class GeuttunDeckGroupChecks
         Check(Group(pruned).Keys[2] is { Action: "none", Target: "" }, "페이지 삭제가 묶음 안 링크까지 정리합니다.");
         store.RemovePage(home);
         Check(store.Read().Pages.All(page => !page.IsGroup), "부모 페이지 삭제와 함께 묶음을 정리합니다.");
-        Console.WriteLine("PASS XL 키 묶음 저장, 버전 2·3·4 바이트 복원과 5, 깊이 및 뒤로 칸 제한, 복제·내보내기·가져오기·스냅샷과 페이지 정리");
+        Console.WriteLine("PASS 그뚠뎃 키 묶음 저장, 버전 2·3·4 바이트 복원과 5, 깊이 및 뒤로 칸 제한, 복제·내보내기·가져오기·스냅샷과 페이지 정리");
 
         void VerifyRemap(GeuttunDeckState copy)
         {
@@ -130,7 +130,7 @@ internal static class GeuttunDeckGroupChecks
     {
         var clipboard = (IDataObject?)null;
         var executions = 0;
-        var store = new GeuttunDeckStore(path, "view", GeuttunDeckKind.XL) { ToggleAudio = (_, _) => { executions++; return "✓"; } };
+        var store = new GeuttunDeckStore(path, "view", GeuttunDeckKind.XL, widgetCatalog: LegacyWidgetFixtures.Catalog) { ToggleAudio = (_, _) => { executions++; return "✓"; } };
         var page = store.AddPage("묶음 실험").ActivePageId;
         for (int i = 0; i < 5; i++) store.SetKey(page, i, Audio(i switch { 0 => "크롬", 1 => "편집기", _ => $"도구 {i}" }));
         var clock = new GeuttunDeckPressLogicChecks.ManualClock();
@@ -213,6 +213,15 @@ internal static class GeuttunDeckGroupChecks
             Check(At(0) is { Title: "내 묶음", Icon: "star" }, "멤버 추가 뒤에도 사용자가 고른 모양을 유지합니다.");
 
             Press(Slot(0));
+            var originalGroup = At(0);
+            var actions = Named<ComboBox>("키 동작");
+            actions.SelectedItem = actions.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "web"));
+            Pump();
+            Check(deck.FlushInspectorEdit() && At(0) == originalGroup && Group(store.Read()).Keys.Count == 5,
+                "주소를 작성하기 전에는 폴더와 자식 키를 그대로 보존합니다.");
+            Press(Slot(5));
+            Check(At(0) == originalGroup && Group(store.Read()).Keys.Count == 5, "작성 중인 링크를 떠나도 폴더와 하위 키는 남습니다.");
+            Press(Slot(0));
             Slot(0).Focus();
             ApplicationCommands.Copy.Execute(null, Slot(0));
             var paste = deck.RegisterFrom(6, () => clipboard);
@@ -278,11 +287,11 @@ internal static class GeuttunDeckGroupChecks
             Check(deck.TurnPageRemotely("group/1") == "✓" && deck.TurnPageRemotely("group/1") == "✓" && !InGroup() &&
                 deck.TurnPageRemotely("group/1") == "✓" && deck.TurnPageRemotely("group/back") == "✓" && !InGroup(),
                 "장치에서도 첫 칸과 전용 뒤로 명령으로 돌아옵니다.");
-            Check(PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/1"]) == "geuttun-xl/group/1" &&
-                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/back"]) == "geuttun-xl/group/back" &&
-                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/50"]) != null &&
-                PcWidgetWindows.FromCommandLine(["propig-widgets:geuttun-xl/group/51"]) == null, "장치 명령을 검증합니다.");
-            Console.WriteLine("PASS XL 키 묶음 600ms 드래그·빠른 교환·들어가 놓기, 자동 이름과 미리보기, 선택·복사·삭제·실행 취소, 검색 초점 및 실행·장치 돌아오기");
+            Check(PcWidgetWindows.ParseTarget(["propig-widgets:geuttun-xl/group/1"]) == "geuttun-xl/group/1" &&
+                PcWidgetWindows.ParseTarget(["propig-widgets:geuttun-xl/group/back"]) == "geuttun-xl/group/back" &&
+                PcWidgetWindows.ParseTarget(["propig-widgets:geuttun-xl/group/50"]) != null &&
+                PcWidgetWindows.ParseTarget(["propig-widgets:geuttun-xl/group/51"]) == null, "장치 명령을 검증합니다.");
+            Console.WriteLine("PASS 그뚠뎃 키 묶음 600ms 드래그·빠른 교환·들어가 놓기, 자동 이름과 미리보기, 선택·복사·삭제·실행 취소, 검색 초점 및 실행·장치 돌아오기");
         }
         finally { host.Close(); }
     }
