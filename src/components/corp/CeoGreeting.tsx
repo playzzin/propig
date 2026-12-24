@@ -395,8 +395,8 @@ function Ending({ s, onReplay, onLetter }: { s: number; onReplay: () => void; on
       {s >= 1.6 ? <b className={styles.sighText}>하아……</b> : null}
       <div className={styles.endingCopy}>
         {s >= 3.4 ? <p>만능 엔터테이너는 무슨…</p> : null}
-        {s >= 5.2 ? <p>그냥 이것저것 하는 <b>뚠뚠이</b>입니다.</p> : null}
-        {s >= 7 ? <p className={styles.tomorrow}>그래도, 내일 또 합니다.</p> : null}
+        {s >= 5.2 ? <p>그냥 이것도 저것도</p> : null}
+        {s >= 7 ? <p className={styles.tomorrow}>돈이 안 돼서 해보는 거지…</p> : null}
       </div>
       {s >= 8 ? (
         <p className={styles.endingActions}>
