@@ -35,6 +35,8 @@ internal sealed class SkydiveWorld(int seed)
     internal long MovesUntil;                  // the bar follows the pointer to another screen and is not complete there
     internal bool ShowsStart;                  // the microphone does not look idle while the app is about to listen
     internal bool OpenRefused, AwayRefused, AwayIgnored, EndsWithBar, StopRefused, StopIgnored;
+    internal bool IgnoresOpens;                // stuck: it takes the request to open, and nothing comes of it
+    internal int FreeFor;                      // it is busy while it opens, until so long before the bar is there
     internal bool Typing, Covered;             // the bar shows a send button, or another window
     internal long HandFrom = long.MaxValue, HandUntil = long.MaxValue; // the user's pointer moves over the bar
     internal bool TaskOverlay;                 // a work overlay per monitor, listed in another order at every reading
@@ -64,8 +66,9 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Quick => !Mute && DeafOpens + DropOpens == 0 && (ShowsStart || Early != null || HearsIn < 2900); // one opening has to be enough
     private bool Comes => WorkFrom != long.MaxValue && Now < WorkFrom;
     // The app is about to listen, and with a microphone that is always on that looks exactly like listening. If it lets
-    // go of it at once, nobody can tell either: behind a busy deck an answer is up to half a second older than its reading.
-    internal bool Foreseen => WorkFrom != long.MaxValue && Now < (Session ? WorkFrom : WorkUntil + 500) &&
+    // go of it at once, nobody can tell either: behind a busy deck an answer is up to half a second older than its
+    // reading, and a window over the microphone hides that it is idle again.
+    internal bool Foreseen => WorkFrom != long.MaxValue && Now < (Session ? WorkFrom : Covered ? long.MaxValue : WorkUntil + 500) &&
         Shown && KeepsMic == 2 && Heard && (ShowsStart || Early != null);
     // null: something lies over the microphone.
     private bool? Icon => Covered ? null : Shown && Now >= Math.Max(MovesUntil, DrawnFrom + Fades) && !Working && !Typing && !(ShowsStart && Comes);
@@ -148,6 +151,7 @@ internal sealed class SkydiveWorld(int seed)
             if (OpenRefused) { Refused++; return false; }
             Opens++;
             if (Now < goneAt + RestsFor) { Harm.Add("the app was opened before it was ready"); return true; }
+            if (IgnoresOpens) { commandAt = Now; return true; }
             Show(OpensIn, Mute || DeafOpens > 0 ? -1 : HearsIn);
             if (DeafOpens > 0) DeafOpens--;
             else if (DropOpens > 0)
@@ -219,6 +223,8 @@ internal sealed class SkydiveWorld(int seed)
         {
             Now = () => Now, Wait = Wait, Report = report, Limits = limits ?? new(),
             SessionLeft = _ => Working || Now < Math.Max(FrameUntil, LeftUntil),
+            MicLeft = _ => { Spend(Next(2, 6)); return Windows().Item2; },
+            Answers = _ => { bool busy = BarAt != long.MaxValue && Now < BarAt - FreeFor; Spend(busy ? 250 : Next(0, 4)); return !busy; },
             MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; } // sampling the icon takes a few frames
         };
 

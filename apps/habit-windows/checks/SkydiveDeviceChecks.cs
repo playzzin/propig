@@ -17,6 +17,7 @@ internal static class SkydiveDeviceChecks
         SlowWindows().GetAwaiter().GetResult();
         Hardware().GetAwaiter().GetResult();
         StreamChecks();
+        Answering();
         if (directory != null) DesktopLayerChecks.RunSta(() => Export(directory));
     }
 
@@ -337,6 +338,43 @@ internal static class SkydiveDeviceChecks
         Require(GeuttunSkydiveKey.Serve(fake, () => "start", _ => throw new Exception(), () => true) == 4,
             "Reject arbitrary commands.");
         Console.WriteLine("PASS device stream request order, disconnect and unrecognized commands.");
+    }
+
+    // An app that is busy opening is told from one that ignores the request by a window that does not answer. Here that is
+    // a window of this check, which nobody can see.
+    private static void Answering()
+    {
+        using var ready = new ManualResetEventSlim();
+        using var busy = new ManualResetEventSlim();
+        System.Windows.Threading.Dispatcher? owner = null;
+        nint window = 0;
+        bool free = false;
+        var thread = new Thread(() =>
+        {
+            using var source = new System.Windows.Interop.HwndSource(new("Skydive fixture") { ParentWindow = -3 }); // messages only
+            (window, owner) = (source.Handle, source.Dispatcher);
+            ready.Set();
+            System.Windows.Threading.Dispatcher.Run();
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Require(ready.Wait(10_000), "No window to ask.");
+        var app = new SkydiveWindow(SkydiveState.Closed, 0, (uint)Environment.ProcessId, window);
+        Require(WindowsLaunchMonitor.SkydiveAnswers(app), "It has nothing else to do.");
+        Require(!WindowsLaunchMonitor.SkydiveAnswers(default) && !WindowsLaunchMonitor.SkydiveAnswers(app with { Taskbar = 0 }) &&
+            !WindowsLaunchMonitor.SkydiveAnswers(app with { ProcessId = app.ProcessId + 1 }), "No window, or one of another process.");
+        // Asleep on purpose: a thread that waits for an event answers all the same.
+        owner!.BeginInvoke(() => { busy.Set(); while (!Volatile.Read(ref free)) Thread.Sleep(5); });
+        Require(busy.Wait(10_000), "The window did not get busy.");
+        var spent = System.Diagnostics.Stopwatch.StartNew();
+        bool answered = WindowsLaunchMonitor.SkydiveAnswers(app);
+        long took = spent.ElapsedMilliseconds;
+        Volatile.Write(ref free, true);
+        Require(!answered && took < 900, $"Busy: answered {answered} after {took} ms.");
+        Require(WindowsLaunchMonitor.SkydiveAnswers(app), "It is free again.");
+        owner.InvokeShutdown();
+        Require(thread.Join(10_000), "The window has to go.");
+        Console.WriteLine($"PASS a busy app does not answer within {took} ms, one that has nothing to do does.");
     }
 
     private static void Export(string directory)

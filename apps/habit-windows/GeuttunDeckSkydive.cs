@@ -292,6 +292,16 @@ internal partial class WindowsLaunchMonitor
         return owner != w.ProcessId;
     }, 0);
 
+    // An empty message to the taskbar entry. It asks for nothing, and Windows lets it through to an app with UI access.
+    internal static bool SkydiveAnswers(SkydiveWindow w)
+    {
+        const uint wmNull = 0, abortIfHung = 2;
+        return w.ProcessId != 0 && GetWindowThreadProcessId(w.Taskbar, out var owner) != 0 && owner == w.ProcessId &&
+            SkydiveSystemCommand(w.Taskbar, wmNull, 0, 0, abortIfHung, 250, out _) != 0;
+    }
+
+    internal static bool SkydiveMicLeft(SkydiveWindow w) => GeuttunDeckAudio.Capturing(w.ProcessId) == true;
+
     private static SkydiveWindow SkydiveHost()
     {
         var found = new SkydiveWindow(SkydiveState.Closed);

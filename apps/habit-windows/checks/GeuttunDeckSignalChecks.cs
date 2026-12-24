@@ -730,15 +730,16 @@ internal static class GeuttunDeckSignalChecks
             GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true).WithCapture(false), null) == work,
             "Mic must immediately take priority and return to work when capture stops.");
         foreach (var message in new[] { GeuttunDeckSkydive.NotOpened, GeuttunDeckSkydive.MicHidden, GeuttunDeckSkydive.MicIgnored,
-            GeuttunDeckSkydive.NeverListens, GeuttunDeckSkydive.DeckLate, GeuttunDeckSkydive.StartTimeout })
+            GeuttunDeckSkydive.NeverListens, GeuttunDeckSkydive.AppStuck, GeuttunDeckSkydive.DeckLate, GeuttunDeckSkydive.StartTimeout })
             Check(GeuttunDeckLiveFace.SkydiveResult(new(SkydiveState.Closed), message).Attention &&
                 GeuttunDeckLiveFace.SkydiveResult(task, message) == work && GeuttunDeckLiveFace.Resolved(message, mic) &&
                 !GeuttunDeckLiveFace.Resolved(message, default), "A start that worked after all clears its warning.");
-        Check(GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.NotOpened, idle) && !GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.MicHidden, idle),
-            "The late bar answers only that it did not open.");
+        Check(GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.NotOpened, idle) && GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.AppStuck, idle) &&
+            !GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.MicHidden, idle), "The late bar answers only that it did not open.");
         Check(GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicHidden) is { Attention: true, Text: "Skydive\n창 확인" } &&
             GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicIgnored) is { Attention: true, Text: "Skydive\n마이크 확인" } &&
-            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.NeverListens) is { Attention: true, Text: "Skydive\n마이크 확인" },
+            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.NeverListens) is { Attention: true, Text: "Skydive\n마이크 확인" } &&
+            GeuttunDeckLiveFace.SkydiveResult(new(SkydiveState.Closed), GeuttunDeckSkydive.AppStuck) is { Attention: true, Text: "Skydive\n앱 멈춤" },
             "The key itself says where to look.");
         Check(GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStart) == listening &&
             GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStart).Attention &&

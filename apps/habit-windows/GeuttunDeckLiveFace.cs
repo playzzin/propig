@@ -120,7 +120,8 @@ internal sealed class GeuttunDeckLiveFace
     {
         GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
         GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
-        GeuttunDeckSkydive.NotOpened => snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
+        GeuttunDeckSkydive.NotOpened or GeuttunDeckSkydive.AppStuck =>
+            snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
         GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicIgnored or
             GeuttunDeckSkydive.NeverListens or GeuttunDeckSkydive.DeckLate => snapshot.Working,
         _ => false
@@ -144,6 +145,7 @@ internal sealed class GeuttunDeckLiveFace
             {
                 GeuttunDeckSkydive.MicHidden => "Skydive\n창 확인",
                 GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.NeverListens => "Skydive\n마이크 확인",
+                GeuttunDeckSkydive.AppStuck => "Skydive\n앱 멈춤",
                 _ => "Skydive\n확인 필요"
             },
             Spoken = $"{(working ? value.Spoken : "Skydive 확인 필요")}. {warning.TrimStart('!', ' ')}"

@@ -21,6 +21,7 @@ internal static class SkydiveReliabilityChecks
         ReachingHand();
         Again().GetAwaiter().GetResult();
         Silent().GetAwaiter().GetResult();
+        Stuck().GetAwaiter().GetResult();
         DeviceKeys().GetAwaiter().GetResult();
         Random(RandomPresses).GetAwaiter().GetResult();
         Record();
@@ -186,7 +187,8 @@ internal static class SkydiveReliabilityChecks
 
     // What the installed app 26.1218.6710.0 did on 24 December 2026: closed by two presses of the key, opened twice by hand
     // without listening, one session that began with the text field and went on without it, and its microphone afterwards.
-    // That stayed on for an hour and a half until the bar was closed by hand, and also after that.
+    // That stayed on for an hour and a half until the bar was closed by hand, and also after that. Eleven minutes later a
+    // press of a hardware key asked the app to open, and in the 12.5 seconds of that press nothing came of it: see Stuck.
     private static void Recorded()
     {
         const SkydiveView none = SkydiveView.None, panel = SkydiveView.Panel, field = SkydiveView.Field;
@@ -205,7 +207,7 @@ internal static class SkydiveReliabilityChecks
             ("13:10:23.512", task, false, none, false, 12), ("13:10:23.883", task, false, panel, false, 12), ("13:10:24.348", task, false, field, true, 13),
             ("13:10:52.921", task, false, panel, false, 13), ("13:10:54.037", bar, false, panel, false, 13), ("13:10:55.244", task, false, panel, false, 12),
             ("13:10:56.003", task, true, panel, false, 14), ("13:11:15.948", bar, true, panel, false, 11), ("13:11:26.296", task, true, none, false, 14),
-            ("13:15:04.130", bar, true, panel, true, 13), ("14:45:18.839", closed, true, none, false, 10), ("14:47:20.000", closed, true, none, false, 10)
+            ("13:15:04.130", bar, true, panel, true, 13), ("14:45:18.839", closed, true, none, false, 10), ("14:56:37.760", closed, true, none, false, 10)
         };
         for (int i = 0; i + 1 < record.Length; i++)
         {
@@ -609,6 +611,141 @@ internal static class SkydiveReliabilityChecks
         Console.WriteLine($"PASS app that never listens by itself: two rounds once, then its message after {longest / 1000d:F1}s at most, and a start as soon as it listens again.");
     }
 
+    // On record: closed, the microphone of a session still on that had ended more than an hour before, and nothing came of
+    // the request to open it. The shortcut of the app itself did not open it either. The key says so early, but only of an
+    // app that cannot just be slow, and every press asks it again, once: it may be well by then.
+    private static async Task Stuck()
+    {
+        const string stuck = GeuttunDeckSkydive.AppStuck, late = GeuttunDeckSkydive.NotOpened, started = GeuttunDeckSkydive.Started;
+        var (deck, device) = (new GeuttunDeckSkydive.PressLimits(), GeuttunDeckSkydive.DeviceKey);
+        // Its microphone is still on.
+        static SkydiveWorld Left(SkydiveWorld world, bool ignores = false)
+        {
+            world.IgnoresOpens = ignores;
+            return Keeps(world, 2);
+        }
+        // Not busy while it opens, so that nothing but the time tells it from a stuck one.
+        static SkydiveWorld Slow(SkydiveWorld world)
+        {
+            (world.IgnoresOpens, world.OpensIn, world.FreeFor) = (false, world.Next(6000, 10_000), 100_000);
+            return world;
+        }
+        foreach (var (limits, on) in new[] { (deck, "deck"), (device, "device key") })
+        {
+            Task<string> Press(SkydiveWorld world) => world.Press(world.Peek(), world.Controller(limits: limits));
+            await Each($"{on}: stuck app, its microphone still on", seed => Left(Closed(seed), ignores: true), Press,
+                (world, result) => result == stuck && world.Took is > 5000 and < 7000 && (world.Opens, world.Sent) == (1, 1), count: 400);
+            await Each($"{on}: app that is stuck once its bar is put away", seed => Left(Idle(seed), ignores: true), Press,
+                (world, result) => result == stuck && world.Took < 9000 && (world.Aways, world.Opens, world.Sent) == (1, 1, 2), count: 400);
+            // The microphone is on just the same, but the app is only slow.
+            await Each($"{on}: app that is busy until its bar is there", seed => { var world = Left(Closed(seed)); world.OpensIn = world.Next(5000, 10_000);
+                world.FreeFor = world.Next(0, 400); return world; }, world =>
+            {
+                double busy = world.Next(0, 2) * .3;
+                return world.Press(world.Peek(), world.Controller(limits: limits), () => world.Answer(busy));
+            }, Starts(0, 0, 1), count: 2000);
+            await Each($"{on}: app that is not busy while it opens", seed => { var world = Left(Closed(seed)); world.OpensIn = world.Next(1000, 4500);
+                world.FreeFor = 100_000; return world; }, Press, Starts(0, 0, 1), count: 400);
+            await Each($"{on}: slow app whose taskbar entry reacts", seed => { var world = Slow(Left(Closed(seed))); world.Mixup = world.Next(100, 700);
+                return world; }, Press, Starts(0, 0, 1), count: 400);
+            await Each($"{on}: slow app, its microphone off", seed => Slow(Closed(seed)), Press, Starts(0, 0, 1), count: 400);
+            // That window may be waiting for the user.
+            await Each($"{on}: app that shows a window nobody here knows", seed => { var world = Left(Closed(seed), ignores: true); world.LeftUntil = long.MaxValue;
+                return world; }, Press, (world, result) => result == late && world.Took >= limits.Open && world.Sent == 1);
+        }
+        await Each("deck: app that is that slow twice in one press", seed => { var world = Left(Closed(seed)); world.OpensIn = world.Next(4900, 5500);
+            world.FreeFor = world.Next(100, 400); world.DeafOpens = 1; return world; }, world => Press(world), Starts(0, 1, 2), count: 400);
+        // Without the microphone, it has to ignore one request first. The key remembers that for this process alone, and
+        // only until it shows something again.
+        for (int seed = 0; seed < 500; seed++)
+        {
+            int story = seed / 2 % 5;
+            var world = Closed(seed);
+            var limits = seed % 2 == 0 ? deck : device;
+            string? line = null;
+            var key = world.Controller(value => line = value, limits);
+            async Task Press(string expected, string why)
+            {
+                world.Watch(world.Next(1600, 5000));
+                world.Opens = 0;
+                var result = await world.Press(world.Peek(), key);
+                bool right = expected == stuck ? world.Took is > 5000 and < 7000 && line!.Contains(" app-stuck ")
+                    : expected == started || world.Took >= limits.Open && line!.Contains(" not-opened ");
+                Check(right && result == expected && world.Opens == 1 && world.Launches + world.Aways + world.Stops + world.Escapes + world.Harm.Count == 0,
+                    $"stuck app #{seed}, {why}: {result} after {world.Took} ms, {world.Opens} openings, {line}. {string.Join(", ", world.Harm)}");
+                if (world.Working) world.CloseByHand(world.WorkUntil = world.Now);
+            }
+            if (story == 4)
+            {
+                // It hangs. Nobody knows what it would have done with the request.
+                world.OpensIn = 100_000;
+                await Press(late, "it hangs");
+                Slow(world);
+                await Press(started, "slow after that");
+                continue;
+            }
+            world.IgnoresOpens = true;
+            await Press(late, "first press");
+            await Press(stuck, "second press");
+            await Press(stuck, "third press");
+            Slow(world);
+            if (story == 0) world.Pid++;
+            else if (story == 1) world.FreeFor = world.Next(0, 400);
+            else if (story == 2)
+            {
+                world.OpensIn = world.Next(100, 2000);
+                await Press(started, "it opens again");
+                Slow(world);
+            }
+            else
+            {
+                // Opened by its own shortcut, and stopped with the key.
+                world.OpenByHand();
+                world.Watch(1600);
+                Check((await world.Press(world.Peek(), key)).StartsWith('✓') && !world.Working && world.Stops == 1, $"stuck app #{seed}: {line}");
+                world.Stops = 0;
+            }
+            await Press(started, new[] { "a new process", "it is busy", "slow later on", "slow after a stop" }[story]);
+        }
+        // Whole days with an app that gets stuck now and then. known: this process has ignored a request and shown nothing since.
+        int presses = 0, told = 0;
+        for (int seed = 0; seed < 200; seed++)
+        {
+            var world = Closed(seed);
+            world.KeepsMic = seed % 3;
+            var key = world.Controller(limits: seed % 2 == 0 ? deck : device);
+            bool known = false;
+            for (int round = 0; round < 12; round++, presses++)
+            {
+                if (!world.Shown && world.Next(0, 4) == 0) (world.Pid, world.Heard, known) = (world.Pid + 1, false, false);
+                world.IgnoresOpens = world.Next(0, 3) == 0;
+                world.OpensIn = world.Next(100, 10_000);
+                world.FreeFor = world.OpensIn > 4500 ? world.Next(0, 400) : world.Next(0, 2) * 100_000;
+                world.BarStays = world.Next(0, 3) == 0;
+                world.Watch(world.Next(1600, 4000));
+                bool working = world.Working, shown = world.Shown;
+                bool suspect = world.KeepsMic == 2 && world.Heard || known && !shown;
+                (world.Aways, world.Opens, world.Stops) = (0, 0, 0);
+                var result = await world.Press(world.Peek(), key);
+                bool right = working ? result.StartsWith('✓') && !world.Working : result == (!world.IgnoresOpens ? started : suspect ? stuck : late);
+                Check(right && (world.Aways, world.Opens, world.Stops) == (working ? (0, 0, 1) : (shown ? 1 : 0, 1, 0)) &&
+                    world.Launches + world.Escapes + world.Harm.Count == 0, $"day with a stuck app #{seed}, press {round + 1}: {result} after {world.Took} ms, " +
+                    $"suspect {suspect}, put away {world.Aways}, opens {world.Opens}, stops {world.Stops}. {string.Join(", ", world.Harm)}");
+                known = !working && world.IgnoresOpens;
+                if (result == stuck) told++;
+            }
+        }
+        // Nobody knows whether the request has arrived at all.
+        long now = 0;
+        int sent = 0;
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var unsure = new GeuttunDeckSkydive(() => closed, _ => { sent++; return null; })
+            { Now = () => now, Wait = ms => { now += ms; return Task.CompletedTask; }, MicLeft = _ => true, Answers = _ => true };
+        Check(await unsure.Press(closed, () => true, () => throw new InvalidOperationException("No launch"), _ => { }) == late && sent == 1 &&
+            now >= deck.Open, "A request that may not have arrived.");
+        Console.WriteLine($"PASS stuck app: named {told} times in {presses} presses in a row, after one request each, and never while it is slow, busy, new or well again.");
+    }
+
     // MiraBox and Xeneon drop the helper after 18 seconds without an answer. Whatever the app does, the
     // answer has to be there earlier, and an app of ordinary speed must still be started.
     private static async Task DeviceKeys()
@@ -670,6 +807,7 @@ internal static class SkydiveReliabilityChecks
                 world.EntryIn = world.Next(-300, 900);
                 world.ClosesIn = world.Next(0, 1500);
                 world.StopsIn = world.Next(50, 2500);
+                world.FreeFor = world.OpensIn > 4500 ? world.Next(0, 400) : world.Next(0, 3) == 0 ? 100_000 : 0;
                 world.BarStays = world.Next(0, 3) == 0;
                 if (world.Next(0, 3) == 0) world.LaunchHearsIn = world.Next(0, 1300);
                 if (world.Next(0, 3) == 0) world.Mixup = world.Next(0, 400);
@@ -698,6 +836,7 @@ internal static class SkydiveReliabilityChecks
                     world.Typing = world.Next(0, 6) == 0 && (world.KeepsMic == 0 || world.Editor);
                     world.Covered = world.Next(0, 6) == 0;
                     world.AwayIgnored = world.Next(0, 6) == 0;
+                    world.IgnoresOpens = world.Next(0, 6) == 0;
                     world.EndsWithBar = world.Next(0, 6) == 0;
                     world.StopRefused = world.Next(0, 4) == 0;
                     world.StopIgnored = world.Next(0, 4) == 0;
@@ -722,6 +861,7 @@ internal static class SkydiveReliabilityChecks
                 Check(took < 47_000, $"{trace}: the key was blocked for {took} ms.");
                 if (live) Check(world.Launches + world.Aways + world.Opens == 0 && (!ok || !world.Working), $"{trace}: a stop started something or claimed too much.");
                 else Check(world.Stops + world.Escapes == 0 && (!ok || world.Working || world.Foreseen), $"{trace}: a start stopped something or claimed too much.");
+                Check(result != GeuttunDeckSkydive.AppStuck || world is { IgnoresOpens: true, Opens: 1 }, $"{trace}: the app is not stuck.");
                 Check(line != null && ok == (line.Contains(" ok ") || line.Contains(" already ")), $"{trace}: the record does not match.");
                 // Everything a normal day brings: any state of the app, stale faces, an app that needs up to 12 seconds
                 // to come up. One press has to be enough every time.

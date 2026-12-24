@@ -199,6 +199,8 @@ internal sealed partial class GeuttunDeckStore
         {
             MicIdle = WindowsLaunchMonitor.SkydiveIdle,
             SessionLeft = WindowsLaunchMonitor.SessionWindows,
+            MicLeft = WindowsLaunchMonitor.SkydiveMicLeft,
+            Answers = WindowsLaunchMonitor.SkydiveAnswers,
             Report = line => GeuttunSkydiveLog.Append("deck", line)
         };
         var shown = observation.SkydiveAtPress!.Value;

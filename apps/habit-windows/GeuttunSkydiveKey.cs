@@ -121,6 +121,8 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
                 Limits = GeuttunDeckSkydive.DeviceKey,
                 MicIdle = WindowsLaunchMonitor.SkydiveIdle,
                 SessionLeft = WindowsLaunchMonitor.SessionWindows,
+                MicLeft = WindowsLaunchMonitor.SkydiveMicLeft,
+                Answers = WindowsLaunchMonitor.SkydiveAnswers,
                 Report = line => GeuttunSkydiveLog.Append(client, line)
             };
             // The commands need neither the pointer nor the foreground, so a hardware key works like the one on the deck.
