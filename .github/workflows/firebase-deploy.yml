@@ -169,6 +169,37 @@ jobs:
             exit 1
           fi
 
+      # Hosting rewrites /api/** to this function, and the two share contracts such as the saved menu version
+      # (src/constants/menuSettingsContract.ts). It also refuses writes while an account is being deleted
+      # (docs/account-deletion.md). Deployed before Hosting so a new page never talks to an older API.
+      - name: Deploy hosted API function
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:hostingApi \
+            --non-interactive
+
+      # Unauthenticated calls only: the gateway answers, and both a menu save and the AI settings ask for a sign-in.
+      - name: Verify hosted API function
+        run: |
+          origin="https://us-central1-${FIREBASE_PROJECT_ID}.cloudfunctions.net/hostingApi"
+          response="$RUNNER_TEMP/hosting-api-response.json"
+
+          check_api() {
+            local method="$1" path="$2" expected_http="$3" http_status
+            http_status=$(curl --silent --show-error --max-time 60 --retry 2 --request "$method" \
+              --header 'Content-Type: application/json' ${4:+--data "$4"} \
+              --output "$response" --write-out '%{http_code}' "$origin$path")
+            if [[ "$http_status" != "$expected_http" ]] || ! jq -e '.success == false' "$response" > /dev/null; then
+              echo "::error::hostingApi $method $path returned HTTP $http_status, expected HTTP $expected_http"
+              return 1
+            fi
+          }
+
+          check_api PUT /api/admin/menu-sites 401 '{}'
+          check_api GET /api/ai-config 401
+          check_api GET /api/not-a-route 404
+
       - name: Deploy Firebase Hosting
         run: |
           firebase deploy \

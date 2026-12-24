@@ -106,8 +106,9 @@ firebase deploy --only firestore:rules --project propig-63524
 | `geuttunWidgetPushSettings` | Firestore 트리거 `users/{uid}/devices/{deviceId}/changeRequests/{requestId}` (Android 기기에 `settings` 푸시) | 같음 | 같음(#155) |
 | `accountDeletion` | 호출 함수(계정 삭제, A7a) | `asia-northeast3`, `pppp` | `functions/src/accountDeletionFunctions.ts` |
 | `accountDeletionMaintenance` | 매시간 스케줄(삭제 뒤 정리, 보관 기간 만료) | 같음 | 같음 |
+| `hostingApi` | HTTPS 함수(Hosting의 `/api/**`, 메뉴 저장·AI 생성, 계정 삭제 잠금) | `us-central1`, `pppp` | `functions/src/api/hostingApi.ts` |
 
-- 워크플로 단계: `Verify functions`(빌드) → **`Verify targeted function list`**(`node scripts/verify-firebase-deploy-functions.mjs --built`: 목록의 모든 이름이 빌드된 Cloud Function인지, 위젯 푸시 모듈의 모든 export가 목록에 있는지) → 기존 데스크톱 로그인·`accountMarket` 배포와 확인 → **`Deploy 그뚠 widget push functions`** → Hosting.
+- 워크플로 단계: `Verify functions`(빌드) → **`Verify targeted function list`**(`node scripts/verify-firebase-deploy-functions.mjs --built`: 목록의 모든 이름이 빌드된 Cloud Function인지, 위젯 푸시 모듈의 모든 export가 목록에 있는지) → 기존 데스크톱 로그인·`accountMarket` 배포와 확인 → **`Deploy 그뚠 widget push functions`** → 계정 삭제 함수 배포와 확인 → **`Deploy hosted API function`**과 로그인 없는 호출 확인(메뉴 저장·AI 설정 401, 없는 주소 404) → Hosting.
 - 처음 배포 때 Eventarc·Cloud Scheduler API와 서비스 에이전트 권한을 콘솔에서 확인한다. 같은 종류인 `onVideoStudioJobQueued`·`dispatchMemoReminders`가 운영에 있으면 이미 갖춰져 있다.
 - `--force`로 이전 함수 삭제를 자동 승인하지 않는다.
 - 수동으로 할 때(워크플로가 실패해 재실행이 필요할 때 등):
