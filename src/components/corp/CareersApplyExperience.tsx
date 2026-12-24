@@ -11,7 +11,7 @@ import {
 } from '@/constants/careersExperience';
 import type { CorpPageDefinition } from '@/constants/corpPages';
 import { CorpGuide, GddooniReaction } from '@/components/corp/CorpGuide';
-import { useMotionPage, useQuietMotion } from './motion/Motion';
+import { PageTrail, useMotionPage, useQuietMotion } from './motion/Motion';
 import { ApplicationDesk } from './tour/WorkshopExtras';
 import CareersCovenantBook from './CareersCovenantBook';
 import { CareerRoulette, PledgeChecklist, SalarySlot, WelfareGacha } from './CareersGames';
@@ -446,6 +446,7 @@ export function CareersApplyExperience({ page: _page }: CareersApplyExperiencePr
 
   return (
     <main ref={page} id="content-area" className={styles.page} aria-labelledby="apply-title">
+      <PageTrail cast="careers" />
       <div className={styles.board}>
         <nav className={styles.route} aria-label="채용 진행 경로">
           <Link href={`/corp/careers/jobs?job=${job.id}`} className={styles.routeStop}>

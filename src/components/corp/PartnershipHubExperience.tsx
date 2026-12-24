@@ -3,7 +3,7 @@
 import { Suspense, useCallback } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { CorpGuide } from '@/components/corp/CorpGuide';
-import { useCorpHydrated, useMotionPage } from './motion/Motion';
+import { PageTrail, useCorpHydrated, useMotionPage } from './motion/Motion';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
 import PartnershipGddooniBoard from './PartnershipGddooniBoard';
 import { Page, PageInner, SkipLink } from './PartnershipHubExperience.styles';
@@ -62,6 +62,7 @@ function PartnershipPage({ chapter, productId, pending = false }: { chapter: Par
       <SkipLink href="#partnership-board" onClick={(event) => { event.preventDefault(); scrollToBoard(); }}>
         제휴 구함 게시판으로 건너뛰기
       </SkipLink>
+      <PageTrail cast="partnership" />
       <PageInner>
         <PartnershipStoryHero
           onChapterChange={selectChapter}
