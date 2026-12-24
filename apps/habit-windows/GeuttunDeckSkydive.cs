@@ -230,7 +230,7 @@ internal partial class WindowsLaunchMonitor
     internal static SkydiveWindow ReadSkydive()
     {
         var host = SkydiveHost();
-        return host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId));
+        return Rest.Read(host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId)));
     }
 
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
@@ -265,6 +265,8 @@ internal partial class WindowsLaunchMonitor
         // on the minimized host or launch a second process.
         var host = ReadSkydive();
         if (direct ? host != expected : !expected.SameStopTarget(host)) return false;
+        // An idle bar has its input panel at this very moment. Without it the app may just have begun to listen.
+        if (host.State == SkydiveState.Open && SkydiveLook(host) == SkydiveView.None) return false;
         if (host.Bar == 0 && host.State != SkydiveState.Closed) return false;
         if ((host.Bar != 0 && !IsWindowVisible(host.Bar)) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);

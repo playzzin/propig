@@ -3,12 +3,12 @@ using ProPig.Habits;
 // A simulated official app on a virtual clock, behind the real press code. It does what the installed app was seen
 // doing: only the command of its taskbar entry reaches it. The command opens the closed app, which then starts to
 // listen by itself, stops a session, and puts an idle bar away. A launch only brings up the idle bar, and after a
-// long pause the command does no more than that either. Nothing here reads or touches Windows. Every wait only moves
-// the clock, so thousands of presses take seconds.
+// long pause the command does no more than that either. The windows are read by the real SkydiveRest. Nothing here
+// reads or touches Windows. Every wait only moves the clock, so thousands of presses take seconds.
 internal sealed class SkydiveWorld(int seed)
 {
     internal const nint Entry = 17;
-    private const uint Pid = 32;
+    internal uint Pid = 32;
     private readonly Random random = new(seed);
     private readonly object gate = new();
     private long now = 100_000;
@@ -22,6 +22,13 @@ internal sealed class SkydiveWorld(int seed)
     internal int LaunchHearsIn = -1;           // an app that starts to listen after the launch without any command
     internal bool Mute, BarStays;              // never listens; keeps its bar after a session
     internal int DeafOpens;                    // so many times it comes up without listening, as after a long pause
+    internal int DropOpens;                    // so many times it lets go of the microphone at once and stays idle
+    internal bool Editor;                      // the bar shows its text field, and the window of a task with it
+    internal SkydiveView? Early;               // the window of a task is there before the app listens, and this with it
+    internal bool Typed;                       // the work was asked for in writing, the microphone stays off
+    internal bool PanelStays;                  // nothing but the icon in the bar shows that work
+    internal int Fades, FrameLasts;            // until the bar is drawn completely, the panel first, and until the frame has gone
+    internal long MovesUntil;                  // the bar follows the pointer to another screen and is not complete there
     internal bool ShowsStart;                  // the microphone does not look idle while the app is about to listen
     internal bool OpenRefused, AwayRefused, AwayIgnored, EndsWithBar, StopRefused, StopIgnored;
     internal bool Typing, Covered;             // the bar shows a send button, or another window
@@ -30,6 +37,7 @@ internal sealed class SkydiveWorld(int seed)
     internal int Mixup;                        // for so long after a command the taskbar entry passes for the bar
     internal long LeftUntil;                   // windows of a finished session are still on the screen
     internal long BlinkUntil;                  // a running session reads as idle, only its windows give it away
+    internal long FrameUntil;                  // the frame of a finished session is still around the screen
     internal double Unreadable;                // share of readings Windows cannot answer
     internal Func<long, bool>? BlindAt;
     internal long HiddenAt = long.MaxValue;    // the user hides the deck
@@ -49,19 +57,33 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Working => Now is var at && at >= WorkFrom && at < WorkUntil;
     internal bool Shown => Now is var at && at >= BarAt && at < BarUntil;
     internal int Sent => Launches + Aways + Opens + Stops + Escapes;
-    internal bool Quick => !Mute && DeafOpens == 0 && (ShowsStart || HearsIn < 2900); // one opening has to be enough
-    private bool MicIdle => Shown && !Working && !Typing && !Covered && !(ShowsStart && WorkFrom != long.MaxValue) &&
+    internal bool Quick => !Mute && DeafOpens + DropOpens == 0 && (ShowsStart || Early != null || HearsIn < 2900); // one opening has to be enough
+    private bool Comes => WorkFrom != long.MaxValue && Now < WorkFrom;
+    private bool MicIdle => Shown && Now >= Math.Max(MovesUntil, DrawnFrom + Fades) && !Working && !Typing && !Covered && !(ShowsStart && Comes) &&
         !(Now >= HandFrom && Now < HandUntil + WindowsLaunchMonitor.ReachingHand.Pause);
 
-    internal SkydiveWindow Peek()
+    // What the app draws. A session has no input panel. It is back soon after the end.
+    private long DrawnFrom => WorkUntil <= Now ? WorkUntil : BarAt;
+    private SkydiveView View => Working && !PanelStays ? SkydiveView.None
+        : Comes && Early is { } early ? early
+        : Now < Math.Max(MovesUntil, DrawnFrom + Fades * 3 / 10) ? SkydiveView.None
+        : Editor && Now >= DrawnFrom + Fades ? SkydiveView.Field : SkydiveView.Panel;
+
+    // One reader for the key and its face, like in the deck.
+    private SkydiveRest? rest;
+    internal SkydiveWindow Peek() => (rest ??= new(_ => View, () => Now)).Read(Windows());
+
+    private SkydiveWindow Windows()
     {
         bool entry = Resident && Now >= entryAt;
         var idle = new SkydiveWindow(SkydiveState.Closed, 0, entry ? Pid : 0, entry ? Entry : 0);
         var state = Shown ? idle with { State = SkydiveState.Open, Handle = 100, Bar = 100, ProcessId = Pid } : idle;
         if (entry && Now < commandAt + Mixup) state = new(SkydiveState.Open, Entry, Pid, 0, Entry);
-        if (!Working || Now < BlinkUntil) return state;
-        if (!TaskOverlay) return (state with { ProcessId = Pid, Taskbar = Entry }).WithCapture(true);
-        return (state with { ProcessId = Pid, Taskbar = Entry }).WithTaskOverlay(140 + Next(0, 6), Pid).WithCapture(Next(0, 2) == 0);
+        bool works = Working && Now >= BlinkUntil;
+        if (works) state = state with { ProcessId = Pid, Taskbar = Entry };
+        if (works && TaskOverlay) state = state.WithTaskOverlay(140 + Next(0, 6), Pid);
+        else if (works && Typed || Shown && (Editor || Comes && Early != null)) state = state.WithTaskOverlay(90, Pid);
+        return state.ProcessId == 0 ? state : state.WithCapture(works && !Typed && (!TaskOverlay || Next(0, 2) == 0));
     }
 
     internal SkydiveWindow Read()
@@ -75,7 +97,7 @@ internal sealed class SkydiveWorld(int seed)
     internal bool? Activate(SkydiveWindow expected)
     {
         Spend(Next(4, 20));
-        if (!expected.SameStopTarget(Peek())) return false;
+        if (!expected.SameStopTarget(Peek()) || expected.State == SkydiveState.Open && View == SkydiveView.None) return false;
         if (Now - 60 > HiddenAt && !expected.Working) Harm.Add("a command after the deck was hidden");
         if (Working)
         {
@@ -103,6 +125,12 @@ internal sealed class SkydiveWorld(int seed)
             if (Now < goneAt + RestsFor) { Harm.Add("the app was opened before it was ready"); return true; }
             Show(OpensIn, Mute || DeafOpens > 0 ? -1 : HearsIn);
             if (DeafOpens > 0) DeafOpens--;
+            else if (DropOpens > 0)
+            {
+                DropOpens--;
+                WorkUntil = WorkFrom + Next(20, 130);
+                FrameUntil = WorkUntil + FrameLasts;
+            }
         }
         commandAt = Now;
         return true;
@@ -124,6 +152,13 @@ internal sealed class SkydiveWorld(int seed)
     // The keyboard shortcut of the official app, pressed by the user, opens it like the taskbar entry.
     internal void OpenByHand() => Show(0, HearsIn);
     internal void CloseByHand(long at) => (BarUntil, goneAt) = (at, at);
+    // A session, seen by the reader of the key, that ended just now.
+    internal void Finished(bool barStays)
+    {
+        (BarAt, WorkFrom, WorkUntil, BarStays) = (0, 0, long.MaxValue, barStays);
+        Peek();
+        End(0);
+    }
     // The user goes to the microphone and clicks it. Then the app listens, if its bar is still there.
     internal void ClickByHand(long from, long click)
     {
@@ -141,6 +176,7 @@ internal sealed class SkydiveWorld(int seed)
     private void End(int after)
     {
         WorkUntil = Now + after;
+        FrameUntil = WorkUntil + FrameLasts;
         if (!BarStays) BarUntil = goneAt = WorkUntil;
     }
 
@@ -157,7 +193,7 @@ internal sealed class SkydiveWorld(int seed)
         new(Read, Activate, Escape)
         {
             Now = () => Now, Wait = Wait, Report = report, Limits = limits ?? new(),
-            SessionLeft = _ => Working || Now < LeftUntil,
+            SessionLeft = _ => Working || Now < Math.Max(FrameUntil, LeftUntil),
             MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; } // sampling the icon takes a few frames
         };
 

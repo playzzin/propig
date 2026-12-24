@@ -28,12 +28,13 @@ internal static class SkydiveDeviceChecks
         var active = task.WithCapture(true);
         long clock = 1000;
         int starts = 0, stops = 0, away = 0;
+        bool silent = false;
         var current = closed;
         var controller = new GeuttunDeckSkydive(() => current, w =>
         {
             if (w.Working) { stops++; current = open; }
             else if (w == open) { away++; current = closed; }
-            else { starts++; current = away == 0 ? task : active; }
+            else { starts++; current = silent ? task : active; }
             return true;
         }) { Now = () => clock, Wait = milliseconds => { clock += milliseconds; return Task.CompletedTask; }, MicIdle = w => w == open };
         var key = new GeuttunSkydiveKey(() => current, (w, live) => controller.Press(w, live,
@@ -58,7 +59,7 @@ internal static class SkydiveDeviceChecks
         await Call("?");
         Require(await Call("press 12") == "changed 4" && starts == 0, "Displayed state mismatch.");
         await Call("?");
-        Require(await Call("press 10") == "ok 12" && starts == 1 && away == 0, "Start exactly once.");
+        Require(await Call("press 10") == "ok 14" && starts == 1 && away == 0, "Start exactly once.");
         for (int i = 0; i < 1000; i++)
             Require(await Call("press 10") == "changed 4", "Never replay.");
         current = active;
@@ -79,6 +80,15 @@ internal static class SkydiveDeviceChecks
         await Call("?");
         current = open;
         Require(await Call("press 14") == "ok 13" && stops == 1 && starts == 2, "It ended by itself. The stop worked and nothing was sent.");
+        // The app shows work and no microphone. That is no start, and the next press stops it.
+        clock += 501;
+        current = closed;
+        silent = true;
+        await Call("?");
+        Require(await Call("press 10") == "error 12" && starts == 3, "A start without the microphone is not confirmed.");
+        clock += 501;
+        await Call("?");
+        Require(await Call("press 12") == "ok 13" && stops == 2 && starts == 3, "The key is free to stop it.");
         // Windows could not answer once right after the press. The key must not show an error for it.
         clock += 501;
         await Call("?");
@@ -227,7 +237,7 @@ internal static class SkydiveDeviceChecks
         var off = new SkydiveWindow(SkydiveState.Closed);
         var task = new SkydiveWindow(SkydiveState.Task, 300, 42, 120);
         foreach (string mode in new[] { "resident", "idle", "off", "dismissed", "changed host", "changed bar", "already active",
-            "unplugged", "refused", "silent" })
+            "unplugged", "refused", "silent", "no microphone" })
         {
             long ms = 0;
             int launches = 0, away = 0, starts = 0, stops = 0;
@@ -244,7 +254,7 @@ internal static class SkydiveDeviceChecks
                     away++;
                     state = w with { State = SkydiveState.Closed, Handle = 0, Bar = 0 };
                 }
-                else { starts++; state = mode == "silent" ? idle : task with { ProcessId = w.ProcessId }; }
+                else { starts++; state = mode == "silent" ? idle : (task with { ProcessId = w.ProcessId }).WithCapture(mode != "no microphone"); }
                 return true;
             })
             {
@@ -265,14 +275,14 @@ internal static class SkydiveDeviceChecks
                 "dismissed" => closed,
                 "changed host" => idle with { ProcessId = 109 },
                 "changed bar" => idle with { Handle = 100, Bar = 100 },
-                "already active" => task,
+                "already active" => task.WithCapture(true),
                 _ => state
             };
             if (mode == "off") bar = idle;
             var result = await Ask($"press {code}");
             // The key shows a reading of up to three seconds ago. It decides that this press is a start, no more.
-            bool works = mode is not ("unplugged" or "refused" or "silent");
-            Require((result == "ok 12") == works && ms < 18000 && stops == 0 && launches == (mode == "off" ? 1 : 0) &&
+            bool works = mode is not ("unplugged" or "refused" or "silent" or "no microphone");
+            Require((result == "ok 14") == works && (mode != "no microphone" || result == "error 12") && ms < 18000 && stops == 0 && launches == (mode == "off" ? 1 : 0) &&
                 away == (mode is "resident" or "dismissed" or "already active" or "refused" ? 0 : mode == "silent" ? 2 : 1) &&
                 starts == (mode is "already active" or "unplugged" or "refused" ? 0 : mode == "silent" ? 2 : 1),
                 $"{mode}: {result}, {launches} launches, {away} put away, {starts} starts, {stops} stops after {ms} ms.");
@@ -283,7 +293,7 @@ internal static class SkydiveDeviceChecks
             Require(await Ask("?") == "state 14" && await Ask("press 14") == "ok 10" && stops == 1 &&
                 await Ask("?") == "state 10" && starts == 1, "Task, headset, same button stops, off.");
         }
-        Console.WriteLine("PASS MiraBox and Xeneon shared helper: 10 scenarios, first start, idle bar, one stop, disconnect and no replay.");
+        Console.WriteLine("PASS MiraBox and Xeneon shared helper: 11 scenarios, first start, idle bar, one stop, disconnect and no replay.");
     }
 
     private static void StreamChecks()

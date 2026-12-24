@@ -196,11 +196,14 @@ internal partial class WindowsLaunchMonitor
         return GetClassName(h, type, type.Capacity) > 0 ? type.ToString() : "";
     }
 
-    private static Rectangle? InputPanel(SkydiveWindow w)
+    private static Rectangle? InputPanel(SkydiveWindow w) => GetWindowRect(w.Bar, out var bar) && Overlays(w) is { } overlays
+        ? InputPanel(overlays, bar.Area, GetDpiForWindow(w.Bar) / 96d) : null;
+
+    // null: one of them went away while Windows listed them.
+    private static List<Rectangle>? Overlays(SkydiveWindow w)
     {
-        if (!GetWindowRect(w.Bar, out var frame)) return null;
         var overlays = new List<Rectangle>();
-        bool complete = EnumWindows((h, _) =>
+        return EnumWindows((h, _) =>
         {
             if (h == w.Taskbar || h == w.Bar || !IsWindowVisible(h)) return true;
             GetWindowThreadProcessId(h, out var owner);
@@ -208,8 +211,7 @@ internal partial class WindowsLaunchMonitor
             if (!GetWindowRect(h, out var r)) return false;
             overlays.Add(r.Area);
             return true;
-        }, 0);
-        return complete ? InputPanel(overlays, frame.Area, GetDpiForWindow(w.Bar) / 96d) : null;
+        }, 0) ? overlays : null;
     }
 
     // The one overlay that has the size of the input panel and lies on the bar. Others can be left over from the

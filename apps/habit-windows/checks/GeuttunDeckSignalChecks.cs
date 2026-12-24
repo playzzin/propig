@@ -80,7 +80,7 @@ internal static class GeuttunDeckSignalChecks
         // Fake official host on the real clock. No desktop input, audio session or recording.
         var resident = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
         var idle = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
-        var task = new SkydiveWindow(SkydiveState.Task, 145, 32, 17, 100);
+        var task = new SkydiveWindow(SkydiveState.Task, 145, 32, 17, 100).WithCapture(true);
         await Task.WhenAll(new[] { "open", "resident" }.Select(async mode =>
         {
             var seen = mode == "open" ? idle : resident;
@@ -111,8 +111,8 @@ internal static class GeuttunDeckSignalChecks
 
     private static async Task TaskWithoutAudioChecks()
     {
-        // 9950X: the task host appeared before any Core Audio capture. A press
-        // must release its gate on that observation so the next tap can stop it.
+        // 9950X: the task host appeared before any Core Audio capture, up to 8 seconds. That alone is no start. If the
+        // microphone does not follow, the press must release its gate in time, so the next tap can stop the task.
         var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
         var open = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
         var running = closed.WithTaskOverlay(145, 32);
@@ -130,10 +130,10 @@ internal static class GeuttunDeckSignalChecks
         });
         Task<string> Press(SkydiveWindow face) => panel.Press(face, () => true,
             () => throw new Exception("Second instance"), s => confirmed = s);
+        long asked = time.Now;
         string first = await Press(closed);
-        Check(first == GeuttunDeckSkydive.Started && !first.Contains("듣") &&
-            confirmed == running && reads == 4 && restores == 1,
-            "A stable task without a mic must release the button after two readings and must not claim voice.");
+        Check(first == GeuttunDeckSkydive.CheckStart && confirmed == null && reads > 10 && time.Now - asked is >= 10_000 and < 10_400 && restores == 1,
+            "A stable task without a mic is not claimed as a start and releases the button after ten seconds.");
         Check(await Press(running) == GeuttunDeckSkydive.Busy && restores == 1, "No stop on bounce.");
         time.Now += 501;
         Check((await Press(running)).StartsWith('✓') && confirmed == open && restores == 2,
@@ -271,7 +271,7 @@ internal static class GeuttunDeckSignalChecks
         int commands = 0;
         long asked = time.Now;
         bool? Silent(SkydiveWindow w) { commands++; observed = w == idle ? resident : idle; return true; }
-        Check(await Panel(activate: Silent).Press(idle, () => true, Launch, w => shown = w) == GeuttunDeckSkydive.MicIgnored &&
+        Check(await Panel(activate: Silent).Press(idle, () => true, Launch, w => shown = w) == GeuttunDeckSkydive.NeverListens &&
             shown == null && commands == 4 && time.Now - asked < 18_000, "A bar alone is no session. It has its own message.");
         Check(await Panel(activate: Silent, micIdle: _ => commands < 6).Press(idle, () => true, Launch, w => shown = w) ==
             GeuttunDeckSkydive.CheckStart && shown == null && commands == 6, "Something else in the bar is left alone, and remains unconfirmed.");
@@ -546,6 +546,17 @@ internal static class GeuttunDeckSignalChecks
             WindowsLaunchMonitor.InputPanel([panel with { X = 100 }], bar, 1.5) == null &&
             WindowsLaunchMonitor.InputPanel([panel], bar, 1) == null && WindowsLaunchMonitor.InputPanel([panel], bar, 9) == null,
             "No panel, two panels, one beside the bar or of another size: never guess.");
+        // The text field of 26.1218.6710.0 lies on the panel. While a session runs there is no panel.
+        System.Drawing.Rectangle wide = new(0, -8, 2731, 240), input = new(1223, -5, 285, 81), field = new(1207, 37, 316, 87), larger = new(-958, 56, 474, 130);
+        foreach (var (overlays, on, scale, expected) in new (System.Drawing.Rectangle[], System.Drawing.Rectangle, double, SkydiveView)[]
+        {
+            ([field, input], wide, 1, SkydiveView.Field), ([larger, panel], bar, 1.5, SkydiveView.Field), ([pill, figure, frame, panel, larger], bar, 1.5, SkydiveView.Field),
+            ([input with { X = 1268, Width = 194, Y = 37, Height = 87 }, input], wide, 1, SkydiveView.Panel), ([panel], bar, 1.5, SkydiveView.Panel),
+            ([frame, pill, panel, figure], bar, 1.5, SkydiveView.Panel), ([larger with { X = 100 }, panel], bar, 1.5, SkydiveView.Panel),
+            ([pill, frame, figure], bar, 1.5, SkydiveView.None), ([new(0, 0, 2560, 720)], bar, 1.5, SkydiveView.None),
+            ([], bar, 1.5, SkydiveView.None), ([pill, figure], bar, 1.5, SkydiveView.None), ([larger, panel], wide, 1.5, SkydiveView.None)
+        })
+            Check(WindowsLaunchMonitor.SkydiveLook(overlays, on, scale) == expected, $"{overlays.Length} overlays at {scale}: {WindowsLaunchMonitor.SkydiveLook(overlays, on, scale)}, not {expected}.");
     }
 
     private static async Task ToggleChecks()
@@ -719,14 +730,15 @@ internal static class GeuttunDeckSignalChecks
             GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true).WithCapture(false), null) == work,
             "Mic must immediately take priority and return to work when capture stops.");
         foreach (var message in new[] { GeuttunDeckSkydive.NotOpened, GeuttunDeckSkydive.MicHidden, GeuttunDeckSkydive.MicIgnored,
-            GeuttunDeckSkydive.DeckLate, GeuttunDeckSkydive.StartTimeout })
+            GeuttunDeckSkydive.NeverListens, GeuttunDeckSkydive.DeckLate, GeuttunDeckSkydive.StartTimeout })
             Check(GeuttunDeckLiveFace.SkydiveResult(new(SkydiveState.Closed), message).Attention &&
                 GeuttunDeckLiveFace.SkydiveResult(task, message) == work && GeuttunDeckLiveFace.Resolved(message, mic) &&
                 !GeuttunDeckLiveFace.Resolved(message, default), "A start that worked after all clears its warning.");
         Check(GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.NotOpened, idle) && !GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.MicHidden, idle),
             "The late bar answers only that it did not open.");
         Check(GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicHidden) is { Attention: true, Text: "Skydive\n창 확인" } &&
-            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicIgnored) is { Attention: true, Text: "Skydive\n마이크 확인" },
+            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicIgnored) is { Attention: true, Text: "Skydive\n마이크 확인" } &&
+            GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.NeverListens) is { Attention: true, Text: "Skydive\n마이크 확인" },
             "The key itself says where to look.");
         Check(GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStart) == listening &&
             GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStart).Attention &&
