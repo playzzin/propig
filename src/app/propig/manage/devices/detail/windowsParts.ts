@@ -7,7 +7,7 @@
 export interface WindowsPart { key: string; label: string }
 
 export const WINDOWS_WIDGET_PARTS: Readonly<Record<string, readonly WindowsPart[]>> = {
-  memo: [{ key: 'memo-body', label: '본문 미리보기' }, { key: 'memo-checklist', label: '체크리스트 진행률' }, { key: 'memo-pin', label: '목록에서 메모 고정 버튼 표시' }],
+  memo: [{ key: 'memo-checklist', label: '체크리스트 진행률' }, { key: 'memo-pin', label: '목록에서 메모 고정 버튼 표시' }],
   'memo-note': [{ key: 'memo-editor-color', label: '메모 색상 선택' }, { key: 'memo-editor-status', label: '저장 상태' }],
   todo: [{ key: 'todo-date', label: '오늘 날짜' }, { key: 'todo-completed', label: '완료한 할 일' }, { key: 'todo-anytime', label: '상시 할 일' }, { key: 'todo-details', label: '할 일 목록에 시간·분류 표시' }],
   system: [
@@ -22,6 +22,7 @@ export const WINDOWS_WIDGET_PARTS: Readonly<Record<string, readonly WindowsPart[
     { key: 'weekends', label: '주말' }, { key: 'adjacent-dates', label: '이전·다음 달 날짜' },
   ],
   usage: [{ key: 'history', label: '7일 토큰 사용량' }, { key: 'credits', label: 'Codex 초기화권' }],
+  'quick-launcher': [{ key: 'drop-hint', label: '드롭 안내 문구' }],
   'geuttun-xl': [{ key: 'key-labels', label: '키 이름' }, { key: 'page-name', label: '페이지 이름' }],
   market: [{ key: 'indices', label: '관심 종목의 코스피·코스닥 지수' }, { key: 'search', label: '관심 종목의 종목 검색' }, { key: 'chart', label: '관심 종목의 전체 차트' }],
   dashboard: [{ key: 'date', label: '오늘 날짜' }, { key: 'progress', label: '오늘 루틴 진행률' }],

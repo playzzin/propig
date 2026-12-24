@@ -18,7 +18,7 @@ import { screenNames } from './placementWords';
 import { widgetLabels } from '../deviceUi';
 import { keyEdit, moveEdit, resizeEdit, screenAtRect } from './minimapEdits';
 import { placementText } from './widgetUi';
-import { fitMergedPlacement, fitWindowsPlacement, placementRejectedText, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
+import { fitMergedPlacement, fitWindowsPlacement, LAUNCHER_ID, placementRejectedText, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 /**
@@ -33,6 +33,7 @@ type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; 
 type Draft = Session & { id: string };
 
 const DRAG_THRESHOLD_PX = 4;
+const LAUNCHER_SIZE_HINT = '그뚠 런처는 가로세로 비율을 유지하며 화면 작업 영역 안에서 기본 크기의 50%부터 300%까지 조절할 수 있습니다.';
 
 function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number) {
   const matrix = svg.getScreenCTM();
@@ -254,7 +255,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
     // The preview is where the PC will put it: inside the work area, on its pixel grid, no smaller than its minimum.
     const entry = entries.find(item => item.widget.id === drag.id);
-    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, free, layout) : resizeEdit(drag.startPlacement, drag.origin, free, layout);
+    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, free, layout) : resizeEdit(drag.startPlacement, drag.origin, free, layout, entry?.widget.kind);
     // The preview is the same values the request will carry, fitted as the PC applies them.
     const fitted = entry ? fit(entry, { ...effective(entry), ...(drag.values as Partial<WidgetPlacement>), ...edit }) : null;
     // A size the PC would reject keeps the last valid preview.
@@ -267,8 +268,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    // Only the axes the pointer moved, before fitting (moveEdit/resizeEdit in minimapEdits.ts).
-    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, drag.free, layout) : resizeEdit(drag.startPlacement, drag.origin, drag.free, layout);
+    // Compute the same edit as the drag preview, before fitting.
+    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, drag.free, layout) : resizeEdit(drag.startPlacement, drag.origin, drag.free, layout, entry.widget.kind);
     if (Object.keys(edit).length === 0) return;
     const values = { ...drag.values, ...edit } as WidgetChanges;
     if (!fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) })) {
@@ -299,8 +300,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const session: Session = activeDraft?.id === entry.widget.id ? activeDraft : { version: entry.widget.version, values: {} };
     // Each step starts from what is shown now, including values another tab sent meanwhile.
     const shown = shownDraft(entry, session);
-    // The step sets one axis from what is shown; the draft keeps only the axes the user set.
-    const edit = keyEdit(shown, key, shift, step);
+    const edit = keyEdit(shown, key, shift, step, entry.widget.kind, layout);
     if (!edit) return false;
     const values = { ...session.values, ...edit } as WidgetChanges;
     const next = fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) });
@@ -315,10 +315,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     }
     if (Object.keys(changedAxes(shown, next)).length === 0) {
       const minimum = windowsMinimum(entry.widget.kind);
+      const sizeHint = entry.widget.kind === LAUNCHER_ID
+        ? LAUNCHER_SIZE_HINT
+        : `${entry.name} 위젯은 ${minimum.width} × ${minimum.height}보다 작게 만들 수 없고, 화면 작업 영역보다 크게 만들 수 없습니다.`;
       setMessage({
-        text: shift
-          ? `${entry.name} 위젯은 ${minimum.width} × ${minimum.height}보다 작게 만들 수 없고, 화면 작업 영역보다 크게 만들 수 없습니다.`
-          : `${entry.name} 위젯이 화면 작업 영역 끝에 있어 더 옮길 수 없습니다.`,
+        text: shift ? sizeHint : `${entry.name} 위젯이 화면 작업 영역 끝에 있어 더 옮길 수 없습니다.`,
         error: false,
       });
       return true;
@@ -533,6 +534,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             </div>
           ) : null}
           <p className={styles.note}>
+            {selectedEntry.widget.kind === LAUNCHER_ID && LAUNCHER_SIZE_HINT + ' '}
             숫자는 화면 배율을 적용하기 전 크기(DIP)입니다. 150% 화면에서는 실제 픽셀이 1.5배입니다. 미리보기와 보내는 값은 그뚠뎃이 적용하는 값(작업 영역 안, 화면 픽셀 단위, 위젯별 최소 크기 {windowsMinimum(selectedEntry.widget.kind).width} × {windowsMinimum(selectedEntry.widget.kind).height})으로 맞춥니다.
           </p>
           <p className={styles.keys}>

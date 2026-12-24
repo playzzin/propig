@@ -1,6 +1,6 @@
-// What a minimap input changes: only the axes the user moved, before fitting. The minimap shows the
-// fitted placement (windowsPlacement.ts); the request carries these axes, and the transaction fits
-// them over the latest pending request. scripts/verify-geuttun-minimap-edits.mjs checks the
+// A minimap edit carries only the axes the user moved, or both sides for a proportional launcher
+// resize. The minimap shows the fitted placement (windowsPlacement.ts). The transaction fits
+// the edited axes over the latest pending request. scripts/verify-geuttun-minimap-edits.mjs checks the
 // combinations (input path × axis × same or another screen × scale × another writer's change).
 // No React or Firebase imports beyond the geometry helpers, so the check can load it directly.
 import {
@@ -11,22 +11,29 @@ import {
   type WidgetPlacement,
 } from '@/lib/geuttunControl';
 import type { DeviceRect } from '@/lib/geuttunDevices';
+import { LAUNCHER_ID, resizeLauncher } from './windowsPlacement';
 
 export type PlacementEdit = Partial<WidgetPlacement>;
+type EditLayout = Pick<MinimapLayout, 'mode' | 'displays'>;
 
 /** Physical pixels below this count as no movement on that axis. */
 const STILL_PX = 0.5;
 
-/** Arrow keys and the pad: one step on one axis (Shift resizes), from what the minimap shows. */
-export function keyEdit(shown: WidgetPlacement, key: string, shift: boolean, step: number): PlacementEdit | null {
+/** Arrows and pad steps change one axis, except for a proportional launcher resize. */
+export function keyEdit(shown: WidgetPlacement, key: string, shift: boolean, step: number, kind: string, layout: EditLayout): PlacementEdit | null {
   const stepped = nudgePlacement(shown, key, shift, step);
   if (!stepped) return null;
   const axis: keyof WidgetPlacement = key === 'ArrowLeft' || key === 'ArrowRight' ? (shift ? 'width' : 'x') : (shift ? 'height' : 'y');
+  if (kind === LAUNCHER_ID && (axis === 'width' || axis === 'height')) {
+    // The generic nudge clamps at 40 DIP, which is wider than a small launcher.
+    const delta = key === 'ArrowLeft' || key === 'ArrowUp' ? -step : step;
+    return resizeLauncher(shown, axis, shown[axis] + delta, layout.displays.map(entry => entry.display));
+  }
   return { [axis]: stepped[axis] };
 }
 
 /** The scale a placement's DIP use: its screen's, or the primary screen's for an absolute placement. */
-function scaleOf(placement: WidgetPlacement, layout: Pick<MinimapLayout, 'mode' | 'displays'>): number {
+function scaleOf(placement: WidgetPlacement, layout: EditLayout): number {
   if (layout.mode !== 'displays') return 1;
   const displays = layout.displays.map(entry => entry.display);
   const screen = placement.monitor != null ? displays.find(display => display.name === placement.monitor) : null;
@@ -38,7 +45,7 @@ function scaleOf(placement: WidgetPlacement, layout: Pick<MinimapLayout, 'mode' 
  * screen sets the screen and both coordinates in that screen's work area (they are relative to it).
  * `start` is the placement shown when the drag began and `startRect` its rectangle on the minimap.
  */
-export function moveEdit(start: WidgetPlacement, startRect: DeviceRect, dropped: DeviceRect, layout: Pick<MinimapLayout, 'mode' | 'displays'>): PlacementEdit {
+export function moveEdit(start: WidgetPlacement, startRect: DeviceRect, dropped: DeviceRect, layout: EditLayout): PlacementEdit {
   const target = rectToPlacement(dropped, start, layout);
   if (target.monitor !== start.monitor) return { monitor: target.monitor, x: target.x, y: target.y };
   const edit: PlacementEdit = {};
@@ -50,10 +57,17 @@ export function moveEdit(start: WidgetPlacement, startRect: DeviceRect, dropped:
 /**
  * Dragging the corner handle. The widget stays on its screen (the PC resizes it there), so the size
  * change is read with that screen's scale even if the rectangle now reaches another screen, and only
- * the sides that moved are set.
+ * the sides that moved are set. For the launcher the larger movement sets the scale of both sides.
  */
-export function resizeEdit(start: WidgetPlacement, startRect: DeviceRect, dropped: DeviceRect, layout: Pick<MinimapLayout, 'mode' | 'displays'>): PlacementEdit {
+export function resizeEdit(start: WidgetPlacement, startRect: DeviceRect, dropped: DeviceRect, layout: EditLayout, kind: string | undefined): PlacementEdit {
   const scale = scaleOf(start, layout);
+  if (kind === LAUNCHER_ID) {
+    const dx = dropped.width - startRect.width;
+    const dy = dropped.height - startRect.height;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < STILL_PX) return {};
+    const axis = Math.abs(dx) > Math.abs(dy) ? 'width' : 'height';
+    return resizeLauncher(start, axis, dropped[axis] / scale, layout.displays.map(entry => entry.display));
+  }
   const edit: PlacementEdit = {};
   const round1 = (value: number) => Math.round(value * 10) / 10;
   if (Math.abs(dropped.width - startRect.width) >= STILL_PX) edit.width = round1(start.width + (dropped.width - startRect.width) / scale);
