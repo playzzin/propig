@@ -2,7 +2,9 @@ package com.propig.app;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import androidx.core.view.ViewCompat;
 import com.getcapacitor.BridgeActivity;
 import com.google.firebase.auth.FirebaseAuth;
 
@@ -32,6 +34,12 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onCreate(Bundle state) {
         registerPlugin(DashboardWidgetPlugin.class);
         super.onCreate(state);
+        // Up to Android 14 the system keeps the page between the status and navigation bars and paints both. Since 8.5.2
+        // Capacitor replaces that on every version and leaves the bars in the window background: white around this dark app,
+        // with unreadable icons after a switch to dark mode (ionic-team/capacitor#8724). Android 15 and later need its listener.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), null);
+        }
         // A cold start from the 관심 종목 widget (or the retired 오늘 습관 notice) goes to its screen instead of the start page.
         if (state == null) open(getIntent());
     }
