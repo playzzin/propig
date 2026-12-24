@@ -204,6 +204,10 @@ internal static class SkydiveReliabilityChecks
         // The first look of all, as for a single question. Nobody knows what was before.
         SkydiveWindow First(SkydiveWindow windows, SkydiveView shows, bool? mic) { rest = New(); return On(60, windows, shows, mic); }
         Check(First(bar, panel, true) == bar && On(60, bar, panel) == bar && First(task, field, true) == bar, "It is idle.");
+        Check(First(task, panel, true) == bar && On(60, task, panel, true) == bar && On(60, task, panel) == bar && !left && On(2900, task, panel, true) == bar && left,
+            "The app got stuck before: the window of its last task is still there, too.");
+        rest = New();
+        Check(On(0, task, panel, true, on: false) == task && On(8000, task, panel, true, on: false) == task && On(60, task) == works, "It is about to listen.");
         Check(First(bar, panel, false) == hears && First(bar, panel, null) == hears && First(task, none, false) == works &&
             First(closed, none, false) == open && On(900, closed) == open && On(200, closed) == closed, "It works, or that cannot be ruled out.");
         // A question from the command line has one look only. It waits for that second, and only then.

@@ -48,7 +48,13 @@ internal sealed class SkydiveRest(Func<SkydiveWindow, SkydiveView> look, Func<Sk
             bool first = seen.ProcessId != host;
             if (first) (host, phase, shows, kept, sign, left) = (seen.ProcessId, Phase.Opening, null, false, Sign.None, null);
             if (seen.State != SkydiveState.Listening) (kept, sign, left) = (false, Sign.None, null);
-            else if (Kept(windows, idle, first, now)) seen = windows with { MicLeft = now - (left ??= now) >= Stays };
+            else if (Kept(windows, idle, first, now))
+            {
+                seen = windows with { MicLeft = now - (left ??= now) >= Stays };
+                // An app that is about to listen turns its microphone on together with another picture in that place. So
+                // whoever finds it like this, for example a helper that has just been started, need not wait for more.
+                if (first && idle == true) phase = Phase.Idle;
+            }
             else
             {
                 (phase, shows, left) = (Phase.Session, null, null);
