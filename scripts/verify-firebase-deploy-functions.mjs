@@ -6,6 +6,9 @@
 // 2. Every export of the modules in REQUIRED_MODULES (그뚠 widget push triggers and the schedule, account deletion) is deployed.
 //    The workflow deploys named functions only (docs/release-safety-boundaries.md), so a new trigger that is
 //    not listed would silently never reach production.
+// 3. Every name in REQUIRED_FUNCTIONS is deployed. Hosting sends /api/** to hostingApi, so releasing Hosting without
+//    it leaves new pages on an older API. The others refuse work for an account being deleted
+//    (docs/account-deletion.md), so they must be released together with accountDeletion.
 //
 // Static mode (default) reads the TypeScript sources and needs no dependencies.
 // `--built` additionally loads functions/lib/index.js (after `npm run build --prefix functions`) and checks
@@ -20,6 +23,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOW = '.github/workflows/firebase-deploy.yml';
 const INDEX = 'functions/src/index.ts';
 const REQUIRED_MODULES = ['./triggers/geuttunWidgetPush', './accountDeletionFunctions'];
+const REQUIRED_FUNCTIONS = [
+  'hostingApi',
+  'adminStorage', 'analyzeBookmark', 'analyzeYoutubeVideo', 'extractBookmarkMetadata', 'extractBatchMetadata',
+  'setMemoReminder', 'dispatchMemoReminders', 'onVideoStudioJobQueued', 'onVideoStudioJobRequeued',
+];
 
 const read = file => readFile(path.join(root, file), 'utf8');
 const failures = [];
@@ -110,6 +118,10 @@ for (const name of deployed) {
   if (!all.has(name)) failures.push(`${name} is deployed by ${WORKFLOW} but not exported by ${INDEX}.`);
 }
 
+for (const name of REQUIRED_FUNCTIONS) {
+  if (!deployed.includes(name)) failures.push(`${name} must be deployed by ${WORKFLOW}.`);
+}
+
 for (const specifier of REQUIRED_MODULES) {
   const names = byModule.get(specifier);
   if (!names || names.size === 0) {
@@ -140,3 +152,4 @@ if (failures.length) {
 const required = REQUIRED_MODULES.flatMap(specifier => [...(byModule.get(specifier) ?? [])]);
 console.log(`PASS ${deployed.length} targeted functions are exported${process.argv.includes('--built') ? ' Cloud Functions' : ''}.`);
 console.log(`PASS every export of ${REQUIRED_MODULES.join(', ')} is deployed: ${required.join(', ')}`);
+console.log(`PASS required functions are deployed: ${REQUIRED_FUNCTIONS.join(', ')}`);

@@ -169,6 +169,70 @@ jobs:
             exit 1
           fi
 
+      # Hosting rewrites /api/** to this function, and the two share contracts such as the saved menu version
+      # (src/constants/menuSettingsContract.ts). It also refuses writes while an account is being deleted
+      # (docs/account-deletion.md). Deployed before Hosting so a new page never talks to an older API.
+      - name: Deploy hosted API function
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:hostingApi \
+            --non-interactive
+
+      # Unauthenticated calls only: the gateway answers, and both a menu save and the AI settings ask for a sign-in.
+      - name: Verify hosted API function
+        run: |
+          origin="https://us-central1-${FIREBASE_PROJECT_ID}.cloudfunctions.net/hostingApi"
+          response="$RUNNER_TEMP/hosting-api-response.json"
+
+          check_api() {
+            local method="$1" path="$2" expected_http="$3" http_status
+            http_status=$(curl --silent --show-error --max-time 60 --retry 2 --request "$method" \
+              --header 'Content-Type: application/json' ${4:+--data "$4"} \
+              --output "$response" --write-out '%{http_code}' "$origin$path")
+            if [[ "$http_status" != "$expected_http" ]] || ! jq -e '.success == false' "$response" > /dev/null; then
+              echo "::error::hostingApi $method $path returned HTTP $http_status, expected HTTP $expected_http"
+              return 1
+            fi
+          }
+
+          check_api PUT /api/admin/menu-sites 401 '{}'
+          check_api GET /api/ai-config 401
+          check_api GET /api/not-a-route 404
+
+      # The other functions that refuse work for an account being deleted (docs/account-deletion.md). They must match
+      # the deployed accountDeletion, or a request during a deletion can write that account's data back.
+      - name: Deploy functions guarded by account deletion
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:adminStorage,functions:analyzeBookmark,functions:analyzeYoutubeVideo,functions:extractBookmarkMetadata,functions:extractBatchMetadata,functions:setMemoReminder,functions:dispatchMemoReminders,functions:onVideoStudioJobQueued,functions:onVideoStudioJobRequeued \
+            --non-interactive
+
+      # Signed-out calls only. The reminder schedule and the video job triggers have no address to call.
+      - name: Verify functions guarded by account deletion
+        run: |
+          response="$RUNNER_TEMP/guarded-function-response.json"
+
+          check_signed_out() {
+            local region="$1" function_name="$2" expected_body="$3" http_status
+            http_status=$(curl --silent --show-error --max-time 60 --retry 2 \
+              --header 'Content-Type: application/json' --data '{"data":{}}' \
+              --output "$response" --write-out '%{http_code}' \
+              "https://${region}-${FIREBASE_PROJECT_ID}.cloudfunctions.net/$function_name")
+            if [[ "$http_status" != "401" ]] || ! jq -e "$expected_body" "$response" > /dev/null; then
+              echo "::error::$function_name returned HTTP $http_status, expected HTTP 401 for a signed-out call"
+              return 1
+            fi
+          }
+
+          check_signed_out us-central1 adminStorage '.ok == false'
+          check_signed_out us-central1 analyzeBookmark '.error | type == "string"'
+          check_signed_out us-central1 analyzeYoutubeVideo '.error.status == "UNAUTHENTICATED"'
+          check_signed_out us-central1 extractBookmarkMetadata '.error.status == "UNAUTHENTICATED"'
+          check_signed_out us-central1 extractBatchMetadata '.error.status == "UNAUTHENTICATED"'
+          check_signed_out asia-northeast3 setMemoReminder '.error.status == "UNAUTHENTICATED"'
+
       - name: Deploy Firebase Hosting
         run: |
           firebase deploy \
