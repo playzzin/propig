@@ -154,7 +154,7 @@
 
 /* 카페인 게이지 */
 .coffee { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
-.coffeeImg { width: 100%; max-width: 220px; aspect-ratio: 1; object-fit: cover; border: 3px solid var(--line); border-radius: 18px; transition: transform 300ms ease; }
+.coffeeImg { width: min(100%, 220px); aspect-ratio: 1; object-fit: cover; border: 3px solid var(--line); border-radius: 18px; transition: transform 300ms ease; }
 .wCoffee[data-over] .coffeeImg { animation: jitter 90ms .4s linear 5; }
 .gauge { position: absolute; right: -4px; bottom: -8px; width: 116px; padding: 6px 6px 2px; border: 2px solid #ffffff2e; border-radius: 14px; background-color: #05070de6; }
 .gauge svg { display: block; width: 100%; }
@@ -221,7 +221,7 @@
 
 /* 포춘쿠키 */
 .fortune { position: relative; display: grid; place-items: center; }
-.fortuneImg { width: 100%; max-width: 220px; aspect-ratio: 1; object-fit: cover; border: 3px solid var(--line); border-radius: 18px; }
+.fortuneImg { width: min(100%, 220px); aspect-ratio: 1; object-fit: cover; border: 3px solid var(--line); border-radius: 18px; }
 .wFortune[data-phase='crack'] .fortuneImg { animation: jitter 80ms linear infinite; }
 .cookie { position: absolute; bottom: 10px; left: 50%; display: flex; gap: 2px; transform: translateX(-50%); pointer-events: none; }
 .cookie span { width: 26px; height: 26px; border-radius: 26px 26px 4px 26px; background-color: #f5b041; box-shadow: inset -4px -4px 0 #c8811c; opacity: 0; }

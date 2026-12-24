@@ -6,6 +6,9 @@ import { chromium } from 'playwright-core';
 const output = path.resolve('.tmp-product-motion-v4');
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
+// IoT (6), automation (9), web/app (6), media (4), and creator (5) scenes.
+const tourSeconds = 100 + 108 + 80 + 103 + 60;
+const webSceneMs = 13_000;
 const results = [];
 try {
   for (const width of [1440, 390]) {
@@ -16,17 +19,19 @@ try {
     page.on('console', message => { if (message.type() === 'error' && /route-error|hydration|hydrated/i.test(message.text())) errors.push(message.text()); });
     await page.goto(`${process.env.BASE_URL || 'http://localhost:3002'}/corp/company/product-introduction`, { waitUntil: 'domcontentloaded' });
     const showcase = page.locator('#product-business-panorama');
-    const choices = showcase.locator('[id^="product-film-chapter-"]');
+    const storyHeading = showcase.locator('[data-product-story] h3');
     const stage = showcase.locator('div[data-running]');
     const artwork = showcase.locator('[data-product-motion-artwork]');
     // Wait for the client visibility observer before using SSR-rendered controls.
     await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-running') === 'true');
     await showcase.getByRole('button', { name: '쇼릴 일시정지', exact: true }).click();
-    const startPausedTimeline = async index => {
-      await choices.nth(index).click();
-      if (index === 1) await showcase.locator('[data-service-option="0"]').click();
+    assert.equal(await showcase.locator('[id^="product-film-chapter-"]').count(), 5);
+    const startPausedTimeline = async (label, step) => {
+      await showcase.getByRole('button', { name: label, exact: true }).click();
+      if (step === 'all-documents') await showcase.locator('[data-service-option="0"]').click();
+      assert.equal(await showcase.getAttribute('data-step-id'), step);
       await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
-      await showcase.locator('h3').scrollIntoViewIfNeeded();
+      await storyHeading.scrollIntoViewIfNeeded();
       await page.waitForTimeout(250);
       await showcase.getByRole('button', { name: '쇼릴 일시정지', exact: true }).click();
     };
@@ -40,7 +45,7 @@ try {
       await page.evaluate(() => new Promise(requestAnimationFrame));
     };
 
-    await startPausedTimeline(1);
+    await startPausedTimeline('업무자동화', 'all-documents');
     assert.equal(await artwork.locator('[data-document-title]').count(), 18);
     const batches = [];
     for (const [index, time] of [1500, 5500, 9500].entries()) {
@@ -68,57 +73,82 @@ try {
     await sample(1700);
     assert.notEqual(await packet.evaluate(el => getComputedStyle(el).strokeDashoffset), packetBefore, 'Communication packet travels along its path.');
     await artwork.screenshot({ path: path.join(output, `signals-${width}.png`) });
-    await startPausedTimeline(0);
-    await artwork.locator('[data-project-frame]').waitFor();
-    await sample(4400);
-    await showcase.getByRole('link', { name: '개발 항목 보기', exact: true }).focus();
+    await startPausedTimeline('웹·앱 개발', 'dev-errors');
+    const comic = stage.locator('figure[data-layout="a"]');
+    await comic.locator('[data-slot="0"][data-shown]').waitFor();
+    assert.equal(await comic.locator('[data-slot][data-shown]').count(), 1);
+    assert.equal(await showcase.locator('[data-product-header]').getByText(/^\d{2}:\d{2} \/ 00:13$/).count(), 1);
+    const webLink = showcase.getByRole('link', { name: '웹·앱 개발 제품 보기', exact: true });
+    // Focus in the same browser frame so a round trip cannot miss the last 100 ms.
+    await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
+    await storyHeading.scrollIntoViewIfNeeded();
+    await page.waitForFunction(({ link, duration }) => {
+      const reel = link.closest('[data-step-id="dev-errors"]');
+      if (!reel || Number(reel.style.getPropertyValue('--scene-progress')) * duration < duration - 100) return false;
+      link.focus();
+      return document.activeElement === link;
+    }, { link: await webLink.elementHandle(), duration: webSceneMs });
+    await page.waitForTimeout(250);
+    assert.equal(await showcase.getAttribute('data-step-id'), 'dev-errors');
+    assert.equal(await showcase.getAttribute('data-running'), 'false');
+    assert.equal(await comic.locator('[data-slot][data-shown]').count(), 4);
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     assert.equal(await stage.evaluate(el => getComputedStyle(el.firstElementChild).opacity), '1', 'Focus during exit restores readable content.');
 
     // Native channel media is covered by verify-product-content-studio.mjs.
-    for (const chapter of [3]) {
-      await startPausedTimeline(chapter);
+    {
+      await startPausedTimeline('크리에디터', 'content-sales');
       const appearances = [];
-      for (const time of [1500, 5500, 9500]) {
+      for (const [index, time] of [1500, 5500, 9500].entries()) {
         await sample(time);
+        const visibleSteps = await artwork.locator('[data-creeditor-step]').evaluateAll(steps => steps
+          .filter(el => Number(getComputedStyle(el).opacity) > .95)
+          .map(el => Number(el.dataset.creeditorStep)));
+        assert.deepEqual(visibleSteps, [index]);
         appearances.push(await artwork.locator('.motion-secondary').evaluateAll(els => els.map(el => Number(getComputedStyle(el).opacity) > .8)));
-        await artwork.screenshot({ path: path.join(output, `sequence-${width}-${chapter + 1}-${time}.png`) });
+        await artwork.screenshot({ path: path.join(output, `sequence-${width}-content-sales-${time}.png`) });
       }
       assert.notDeepEqual(appearances[0], appearances[1], 'Cuts and notifications appear and disappear.');
       assert.notDeepEqual(appearances[1], appearances[2]);
     }
 
-    await startPausedTimeline(1);
+    await startPausedTimeline('업무자동화', 'all-documents');
     await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
     await page.waitForTimeout(250);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-reduced-motion') === 'true');
     assert.equal(await showcase.getAttribute('data-running'), 'false');
-    assert.ok(await artwork.locator('.motion-secondary, .motion-only').evaluateAll(els => els.every(el => getComputedStyle(el).display === 'none')));
+    assert.ok(await artwork.locator('.motion-secondary, .motion-only').evaluateAll(els => els.length > 0 && els.every(el => getComputedStyle(el).display === 'none')));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-reduced-motion') === 'false');
     assert.equal(await showcase.getAttribute('data-running'), 'false', 'Changing motion preferences requires explicit playback restart.');
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'false');
-    assert.match(await showcase.locator('[aria-label^="전체 315초"]').getAttribute('aria-label'), /^전체 315초 중 \d+초$/);
+    const progress = showcase.getByRole('progressbar', { name: '전체 상세 장면 진행률' });
+    assert.equal(await progress.getAttribute('aria-valuemax'), String(tourSeconds));
+    assert.match(await progress.getAttribute('aria-valuetext'), /^30개 중 7번째 장면, 서류 18종 자동 순환$/);
+    const elapsed = await progress.getAttribute('aria-valuenow');
+    assert.match(elapsed, /^\d+$/);
+    assert.equal(await showcase.locator('[aria-label^="전체 "][aria-label*="초 중"]').getAttribute('aria-label'), `전체 ${tourSeconds}초 중 ${elapsed}초`);
     await page.waitForTimeout(300);
     await showcase.getByRole('button', { name: '쇼릴 일시정지', exact: true }).click();
     const before = await stage.evaluate(el => el.getAnimations({ subtree: true }).map(a => a.currentTime));
     await page.waitForTimeout(350);
     const after = await stage.evaluate(el => el.getAnimations({ subtree: true }).map(a => a.currentTime));
     assert.deepEqual(after, before, 'All communication, document and reaction timelines freeze.');
-    await startPausedTimeline(0);
+    assert.ok(before.length > 0, 'The pause check must include active timelines.');
+    await startPausedTimeline('웹·앱 개발', 'dev-errors');
     await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
-    await showcase.locator('h3').scrollIntoViewIfNeeded();
+    await storyHeading.scrollIntoViewIfNeeded();
     // Establish the resumed RAF baseline before deliberately blocking its next frame.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const delayedFrame = await showcase.evaluate(el => {
-      const before = Number(el.style.getPropertyValue('--scene-progress')) * 4_500;
+    const delayedFrame = await showcase.evaluate((el, duration) => {
+      const before = Number(el.style.getPropertyValue('--scene-progress')) * duration;
       const start = performance.now();
       while (performance.now() - start < 1100) { /* Simulate one busy foreground frame. */ }
-      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ before, after: Number(el.style.getPropertyValue('--scene-progress')) * 4_500 }))));
-    });
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ before, after: Number(el.style.getPropertyValue('--scene-progress')) * duration }))));
+    }, webSceneMs);
     assert.ok(delayedFrame.after - delayedFrame.before >= 1000, 'The chapter clock stays aligned with CSS after a delayed foreground frame.');
     assert.deepEqual(errors, []);
     results.push({ width, batches, documentExit: 'pass', stamp: 'pass', signals: 'pass', sceneCuts: 'pass', focusDuringExit: 'pass', motionPreferenceToggle: 'pass', pause: 'pass', delayedFrame, errors });
