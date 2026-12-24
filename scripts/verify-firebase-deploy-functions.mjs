@@ -7,7 +7,8 @@
 //    The workflow deploys named functions only (docs/release-safety-boundaries.md), so a new trigger that is
 //    not listed would silently never reach production.
 // 3. Every name in REQUIRED_FUNCTIONS is deployed. Hosting sends /api/** to hostingApi, so releasing Hosting without
-//    it leaves new pages on an older API.
+//    it leaves new pages on an older API. The others refuse work for an account being deleted
+//    (docs/account-deletion.md), so they must be released together with accountDeletion.
 //
 // Static mode (default) reads the TypeScript sources and needs no dependencies.
 // `--built` additionally loads functions/lib/index.js (after `npm run build --prefix functions`) and checks
@@ -22,7 +23,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOW = '.github/workflows/firebase-deploy.yml';
 const INDEX = 'functions/src/index.ts';
 const REQUIRED_MODULES = ['./triggers/geuttunWidgetPush', './accountDeletionFunctions'];
-const REQUIRED_FUNCTIONS = ['hostingApi'];
+const REQUIRED_FUNCTIONS = [
+  'hostingApi',
+  'adminStorage', 'analyzeBookmark', 'analyzeYoutubeVideo', 'extractBookmarkMetadata', 'extractBatchMetadata',
+  'setMemoReminder', 'dispatchMemoReminders', 'onVideoStudioJobQueued', 'onVideoStudioJobRequeued',
+];
 
 const read = file => readFile(path.join(root, file), 'utf8');
 const failures = [];
