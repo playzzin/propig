@@ -186,6 +186,7 @@ internal static class SkydiveReliabilityChecks
 
     // What the installed app 26.1218.6710.0 did on 24 December 2026: closed by two presses of the key, opened twice by hand
     // without listening, one session that began with the text field and went on without it, and its microphone afterwards.
+    // That stayed on for an hour and a half until the bar was closed by hand, and also after that.
     private static void Recorded()
     {
         const SkydiveView none = SkydiveView.None, panel = SkydiveView.Panel, field = SkydiveView.Field;
@@ -204,7 +205,7 @@ internal static class SkydiveReliabilityChecks
             ("13:10:23.512", task, false, none, false, 12), ("13:10:23.883", task, false, panel, false, 12), ("13:10:24.348", task, false, field, true, 13),
             ("13:10:52.921", task, false, panel, false, 13), ("13:10:54.037", bar, false, panel, false, 13), ("13:10:55.244", task, false, panel, false, 12),
             ("13:10:56.003", task, true, panel, false, 14), ("13:11:15.948", bar, true, panel, false, 11), ("13:11:26.296", task, true, none, false, 14),
-            ("13:15:04.130", bar, true, panel, true, 13), ("13:28:00.000", bar, true, panel, true, 13)
+            ("13:15:04.130", bar, true, panel, true, 13), ("14:45:18.839", closed, true, none, false, 10), ("14:47:20.000", closed, true, none, false, 10)
         };
         for (int i = 0; i + 1 < record.Length; i++)
         {
