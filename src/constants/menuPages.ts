@@ -1,3 +1,5 @@
+import { DEFAULT_SITE_HOME_MENU_ITEMS, SITE_MODE_NAMES } from '@/constants/siteHome';
+
 export interface MenuPageOption {
   path: string;
   label: string;
@@ -8,7 +10,7 @@ export interface MenuPageOption {
 
 export const MENU_PAGE_OPTIONS: MenuPageOption[] = [
   { path: '/admin', label: '관리 홈', group: '관리', icon: 'shield-halved', keywords: ['dashboard', 'home'] },
-  { path: '/blog', label: '블로그 대시보드', group: '블로그', icon: 'pen-nib', keywords: ['blog', 'dashboard', 'content'] },
+  { path: '/blog', label: DEFAULT_SITE_HOME_MENU_ITEMS.blog.text, group: SITE_MODE_NAMES.blog, icon: 'pen-nib', keywords: ['블로그', 'blog', 'dashboard', 'content'] },
   { path: '/', label: '사이트 홈', group: '공통', icon: 'house', keywords: ['site home', 'main'] },
   { path: '/sticky-notes', label: '스티커 메모', group: '관리', icon: 'note-sticky', keywords: ['sticky notes', 'memo'] },
   { path: '/bookmarks', label: '스마트 북마크', group: '관리', icon: 'bookmark', keywords: ['bookmarks'] },
@@ -35,6 +37,10 @@ export const MENU_PAGE_OPTIONS: MenuPageOption[] = [
   { path: '/corp/partnership/sponsorship', label: '후원 제휴', group: '제휴', icon: 'heart', keywords: ['sponsorship partnership'] },
   { path: '/corp/careers/jobs', label: '채용정보', group: '채용', icon: 'briefcase', keywords: ['jobs', 'careers', '인재풀'] },
   { path: '/corp/careers/apply', label: '지원하기', group: '채용', icon: 'paper-plane', keywords: ['apply', 'application', '지원', '인재풀'] },
+  { path: '/blog/brand', label: '브랜드소개', group: SITE_MODE_NAMES.blog, icon: 'star', keywords: ['geuttun story', 'brand', '브랜드'] },
+  { path: '/blog/characters', label: '캐릭터소개', group: SITE_MODE_NAMES.blog, icon: 'user', keywords: ['character', 'emoticon', '그뚠이', '이모티콘'] },
+  { path: '/blog/webtoon', label: '그뚠웹툰', group: SITE_MODE_NAMES.blog, icon: 'book-open', keywords: ['webtoon', 'comic', '웹툰', '만화'] },
+  { path: '/blog/video', label: '그뚠영상', group: SITE_MODE_NAMES.blog, icon: 'circle-play', keywords: ['video', 'shorts', '영상', '쇼츠'] },
   { path: '/propig', label: '대시보드', group: '자기관리', icon: 'bullseye', keywords: ['propig', 'self management', 'dashboard'] },
   { path: '/propig/store', label: '상점', group: '자기관리', icon: 'store', keywords: ['propig', 'store', 'shop', 'apps', 'program'] },
   { path: '/propig/memos', label: '메모장', group: '자기관리', icon: 'file-lines', keywords: ['memo', 'note', 'basic memo', 'propig'] },

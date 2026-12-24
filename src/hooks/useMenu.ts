@@ -164,12 +164,16 @@ export function useMenu({ siteId, userRole, position, permissions, menuAccess }:
     }
   }, [filteredMenu]);
 
-  // Apply the company label to cached and live menus without rewriting the stored site.
+  // Apply the current site labels to cached and live menus without rewriting the stored sites.
   const displaySites = useMemo(() => {
-    const corp = siteData.corp;
-    if (!corp) return siteData;
-    const name = resolveSiteModeName('corp', corp.name);
-    return name === corp.name ? siteData : { ...siteData, corp: { ...corp, name } };
+    let sites = siteData;
+    for (const siteId of ['corp', 'blog']) {
+      const site = siteData[siteId];
+      if (!site) continue;
+      const name = resolveSiteModeName(siteId, site.name);
+      if (name !== site.name) sites = { ...sites, [siteId]: { ...site, name } };
+    }
+    return sites;
   }, [siteData]);
 
   return {
