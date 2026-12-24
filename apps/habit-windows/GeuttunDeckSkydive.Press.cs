@@ -11,14 +11,16 @@ namespace ProPig.Habits;
 //
 // The official app runs with UI access. Windows drops every click, key and close request from here on the way
 // to it, and still reports the input as sent. Only the command of its own taskbar entry arrives. That command
-// opens the closed app, which then starts to listen by itself. It stops a running session, and it puts an idle
-// input bar away, but nothing makes a bar that is already open listen. So a press puts that bar away and opens
+// opens the closed app. It stops a running session, and it puts an idle input bar away, but nothing makes a bar that
+// is already open listen. The app used to listen by itself when it was opened. So a press puts that bar away and opens
 // the app again. The first start after signing in needs this too, because a launch only brings up the bar.
 // After a long pause the closed app was seen to come up without listening, too, while it fetched the list of its
 // models. It listened when it was opened again, so the same press does that once.
-// The app can also be stuck. On record it kept its microphone on after a session, and when it was asked to open more
-// than an hour later, it showed nothing at all. Nothing from here brings it back. The press says so as soon as it can
-// tell, sends nothing more and leaves the rest to the user. It never ends the process of the app.
+// Since 26.1218.6710.0 it does not listen by itself at all. Then a press brings up the bar once, says that its microphone
+// has to be clicked, and leaves a bar that is already open alone. GeuttunSkydiveMemory knows the version.
+// The app can also be stuck. Twice on record it kept its microphone on after a session. It did not put its bar away any
+// more, and once that had been closed by hand, it did not open again. Nothing from here brings it back. The press says so
+// as soon as it can tell, sends nothing more and leaves the rest to the user. It never ends the process of the app.
 // One press sends at most one launch, two requests to put an idle bar away, two to open the app and one to stop.
 internal sealed partial class GeuttunDeckSkydive
 {
@@ -29,7 +31,10 @@ internal sealed partial class GeuttunDeckSkydive
     internal const string NotOpened = "! Skydive가 제때 열리지 않았어요. 잠시 뒤 다시 눌러 주세요.";
     internal const string MicHidden = "! Skydive 입력창이 비어 있는지 확인할 수 없어 그대로 두었어요. 입력 중이거나 창이 가려졌는지 확인해 주세요.";
     internal const string MicIgnored = "! 마이크가 아직 대기 중이에요. Skydive 입력창에서 마이크를 눌러 주세요.";
-    internal const string NeverListens = "! Skydive가 열려도 스스로 듣지 않아요. 입력창의 마이크를 누르거나, Skydive 설정의 입력 방식을 확인해 주세요.";
+    // The bar is up, and the user has to do the rest. With an app that does not listen by itself this is all there is.
+    internal const string BarOnly = "✓ Skydive를 열었어요. 입력창의 마이크를 누르면 듣기 시작해요.";
+    internal const string NeverListens = "! 입력창이 이미 열려 있어요. 이 버전의 Skydive는 스스로 듣지 않으니 입력창의 마이크를 눌러 주세요.";
+    internal const string MicStays = "! 대화는 끝났지만 공식 앱이 마이크를 끄지 못했어요. 앱을 정상 종료한 뒤 다시 열어 주세요.";
     internal const string AppStuck = "! 공식 Skydive 앱이 반응하지 않아요. 앱을 정상 종료한 뒤 다시 열고, 그래도 안 되면 PC를 다시 시작해 주세요.";
     internal const string DeckLate = "! PC가 바빠 제때 시작하지 못했어요. 잠시 뒤 다시 눌러 주세요.";
 
@@ -44,15 +49,16 @@ internal sealed partial class GeuttunDeckSkydive
     // nobody can have stopped it sooner. Obeys: from the request to stop to the gesture that is tried after it. The
     // bar needs up to a second to look idle again. Total: a start never waits longer, whatever stage it is in.
     // Ignored: an app that was asked to open and has shown nothing for so long may be stuck. Free: it must also have
-    // answered for so long. While it is busy it does not, and right after that its bar can still come up.
+    // answered for so long. While it is busy it does not, and right after that its bar can still come up. Stays: the
+    // microphone goes off with the session, or a moment later. After so long it will not.
     internal sealed record PressLimits(int Unreadable = 2500, int Ended = 1000, int Rested = 1200, int Covered = 4000,
         int Settled = 1500, int Deaf = 3000, int Away = 6000, int Open = 15000, int Confirm = 10000, int Heard = 250,
-        int Brief = 1000, int Obeys = 2000, int Stop = 8000, int Total = 45000, int Ignored = 5000, int Free = 500);
+        int Brief = 1000, int Obeys = 2000, int Stop = 8000, int Total = 45000, int Ignored = 5000, int Free = 500,
+        int Stays = 3000);
     // The hardware keys drop their helper, and with it the press, after 18 seconds without an answer.
     internal static readonly PressLimits DeviceKey = new(Open: 12500, Total: 16500);
 
     private long nextPress, rested; // rested: a session stopped here has made way for the next one
-    private uint silent; // this process of the app was opened twice by one press, and listened neither time
     private uint ignoring; // this process of the app was asked to open, was not busy, and showed nothing
     internal PressLimits Limits { get; init; } = new();
     internal Func<long> Now { get; init; } = () => Environment.TickCount64;
@@ -61,8 +67,12 @@ internal sealed partial class GeuttunDeckSkydive
     internal Func<SkydiveWindow, bool>? MicIdle { get; init; }
     // Windows of a session are visible although the app reads as closed.
     internal Func<SkydiveWindow, bool>? SessionLeft { get; init; }
-    // The app reads as closed, and its microphone is still on.
+    // The app reads as closed or idle, and its microphone is still on.
     internal Func<SkydiveWindow, bool>? MicLeft { get; init; }
+    // The pointer is on the input panel, where a click on the microphone starts a session.
+    internal Func<SkydiveWindow, bool>? Pointed { get; init; }
+    // Whether the installed version listens by itself when it is opened.
+    internal GeuttunSkydiveMemory? Memory { get; init; }
     // The app handles what is sent to its taskbar entry. While it is busy, for example with opening, it does not.
     internal Func<SkydiveWindow, bool>? Answers { get; init; }
     // One line per finished press: state codes, times and counts only.
@@ -140,10 +150,12 @@ internal sealed partial class GeuttunDeckSkydive
     private static string Outcome(string result) => result switch
     {
         AlreadyListening or AlreadyWorking or AlreadyStopped => "already",
+        BarOnly => "bar-only",
         _ when result.StartsWith('✓') => "ok",
         CheckStart => "start-unconfirmed", StartTimeout => "start-timeout", CheckStop => "stop-unconfirmed",
         KeyChanged => "key-changed", Changed => "changed", Unavailable => "unreadable", NotOpened => "not-opened", DeckLate => "deck-late",
         MicHidden => "mic-hidden", MicIgnored => "mic-ignored", NeverListens => "never-listens", AppStuck => "app-stuck",
+        MicStays => "mic-stays",
         _ => "error"
     };
 
@@ -163,12 +175,16 @@ internal sealed partial class GeuttunDeckSkydive
         // shown: the bar or a session was visible since the last request. covered: it showed no idle microphone.
         bool shown = false, covered = false;
         // leaving: the bar was sent away to be opened again. opened: the app was asked to open and has to listen by itself.
-        bool leaving = false, opened = false;
+        // byHand: the pointer has been on its input panel since then, so the user may have clicked the microphone.
+        bool leaving = false, opened = false, byHand = false;
         // ignored: it got that request, and not even its taskbar entry has reacted. freeSince: it has not been busy since.
         bool ignored = false;
         long? freeSince = null;
         // before: the reading just before this one. known: the last state, which a missing reading does not change.
         SkydiveWindow before = default, known = default;
+        // Asked only once there is something to decide, and once is enough: a press never moves on to another host.
+        (bool? Value, bool Asked) version = default;
+        bool? Silent(SkydiveWindow seen) => (version = version.Asked ? version : (Memory?.Silent(seen), true)).Value;
         while (true)
         {
             long looked = Now();
@@ -223,13 +239,14 @@ internal sealed partial class GeuttunDeckSkydive
                 if (input != 0 && (seen.State != SkydiveState.Open || seen.Bar != input)) return Changed;
                 if (seen.State == SkydiveState.Open) input = seen.Bar;
             }
+            if (opened && !byHand && !listening && seen.Bar != 0) byHand = await Ask(Pointed, seen, unclear: true);
             // Two readings in a row, so a window that flashes by is not reported as a session. Once this press has
             // acted, only the microphone confirms the start. The app opens its windows before it listens.
             if (before.Working && before.ProcessId == seen.ProcessId &&
                 (press.Acted ? listening && now - heardSince >= Limits.Heard : seen.Working))
             {
                 press.Heard = heardSince;
-                if (opened) silent = 0;
+                if (opened && listening && !byHand) Memory?.Learn(seen, silent: false);
                 confirmed(seen);
                 return press.Acted ? Started : listening ? AlreadyListening : AlreadyWorking;
             }
@@ -259,11 +276,12 @@ internal sealed partial class GeuttunDeckSkydive
             else if (shown && now - (closedSince ??= now) >= 1500) return opened ? CheckStart : Changed;
             if (now >= Until()) return await Unfinished(seen);
             // An app that is only slow gets all the time there is. But this one still has the microphone of a session that
-            // is over, or it has ignored a request before.
-            if (ignored && looked - press.Opened[^1] >= Limits.Ignored)
+            // is over, or it has ignored a request before. A bar that was sent away and is still there has its own windows.
+            bool stays = leaving && seen.State == SkydiveState.Open && looked - press.Away[^1] >= Limits.Obeys;
+            if (stays || ignored && looked - press.Opened[^1] >= Limits.Ignored)
             {
                 bool suspect = host == ignoring || await Ask(MicLeft, seen, unclear: false);
-                if (!suspect || !await Idles(seen)) freeSince = null;
+                if (!suspect || !await (stays ? Ask(Answers, seen, unclear: false) : Idles(seen))) freeSince = null;
                 else if (looked - (freeSince ??= Now()) >= Limits.Free)
                 {
                     ignoring = host;
@@ -271,10 +289,10 @@ internal sealed partial class GeuttunDeckSkydive
                 }
             }
             bool deaf = opened && workedAt == null && seen.State == SkydiveState.Open && now - steadySince >= Limits.Deaf;
-            // A second round was in vain with this process before. It would only keep the user waiting.
-            if (deaf && host == silent && await Ask(MicIdle, seen, unclear: false)) return NeverListens;
+            // A second round was in vain before. It would only keep the user waiting.
+            if (deaf && Silent(seen) != null && await Ask(MicIdle, seen, unclear: false)) return Up(seen, silent: true);
             // It came up and does not listen. One more round, if there is time for it.
-            deaf = deaf && host != silent && press.Opened.Count == 1 && latest - now >= Limits.Rested + 4000;
+            deaf = deaf && Silent(seen) == null && press.Opened.Count == 1 && latest - now >= Limits.Rested + 4000;
             if (spent && !deaf)
             {
                 // Only the app can confirm a start. Here it was working for a moment without our help and is idle again.
@@ -319,6 +337,10 @@ internal sealed partial class GeuttunDeckSkydive
                     // What is being typed, said or asked there belongs to the user. Only an empty bar may go.
                     covered = !await Ask(MicIdle, seen, unclear: false);
                     if (covered) press.Hidden++;
+                    // This version would only come up the same way again. But if its microphone is still on, the app may be
+                    // stuck, and only a request shows that.
+                    else if (Silent(seen) == true && !await Ask(MicLeft, seen, unclear: false))
+                        return press.Acted ? Up(seen, silent: true) : NeverListens;
                     else if (press.Ask() == true)
                     {
                         if (await Send(() => activate(seen)) != false)
@@ -347,10 +369,18 @@ internal sealed partial class GeuttunDeckSkydive
             }
             if (press.Opened.Count == 0 && !covered && press.Late > 0) return DeckLate;
             if (seen.State == SkydiveState.Closed) return StartTimeout;
+            if (seen.Working) return CheckStart; // its windows are there, and it may still begin to listen
             if (!await Ask(MicIdle, seen, unclear: false)) return press.Opened.Count > 0 ? CheckStart : MicHidden;
-            if (press.Opened.Count < 2 || Now() - steadySince < Limits.Deaf) return MicIgnored;
-            silent = host;
-            return NeverListens;
+            if (leaving || !press.Acted) return MicIgnored;
+            return Up(seen, silent: press.Opened.Count == 2 && Now() - steadySince >= Limits.Deaf);
+        }
+
+        // The bar is up with an idle microphone. silent: it had its chance to listen by itself.
+        string Up(SkydiveWindow seen, bool silent)
+        {
+            if (silent) Memory?.Learn(seen, silent: true);
+            confirmed(seen);
+            return BarOnly;
         }
 
         // It is not busy, and nothing of it is on the screen, not even a window that is unknown here.
@@ -364,6 +394,7 @@ internal sealed partial class GeuttunDeckSkydive
         long? unreadSince = null, askedAt = null, idleSince = null;
         long lastIdle = 0;
         int idleReads = 0, refused = 0;
+        bool ended = false; // it has, but its microphone was still on
         SkydiveWindow before = default;
         while (true)
         {
@@ -387,7 +418,9 @@ internal sealed partial class GeuttunDeckSkydive
                 : seen.ProcessId != 0 && seen.ProcessId != displayed.ProcessId) return askedAt == null ? Changed : CheckStop;
             // One overlay can disappear several frames before the mic starts. Wait for a short
             // idle span, without delaying the stop request itself or resending it during that gap.
-            if (now >= deadline) return CheckStop;
+            if (now >= deadline && idleSince == null) return CheckStop;
+            // What works after the end can be a new session of the user. Nothing more is sent.
+            if (ended && seen.Working) return CheckStop;
             if (seen.Working) idleSince = null;
             if (!seen.Working)
             {
@@ -401,8 +434,19 @@ internal sealed partial class GeuttunDeckSkydive
                 lastIdle = now;
                 if (++idleReads >= 3 && now - idleSince >= 300)
                 {
+                    // The app was seen to get stuck here: its bar looks idle, and the microphone stays on. Nobody may be
+                    // told that this has ended well.
+                    bool left = await Ask(MicLeft, seen, unclear: false);
+                    if (left && now - idleSince < Limits.Stays && now < deadline)
+                    {
+                        ended = true;
+                        before = seen;
+                        await Wait(60);
+                        continue;
+                    }
                     rested = idleSince.Value + Limits.Rested;
-                    confirmed(seen);
+                    confirmed(seen with { MicLeft = left });
+                    if (left) return MicStays;
                     // It may have ended by itself under the finger. Never answer that with a new start.
                     return askedAt == null ? AlreadyStopped
                         : seen.State == SkydiveState.Open ? "✓ 작업을 종료했어요. Skydive는 입력 대기 중이에요."

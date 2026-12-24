@@ -9,8 +9,8 @@ internal enum SkydiveView { None, Panel, Field }
 
 // The window of a task and an open microphone used to be there only while Skydive worked. Since the official app
 // 26.1218.6710.0 an idle bar can have both: the window stays open under a bar that shows its text field, and the
-// microphone stays on after a session. Read as work, such a bar turned every press of the key into a stop: the bar
-// closed, and nothing listened.
+// microphone stays on if the app got stuck while it stopped. Read as work, such a bar turned every press of the key
+// into a stop: the bar closed, and nothing listened.
 // So what the app draws decides. While it waits for input, its panel shows the idle microphone. During a session it
 // draws a small figure in place of the panel or, with the text field switched on, something else in place of the
 // microphone. The frame around the screen says nothing, because it stays for almost 20 seconds after a session.
@@ -20,8 +20,8 @@ internal sealed class SkydiveRest(Func<SkydiveWindow, SkydiveView> look, Func<Sk
     // there. Alone: a new panel without its text field. The app is about to listen, which took it up to 8 seconds,
     // or its text field does not look like the one that is known here. Quiet: idle for so long with its microphone
     // on, the app keeps it on. Ended: the same after the bar has gone. Until then it can be a session that is not
-    // visible for a moment.
-    internal const int Moved = 2000, Alone = 10_000, Quiet = 500, Ended = 1000;
+    // visible for a moment. Stays: normally the microphone goes off with the session. After so long it is worth a word.
+    internal const int Moved = 2000, Alone = 10_000, Quiet = 500, Ended = 1000, Stays = 3000;
     private enum Phase { Opening, Idle, Session }
     private enum Sign { None, Idle, Closed, Work }
     private readonly object gate = new();
@@ -30,6 +30,7 @@ internal sealed class SkydiveRest(Func<SkydiveWindow, SkydiveView> look, Func<Sk
     private (SkydiveView, bool?)? shows;
     private long since; // it has shown this
     private bool kept; // the microphone is on without a session
+    private long? left; // since when it is on without one
     private Sign sign; // what the app looked like with its microphone on
     private long turned; // since when
 
@@ -45,12 +46,12 @@ internal sealed class SkydiveRest(Func<SkydiveWindow, SkydiveView> look, Func<Sk
         {
             long now = clock();
             bool first = seen.ProcessId != host;
-            if (first) (host, phase, shows, kept, sign) = (seen.ProcessId, Phase.Opening, null, false, Sign.None);
-            if (seen.State != SkydiveState.Listening) (kept, sign) = (false, Sign.None);
-            else if (Kept(windows, idle, first, now)) seen = windows;
+            if (first) (host, phase, shows, kept, sign, left) = (seen.ProcessId, Phase.Opening, null, false, Sign.None, null);
+            if (seen.State != SkydiveState.Listening) (kept, sign, left) = (false, Sign.None, null);
+            else if (Kept(windows, idle, first, now)) seen = windows with { MicLeft = now - (left ??= now) >= Stays };
             else
             {
-                (phase, shows) = (Phase.Session, null);
+                (phase, shows, left) = (Phase.Session, null, null);
                 return seen;
             }
             if (!seen.Working) (phase, shows) = (Phase.Opening, null);

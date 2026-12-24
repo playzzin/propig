@@ -44,6 +44,7 @@ internal static class GeuttunDeckSkydiveViewChecks
             using (var deck = new Deck(root.CreateSubdirectory("deck").FullName))
             {
                 deck.PressAndResult();
+                deck.LeftToTheUser();
                 deck.KeepsPress();
                 deck.EndsPress();
                 deck.UnreadFace();
@@ -228,6 +229,47 @@ internal static class GeuttunDeckSkydiveViewChecks
             }
             Finish(GeuttunDeckSkydive.AlreadyStopped, Closed);
             Console.WriteLine("PASS Skydive press on the deck: progress, impatient presses, result, stop, reason of a failure, late success and a face that turns over under the finger.");
+        }
+
+        internal void LeftToTheUser()
+        {
+            const string on = "마이크가 켜져 있음";
+            // An app that does not listen by itself. The deck stays a moment longer, so that this can be read.
+            Home(Closed);
+            Tap(0);
+            Finish(GeuttunDeckSkydive.BarOnly, Idle);
+            Check(Shows("입력 대기") && !Shows("확인 필요") && status.Text == GeuttunDeckSkydive.BarOnly && finished is [false] &&
+                GeuttunDeckView.GetKeyFeedback(Slot(0)) == "ok", "The bar is open, and the deck says what is left to do. That is no failure.");
+            reading = Live;
+            Until(() => Shows("듣는 중"), "The user has clicked the microphone.");
+            Home(Idle);
+            Tap(0);
+            Finish(GeuttunDeckSkydive.NeverListens, Idle);
+            Check(Shows("확인 필요") && status.Text == GeuttunDeckSkydive.NeverListens && finished is [false], "The open bar has to be clicked.");
+            reading = Closed;
+            Until(() => Shows("꺼짐") && !Shows("확인 필요"), "Without a bar there is nothing to click.");
+
+            // The app is stuck: the session is over, and its microphone stays on.
+            var left = Idle with { MicLeft = true };
+            Home(Live);
+            Tap(0);
+            Finish(GeuttunDeckSkydive.MicStays, left);
+            Check(Shows("확인 필요") && Shows("마이크를 끄지 못했어요") && status.Text == GeuttunDeckSkydive.MicStays && finished is [false], "That did not end well.");
+            Tap(0);
+            Finish(GeuttunDeckSkydive.AppStuck, left);
+            Check(Shows("반응하지 않아요"), "Its open bar does not hide that it is stuck.");
+            reading = Closed with { MicLeft = true };
+            Pump();
+            Until(() => Shows("반응하지 않아요"), "Nor does closing it by hand.");
+            reading = new(SkydiveState.Closed);
+            Until(() => Shows("꺼짐") && !Shows("확인 필요") && !Shows(on), "The user has ended the app.");
+            // Nobody has to press the key to see it.
+            Home(Idle);
+            reading = left;
+            Until(() => Shows(on) && Shows("입력 대기"), "The microphone of an idle app is on.");
+            reading = Idle;
+            Until(() => Shows("입력 대기") && !Shows(on), "It is off.");
+            Console.WriteLine("PASS Skydive key: a bar that waits for a click, a hint that ends with the bar, and a microphone that stays on.");
         }
 
         internal void KeepsPress()

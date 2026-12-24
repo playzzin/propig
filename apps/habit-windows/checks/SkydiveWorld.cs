@@ -28,7 +28,7 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Typed;                       // the work was asked for in writing, the microphone stays off
     internal bool FieldStays;                  // nothing but the icon in the bar shows that work
     internal bool PanelStays;                  // a session with the text field on: the panel stays without the field
-    internal int KeepsMic;                     // its microphone stays on after a session: 1 while the bar is there, 2 for good
+    internal int KeepsMic;                     // its microphone stays on after a session: 1 while the bar is there, 2 for good, 3 for MicLag
     internal bool Heard;                       // that session was before
     internal int MicLag;                       // until the microphone is off, once the bar has gone
     internal int Fades, FrameLasts;            // until the bar is drawn completely, the panel first, and until the frame has gone
@@ -37,8 +37,11 @@ internal sealed class SkydiveWorld(int seed)
     internal bool OpenRefused, AwayRefused, AwayIgnored, EndsWithBar, StopRefused, StopIgnored;
     internal bool IgnoresOpens;                // stuck: it takes the request to open, and nothing comes of it
     internal int FreeFor;                      // it is busy while it opens, until so long before the bar is there
+    internal bool Hangs;                       // it is busy until its bar has gone
     internal bool Typing, Covered;             // the bar shows a send button, or another window
     internal long HandFrom = long.MaxValue, HandUntil = long.MaxValue; // the user's pointer moves over the bar
+    internal string Version = "new";           // the installed version of the app
+    internal string? Remembered;               // the version that did not listen by itself, for all keys of this PC
     internal bool TaskOverlay;                 // a work overlay per monitor, listed in another order at every reading
     internal int Mixup;                        // for so long after a command the taskbar entry passes for the bar
     internal long LeftUntil;                   // windows of a finished session are still on the screen
@@ -47,10 +50,11 @@ internal sealed class SkydiveWorld(int seed)
     internal double Unreadable;                // share of readings Windows cannot answer
     internal Func<long, bool>? BlindAt;
     internal long HiddenAt = long.MaxValue;    // the user hides the deck
-    private long entryAt, goneAt, commandAt = long.MinValue / 2;
+    private long entryAt, goneAt, micUntil, commandAt = long.MinValue / 2;
 
     // What the press did.
     internal int Launches, Aways, Opens, Stops, Refused, Escapes;
+    internal SkydiveWindow Confirmed;          // what the face was told with the result
     internal readonly List<string> Harm = [];
     private long lastEscape;
 
@@ -63,7 +67,9 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Working => Now is var at && at >= WorkFrom && at < WorkUntil;
     internal bool Shown => Now is var at && at >= BarAt && at < BarUntil;
     internal int Sent => Launches + Aways + Opens + Stops + Escapes;
-    internal bool Quick => !Mute && DeafOpens + DropOpens == 0 && (ShowsStart || Early != null || HearsIn < 2900); // one opening has to be enough
+    // One opening has to be enough, or a second one is known to be in vain.
+    internal bool Quick => Remembered != null || !Mute && DeafOpens + DropOpens == 0 && (ShowsStart || Early != null || HearsIn < 2900);
+    internal bool Hears => Windows().Item2; // its microphone is on
     private bool Comes => WorkFrom != long.MaxValue && Now < WorkFrom;
     // The app is about to listen, and with a microphone that is always on that looks exactly like listening. If it lets
     // go of it at once, nobody can tell either: behind a busy deck an answer is up to half a second older than its
@@ -109,7 +115,8 @@ internal sealed class SkydiveWorld(int seed)
         if (works && TaskOverlay) state = state.WithTaskOverlay(140 + Next(0, 6), Pid);
         else if (works && Typed || Shown && (Editor || Comes && Early != null)) state = state.WithTaskOverlay(90, Pid);
         bool on = works && !Typed && (!TaskOverlay || Next(0, 2) == 0);
-        Heard = Resident && (on && Session || Heard && (works || KeepsMic == 2 || KeepsMic == 1 && (Shown || Now < goneAt + MicLag)));
+        Heard = Resident && (on && Session || Heard && (works || KeepsMic == 2 || KeepsMic == 3 && Now < micUntil ||
+            KeepsMic == 1 && (Shown || Now < goneAt + MicLag)));
         return (state, on || KeepsMic > 0 && Heard);
     }
 
@@ -188,11 +195,11 @@ internal sealed class SkydiveWorld(int seed)
         Peek();
         End(0);
     }
-    // The user goes to the microphone and clicks it. Then the app listens, if its bar is still there.
-    internal void ClickByHand(long from, long click)
+    // The user goes to the microphone and clicks it. Then the app begins to listen, if its bar is still there.
+    internal void ClickByHand(long from, long click, int listens = 0)
     {
         (HandFrom, HandUntil) = (from, click);
-        if (Now >= click && Shown && WorkFrom == long.MaxValue) WorkFrom = Now;
+        if (Now >= click && Shown && WorkFrom == long.MaxValue) WorkFrom = Now + listens;
     }
 
     private void Show(int bar, int listening)
@@ -206,6 +213,7 @@ internal sealed class SkydiveWorld(int seed)
     {
         WorkUntil = Now + after;
         FrameUntil = WorkUntil + FrameLasts;
+        micUntil = WorkUntil + MicLag;
         if (!BarStays) BarUntil = goneAt = WorkUntil;
     }
 
@@ -222,14 +230,20 @@ internal sealed class SkydiveWorld(int seed)
         new(Read, Activate, Escape)
         {
             Now = () => Now, Wait = Wait, Report = report, Limits = limits ?? new(),
-            SessionLeft = _ => Working || Now < Math.Max(FrameUntil, LeftUntil),
+            SessionLeft = _ => Shown || Working || Now < Math.Max(FrameUntil, LeftUntil), // the panel of an open bar is a window as well
             MicLeft = _ => { Spend(Next(2, 6)); return Windows().Item2; },
-            Answers = _ => { bool busy = BarAt != long.MaxValue && Now < BarAt - FreeFor; Spend(busy ? 250 : Next(0, 4)); return !busy; },
-            MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; } // sampling the icon takes a few frames
+            Answers = _ => { bool busy = BarAt != long.MaxValue && Now < BarAt - FreeFor || Hangs && Shown && BarUntil != long.MaxValue;
+                Spend(busy ? 250 : Next(0, 4)); return !busy; },
+            MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; }, // sampling the icon takes a few frames
+            Pointed = _ => { Spend(Next(0, 3)); return Shown && Now >= HandFrom && Now < HandUntil; },
+            Memory = new(_ => Version, () => Remembered, value => Remembered = value)
         };
 
-    internal Task<string> Press(SkydiveWindow face, GeuttunDeckSkydive key, Func<bool>? current = null, bool mayStart = true) =>
-        key.Press(face, current ?? (() => true), Launch, _ => { }, mayStart);
+    internal Task<string> Press(SkydiveWindow face, GeuttunDeckSkydive key, Func<bool>? current = null, bool mayStart = true)
+    {
+        Confirmed = default;
+        return key.Press(face, current ?? (() => true), Launch, seen => Confirmed = seen, mayStart);
+    }
 
     // The deck answers whether the press still stands. While other programs hold up all window work it does not
     // answer in time, and every such question costs its full 450 ms.

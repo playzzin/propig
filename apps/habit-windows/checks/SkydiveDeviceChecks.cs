@@ -90,6 +90,21 @@ internal static class SkydiveDeviceChecks
         clock += 501;
         await Call("?");
         Require(await Call("press 12") == "ok 13" && stops == 2 && starts == 3, "The key is free to stop it.");
+        // An app that does not listen by itself: its bar is open, and the user goes on from there. That is no error either.
+        // Everything the user has to look after is one.
+        foreach (var (result, after, answer) in new[] { (GeuttunDeckSkydive.BarOnly, open, "ok 13"), (GeuttunDeckSkydive.BarOnly, closed, "error 10"),
+            (GeuttunDeckSkydive.BarOnly, active, "ok 14"), (GeuttunDeckSkydive.NeverListens, open, "error 13"), (GeuttunDeckSkydive.AppStuck, open, "error 13"),
+            (GeuttunDeckSkydive.AppStuck, closed, "error 10") })
+        {
+            var seen = closed;
+            var told = new GeuttunSkydiveKey(() => seen, (_, _) => { seen = after; return Task.FromResult(result); }, () => clock);
+            await told.Reply("?", () => true);
+            Require(await told.Reply("press 10", () => true) == answer, $"{result} {after.State}: {answer}");
+        }
+        var ended = active;
+        var still = new GeuttunSkydiveKey(() => ended, (_, _) => { ended = open with { MicLeft = true }; return Task.FromResult(GeuttunDeckSkydive.MicStays); }, () => clock);
+        await still.Reply("?", () => true);
+        Require(await still.Reply("press 14", () => true) == "error 13", "It has ended, and its microphone is still on.");
         // Windows could not answer once right after the press. The key must not show an error for it.
         clock += 501;
         await Call("?");

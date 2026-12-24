@@ -6,8 +6,9 @@ namespace ProPig.Habits;
 
 internal enum SkydiveState { Unknown, Closed, Open, Task, Listening }
 
+// MicLeft: its microphone has been on for seconds although no session needs it.
 internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 0, uint ProcessId = 0, nint Taskbar = 0,
-    nint Bar = 0, bool TaskDuringCapture = false)
+    nint Bar = 0, bool TaskDuringCapture = false, bool MicLeft = false)
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
     // Its bar or the window of a task is on the screen. Without them, all that is left of a session is its microphone.

@@ -91,6 +91,8 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
         {
             GeuttunDeckSkydive.Busy => "busy",
             GeuttunDeckSkydive.Changed => "changed",
+            // The key then shows the bar that waits for the user, and no error.
+            GeuttunDeckSkydive.BarOnly when current.State == SkydiveState.Open => "ok",
             _ when result.StartsWith('✓') && current.State != SkydiveState.Unknown &&
                 current.Working != expected.Working => "ok",
             _ => "error"
@@ -123,6 +125,8 @@ internal sealed class GeuttunSkydiveKey(Func<SkydiveWindow> read,
                 SessionLeft = WindowsLaunchMonitor.SessionWindows,
                 MicLeft = WindowsLaunchMonitor.SkydiveMicLeft,
                 Answers = WindowsLaunchMonitor.SkydiveAnswers,
+                Pointed = WindowsLaunchMonitor.SkydivePointed,
+                Memory = GeuttunSkydiveMemory.Shared,
                 Report = line => GeuttunSkydiveLog.Append(client, line)
             };
             // The commands need neither the pointer nor the foreground, so a hardware key works like the one on the deck.

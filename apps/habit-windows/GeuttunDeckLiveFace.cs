@@ -120,10 +120,14 @@ internal sealed class GeuttunDeckLiveFace
     {
         GeuttunDeckSkydive.CheckStop => snapshot.State is SkydiveState.Closed or SkydiveState.Open,
         GeuttunDeckSkydive.CheckStart => snapshot.State == SkydiveState.Listening,
-        GeuttunDeckSkydive.NotOpened or GeuttunDeckSkydive.AppStuck =>
-            snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
-        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.MicIgnored or
-            GeuttunDeckSkydive.NeverListens or GeuttunDeckSkydive.DeckLate => snapshot.Working,
+        GeuttunDeckSkydive.NotOpened => snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed),
+        // The bar of a stuck app can still be there. It is over once the app does something, or is gone.
+        GeuttunDeckSkydive.AppStuck => !snapshot.MicLeft && (snapshot.State is not (SkydiveState.Unknown or SkydiveState.Closed) ||
+            snapshot is { State: SkydiveState.Closed, ProcessId: 0 }),
+        GeuttunDeckSkydive.MicStays => !snapshot.MicLeft && snapshot.State != SkydiveState.Unknown,
+        // They ask for a click in the open bar.
+        GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.NeverListens => snapshot.Working || snapshot.State == SkydiveState.Closed,
+        GeuttunDeckSkydive.StartTimeout or GeuttunDeckSkydive.MicHidden or GeuttunDeckSkydive.DeckLate => snapshot.Working,
         _ => false
     };
 
@@ -135,6 +139,9 @@ internal sealed class GeuttunDeckLiveFace
         var value = Skydive(snapshot.State);
         if (snapshot is { State: SkydiveState.Listening, TaskDuringCapture: true })
             value = value with { AlsoWorking = true, Spoken = "음성을 듣는 중, 작업 진행 중, 누르면 중지" };
+        // An open microphone is worth a word even if nobody has pressed the key.
+        if (snapshot is { MicLeft: true, Working: false }) value = value with { Attention = true, Text = "Skydive\n마이크 켜짐",
+            Spoken = $"{value.Spoken}. 대화가 끝났는데 마이크가 켜져 있음" };
         if (warning is null or "" or GeuttunDeckSkydive.Busy or GeuttunDeckSkydive.Changed ||
             Resolved(warning, snapshot)) return value;
         bool working = value.Signal is GeuttunSignal.Listening or GeuttunSignal.Active;
@@ -146,6 +153,7 @@ internal sealed class GeuttunDeckLiveFace
                 GeuttunDeckSkydive.MicHidden => "Skydive\n창 확인",
                 GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.NeverListens => "Skydive\n마이크 확인",
                 GeuttunDeckSkydive.AppStuck => "Skydive\n앱 멈춤",
+                GeuttunDeckSkydive.MicStays => "Skydive\n마이크 켜짐",
                 _ => "Skydive\n확인 필요"
             },
             Spoken = $"{(working ? value.Spoken : "Skydive 확인 필요")}. {warning.TrimStart('!', ' ')}"

@@ -271,8 +271,9 @@ internal static class GeuttunDeckSignalChecks
         int commands = 0;
         long asked = time.Now;
         bool? Silent(SkydiveWindow w) { commands++; observed = w == idle ? resident : idle; return true; }
-        Check(await Panel(activate: Silent).Press(idle, () => true, Launch, w => shown = w) == GeuttunDeckSkydive.NeverListens &&
-            shown == null && commands == 4 && time.Now - asked < 18_000, "A bar alone is no session. It has its own message.");
+        Check(await Panel(activate: Silent).Press(idle, () => true, Launch, w => shown = w) == GeuttunDeckSkydive.BarOnly &&
+            shown == idle && commands == 4 && time.Now - asked < 18_000, "A bar alone is no session. It has its own message.");
+        shown = null;
         Check(await Panel(activate: Silent, micIdle: _ => commands < 6).Press(idle, () => true, Launch, w => shown = w) ==
             GeuttunDeckSkydive.CheckStart && shown == null && commands == 6, "Something else in the bar is left alone, and remains unconfirmed.");
         foreach (bool? answer in new bool?[] { false, null })
@@ -729,9 +730,11 @@ internal static class GeuttunDeckSignalChecks
             both.Spoken.Contains("작업") && !both.Attention && !listening.AlsoWorking &&
             GeuttunDeckLiveFace.SkydiveResult(task.WithCapture(true).WithCapture(false), null) == work,
             "Mic must immediately take priority and return to work when capture stops.");
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 27, 120);
         foreach (var message in new[] { GeuttunDeckSkydive.NotOpened, GeuttunDeckSkydive.MicHidden, GeuttunDeckSkydive.MicIgnored,
             GeuttunDeckSkydive.NeverListens, GeuttunDeckSkydive.AppStuck, GeuttunDeckSkydive.DeckLate, GeuttunDeckSkydive.StartTimeout })
-            Check(GeuttunDeckLiveFace.SkydiveResult(new(SkydiveState.Closed), message).Attention &&
+            Check(GeuttunDeckLiveFace.SkydiveResult(closed, message).Attention ==
+                    message is not (GeuttunDeckSkydive.MicIgnored or GeuttunDeckSkydive.NeverListens) && // they are about the open bar
                 GeuttunDeckLiveFace.SkydiveResult(task, message) == work && GeuttunDeckLiveFace.Resolved(message, mic) &&
                 !GeuttunDeckLiveFace.Resolved(message, default), "A start that worked after all clears its warning.");
         Check(GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.NotOpened, idle) && GeuttunDeckLiveFace.Resolved(GeuttunDeckSkydive.AppStuck, idle) &&
@@ -739,8 +742,21 @@ internal static class GeuttunDeckSignalChecks
         Check(GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicHidden) is { Attention: true, Text: "Skydive\n창 확인" } &&
             GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.MicIgnored) is { Attention: true, Text: "Skydive\n마이크 확인" } &&
             GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.NeverListens) is { Attention: true, Text: "Skydive\n마이크 확인" } &&
-            GeuttunDeckLiveFace.SkydiveResult(new(SkydiveState.Closed), GeuttunDeckSkydive.AppStuck) is { Attention: true, Text: "Skydive\n앱 멈춤" },
+            GeuttunDeckLiveFace.SkydiveResult(closed, GeuttunDeckSkydive.AppStuck) is { Attention: true, Text: "Skydive\n앱 멈춤" },
             "The key itself says where to look.");
+        // The app has kept its microphone on after a session.
+        var left = idle with { MicLeft = true };
+        Check(GeuttunDeckLiveFace.SkydiveResult(left, null) is { Attention: true, Text: "Skydive\n마이크 켜짐", Signal: GeuttunSignal.Open } told &&
+            told.Spoken.StartsWith(open.Spoken) && told.Spoken.Contains("마이크가 켜져") &&
+            GeuttunDeckLiveFace.SkydiveResult(closed with { MicLeft = true }, "").Attention &&
+            GeuttunDeckLiveFace.SkydiveResult(task with { MicLeft = true }, null) == work, "Nobody has to press the key to see that.");
+        Check(GeuttunDeckLiveFace.SkydiveResult(left, GeuttunDeckSkydive.MicStays) is { Attention: true, Text: "Skydive\n마이크 켜짐" } &&
+            GeuttunDeckLiveFace.SkydiveResult(left, GeuttunDeckSkydive.AppStuck) is { Attention: true, Text: "Skydive\n앱 멈춤" } &&
+            GeuttunDeckLiveFace.SkydiveResult(default, GeuttunDeckSkydive.MicStays).Attention, "What the press found out about it.");
+        foreach (var message in new[] { GeuttunDeckSkydive.MicStays, GeuttunDeckSkydive.AppStuck })
+            Check(!GeuttunDeckLiveFace.Resolved(message, left) && !GeuttunDeckLiveFace.Resolved(message, closed with { MicLeft = true }) &&
+                GeuttunDeckLiveFace.Resolved(message, new(SkydiveState.Closed)) && GeuttunDeckLiveFace.Resolved(message, idle) &&
+                GeuttunDeckLiveFace.Resolved(message, mic), "Until the microphone is off, the app has ended or works again.");
         Check(GeuttunDeckLiveFace.SkydiveResult(mic, GeuttunDeckSkydive.CheckStart) == listening &&
             GeuttunDeckLiveFace.SkydiveResult(task, GeuttunDeckSkydive.CheckStart).Attention &&
             GeuttunDeckLiveFace.SkydiveResult(idle, GeuttunDeckSkydive.CheckStop) == open &&
