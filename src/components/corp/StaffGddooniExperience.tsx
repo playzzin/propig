@@ -19,7 +19,7 @@ export function StaffGddooniExperience() {
   const [accent, setAccent] = useState<string>();
   return (
     <main ref={page} id="content-area" className={styles.page} aria-labelledby="staff-hero-title">
-      <PageTrail />
+      <PageTrail cast="staff" />
       <StaffChapters />
       <StaffSpriteProvider>
         <div className={styles.inner}>
