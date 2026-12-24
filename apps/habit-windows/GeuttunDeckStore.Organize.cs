@@ -75,7 +75,7 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckHistory.FileRevision? ProfileRevision => ReadHistoryRevision();
 
     private GeuttunDeckState EditProfiles(GeuttunDeckHistory.FileRevision? expected, string label,
-        Action<GeuttunDeckState, ProfileBundle> edit)
+        Action<GeuttunDeckState, ProfileBundle> edit, bool destructive = false)
     {
         List<ReservedDeckKey> reserved = [];
         ProfileBundle? before = null, after = null;
@@ -94,7 +94,7 @@ internal sealed partial class GeuttunDeckStore
             history.Clear();
             history.Record(ActiveProfile(state), new(label, layout!,
                 GeuttunDeckHistory.Layout.Capture(state, null, reserved), false, null, before, after));
-        }, forceSnapshot: true, notifyRouting: true, historyKeys: reserved);
+        }, forceSnapshot: true, notifyRouting: true, historyKeys: reserved, destructive: destructive);
     }
 
     internal GeuttunDeckState PasteProfiles(ProfileBundle source, GeuttunDeckHistory.FileRevision? expected) =>
@@ -177,7 +177,7 @@ internal sealed partial class GeuttunDeckStore
             }
             state.Pages.AddRange(moved);
             state.ActivePageId = moved.First(p => !p.IsGroup).Id;
-        });
+        }, destructive: destination == null);
 
     internal sealed record MoveTarget(string Id, string Name, int[] Slots);
 

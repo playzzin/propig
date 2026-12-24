@@ -803,6 +803,7 @@ try
     GeuttunDeckChecks.Run();
     if (args.Length == 0)
     {
+        BackupHistoryChecks.Run();
         GeuttunDeckArtworkCompatibilityChecks.Run();
         GeuttunDeckLiveChecks.Run();
         GeuttunDeckRegistrationViewChecks.Run(false);

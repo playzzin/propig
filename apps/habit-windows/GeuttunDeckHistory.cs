@@ -176,7 +176,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     private GeuttunDeckState EditLayout(Func<GeuttunDeckState, string> edit, bool registration = false, object? editGroup = null,
-        List<ReservedDeckKey>? protectedSlots = null, bool forceSnapshot = false)
+        List<ReservedDeckKey>? protectedSlots = null, bool forceSnapshot = false, bool destructive = false)
     {
         GeuttunDeckHistory.Layout? before = null;
         List<ReservedDeckKey> reserved = protectedSlots ?? [];
@@ -192,7 +192,7 @@ internal sealed partial class GeuttunDeckStore
         }, () => changed, afterWrite: state =>
             history.Record(ActiveProfile(state), new(label!, before!,
                 GeuttunDeckHistory.Layout.Capture(state, before, reserved), registration, editGroup)), historyKeys: reserved,
-            forceSnapshot: forceSnapshot);
+            forceSnapshot: forceSnapshot, destructive: destructive);
     }
 
     internal string? HistoryLabel(GeuttunDeckState state, bool redo = false, bool registrationOnly = false) =>

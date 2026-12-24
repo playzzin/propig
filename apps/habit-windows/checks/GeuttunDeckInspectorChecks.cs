@@ -56,6 +56,7 @@ internal static class GeuttunDeckInspectorChecks
         var noticeText = (TextBlock)view.FindName("LayoutNoticeText");
         var undoNotice = (Button)view.FindName("UndoNotice");
         var undo = (Button)view.FindName("InspectorUndo");
+        var feedback = (TextBlock)view.FindName("Feedback");
         Button Slot(int index) => (Button)grid.Children[index];
         Button Command(string name) => Named<Button>(panel, name);
         TextBox Title() => Named<TextBox>(panel, "키 이름");
@@ -142,6 +143,14 @@ internal static class GeuttunDeckInspectorChecks
             Press(Command("▶ 실행해 보기"));
             CheckPanel(7);
             Check(runs.SequenceEqual(["quick-launcher"]) && SavedKey(7) != null, "시험 실행은 기본 동작을 한 번 실행하고 편집 모드를 유지합니다.");
+            using (BackupHistoryChecks.Block(store.FilePath))
+            {
+                Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete), "직전 백업을 만들 수 없을 때도 Delete를 받습니다.");
+                Pump();
+                Check(SavedKey(7) == original && !notice.IsVisible && feedback.Text.Contains("삭제 직전 백업을 만들지 못해"),
+                    "직전 백업을 만들지 못하면 키를 지우지 않고 이유를 계속 표시합니다. 표시=" + feedback.Text);
+                GeuttunDeckEditorFlowChecks.Capture(view, "xl-clear-blocked.png");
+            }
             Check(Slot(7).Focus() && SendKey(Slot(7), Key.Delete) && SavedKey(7) == null &&
                 notice.IsVisible && noticeText.Text == "비웠어요 ·" && Equals(undoNotice.Content, "실행 취소"),
                 "선택한 키 하나도 Delete로 바로 비우고 실행 취소를 표시합니다.");
@@ -212,7 +221,6 @@ internal static class GeuttunDeckInspectorChecks
             Check(Slot(8).Focus() && SendKey(Slot(8), Key.Z, ModifierKeys.Control) && SavedKey(8)?.Action == "web",
                 "알림이 사라진 뒤에도 변경은 실행 취소 기록에 남습니다.");
 
-            var feedback = (TextBlock)view.FindName("Feedback");
             const string pending = "자리를 바꿀 키를 선택";
             Press(MenuAction(Slot(7), "자리 바꾸기"));
             CheckPanel(7);

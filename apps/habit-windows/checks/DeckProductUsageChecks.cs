@@ -602,8 +602,10 @@ internal static class DeckProductUsageChecks
         foreach (string file in new[] { store.FilePath, dock.FilePath })
         {
             var backups = GeuttunDeckSnapshots.FolderFor(file);
-            Need(Directory.GetFiles(backups, "*.json").Length <= GeuttunDeckSnapshots.Limit &&
-                !Directory.EnumerateFiles(backups, "*.tmp").Any(), "Rotation did not bound backups.");
+            Need(Directory.GetFiles(Path.Combine(backups, "recent"), "*.json").Length == 20 &&
+                Directory.GetFiles(Path.Combine(backups, "daily"), "*.json").Length is 1 or 2 &&
+                Directory.GetFiles(backups, "*.json").Length == 0 &&
+                !Directory.EnumerateFiles(backups, "*.tmp", SearchOption.AllDirectories).Any(), "Rotation did not bound backups.");
         }
         Console.WriteLine($"PASS 100 end-to-end cycles of batch paste, swap, undo/redo, launcher clear/restore, profile switch, fresh read and clear in {watch.ElapsedMilliseconds}ms.");
     }

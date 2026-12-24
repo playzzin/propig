@@ -93,8 +93,10 @@ internal static class LauncherUpgradeChecks
             store.LinkedDeck.UsesLauncherGroup(state.ActiveProfileId + "/" + original.Id),
             "restoring a backup does not take over old app bindings or keys");
         var bytes = File.ReadAllBytes(store.FilePath);
-        var paths = Directory.GetFiles(GeuttunDeckSnapshots.FolderFor(store.FilePath), "*.json");
-        var corrupt = paths.First();
+        // Recent copies moved into their own folder; the previous release keeps them beside it.
+        var backups = GeuttunDeckSnapshots.FolderFor(store.FilePath);
+        var corrupt = Directory.GetFiles(backups, "*.json", SearchOption.AllDirectories)
+            .First(path => Path.GetDirectoryName(path) != Path.Combine(backups, "daily"));
         var saved = File.ReadAllBytes(corrupt);
         try
         {

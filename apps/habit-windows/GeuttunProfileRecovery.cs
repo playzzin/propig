@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace ProPig.Habits;
 
 // A recovery ticket contains no profile text and grants no access to arbitrary paths.
-internal sealed record ProfileRecovery(DateTimeOffset Time, string CurrentHash, string BackupHash);
+internal sealed record ProfileRecovery(DateTimeOffset Time, string CurrentHash, string BackupHash, DateOnly? Day = null);
 
 internal sealed partial class GeuttunDeckSnapshots
 {
@@ -64,13 +64,13 @@ internal sealed partial class GeuttunDeckSnapshots
     {
         var hash = DamagedHash(limit, known, validate);
         // Not every backup is complete. Skip bad records but keep their original files.
-        foreach (var time in Dates().Take(Limit))
+        foreach (var point in RecoveryPoints())
         {
             try
             {
-                using var backup = Open(time);
+                using var backup = Open(point.Stamp, point.Day);
                 validate(backup);
-                return new(time, hash, Digest(backup));
+                return new(point.Stamp, hash, Digest(backup), point.Day);
             }
             catch (Exception error) when (error is JsonException or InvalidDataException or IOException or ArgumentException) { }
         }
@@ -84,7 +84,7 @@ internal sealed partial class GeuttunDeckSnapshots
     {
         cancel.ThrowIfCancellationRequested();
         CheckDirectory();
-        using var backup = Open(ticket.Time);
+        using var backup = Open(ticket.Time, ticket.Day);
         validate(backup);
         if (Digest(backup) != ticket.BackupHash) throw RecoveryChanged();
         var tag = Guid.NewGuid().ToString("N");

@@ -467,7 +467,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     internal static string ErrorText(Exception error) => error switch
     {
-        WidgetSettingsBusyException => error.Message,
+        WidgetSettingsBusyException or BackupRequiredException => error.Message,
         JsonException => "다시 읽거나 자동 백업을 확인해 주세요.",
         IOException io when (io.HResult & 0xffff) is 32 or 33 =>
             "다른 프로그램이 설정 파일을 사용 중이에요.",

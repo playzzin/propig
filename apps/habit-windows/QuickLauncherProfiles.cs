@@ -98,8 +98,8 @@ internal sealed partial class QuickLauncherStore
     }
 
     private LauncherState ProfilesAccess(long? revision = null, Func<ProfilesFile,bool>? edit = null,
-        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool automatic = false, bool forceBackup = false,
-        Action<ProfilesFile>? inspect = null, EditProof? expected = null, Action? verifyDeck = null)
+        string? readProfile = null, Action<LauncherGroupChoice>? collect = null, bool switchingProfile = false, bool forceBackup = false,
+        Action<ProfilesFile>? inspect = null, EditProof? expected = null, Action? verifyDeck = null, bool destructive = false)
     {
         var info = new FileInfo(FilePath);
         if (info.Exists && info.Length > MaxFileBytes) throw new InvalidDataException("빠른 실행 파일이 너무 큽니다.");
@@ -123,13 +123,15 @@ internal sealed partial class QuickLauncherStore
             data.Revision++;
             ValidateProfiles(data);
             var after = Active(data);
-            bool layoutChanged = layout != (after.Id, after.Layout, after.ButtonCount) ||
-                priorCount - after.Groups.Sum(g=>g.Items.Count) > 1;
+            bool sameProfile = layout.Id == after.Id;
+            bool force = forceBackup || !sameProfile || priorCount - after.Groups.Sum(g=>g.Items.Count) > 1;
+            bool layoutChanged = sameProfile && (layout.Layout != after.Layout || layout.ButtonCount != after.ButtonCount);
             protect = () =>
             {
                 verifyDeck?.Invoke();
                 snapshots.ProtectUpgrade(previous, data.Version, input => ReadBackupFile(input).Version);
-                if (!automatic) snapshots.BeforeWrite(whileEditing: true, force: forceBackup || layoutChanged);
+                // Moving between profiles changes no buttons, so it needs no copy.
+                if (!switchingProfile) snapshots.BeforeWrite(whileEditing: true, force, layoutChanged, destructive);
                 verifyDeck?.Invoke();
             };
         }
@@ -268,7 +270,7 @@ internal sealed partial class QuickLauncherStore
         data.ManualProfileId = automatic && p.Id != data.ManualProfileId ? data.ManualProfileId ?? data.ActiveProfileId : null;
         data.ActiveProfileId = p.Id;
         return true;
-    }, automatic:automatic, expected:expected);
+    }, switchingProfile: true, expected: expected);
 
     // Never hold the deck and launcher mutexes together. Check links before
     // entering the launcher transaction and check the deck stamp again at commit.
@@ -300,7 +302,7 @@ internal sealed partial class QuickLauncherStore
         }
         if (data.ManualProfileId == id) data.ManualProfileId = null;
         return true;
-    }, forceBackup: true, verifyDeck: ProtectDeckLinks(removingProfile: id));
+    }, verifyDeck: ProtectDeckLinks(removingProfile: id), destructive: true);
 
     internal LauncherState SetProfileMascot(long revision, string mascot) => ProfilesAccess(revision, data =>
     {

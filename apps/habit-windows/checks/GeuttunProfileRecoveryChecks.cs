@@ -273,7 +273,7 @@ internal static class GeuttunProfileRecoveryChecks
                 var snapshots = new GeuttunDeckSnapshots(path, TimeProvider.System);
                 snapshots.BeforeWrite(whileEditing: true, force: true);
                 var directory = GeuttunDeckSnapshots.FolderFor(path);
-                string newest = Directory.GetFiles(directory, "*.json").OrderDescending().First();
+                string newest = Directory.GetFiles(Path.Combine(directory, "recent"), "*.json").OrderDescending().First();
                 File.WriteAllText(path, "{\"Version\":9999,\"unexpected\":true}");
                 Refuse(() => scan(), "Never offer recovery over a newer file.");
                 Need(File.ReadAllText(path).Contains("9999"), "Future data lost.");
@@ -298,7 +298,7 @@ internal static class GeuttunProfileRecoveryChecks
                 var preserved = Directory.GetFiles(directory, "*.damaged").Single();
                 Need(original.SequenceEqual(File.ReadAllBytes(path)) && broken.SequenceEqual(File.ReadAllBytes(preserved)),
                     "Recovery was not byte-exact.");
-                Need(!Directory.EnumerateFiles(directory, "*.tmp").Any(), "Incomplete recovery file remained.");
+                Need(!Directory.EnumerateFiles(directory, "*.tmp", SearchOption.AllDirectories).Any(), "Incomplete recovery file remained.");
                 Refuse(() => scan(), "Offer recovery over a healthy file.");
                 Console.WriteLine("PASS " + Path.GetFileName(path) +
                     " broken input, newer version, stale file, changed backup, cancel, recovery UI, retained original and verified snapshot.");

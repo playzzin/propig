@@ -595,7 +595,7 @@ internal sealed partial class GeuttunDeckView
         if (ExportProfileRequested != null) AddMenuItem(menu, "현재 프로필 내보내기…", () => { if (current()) ExportProfileRequested?.Invoke(); }, icon: "\uE898");
         var saveNow = AddMenuItem(menu,"지금 백업",() => _ = SaveDeckSnapshot(),icon:"\uE74E");
         AutomationProperties.SetAutomationId(saveNow,"DeckBackupNow");
-        saveNow.ToolTip = $"이 PC에 현재 프로필과 페이지를 저장합니다. 최근 {GeuttunDeckSnapshots.Limit}개를 보관합니다.";
+        saveNow.ToolTip = $"이 PC에 현재 프로필과 페이지를 저장합니다. 최근 {GeuttunDeckSnapshots.Limit}개와 일별 {GeuttunDeckSnapshots.DailyLimit}일치를 따로 보관합니다.";
         AddMenuItem(menu, "이전 배치 복원…", () => _ = ChooseSnapshot(owner), icon: "\uE81C");
         AddMenuItem(menu, "백업 폴더 열기", () =>
         {
@@ -775,7 +775,7 @@ internal sealed partial class GeuttunDeckView
         try
         {
             // Every profile a snapshot holds can come back, not only the one active when it was taken.
-            var snapshots = await Task.Run(() => store.ListSnapshots(includeInactiveProfiles: true));
+            var snapshots = await Task.Run(() => store.ListSnapshots(includeInactiveProfiles: true, includeDaily: true));
             if (!Available()) return;
             if (snapshots.Count == 0)
             {

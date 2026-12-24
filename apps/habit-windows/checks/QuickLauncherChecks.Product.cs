@@ -174,6 +174,15 @@ internal static partial class QuickLauncherChecks
             Use("LauncherBatchBack");
             Check(store.Read().Revision == copy.Revision, "Going back must not delete anything.");
             Use("LauncherBatchClear");
+            using (BackupHistoryChecks.Block(store.FilePath))
+            {
+                Use("LauncherBatchApply");
+                var reason = Find<TextBlock>(dock.ManagerWindow!, "QuickLauncherStatus");
+                Check(store.Read().Revision == copy.Revision && reason.IsVisible &&
+                    reason.Text == "삭제 직전 백업을 만들지 못해 변경을 중단했어요. 저장 공간과 폴더 권한을 확인하세요.",
+                    "A clear without its backup must keep the buttons and say why: " + reason.Text);
+                Capture("batch-clear-blocked");
+            }
             Use("LauncherBatchApply");
             Until(() => dock.ManagerWindow == null);
             Check(store.Read().Groups.Count == 8 && dock.HandleTransferKey(Key.Z, dock) && store.Read().Groups.Count == 10,
