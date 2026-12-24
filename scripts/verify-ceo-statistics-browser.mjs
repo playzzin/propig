@@ -407,6 +407,16 @@ try {
       const violations = await accessibilityViolations(page);
       assert.deepEqual(violations, [], 'The starting scenario has no WCAG A/AA violations.');
 
+      // Re-enter the deficit and audit the darkest frame as well as the normal transition.
+      await root.getByRole('button', { name: '48시간 단계 보기', exact: true }).click();
+      await root.locator('[data-deficit]').evaluate(cell => {
+        const flash = cell.getAnimations().find(animation => animation.animationName === 'deficit');
+        if (!flash) throw new Error('The deficit flash must be present for the contrast check.');
+        flash.pause();
+        flash.currentTime = flash.effect.getTiming().duration * .15;
+      });
+      assert.deepEqual(await accessibilityViolations(page), [], 'Deficit labels retain WCAG A/AA contrast at peak emphasis.');
+
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const reducedRoot = await openStatistics(page);
       assert.equal(await reducedRoot.getByRole('button', { name: '통계 이야기 재생', exact: true }).isDisabled(), true);
@@ -423,7 +433,16 @@ try {
       await page.screenshot({ path: path.join(output, 'statistics-reduced-' + viewport.width + '.png') });
       await page.getByRole('tab', { name: /대표인사말/ }).click();
       await reducedRoot.waitFor({ state: 'detached' });
-      await page.locator('button[data-greeting-stage]').waitFor();
+      const greeting = page.getByRole('region', { name: '대표인사말', exact: true });
+      const stage = greeting.getByRole('region', { name: /^그뚠이 원맨쇼/ });
+      await stage.waitFor();
+      assert.equal(await stage.getAttribute('data-act'), 'opening');
+      assert.equal(await stage.getAttribute('data-reduced'), 'true');
+      const nextAct = greeting.getByRole('button', { name: '다음 막', exact: true });
+      await nextAct.waitFor();
+      await nextAct.click();
+      assert.equal(await stage.getAttribute('data-act'), 'roles');
+      assert.equal(await stage.getAttribute('data-playing'), 'false');
       assert.deepEqual(errors, [], 'No runtime or hydration errors through autoplay, selection, reduced motion, and tab unmount.');
       results.push({
         viewport, stages: stages.map(stage => stage.id), intermediate: 'continuous values and cash arithmetic at approximately 2 seconds',
