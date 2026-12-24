@@ -28,8 +28,8 @@ const TAGLINES = [
 const BADGES = [
   { label: '웹툰', value: `${STORY_COUNTS.founderPages + STORY_COUNTS.toon}편`, x: -4, y: 6 },
   { label: '영상', value: `${STORY_COUNTS.video}편`, x: 82, y: -5 },
-  { label: '이모티콘', value: `${GEUTTUN_EMOTICONS.length}종`, x: 82, y: 66 },
-  { label: '구독료', value: '0원', x: -4, y: 70 },
+  { label: '이모티콘', value: `${GEUTTUN_EMOTICONS.length}종`, x: 82, y: 60 },
+  { label: '구독료', value: '0원', x: -4, y: 60 },
 ];
 
 // 다른 화면에 갔다가 돌아왔을 때는 표지를 다시 넘기지 않는다. 저장하지 않으므로 새로 열면 다시 보인다.
