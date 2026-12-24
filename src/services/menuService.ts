@@ -2,9 +2,10 @@ import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { SiteDataType, SiteData, MenuItem, MenuServiceInterface } from '@/types/menu';
 import { validateAllSites, validateSiteData } from '@/schemas/menuSchema';
 import { ACCOUNT_MENU_SITE_ID, createDefaultAccountMenuSite } from '@/constants/accountMenu';
-import { DEFAULT_SITE_HOME_MENU_ITEMS } from '@/constants/siteHome';
+import { DEFAULT_SITE_HOME_MENU_ITEMS, resolveSiteModeName, SITE_MODE_NAMES } from '@/constants/siteHome';
 import { COMPANY_MENU_ITEMS } from '@/constants/companyMenu';
 import { PROPIG_STORE_MENU_ITEMS, PROPIG_STORE_PAGE_MENU_ITEM } from '@/constants/propigStore';
+import { BLOG_MENU_ITEMS } from '@/constants/blogMenu';
 import { auth, db } from '@/firebase/config';
 import { USER_PERMISSION_KEYS, USER_POSITION_OPTIONS, USER_ROLE_OPTIONS } from '@/types/userAccess';
 import { isMenuPlacement, MENU_SETTINGS_VERSION } from '@/constants/menuSettingsContract';
@@ -528,7 +529,8 @@ class MenuService implements MenuServiceInterface {
     nextData = retiredMenuCleanup.data;
     changed = changed || retiredMenuCleanup.changed;
 
-    if (!Number.isFinite(savedVersion) || savedVersion < this.CURRENT_DATA_VERSION) {
+    // 47판은 그뚠스토리 메뉴만 더한다. 46판까지 정리된 다른 사이트 메뉴는 다시 채우지 않는다.
+    if (!Number.isFinite(savedVersion) || savedVersion < 46) {
       const migrationResult = this.applyCorpBusinessTemplate(nextData);
       nextData = migrationResult.data;
       changed = changed || migrationResult.changed;
@@ -621,6 +623,12 @@ class MenuService implements MenuServiceInterface {
       const deprecatedPropigPageMigration = this.cleanupDeprecatedPropigPageMenus(nextData);
       nextData = deprecatedPropigPageMigration.data;
       changed = changed || deprecatedPropigPageMigration.changed;
+    }
+
+    if (!Number.isFinite(savedVersion) || savedVersion < this.CURRENT_DATA_VERSION) {
+      const blogStoryMigration = this.applyBlogStoryMenu(nextData);
+      nextData = blogStoryMigration.data;
+      changed = changed || blogStoryMigration.changed;
 
       if (persistLocalVersion && typeof window !== 'undefined') {
         window.localStorage.setItem(this.STORAGE_VERSION_KEY, String(this.CURRENT_DATA_VERSION));
@@ -754,13 +762,47 @@ class MenuService implements MenuServiceInterface {
 
   private createDefaultBlogSite(): SiteData {
     return {
-      name: '블로그',
+      name: SITE_MODE_NAMES.blog,
       icon: 'pen-nib',
       color: '#f59e0b',
       positions: ['ceo', 'manager', 'staff'],
-      menu: [{ ...DEFAULT_SITE_HOME_MENU_ITEMS.blog }],
+      menu: this.normalizeMenuItems(BLOG_MENU_ITEMS),
       trash: [],
     };
+  }
+
+  /** 47판: 그뚠스토리(브랜드소개·캐릭터소개), 그뚠웹툰, 그뚠영상을 통합 메뉴에 등록한다. */
+  private applyBlogStoryMenu(data: SiteDataType): { data: SiteDataType; changed: boolean } {
+    const blogSite = data.blog;
+    if (!blogSite) return { data, changed: false };
+
+    const isMissing = (item: MenuItem) => !this.siteHasMenuTarget(blogSite, item.id, item.path);
+    const nextMenu = [...blogSite.menu];
+    let insertAt = 0;
+
+    for (const templateItem of this.normalizeMenuItems(BLOG_MENU_ITEMS)) {
+      const index = nextMenu.findIndex((item) => item.id === templateItem.id || item.path === templateItem.path);
+      if (index >= 0) {
+        // 이미 있는 항목은 그대로 두고, 아직 등록되지 않은 하위 메뉴만 더한다.
+        const missingSub = (templateItem.sub ?? []).filter((child) => typeof child !== 'string' && isMissing(child));
+        if (missingSub.length > 0) {
+          nextMenu[index] = { ...nextMenu[index], sub: [...(nextMenu[index].sub ?? []), ...missingSub] };
+        }
+        insertAt = index + 1;
+      } else if (isMissing(templateItem)) {
+        nextMenu.splice(insertAt, 0, templateItem);
+        insertAt += 1;
+      }
+    }
+
+    const nextBlogSite: SiteData = {
+      ...blogSite,
+      name: resolveSiteModeName('blog', blogSite.name),
+      menu: nextMenu,
+    };
+    if (JSON.stringify(nextBlogSite) === JSON.stringify(blogSite)) return { data, changed: false };
+
+    return { data: { ...data, blog: nextBlogSite }, changed: true };
   }
 
   private ensureBlogDashboardSite(data: SiteDataType): { data: SiteDataType; changed: boolean } {

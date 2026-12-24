@@ -244,7 +244,7 @@ export async function handleAdminMenuSites(req: Request, res: Response): Promise
     await ref.set({
         // Keep synchronized with src/constants/menuSettingsContract.ts. The
         // admin-menu contract verifier crosses the independent deploy boundary.
-        version: 46,
+        version: 47,
         sites: req.body.sites,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedBy: auth.uid,

@@ -1,0 +1,173 @@
+/* 그뚠스토리 하위 화면(브랜드소개·캐릭터소개·그뚠웹툰·그뚠영상). 색은 Story.module.css 의 .page 에서 온다. */
+.anchor { scroll-margin-top: 16px; }
+
+/* ══════════ 영상 ══════════ */
+.film { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; min-width: 0; border: 3px solid var(--line); border-radius: 22px; background-color: var(--panel); scroll-margin-top: 16px; }
+.film:target { border-color: var(--lamp); }
+.film video { display: block; width: 100%; background-color: #000; }
+.film[data-shape='wide'] video { aspect-ratio: 16 / 9; object-fit: contain; }
+.film[data-shape='tall'] video { aspect-ratio: 9 / 16; object-fit: cover; }
+/* 한 편만 크게 보여 줄 때: 영상 옆에 설명을 둔다 */
+.film[data-layout='side'] { grid-template-rows: none; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); }
+.film[data-layout='side'] .filmText { align-content: center; gap: 10px; padding: clamp(16px, 2.4vw, 30px); }
+.film[data-layout='side'] .filmText h3 { font-size: clamp(21px, 2.2vw, 28px); }
+.film[data-layout='side'] .filmText p { font-size: 15.5px; }
+.film video:focus-visible { outline: 3px solid var(--neon); outline-offset: -3px; }
+.filmText { display: grid; align-content: start; gap: 6px; padding: 14px 16px 18px; }
+.filmText h3 { margin: 0; color: #fff; font-size: 18px; font-weight: 950; letter-spacing: -0.03em; line-height: 1.35; word-break: keep-all; }
+.filmText p { margin: 0; color: #d0d9f3; font-size: 14px; font-weight: 650; line-height: 1.6; word-break: keep-all; }
+.filmText small { margin-top: 2px; color: var(--lamp); font-size: 12.5px; font-weight: 850; }
+.films { display: grid; gap: clamp(36px, 6vw, 76px); min-width: 0; }
+.filmsTall { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.filmsWide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.filmArt { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; padding: 12px 0; }
+.filmArt img { display: block; width: 34%; max-width: 190px; height: auto; margin: 0 -14px; border: 4px solid var(--line); border-radius: 18px; box-shadow: 0 18px 34px -16px #000; }
+.filmArt img:nth-child(1) { rotate: -7deg; }
+.filmArt img:nth-child(2) { z-index: 1; scale: 1.1; }
+.filmArt img:nth-child(3) { rotate: 7deg; }
+
+/* ══════════ 브랜드소개 ══════════ */
+.logo { display: block; width: min(100%, 300px); height: auto; border: 4px solid var(--line); border-radius: 44px; box-shadow: 0 26px 50px -20px #000; }
+.makes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.makes a { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; height: 100%; border: 3px solid var(--accent); border-radius: 22px; background-color: var(--panel); color: #fff; text-decoration: none; transition: translate 160ms ease; }
+.makes a:hover { translate: 0 -4px; }
+.makes a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.makes figure { position: relative; overflow: hidden; margin: 0; aspect-ratio: 4 / 3; background-color: var(--panel2); }
+.makes figure[data-cutout] { background-color: #ffd3e3; }
+.makes img { position: absolute; inset: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; object-position: center 24%; }
+.makes figure[data-cutout] img { object-fit: contain; }
+.makes span { display: grid; align-content: start; gap: 6px; padding: 16px 18px 20px; }
+.makes b { color: var(--accent); font-size: 21px; font-weight: 950; letter-spacing: -0.03em; }
+.makes em { margin-left: 4px; color: #fff; font-size: 16px; font-style: normal; }
+.makes small { color: #d0d9f3; font-size: 14px; font-weight: 700; line-height: 1.6; word-break: keep-all; }
+.plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.plans article { display: grid; align-content: start; gap: 8px; padding: 20px; border: 2px solid #ffffff26; border-radius: 20px; background-color: var(--panel); }
+.plans h3 { margin: 0; color: var(--muted); font-size: 16px; font-weight: 950; }
+.plans p { margin: 0; color: #eef3ff; font-size: 16px; font-weight: 750; line-height: 1.65; word-break: keep-all; }
+.plans [data-tone='plan'] p { text-decoration: line-through; text-decoration-color: var(--red); text-decoration-thickness: 2px; }
+.plans [data-tone='now'] { border-color: var(--yellow); }
+.plans [data-tone='now'] h3 { color: var(--yellow); }
+.plans [data-tone='next'] { border-style: dashed; border-color: var(--lamp); }
+.plans [data-tone='next'] h3 { color: var(--lamp); }
+
+/* ══════════ 캐릭터소개 ══════════ */
+.portrait { width: min(100%, 380px); padding: 26px; border: 4px solid var(--line); border-radius: 28px; background: radial-gradient(circle, #2b211817 1.5px, transparent 1.7px) 0 0 / 18px 18px, #ffd84d; }
+.profile { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.profile > div { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid #ffffff24; border-radius: 14px; background-color: #0d1529b8; }
+.profile dt { color: var(--lamp); font-size: 12px; font-weight: 900; }
+.profile dd { margin: 0; color: #fff; font-size: 15px; font-weight: 800; line-height: 1.45; word-break: keep-all; }
+
+.wardrobe { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 18px; }
+.mirror { position: relative; display: grid; place-items: center; overflow: hidden; min-height: 380px; margin: 0; padding: 18px 18px 74px; border: 4px solid var(--line); border-radius: 26px; background: radial-gradient(ellipse at 50% 88%, #ffffff40, transparent 52%), color-mix(in srgb, var(--tone) 58%, #0d1529); }
+.mirror img { display: block; width: min(100%, 340px); max-width: none; height: auto; aspect-ratio: 1; object-fit: contain; }
+.mirror figcaption { position: absolute; right: 14px; bottom: 14px; left: 14px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px 14px; border: 3px solid var(--black); border-radius: 14px; background-color: #fff; color: var(--black); }
+.mirror b { font-size: 19px; font-weight: 950; }
+.mirror small { color: #42506e; font-size: 14px; font-weight: 800; }
+.hangers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start; gap: 12px; }
+.hangers button { display: grid; justify-items: center; gap: 6px; min-width: 0; padding: 12px 8px; border: 2px solid #ffffff24; border-radius: 18px; background-color: var(--panel); color: #fff; font: inherit; cursor: pointer; transition: translate 160ms ease, background-color 160ms ease; }
+.hangers button:hover { translate: 0 -3px; }
+.hangers button[aria-pressed='true'] { border-color: var(--line); background-color: color-mix(in srgb, var(--tone) 52%, #0d1529); }
+.hangers button:focus-visible, .emoticonGrid button:focus-visible, .episodes button:focus-visible { outline: 3px solid var(--neon); outline-offset: 2px; }
+.hangers :is(img, i) { display: block; width: 100%; max-width: 120px; height: auto; aspect-ratio: 1; object-fit: contain; }
+.hangers span { font-size: 13.5px; font-weight: 900; line-height: 1.3; word-break: keep-all; }
+
+.emoticons { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 18px; }
+.emoticonStage { position: sticky; top: 16px; display: grid; justify-items: center; gap: 26px; overflow: hidden; padding: 34px 30px 18px; border: 4px solid var(--line); border-radius: 26px; background: radial-gradient(circle, #2b211817 1.5px, transparent 1.7px) 0 0 / 18px 18px, color-mix(in srgb, var(--c) 46%, #fffaf0); color: #2b2118; font-size: 24px; }
+.emoticonStage > div { width: min(100%, 290px); }
+.emoticonStage p { margin: 0; font-size: 18px; font-weight: 950; }
+.emoticonGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.emoticonGrid button { display: grid; justify-items: center; align-content: start; gap: 4px; min-width: 0; padding: 8px 6px 10px; border: 2px solid transparent; border-radius: 16px; background-color: #fffaf0; color: #2b2118; font: inherit; cursor: pointer; transition: translate 160ms ease; }
+.emoticonGrid button:hover { translate: 0 -3px; }
+.emoticonGrid button[aria-pressed='true'] { border-color: var(--black); background-color: color-mix(in srgb, var(--c) 46%, #fffaf0); box-shadow: 0 0 0 3px var(--yellow); }
+.emoticonGrid button > span:last-child { font-size: 12.5px; font-weight: 850; line-height: 1.3; word-break: keep-all; }
+
+.cast { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.cast li { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border: 3px solid var(--accent); border-radius: 22px; background-color: var(--panel); }
+.cast figure { position: relative; overflow: hidden; margin: 0; aspect-ratio: 1; background: radial-gradient(circle at 50% 60%, #ffffff30, transparent 60%), color-mix(in srgb, var(--accent) 34%, #0d1529); }
+.cast img { position: absolute; top: 0; left: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; }
+.cast figure[data-kind='photo'] img { transform: scale(var(--zoom, 1)); transform-origin: 0% 62%; }
+.cast figure[data-kind='cutout'] img { padding: 12px; object-fit: contain; }
+/* 4프레임을 가로로 이어 붙인 그림: 한 칸씩 옮겨 움직인다 */
+.cast figure[data-kind='strip'] img { top: 50%; width: 400%; height: auto; translate: 0 -50%; }
+.cast div { display: grid; align-content: start; gap: 8px; padding: 14px 16px 16px; }
+.cast h3 { margin: 0; color: #fff; font-size: 20px; font-weight: 950; letter-spacing: -0.03em; }
+.cast h3 small { margin-left: 4px; color: var(--accent); font-size: 13px; font-weight: 900; letter-spacing: 0; }
+.cast p { margin: 0; color: #d0d9f3; font-size: 14px; font-weight: 700; line-height: 1.6; word-break: keep-all; }
+.cast a { display: inline-flex; align-items: center; align-self: end; gap: 4px; min-height: 40px; color: var(--accent); font-size: 13.5px; font-weight: 900; text-decoration: none; }
+.cast a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 4px; }
+
+/* ══════════ 그뚠웹툰 ══════════ */
+.toonArt { position: relative; width: min(100%, 440px); padding: 6px 0 40px; }
+.toonArt img { display: block; height: auto; border: 4px solid var(--line); border-radius: 14px; box-shadow: 0 22px 40px -18px #000; }
+.toonArt img:first-child { width: 56%; rotate: -5deg; }
+.toonArt img:last-child { position: absolute; right: 0; bottom: 0; width: 66%; rotate: 4deg; }
+.works { display: grid; gap: 10px; }
+.works a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 12px 16px; border: 2px solid var(--lamp); border-radius: 15px; background-color: #3a2413; color: var(--lamp); text-decoration: none; transition: background-color 160ms ease; }
+.works a:hover { background-color: #54331a; }
+.works a:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.works b { color: #fff; font-size: 17px; font-weight: 900; }
+.works small { grid-row: 2; color: #ffe0b8; font-size: 13px; font-weight: 700; }
+.works svg { grid-row: 1 / 3; grid-column: 2; }
+.paper { min-width: 0; overflow: hidden; border: 4px solid var(--line); border-radius: 28px; background-color: #f6f1e4; color: #172033; }
+
+.episodes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.episodes button { display: grid; gap: 2px; min-width: 0; min-height: 60px; padding: 10px 12px; border: 2px solid #ffffff2b; border-radius: 14px; background-color: var(--panel); color: #fff; font: inherit; text-align: left; scroll-margin-top: 16px; cursor: pointer; transition: border-color 160ms ease; }
+.episodes button:hover { border-color: var(--lamp); }
+.episodes button[aria-pressed='true'] { border-color: var(--black); background-color: var(--lamp); color: var(--black); }
+.episodes small { color: var(--lamp); font-size: 12px; font-weight: 950; }
+.episodes button[aria-pressed='true'] small { color: #5b3200; }
+.episodes b { font-size: 15px; font-weight: 900; line-height: 1.3; word-break: keep-all; }
+.reader { padding: clamp(12px, 2.4vw, 28px); border: 4px solid var(--line); border-radius: 26px; background-color: #fffaf0; color: #15120f; }
+.reader header { display: grid; gap: 6px; margin-bottom: 16px; }
+.reader header > span { color: #a14c00; font-size: 13px; font-weight: 950; }
+.reader h3 { margin: 0; color: #15120f; font-size: clamp(21px, 2.6vw, 30px); font-weight: 950; letter-spacing: -0.04em; line-height: 1.3; word-break: keep-all; }
+.reader p:not([data-kind]) { margin: 0; color: #55483a; font-size: 15px; font-weight: 700; line-height: 1.6; word-break: keep-all; }
+.cuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.reader footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.reader footer span { color: #55483a; font-size: 14px; font-weight: 900; }
+.reader footer button { min-width: 116px; }
+.reader footer button:first-child { border-color: #15120f; color: #15120f; }
+.reader footer button:disabled { opacity: 0.35; box-shadow: none; cursor: default; translate: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mirror img { animation: dressUp 420ms cubic-bezier(0.2, 1.4, 0.4, 1); }
+  .emoticonStage > div { animation: dressUp 380ms cubic-bezier(0.2, 1.4, 0.4, 1); }
+  .cast figure[data-kind='strip'] img { animation: frames var(--ms) steps(4) infinite; }
+  .reader { animation: pageIn 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+}
+@keyframes dressUp { from { opacity: 0.2; transform: translateY(20px) scale(0.92); } }
+@keyframes frames { to { transform: translateX(-100%); } }
+@keyframes pageIn { from { opacity: 0.3; transform: translateX(22px); } }
+
+@media (max-width: 900px) {
+  .filmsTall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .filmsWide, .wardrobe, .emoticons, .plans, .film[data-layout='side'] { grid-template-columns: minmax(0, 1fr); }
+  .emoticonStage { position: relative; top: 0; }
+  .emoticonStage > div { width: min(100%, 210px); }
+  .mirror { min-height: 0; }
+  .mirror img { width: min(100%, 280px); }
+  .toonArt { width: min(100%, 340px); }
+  .portrait { width: min(100%, 240px); padding: 18px; }
+  .logo { width: min(100%, 210px); border-radius: 34px; }
+}
+@media (max-width: 680px) {
+  .makes { grid-template-columns: minmax(0, 1fr); }
+  .makes a { grid-template-rows: auto; grid-template-columns: 38% minmax(0, 1fr); }
+  .makes figure { aspect-ratio: auto; min-height: 116px; }
+  .cuts { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .episodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .emoticonGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .cast { grid-template-columns: minmax(0, 1fr); }
+  .cast li { grid-template-rows: auto; grid-template-columns: 38% minmax(0, 1fr); }
+  .cast figure { aspect-ratio: auto; }
+}
+@media (max-width: 520px) {
+  .film { border-width: 2px; border-radius: 16px; }
+  .film[data-shape='tall'] .filmText { padding: 10px 11px 13px; }
+  .film[data-shape='tall'] .filmText h3 { font-size: 15.5px; }
+  .film[data-shape='tall'] .filmText p { font-size: 13px; line-height: 1.5; }
+  .profile { grid-template-columns: minmax(0, 1fr); }
+  .profile > div { grid-template-columns: 76px minmax(0, 1fr); align-items: baseline; }
+  .hangers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .reader footer button { min-width: 100px; padding: 0 12px; }
+}

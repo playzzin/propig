@@ -1,0 +1,46 @@
+/* 네 컷 웹툰의 한 컷. 글자 크기는 컷 폭(cqw)에 맞추되 휴대폰에서도 읽히는 크기 아래로 내려가지 않는다. */
+.cut { --ink: #15120f; container: tooncut / inline-size; min-width: 0; margin: 0; }
+.art { position: relative; overflow: hidden; aspect-ratio: 3 / 2; border: 3px solid var(--ink); border-radius: 10px; background: #f1ede3; color: var(--ink); isolation: isolate; }
+.art img { display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; user-select: none; }
+.art::after { position: absolute; z-index: 1; inset: 0; background: radial-gradient(#00000026 0.6px, transparent 0.8px) 0 0 / 4px 4px; opacity: 0.3; mix-blend-mode: multiply; content: ''; pointer-events: none; }
+.art[data-dark]::before { position: absolute; z-index: 1; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 48%, #05081abf 100%); content: ''; pointer-events: none; }
+
+/* 말풍선 */
+.bubble { position: absolute; z-index: 4; top: var(--y); left: var(--x); width: max-content; max-width: var(--w); margin: 0; padding: 0.5em 0.85em; border: 2px solid var(--ink); border-radius: 1.5em; background: #fff; color: var(--ink); font-size: clamp(11.5px, 2.9cqw, 18px); font-weight: 800; line-height: 1.38; letter-spacing: -0.01em; overflow-wrap: anywhere; word-break: keep-all; }
+.bubble::before, .bubble::after { position: absolute; box-sizing: border-box; }
+.bubble:is([data-tail='bl'], [data-tail='br'], [data-tail='tl'], [data-tail='tr'])::after { width: 0.9em; height: 0.9em; background: #fff; content: ''; transform: rotate(45deg) skew(14deg, 14deg); }
+.bubble:is([data-tail='bl'], [data-tail='br'])::after { top: calc(100% - 0.45em); border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+.bubble:is([data-tail='tl'], [data-tail='tr'])::after { bottom: calc(100% - 0.45em); border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); }
+.bubble:is([data-tail='bl'], [data-tail='tl'])::after { left: 20%; }
+.bubble:is([data-tail='br'], [data-tail='tr'])::after { right: 20%; }
+.bubble[data-kind='shout'] { padding: 1em 1.3em; border: 0; background: transparent; color: #b91c1c; font-size: clamp(13px, 3.7cqw, 24px); font-weight: 900; filter: drop-shadow(1.5px 0 0 var(--ink)) drop-shadow(-1.5px 0 0 var(--ink)) drop-shadow(0 1.5px 0 var(--ink)) drop-shadow(0 -1.5px 0 var(--ink)); isolation: isolate; }
+.bubble[data-kind='shout']::before { z-index: -1; inset: 0; background: #fff; clip-path: polygon(0% 22%, 12% 18%, 8% 0%, 26% 12%, 38% 0%, 48% 12%, 62% 0%, 70% 14%, 88% 2%, 86% 20%, 100% 22%, 92% 40%, 100% 56%, 90% 66%, 98% 86%, 78% 82%, 72% 100%, 58% 86%, 44% 100%, 36% 86%, 18% 98%, 18% 80%, 0% 82%, 8% 62%, 0% 46%, 8% 36%); content: ''; }
+.bubble[data-kind='think'] { border-radius: 2.2em; color: #334155; }
+.bubble[data-kind='think']::before, .bubble[data-kind='think']::after { border: 2px solid var(--ink); border-radius: 50%; background: #fff; content: ''; }
+.bubble[data-kind='think']::before { top: calc(100% + 0.3em); left: 18%; width: 0.8em; height: 0.8em; }
+.bubble[data-kind='think']::after { top: calc(100% + 1.25em); left: 12%; width: 0.45em; height: 0.45em; }
+.bubble[data-kind='narration'] { padding: 0.35em 0.7em; border-radius: 0; background: #fff3b0; box-shadow: 2px 2px 0 var(--ink); font-size: clamp(11px, 2.5cqw, 15px); font-weight: 900; }
+.bubble[data-kind='whisper'] { border-style: dashed; background: #ffffffed; color: #475569; font-size: clamp(11px, 2.6cqw, 15px); }
+
+/* 효과음 */
+.sfx { position: absolute; z-index: 3; top: var(--y); left: var(--x); color: #fff; font-size: clamp(20px, 6.4cqw, 42px); font-weight: 950; line-height: 1; letter-spacing: -0.02em; white-space: nowrap; pointer-events: none; -webkit-text-stroke: 0.12em var(--ink); paint-order: stroke fill; text-shadow: 0.07em 0.07em 0 var(--ink); transform: rotate(var(--r)) skewX(-6deg); }
+.sfx[data-size='s'] { font-size: clamp(15px, 4.2cqw, 28px); }
+.sfx[data-size='l'] { font-size: clamp(28px, 9.6cqw, 66px); }
+.sfx[data-tone='red'] { color: #ef4444; }
+.sfx[data-tone='yellow'] { color: #facc15; }
+.sfx[data-tone='green'] { color: #4ade80; }
+.sfx[data-tone='blue'] { color: #38bdf8; }
+.sfx[data-tone='pink'] { color: #f472b6; }
+.sfx[data-tone='gold'] { color: #fbbf24; }
+.sfx[data-stamp] { padding: 0.14em 0.42em; border: 0.13em solid currentColor; border-radius: 0.2em; background: #fffffff0; box-shadow: 0.1em 0.1em 0 var(--ink); font-size: clamp(14px, 4.6cqw, 30px); text-shadow: none; transform: rotate(var(--r)); -webkit-text-stroke: 0; }
+.sfx[data-stamp][data-size='s'] { font-size: clamp(12px, 3.4cqw, 22px); }
+.sfx[data-stamp][data-tone='red'] { color: #dc2626; }
+.sfx[data-stamp][data-tone='green'] { color: #15803d; }
+.sfx[data-stamp][data-tone='gold'] { color: #b45309; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bubble { animation: bubbleIn 360ms calc(160ms + var(--i) * 180ms) cubic-bezier(0.3, 1.5, 0.5, 1) backwards; }
+  .sfx { animation: sfxIn 420ms 120ms cubic-bezier(0.2, 1.7, 0.4, 1) backwards; }
+}
+@keyframes bubbleIn { from { opacity: 0; scale: 0.5; } }
+@keyframes sfxIn { from { opacity: 0; scale: 2; } }

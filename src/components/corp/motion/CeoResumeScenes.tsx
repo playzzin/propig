@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useState, type CSSProperties } from 'react';
+import { Pause, Play } from 'lucide-react';
 import { RollingNumber, useQuietMotion, useScene } from './Motion';
 import styles from './CeoResumeScenes.module.css';
 
@@ -31,6 +32,35 @@ function useTimeline(marks: readonly number[]) {
   return { ref, step, take, quiet, replay: () => setTake(value => value + 1) };
 }
 
+/** 화면에 보이는 동안 끝나면 다음 회차로 계속 돈다. holds[i]는 i번째 순간이 머무는 시간.
+    화면 밖이거나 일시정지면 그 순간에서 멈춘다. 움직임 줄이기 설정이면 quietStep 한 장면만 보여 준다. */
+function useLoopingScene(holds: readonly number[], quietStep: number) {
+  const quiet = useQuietMotion();
+  const { ref, visible } = useScene<HTMLDivElement>(0.35);
+  const [paused, setPaused] = useState(false);
+  const [play, setPlay] = useState({ take: 0, round: 0, step: -1 });
+  const running = visible && !paused && !quiet;
+
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = window.setTimeout(() => setPlay(now => (
+      now.step + 1 < holds.length ? { ...now, step: now.step + 1 } : { take: now.take + 1, round: now.round + 1, step: 0 }
+    )), holds[play.step] ?? 0);
+    return () => window.clearTimeout(timer);
+  }, [holds, play, running]);
+
+  const replay = () => {
+    setPaused(false);
+    setPlay(now => ({ take: now.take + 1, round: 0, step: 0 }));
+  };
+  return {
+    ref, quiet, paused, replay, take: play.take, round: play.round,
+    step: quiet ? quietStep : play.step,
+    started: quiet || (play.step >= 0 && !paused),
+    togglePause: () => setPaused(value => !value),
+  };
+}
+
 const castSrc = (id: string) => `/images/corp/ceo-show/cast/${id}.webp`;
 
 function Sprite({ id, ms = 1400, frame, cast }: { id: string; ms?: number; frame?: number; cast?: boolean }) {
@@ -43,6 +73,17 @@ function Sprite({ id, ms = 1400, frame, cast }: { id: string; ms?: number; frame
 
 function Replay({ onClick, label }: { onClick: () => void; label: string }) {
   return <button type="button" className={styles.replay} onClick={onClick} aria-label={label}>↺</button>;
+}
+
+function LoopControls({ name, paused, onPause, onReplay }: { name: string; paused: boolean; onPause: () => void; onReplay: () => void }) {
+  return (
+    <>
+      <button type="button" className={styles.replay} data-pause onClick={onPause} aria-label={`${name} 장면 ${paused ? '이어서 재생' : '일시정지'}`}>
+        {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+      </button>
+      <Replay onClick={onReplay} label={`${name} 장면 처음부터 보기`} />
+    </>
+  );
 }
 
 /* ───────── 신체 1. 2m를 재 봤다 ───────── */
@@ -129,100 +170,136 @@ export function CeoScaleCard() {
 
 /* ───────── 1. 든든한 체구, 빠른 도망 ───────── */
 
-// 0 체구 자랑 · 1 위기 감지 · 2 도망 · 3 벽 뒤 · 4 관망
-const COWARD_MARKS = [0, 2300, 3000, 3900, 4700] as const;
+// 0 체구 자랑 · 1 위기 감지 · 2 도망 · 3 벽 뒤 · 4 관망 · 5 위협의 정체 · 6 생존 성공
+const COWARD_HOLDS = [2600, 1200, 850, 800, 1700, 2600, 2400] as const;
+const THREATS = [
+  { boast: '소? 맨손으로 잡지.', sound: '부스럭…', item: 'moth', name: '나방 한 마리', whisper: '…멀리서 지켜보는 중' },
+  { boast: '덤벼. 다 덤벼.', sound: '스윽…', item: 'paper', name: '카드값 고지서', whisper: '…저건 진짜 무섭다' },
+  { boast: '난 겁이 없어.', sound: '딸그랑!', item: 'coin', name: '내가 흘린 100원', whisper: '…아직 나가지 마' },
+] as const;
+const ESCAPES = 127;
 
 export function CeoCowardCard() {
-  const { ref, step, take, quiet, replay } = useTimeline(COWARD_MARKS);
+  const { ref, step, take, round, started, quiet, paused, togglePause, replay } = useLoopingScene(COWARD_HOLDS, 6);
   const phase = step < 1 ? 'proud' : step < 2 ? 'alarm' : step < 3 ? 'flee' : 'hide';
+  const threat = THREATS[round % THREATS.length] ?? THREATS[0];
+  const escapes = ESCAPES + round + (step >= 6 ? 1 : 0);
   return (
     <div className={styles.card}>
-      <span className={styles.label}>생존 본능</span>
+      <span className={styles.label} data-loop>생존 본능</span>
       <strong className={styles.headline}>소도 때려잡을 듯한 든든한 체구.<br />하지만 비겁해서, 도망은 누구보다 빠르다.</strong>
-      <div ref={ref} key={take} className={styles.stage} data-motion-scene data-phase={phase} data-started={step >= 0 || undefined} aria-hidden="true">
+      <div ref={ref} className={styles.stage} data-motion-scene data-phase={phase} data-started={started || undefined} aria-hidden="true">
         <span className={styles.sky} />
         <span className={styles.ground} />
+        <Fragment key={take}>
+          <span className={styles.wall}><i /></span>
+          <span className={styles.peeker}>
+            <Sprite id="base" frame={0} />
+          </span>
+          {step >= 4 ? <span className={styles.whisper}>{threat.whisper}</span> : null}
 
-        <span className={styles.wall}><i /></span>
-        <span className={styles.peeker}>
-          <Sprite id="base" frame={0} />
-        </span>
-        {step >= 4 ? <span className={styles.whisper}>…멀리서 지켜보는 중</span> : null}
+          <span className={styles.hero}>
+            {phase === 'proud' ? <Sprite id="fighting" frame={3} /> : phase === 'alarm' ? <Sprite id="shock" ms={900} /> : <Sprite id="run" ms={480} />}
+            {phase === 'alarm' ? <img className={styles.alarm} src={itemSrc('bang')} alt="" width={192} height={192} /> : null}
+          </span>
+          {phase === 'proud' ? <span className={styles.boast}>{threat.boast}</span> : null}
+          {phase === 'alarm' ? <span className={styles.noise}>{threat.sound}</span> : null}
+          {phase === 'flee' ? <span className={styles.speed}><i /><i /><i /><i /></span> : null}
+          {step >= 2 ? <img className={styles.dust} src={itemSrc('dust')} alt="" width={192} height={192} /> : null}
 
-        <span className={styles.hero}>
-          {phase === 'proud' ? <Sprite id="fighting" frame={3} /> : phase === 'alarm' ? <Sprite id="shock" ms={900} /> : <Sprite id="run" ms={480} />}
-          {phase === 'alarm' ? <img className={styles.alarm} src={itemSrc('bang')} alt="" width={192} height={192} /> : null}
-        </span>
-        {phase === 'flee' ? <span className={styles.speed}><i /><i /><i /><i /></span> : null}
-        {step >= 2 ? <img className={styles.dust} src={itemSrc('dust')} alt="" width={192} height={192} /> : null}
+          {step >= 5 ? (
+            <span className={styles.threat}>
+              <span className={styles.threatName}><em>위협의 정체</em>{threat.name}</span>
+              <img src={itemSrc(threat.item)} alt="" width={192} height={192} />
+            </span>
+          ) : null}
+          {step >= 6 ? <span className={styles.survived}>오늘도 생존 성공</span> : null}
 
-        <span className={styles.chips}>
-          <span className={styles.chip} data-on={step >= 0 || undefined} style={{ '--d': '300ms' } as Style}><em>체급</em>헤비급</span>
-          <span className={styles.chip} data-on={step >= 0 || undefined} style={{ '--d': '700ms' } as Style}><em>든든함</em>MAX</span>
-          <span className={styles.chip} data-hot data-on={step >= 2 || undefined}><em>도망 속도</em>경량급 ⚡</span>
-        </span>
-        {phase === 'alarm' ? <span className={styles.alert}>위기 감지!</span> : null}
+          <span className={styles.chips}>
+            <span className={styles.chip} data-on={step >= 0 || undefined} style={{ '--d': '300ms' } as Style}><em>체급</em>헤비급</span>
+            <span className={styles.chip} data-on={step >= 0 || undefined} style={{ '--d': '700ms' } as Style}><em>도망 전적</em>{escapes}전 {escapes}승</span>
+            <span className={styles.chip} data-hot data-on={step >= 2 || undefined}><em>도망 속도</em>경량급 ⚡</span>
+          </span>
+          {phase === 'alarm' ? <span className={styles.alert}>위기 감지!</span> : null}
+        </Fragment>
       </div>
-      <span className={styles.note}>몸은 중량급, 위기 감지 후 퇴장은 경량급. 그리고 멀리서, 벽 뒤에서, 조용히 지켜본다.</span>
-      {quiet ? null : <Replay onClick={replay} label="생존 본능 장면 다시 보기" />}
+      <span className={styles.note}>몸은 중량급, 위기 감지 후 퇴장은 경량급. 위협의 정체는 대체로 나방, 고지서, 100원.</span>
+      {quiet ? null : <LoopControls name="생존 본능" paused={paused} onPause={togglePause} onReplay={replay} />}
     </div>
   );
 }
 
 /* ───────── 2. 기대 안 했는데 왜 잘해? ───────── */
 
-const DOUBTS = ['그냥 뚱땡이 아냐?', '별 기대 안 함~', '쟤가 뭘 하겠어'] as const;
-const SHOCKS = ['어? 왜 잘해?', '어? 뭐야 너?', '어… 좋은데?'] as const;
+const REVIEWS = [
+  { low: '3%', high: '120%', doubts: ['그냥 뚱땡이 아냐?', '별 기대 안 함~', '쟤가 뭘 하겠어'], shocks: ['어? 왜 잘해?', '어? 뭐야 너?', '어… 좋은데?'] },
+  { low: '2%', high: '150%', doubts: ['어젠 운이지', '살부터 빼야지', '이번엔 망한다'], shocks: ['또 잘해?', '누가 도와줬지?', '살은 상관없네…'] },
+  { low: '1%', high: '200%', doubts: ['세 번은 무리야', '내기할까?', '망한다에 만 원'], shocks: ['세 번째인데?', '내기 취소!', '내 만 원…'] },
+] as const;
+const CLAIMS = ['난 알고 있었어', '내가 키웠잖아', '처음부터 믿었지'] as const;
 const PEOPLE = [1, 2, 3] as const;
-// 0 수군수군 시작 · 1 기대치 바닥 · 2 결과 공개 · 3 당황 · 4 매번 이 패턴
-const SURPRISE_MARKS = [0, 1700, 2800, 3400, 5200] as const;
+// 0 수군수군 · 1 기대치 바닥 · 2 결과 공개 · 3 당황 · 4 매번 이 패턴 · 5 말 바꾸기 · 6 보상은 일 · 7 다음 날, 기대치 초기화
+const SURPRISE_HOLDS = [2400, 1300, 700, 2600, 1700, 2700, 2800, 1900] as const;
 
 export function CeoSurpriseCard() {
-  const { ref, step, take, quiet, replay } = useTimeline(SURPRISE_MARKS);
+  const { ref, step, take, round, started, quiet, paused, togglePause, replay } = useLoopingScene(SURPRISE_HOLDS, 4);
   const revealed = step >= 2;
   const shocked = step >= 3;
+  const claimed = step >= 5;
+  const buried = step >= 6;
+  const review = REVIEWS[round % REVIEWS.length] ?? REVIEWS[0];
+  const next = REVIEWS[(round + 1) % REVIEWS.length] ?? REVIEWS[0];
+  const lines = claimed ? CLAIMS : shocked ? review.shocks : review.doubts;
   return (
     <div className={styles.card}>
-      <span className={styles.label}>남들 평가 · 그리고 결과</span>
+      <span className={styles.label} data-loop>남들 평가 · 그리고 결과</span>
       <strong className={styles.headline}>“그냥 뚱땡이 아냐?” 하고 기대 안 하다가,<br />결과 보면 다들 “어? 왜 잘해?”</strong>
-      <div ref={ref} key={take} className={styles.stage} data-motion-scene data-started={step >= 0 || undefined} data-revealed={revealed || undefined} data-shocked={shocked || undefined} aria-hidden="true">
+      <div ref={ref} className={styles.stage} data-motion-scene data-started={started || undefined} aria-hidden="true">
         <span className={styles.sky} data-tone="office" />
+        <Fragment key={take}>
+          <span className={styles.crowd}>
+            {PEOPLE.map((n, i) => (
+              <span key={n} className={styles.person} style={{ '--i': i } as Style}>
+                <span className={styles.say} data-on={step >= 0 || undefined} data-shock={(shocked && !claimed) || undefined} data-claim={claimed || undefined} key={claimed ? 'claim' : shocked ? 'shock' : 'doubt'} style={{ '--d': `${shocked ? i * 450 : 250 + i * 450}ms` } as Style}>
+                  {lines[i]}
+                </span>
+                <span className={styles.faceWrap} data-shake={shocked || undefined}>
+                  {shocked ? <Sprite key="shock" id={`crowd-${n}-shock`} ms={1300} cast /> : <Sprite key="doubt" id={`crowd-${n}-doubt`} ms={2200} cast />}
+                </span>
+                {shocked && !claimed ? <img className={styles.question} src={itemSrc('question')} alt="" width={192} height={192} style={{ '--d': `${i * 450 + 150}ms` } as Style} /> : null}
+              </span>
+            ))}
+          </span>
 
-        <span className={styles.crowd}>
-          {PEOPLE.map((n, i) => (
-            <span key={n} className={styles.person} style={{ '--i': i } as Style}>
-              <span className={styles.say} data-on={step >= 0 || undefined} data-shock={shocked || undefined} key={shocked ? 'shock' : 'doubt'} style={{ '--d': `${shocked ? i * 450 : 250 + i * 450}ms` } as Style}>
-                {shocked ? SHOCKS[i] : DOUBTS[i]}
-              </span>
-              <span className={styles.faceWrap} data-shake={shocked || undefined}>
-                {shocked ? <Sprite key="shock" id={`crowd-${n}-shock`} ms={1300} cast /> : <Sprite key="doubt" id={`crowd-${n}-doubt`} ms={2200} cast />}
-              </span>
-              {shocked ? <img className={styles.question} src={itemSrc('question')} alt="" width={192} height={192} style={{ '--d': `${i * 450 + 150}ms` } as Style} /> : null}
+          <span className={styles.worker}>
+            {buried ? <Sprite key="cry" id="cry" ms={1200} /> : claimed ? <Sprite key="dance" id="dance" ms={1200} /> : revealed ? <Sprite key="ok" id="ok" ms={1600} /> : <Sprite key="work" id="work" ms={900} />}
+          </span>
+          {buried ? (
+            <span className={styles.workload}>
+              {PEOPLE.map((n, i) => <img key={n} src={itemSrc('paper')} alt="" width={192} height={192} style={{ '--i': i } as Style} />)}
             </span>
-          ))}
-        </span>
+          ) : null}
 
-        <span className={styles.worker}>
-          {revealed ? <Sprite key="ok" id="ok" ms={1600} /> : <Sprite key="work" id="work" ms={900} />}
-        </span>
+          <span className={styles.meter}>
+            <em>{revealed ? '결과' : '기대치'}</em>
+            <strong>{revealed ? review.high : step >= 1 ? review.low : '…'}</strong>
+            <i><u data-level={revealed ? 'over' : step >= 1 ? 'low' : 'mid'} /></i>
+          </span>
 
-        <span className={styles.meter}>
-          <em>{revealed ? '결과' : '기대치'}</em>
-          <strong>{revealed ? '120%' : step >= 1 ? '3%' : '…'}</strong>
-          <i><u data-level={revealed ? 'over' : step >= 1 ? 'low' : 'mid'} /></i>
-        </span>
+          <span className={styles.result} data-on={revealed || undefined}>
+            <span className={styles.resultHead}>결과물 <em>✔ 완성</em></span>
+            <span className={styles.bars}><i style={{ '--h': '46%', '--i': 0 } as Style} /><i style={{ '--h': '72%', '--i': 1 } as Style} /><i style={{ '--h': '100%', '--i': 2 } as Style} /></span>
+            <span className={styles.stars}>★★★★★</span>
+            {revealed ? <img className={styles.sparkle} src={itemSrc('star')} alt="" width={192} height={192} /> : null}
+          </span>
 
-        <span className={styles.result} data-on={revealed || undefined}>
-          <span className={styles.resultHead}>결과물 <em>✔ 완성</em></span>
-          <span className={styles.bars}><i style={{ '--h': '46%', '--i': 0 } as Style} /><i style={{ '--h': '72%', '--i': 1 } as Style} /><i style={{ '--h': '100%', '--i': 2 } as Style} /></span>
-          <span className={styles.stars}>★★★★★</span>
-          {revealed ? <img className={styles.sparkle} src={itemSrc('star')} alt="" width={192} height={192} /> : null}
-        </span>
-
-        {step >= 4 ? <span className={styles.pattern}>매번 이 패턴</span> : null}
+          {step === 4 ? <span className={styles.pattern}>매번 이 패턴{round > 0 ? ` ×${round + 1}` : ''}</span> : null}
+          {buried ? <span className={styles.pattern} data-reward>보상: 일 +{round + 1}</span> : null}
+          {step >= 7 ? <span className={styles.nextDay}><strong>다음 날</strong><em>기대치 초기화 → {next.low}</em></span> : null}
+        </Fragment>
       </div>
-      <span className={styles.note}>기대치는 늘 바닥에서 시작. 결과가 나오면 당황하는 건 늘 상대 쪽.</span>
-      {quiet ? null : <Replay onClick={replay} label="남들 평가 장면 다시 보기" />}
+      <span className={styles.note}>기대치는 늘 바닥에서 시작. 결과가 나오면 다들 믿었다고 하고, 보상은 일이다.</span>
+      {quiet ? null : <LoopControls name="남들 평가와 결과" paused={paused} onPause={togglePause} onReplay={replay} />}
     </div>
   );
 }

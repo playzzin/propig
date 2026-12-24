@@ -35,10 +35,10 @@ export const DEFAULT_SITE_HOME_MENU_ITEMS: Record<string, MenuItem> = {
   },
   blog: {
     id: 'blog-home',
-    text: '블로그 대시보드',
+    text: SITE_MODE_NAMES.blog,
     path: DEFAULT_SITE_HOME_PATHS.blog,
     icon: 'pen-nib',
-    type: 'link',
+    type: 'folder',
     roles: ['admin', 'user', 'partner', 'guest'],
     position: ['ceo', 'manager', 'staff'],
   },
