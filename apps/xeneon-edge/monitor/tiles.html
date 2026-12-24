@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>XENEON EDGE · 시스템 상태</title>
+<style>
+*{box-sizing:border-box}
+:root{background:#000;color:#f9fbff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{padding:0;margin:0;height:100vh;overflow:hidden;display:grid;place-items:center}
+main{display:grid;grid-template-columns:1fr;width:100vw;height:100vh;background:#000;overflow:hidden}
+main.both{grid-template-columns:1fr 1fr;width:min(100vw,242vh);height:min(41.32vw,100vh)}
+section{display:grid;grid-template-rows:1fr 1fr;min-width:0;min-height:0}
+article{container-type:size;overflow:hidden}
+.box{position:relative;display:flex;align-items:center;justify-content:flex-start;gap:5cqw;height:100cqh;padding:0 5cqw 0 4.5cqw}
+article+article .box:before{content:"";position:absolute;top:0;left:5%;width:90%;height:1px;background:#272c32}
+.gauge{width:min(32cqw,78cqh);aspect-ratio:1;flex:none;position:relative;display:flex;align-items:center;justify-content:center}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);fill:none;stroke-width:7.5}
+.base{stroke:#21252c}
+.val{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .75s ease;stroke-dasharray:100;stroke-dashoffset:100}
+.num{font-weight:650;font-size:min(10.7cqw,25cqh);line-height:1;letter-spacing:-.05em}
+.unit{color:var(--accent);font-size:min(5.8cqw,15cqh);margin-left:.6cqw;font-weight:600}
+.info{flex:auto;min-width:0;display:grid;align-content:center;gap:4.5cqh}
+.top{display:flex;align-items:center;gap:2.1cqw;line-height:1;color:var(--accent);font-size:min(6.2cqw,15cqh);font-weight:710;letter-spacing:.02em}
+.top svg{width:min(7.1cqw,17cqh);height:min(7.1cqw,17cqh);fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.9}
+.model{font-size:min(4.65cqw,11.8cqh);letter-spacing:-.02em;font-weight:550;color:#bdc5cf;margin-left:auto;white-space:nowrap}
+.temp{display:flex;align-items:baseline;gap:1.4cqw;line-height:1;justify-content:flex-start;padding-left:0}
+.temp b{font-size:min(14.6cqw,36cqh);font-weight:610;letter-spacing:-.048em}
+.temp span{font-weight:500;color:#d6dce3;font-size:min(8cqw,20cqh)}
+.thermo{stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;fill:none;height:22cqh;align-self:center;margin-left:1cqw}
+.stat{display:flex;justify-content:space-between;align-items:baseline;gap:1.8cqw;line-height:1.1}
+.stat span{font-size:min(4.4cqw,11cqh);color:#b9c2ce;font-weight:600;white-space:nowrap}
+.stat b{font-size:min(7.8cqw,18.2cqh);font-weight:650;letter-spacing:-.025em;white-space:nowrap}
+.stat i{font-style:normal;font-size:min(4.5cqw,11cqh);font-weight:500;color:#c7cfd9;letter-spacing:0}
+.total b{font-size:min(6.8cqw,16.2cqh);color:#d6dce4;font-weight:550}
+.storage .info{gap:5.4cqh}
+.offline .val{opacity:0}
+@media(max-aspect-ratio:1/1){main.both{width:100vw;height:min(165vw,100vh);grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
+/* One M-size panel. The two sensor groups share a single column of gauges. */
+main.compact{width:min(100vw,121vh);height:min(82.64vw,100vh);grid-template-rows:1fr 1fr}
+.compact .box{display:grid;grid-template-columns:17cqw 1fr 38cqw;grid-template-rows:1fr 1fr;gap:0 3.4cqw;padding:0 3.3cqw 0 2.3cqw}
+.compact article+article .box:before,.compact .storage article:first-child .box:before{content:"";position:absolute;top:0;left:2%;width:96%;height:max(1px,.16cqw);background:#252b33}
+.compact .gauge{grid-area:1/1/3/2;width:100%}
+.compact .num{font-size:5.65cqw}
+.compact .unit{font-size:3.3cqw;margin-left:.3cqw}
+.compact .info{display:contents}
+.compact .top{grid-area:1/2/3/3;display:grid;grid-template-columns:auto 1fr;gap:1.6cqw 1.7cqw;font-size:6.3cqw;justify-self:start}
+.compact .top svg{width:6.6cqw;height:6.6cqw}
+.compact .model{grid-column:1/3;margin-left:0;font-size:4.1cqw;line-height:1.12}
+.compact .temp{grid-area:1/3/3/4;justify-content:flex-end;gap:1cqw}
+.compact .temp b{font-size:10.8cqw}
+.compact .temp.precise b{font-size:9.3cqw}
+.compact .temp.precise.long b{font-size:7.55cqw}
+.compact .temp.precise span{font-size:5.1cqw}
+.compact .temp[hidden]{display:none}
+.recover{grid-area:1/3/3/4;justify-self:end;align-self:center;border:.22cqw solid #347089;border-radius:2.2cqw;background:#0b2530;color:#8ae6ff;font:600 3.65cqw/1.24 "Segoe UI","Malgun Gothic",sans-serif;width:96%;height:72%;touch-action:manipulation}
+.recover small{display:block;font-size:3.1cqw;color:#bdc5cf;margin-bottom:.4cqw}
+.recover:active{background:#12465c}
+.recover:disabled{opacity:.75}
+.compact .temp span{font-size:6.4cqw}
+.compact .thermo{order:-1;height:7.3cqw;margin:0 .4cqw 0 0}
+.compact .stat{grid-area:1/3/2/4;align-self:end;padding-bottom:.7cqw}
+.compact .stat.total{grid-row:2/3;align-self:start;padding:.7cqw 0 0}
+.compact .stat span,.compact .stat i{font-size:4cqw}
+.compact .stat b{font-size:6.4cqw}
+.compact .stat.total b{font-size:5.3cqw}
+@media(prefers-reduced-motion:reduce){.val{transition:none}}
+</style>
+</head>
+<body>
+<main></main>
+<script>
+const items=[
+ ['cpu','CPU','Ryzen 9 9950X','#48d5ff','<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/>'],
+ ['gpu','GPU','RX 6600 XT','#52e6aa','<rect x="3" y="5" width="19" height="13" rx="2"/><circle cx="10" cy="11.5" r="3.7"/><path d="M17 9h2m-2 3h2m-2 3h2M7 18v2h8v-2M1 3h2v17"/>'],
+ ['ram','RAM','메모리','#bd9aff','<rect x="2" y="6" width="20" height="11" rx="1.2"/><path d="M6 10v3m4-3v3m4-3v3m4-3v3M5 17v2m4-2v2m5-2v2m5-2v2"/>'],
+ ['disk','SSD','C 드라이브','#ffb458','<path d="M2 14l3-9h14l3 9"/><rect x="2" y="13" width="20" height="6" rx="2"/><path d="M6 16h.1m3 0h.1m5 0h4"/>']
+];
+const meter='<svg class="thermo" viewBox="0 0 24 24"><path d="M9 13.6V5a3 3 0 0 1 6 0v8.6a5 5 0 1 1-6 0ZM12 9v8"/><circle fill="currentColor" stroke="none" cx="12" cy="17.5" r="2"/></svg>';
+const panels=location.pathname==='/compute'?[0]:location.pathname==='/storage'?[1]:[0,1];
+const main=document.querySelector('main');
+if(panels.length===2)main.className=new URLSearchParams(location.search).get('view')==='compact'?'compact':'both';
+const each=[];
+for(const part of panels){
+ const section=document.createElement('section');
+ if(part)section.className='storage';
+ for(const [id,label,model,color,icon] of items.slice(part*2,part*2+2)){
+   const article=document.createElement('article');
+   article.className='offline';article.style.setProperty('--accent',color);
+   const values=part ? '<div class="stat"><span>사용</span><b><strong>–</strong> <i>GiB</i></b></div><div class="stat total"><span>전체</span><b><strong>–</strong> <i>GiB</i></b></div>' : '<div class="temp"><b>–</b><span>°C</span>'+meter+'</div>';
+   article.innerHTML='<div class="box"><div class="gauge"><svg viewBox="0 0 100 100"><circle class="base" cx="50" cy="50" r="45"/><circle class="val" cx="50" cy="50" r="45" pathLength="100"/></svg><span class="num">–</span><span class="unit">%</span></div><div class="info"><div class="top"><svg viewBox="0 0 24 24">'+icon+'</svg>'+label+'<span class="model">'+model+'</span></div>'+values+'</div></div>';
+   section.append(article);
+   const get=q=>article.querySelector(q);
+   const fixed=x=>Number.isFinite(x)?x.toFixed(1):'–';
+   const allowRecovery=id==='cpu'&&main.classList.contains('compact')&&parent!==window;
+   let retry,missingSince,requested=0;
+   if(allowRecovery){
+     retry=document.createElement('button');
+     retry.className='recover';retry.hidden=true;
+     retry.innerHTML='<small>온도 연결 끊김</small>Core Temp 열기';
+     retry.onclick=e=>{
+       if(!e.isTrusted||retry.disabled||retry.hidden)return;
+       requested=Date.now();retry.disabled=true;
+       parent.postMessage('xeneon:cpu-temperature','*');
+     };
+     get('.info').append(retry);
+   }
+   each.push(s=>{
+     const v=s[id], live=Number.isFinite(v);
+     article.classList.toggle('offline',!live||v<=0);
+     get('.val').style.strokeDashoffset=100-(live?Math.min(100,Math.max(0,v)):0);
+     get('.num').textContent=live?Math.round(v):'–';
+     if(part){
+       get('.stat strong').textContent=fixed(s[id+'Used']);
+       get('.total strong').textContent=fixed(s[id+'Total']);
+     }else{
+       const t=s[id+'Temp'];
+       const valid=Number.isFinite(t),temp=get('.temp');
+       const precise=valid&&id==='cpu'&&main.classList.contains('compact');
+       temp.classList.toggle('precise',precise);
+       temp.classList.toggle('long',precise&&fixed(t).length>4);
+       get('.temp b').textContent=precise?fixed(t):valid?Math.round(t):'–';
+       if(retry){
+         if(valid||!Number.isFinite(s.time))missingSince=null;
+         else missingSince??=Date.now();
+         retry.hidden=missingSince==null||Date.now()-missingSince<4000;
+         retry.disabled=Date.now()-requested<7000;
+         temp.hidden=!retry.hidden;
+       }
+     }
+   });
+ }
+ main.append(section);
+}
+let last=0;
+async function poll(){
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),2500);
+ try {
+   const reply=await fetch('/data',{cache:'no-store',signal:ctl.signal});
+   if(!reply.ok)throw Error('Offline');
+   const s=await reply.json();
+   if(Math.abs(Date.now()-s.time)>10000)throw Error('Stale');
+   each.forEach(f=>f(s));last=Date.now();
+ }catch(e){if(Date.now()-last>=5500)each.forEach(f=>f({}));}
+ finally{clearTimeout(timer);setTimeout(poll,1250);}
+}
+poll();
+</script></body></html>

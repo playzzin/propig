@@ -1,0 +1,669 @@
+<style>
+#smart{--mint:#74ead5;--edge:#344961;--blue:#98bdff;--muted:#aec2db;flex:1;display:grid;grid-template-columns:116vh minmax(0,1fr);grid-template-rows:10vh minmax(0,1fr);gap:3vh;padding:3vh 3.4vh;background:radial-gradient(ellipse at 15% 0%,#163241,transparent 55%),#0b121f;color:#f5f9ff;user-select:none;overflow:hidden;font:600 3.4vh/1.28 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.09vh}
+#smart *{min-width:0;font-variant-numeric:tabular-nums}
+#smart section{place-items:stretch;min-height:0;padding:0;background:transparent;overflow:visible}
+#smart [hidden]{display:none!important}
+main:has(#smart)+#msg{bottom:auto;top:3vh;left:50%;max-width:86vh;padding:2vh 3vh;font-size:3.15vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:2vh;color:#94efdb}
+#smart header,#smart .stamp,#smart .line,#smart .status,#smart .meter div{display:flex;align-items:center;gap:2vh}
+#smart header{grid-column:1/-1;gap:1.8vh}
+#smart header strong{font-size:5.7vh;letter-spacing:-.26vh}
+#smart .portrait{background:linear-gradient(135deg,#24695e,#123534);color:var(--mint);display:grid;place-items:center;width:10.4vh;height:10.4vh;border-radius:50%;overflow:hidden;border:.17vh solid #9affee35}
+#smart .portrait img{height:10.6vh;width:11.5vh;object-fit:cover;object-position:top;transform:translate(-.5vh,.5vh)}
+#smart .stamp{font-size:3.25vh;color:#bfd0e0;font-weight:500;border-left:1px solid #3c5765;margin-left:1.5vh;padding-left:3.5vh}
+#smart .stamp b{font-size:4.65vh;font-weight:600;color:#f4f9ff}
+#smart .rest{margin-left:auto}
+#smart .viewtitle{display:flex;gap:1.5vh;align-items:center;border-left:1px solid #355064;padding-left:3.5vh;margin-left:1.7vh;font-size:3.7vh;color:var(--mint)}
+#smart .viewtitle svg{width:4.4vh;height:4.4vh}
+#smart svg{width:4.3vh;height:4.3vh;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#smart button,#more button.iot-back{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:1.25vh;width:auto;height:100%;color:#eef6ff;font:600 3.5vh/1.25 "Segoe UI","Malgun Gothic",sans-serif;white-space:nowrap;letter-spacing:-.09vh;border:1px solid var(--edge,#34535a);background:#1c2a40;border-radius:2.6vh;padding:0 2.75vh;transition:background .14s,transform .1s,filter .14s;touch-action:manipulation}
+#smart header button{font-size:3.18vh;border-radius:2.15vh;background:#162438}
+#smart header button svg{color:var(--blue);width:3.9vh;height:3.9vh}
+#smart button:enabled:hover{filter:brightness(1.2);border-color:#7696b5}
+#smart button:enabled:active{transform:scale(.97);filter:brightness(1.38)}
+#smart button:focus-visible{outline:.4vh solid var(--mint);outline-offset:.2vh}
+#smart button:disabled{opacity:.47;cursor:default}
+#more button.iot-back,#smart button[data-act=history]{color:#91efdc;background:#123939;border-color:#2f615f}
+#smart [data-act=history] svg{color:var(--mint)}
+#smart .space{border-radius:3vh;background:linear-gradient(135deg,#152c39,#101c2c);display:grid;text-align:center;place-content:center;place-items:center;gap:2.4vh;box-shadow:inset 0 0 0 1px #ffffff12}
+#smart .space svg{color:var(--mint);height:8vh;width:8vh}
+#smart .space b{font-size:4.4vh}
+#smart .space span{font-size:3.1vh;color:var(--muted)}
+#smart .space.wide{grid-column:1/-1}
+#smart .space[aria-hidden=true]>*{visibility:hidden}
+#smart .space[aria-hidden=true]{background:none;box-shadow:none}
+#smart:has(.vacuum-tools:not([hidden])){grid-template-rows:10vh 15vh minmax(0,1fr)}
+#smart.phone-side{padding-right:66.456vh}
+#smart.phone-side .stamp{display:none}
+#smart.phone-side .viewtitle{font-size:3.1vh}
+#smart.phone-side header button{font-size:3.05vh;padding-inline:2vh}
+#smart button[data-act=x1-phone]{color:#b5ffef;border-color:#32766e}
+#smart .vacuum-tools{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr) 1.28fr;gap:1.8vh}
+#smart .vacuum-tools button{gap:2.3vh;background:linear-gradient(130deg,#203650,#162638);border-radius:2.5vh;font-size:4.1vh}
+#smart .vacuum-tools svg{width:5.8vh;height:5.8vh;color:#a9caff}
+#smart .vacuum-tools [data-act=x1-start]{background:linear-gradient(120deg,#83f4dc,#53d4ce);border-color:#85f7df;color:#072d32}
+#smart .vacuum-tools [data-act=x1-start] svg{color:inherit;fill:currentColor;stroke:none}
+#smart .vacuum-tools [data-act=x1-pause] svg{color:#ffcf89}
+#smart .vacuum-tools output{display:flex;flex-direction:column;justify-content:center;gap:.85vh;font-size:3.3vh;padding-left:2.2vh}
+#smart .vacuum-tools output small{color:#b5c9df;font-size:2.85vh;font-weight:500;word-break:keep-all}
+#smart .curtain-tools{grid-area:2/1/3/-1;align-self:end;display:grid;grid-template-columns:1fr 1fr;gap:1.4vh;height:22vh}
+#smart .curtain-tools button{padding:0 4vh;gap:3vh;justify-content:flex-start;text-align:left;background:linear-gradient(115deg,#1b3046,#132236);border-radius:2.8vh}
+#smart .curtain-tools svg{color:var(--mint);width:6vh;height:6vh}
+#smart .curtain-tools strong{display:grid;gap:.95vh;font-size:3.8vh}
+#smart .curtain-tools small{color:#bbcee4;font-size:2.9vh;font-weight:500}
+#smart .curtain-tools button:after{content:"";width:1.7vh;height:1.7vh;border:solid var(--blue);border-width:0 .42vh .42vh 0;transform:rotate(-45deg);margin-left:auto}
+#smart:has(.curtain-tools:not([hidden])) .space.wide{grid-area:2/1/3/-1;align-self:start;height:55.55vh}
+#smart .tv{display:grid;grid-template-rows:13.9vh 10.5vh minmax(0,1fr);gap:1.85vh}
+#smart .tv.with-robot{grid-template-rows:16vh 11.8vh 9vh minmax(0,1fr);gap:1.4vh}
+#smart .with-robot .line button{height:8.7vh;font-size:3vh}
+#smart .with-robot .line .mark{width:8vh;height:8vh;border-radius:2.2vh}
+#smart .with-robot .mark svg{width:5.4vh;height:5.4vh}
+#smart .with-robot .line .device b{font-size:3.6vh}
+#smart .with-robot .line .meter strong{font-size:3.8vh}
+#smart .with-robot .line .status{margin-top:.2vh}
+#smart .with-robot :is(.pad,.playback,.sound,.media){gap:1.25vh}
+#smart .with-robot .sound button{flex-direction:row;font-size:3.1vh}
+#smart .with-robot .sound svg{width:4.7vh;height:4.7vh}
+#smart .x1{display:grid;grid-template-columns:1.7fr .9fr 1.1fr repeat(3,1fr);gap:1.35vh;align-items:center;border:1px solid #365970;border-radius:3vh;padding:1.65vh 2vh;background:linear-gradient(108deg,#1a384e,#162538 60%,#111e30)}
+#smart .x1 button{height:100%;padding:0 1.3vh;gap:1.2vh;font-size:3.2vh;border-radius:2.25vh;min-height:0}
+#smart .x1 [data-act=quick-start]{background:#83ead9;border-color:#98f8e8;color:#082f36}
+#smart .x1 [data-act=quick-start] svg{fill:currentColor;stroke:none}
+#smart .x1 [data-act=quick-pause] svg{color:#ffd28d}
+#smart .x1 [data-act=quick-dock] svg{color:var(--blue)}
+#smart .x1 [data-act=vacuum-pc]{justify-content:flex-start;gap:2vh;padding:0 1vh 0 .5vh;background:transparent;border:1px solid transparent;text-align:left}
+#smart .x1 [data-act=vacuum-pc]:enabled:hover{border-color:#6ab2cc;background:#25445b}
+#smart .x1 [data-act=vacuum-pc]:disabled{opacity:1;filter:none}
+#smart .x1 [data-act=vacuum-pc] svg{width:8vh;height:8vh;stroke-width:1.5;color:#abceff}
+#smart .x1 label,#smart .x1 .x1-info{display:grid;gap:.7vh}
+#smart .x1 label{border-left:1px solid #38556e;padding-left:2.7vh;font-size:2.8vh;color:#c0d5e9}
+#smart .x1 .x1-info b{font-size:3.6vh}
+#smart .x1 .x1-info small{color:#c2dcf4;font-size:2.65vh}
+#smart .x1 output{font-size:3.9vh;color:#f4f8ff;white-space:nowrap}
+#smart .x1 .good{color:var(--mint)}
+#smart .x1 .warn{color:#ffcd8c}
+#smart .x1 .x1-info small.warn{color:#ffcd8c}
+#smart .x1 .x1-info small.good{color:var(--mint)}
+#smart .x1 .x1-info em{font:600 2.2vh/1.2 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:0}
+#smart .x1 .x1-info{gap:.3vh}
+#smart .x1 .x1-info b:after{content:' ›';color:#a5d8ef}
+#smart .x1 label output{display:block}
+#smart .x1 .x1-info em.warn{color:#ffd596}
+#smart .x1.stored label output{color:#c5d5e7}
+#smart .x1.stored label output.warn{color:#ffcd8c}
+#smart dialog.robot-info{width:135vh;margin-right:35vh;text-align:left}
+#smart .robot-info p{word-break:keep-all;line-height:1.5}
+#smart .robot-info .summary{font-size:3.65vh;color:var(--mint)}
+#smart .robot-info button{font-size:3.15vh}
+#smart .robot-info [data-act=vacuum-link]{background:var(--mint);color:#0a2b31}
+#smart .vacuum-tools [data-act=quick-cancel]{color:#ffdda7;border-color:#a07b52;background:#3d3433}
+#smart .tv .line{padding:1.3vh 2vh;gap:1.7vh}
+#smart .tv .mark{width:10vh;height:10vh}
+#smart .tv .device b{font-size:4.05vh}
+#smart .tv .meter strong{font-size:4.3vh}
+#smart .tv .meter i{margin-top:.75vh}
+#smart .find{display:flex;align-items:stretch;gap:1.1vh}
+#smart .find input,#smart .find select{font:600 3vh "Segoe UI","Malgun Gothic",sans-serif;color:#f2f7ff;border:1px solid #39516d;border-radius:2.2vh;background:#112032;padding:0 2.2vh}
+#smart .find input{flex:1;user-select:text}
+#smart .find input::placeholder{color:#a5bbd6;font-size:2.75vh}
+#smart .find select{width:33vh;background:#1b3047}
+#smart .find :is(input,select):focus{outline:.36vh solid var(--mint)}
+#smart .find button{font-size:3.05vh;padding:0 2.12vh;border-radius:2.15vh}
+#smart .find [data-find=tv]{color:#82ead9;background:#173c41;border-color:#396968}
+#smart .find button svg{width:3.7vh}
+#smart .line{gap:2.1vh;border:1px solid #30485e;border-radius:3vh;background:linear-gradient(112deg,#142f3d,#111e30 75%);padding:2.75vh 3vh}
+#smart .mark{display:grid;place-items:center;width:11.6vh;height:11.6vh;border-radius:3vh;color:var(--mint);background:#1c494e}
+#smart .mark svg,#smart .portrait svg{width:6.6vh;height:6.6vh}
+#smart .device{min-width:32vh}
+#smart .device b{font-size:4.5vh;letter-spacing:-.2vh}
+#smart .status{font-size:2.75vh;color:var(--muted);gap:1vh;margin-top:.55vh}
+#smart .status:before{content:"";width:1.22vh;height:1.22vh;border-radius:50%;background:currentColor}
+#smart .status.on{color:var(--mint)}
+#smart .meter{flex:1;padding:0 4vh 0 2.5vh;border-left:1px solid #355065}
+#smart .meter div{font-size:3.05vh;color:#c3d6e7}
+#smart .meter strong{font-size:5.15vh;color:#f5f9ff}
+#smart .meter time{font-size:2.7vh;font-weight:500;margin-left:auto}
+#smart .meter i{height:1.05vh;display:block;border-radius:1vh;background:#30465b;margin-top:1.6vh;overflow:hidden}
+#smart .meter i:after{content:"";display:block;width:var(--level,0%);background:var(--mint);height:100%;border-radius:1vh;transition:width .2s}
+#smart .line button{font-size:3.25vh;border-radius:2.25vh;height:10.8vh}
+#smart [data-act=power],#smart [data-act=confirm-power]{color:#ffabab;border-color:#70414f;background:#362337}
+#smart [data-act=tv-check]{color:var(--mint);border-color:#32645e;background:#123939}
+#smart .controls{display:grid;grid-template-columns:1fr 1.16fr;gap:3.4vh}
+#smart .controls .pad button,#smart .controls .sound button,#smart .controls .media button{min-height:0}
+#smart .pad,#smart .sound,#smart .media,#smart .playback{display:grid;gap:1.85vh;grid-template-columns:repeat(3,1fr)}
+#smart .pad{grid-template-rows:repeat(3,1fr)}
+#smart .controls button{padding:0 1.5vh;font-size:3.55vh}
+#smart .controls svg{width:5.4vh;height:5.4vh}
+#smart .pad svg{color:var(--blue)}
+#smart .pad .arrow{background:#243751}
+#smart .pad .arrow svg{color:#deedff;width:7vh;height:7vh;stroke-width:2.25}
+#smart button[data-act=ok]{font-size:4.6vh;background:var(--mint);border-color:#aaffef;color:#0b3039;font-weight:750}
+#smart .playback{grid-template-columns:1fr;grid-template-rows:1.16fr 2fr}
+#smart .sound button{flex-direction:column;font-size:3.2vh;gap:1.25vh}
+#smart .sound svg{color:var(--mint);width:5.9vh;height:5.9vh}
+#smart [aria-pressed=true]{background:#3b2c37;color:#ffaeb3;border-color:#975261}
+#smart [aria-pressed=true] svg{color:inherit}
+#smart .media{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr)}
+#smart .media svg{color:#ff7781}
+#smart [data-act=play] svg{color:#c7adff}
+#smart [data-act=netflix] svg{fill:#ff384d;stroke:none}
+#smart dialog{position:fixed;inset:0 3.4vh 0 auto;width:119vh;max-height:90vh;margin:auto 44vh auto 0;padding:5vh;color:#f1f6ff;background:#152438;border:1px solid #405975;border-radius:3.2vh;text-align:center}
+#smart dialog::backdrop{background:#06101bcc}
+#smart dialog b{font-size:4.5vh}
+#smart dialog p{font-size:3.2vh;color:var(--muted);margin:2vh 0}
+#smart dialog img{image-rendering:pixelated;max-width:42vh;width:42vh;border-radius:1.4vh}
+#smart dialog footer{display:flex;gap:2vh;margin-top:3vh;height:11vh}
+#smart dialog button{flex:1}
+#smart .pageTabs{display:flex;margin-left:2vh;gap:.55vh;background:#0a1523;border:1px solid #304559;border-radius:2.4vh;padding:.6vh;height:100%}
+#smart .pageTabs button{font-size:3.1vh;gap:1.15vh;background:transparent;color:#b4c7dd;border:1px solid transparent;border-radius:1.8vh;padding:0 2.05vh}
+#smart .pageTabs button[aria-pressed=true]{background:#203d4d;color:#9bf6e2;border-color:#356375}
+#smart .pageTabs button[aria-pressed=true] svg{color:var(--mint)}
+#smart .tools{display:grid;grid-template-columns:repeat(2,1fr);gap:2.2vh}
+#smart .tools article{border:1px solid #354b63;border-radius:3vh;background:linear-gradient(141deg,#1c3046,#132236);padding:4vh;display:flex;flex-direction:column;gap:2.8vh}
+#smart .tools .lead{display:flex;align-items:center;gap:2vh;color:var(--mint);font-size:3.1vh}
+#smart .tools .lead svg{width:6vh;height:6vh}
+#smart .tools .lead span{margin-left:auto;color:#ffcc93;font-size:2.85vh}
+#smart .tools h2{margin:0;font-size:4.75vh;letter-spacing:-.22vh}
+#smart .tools p{margin:0;color:#cadaec;font-weight:500;font-size:3.12vh;line-height:1.58;word-break:keep-all}
+#smart .tools footer{margin-top:auto;display:flex;gap:1.5vh}
+#smart .tools footer button{height:12vh;flex:1;font-size:3.25vh;border-radius:2.25vh;background:#263e58;border-color:#405c77}
+#smart .tools footer button.primary{background:var(--mint);color:#0c3337}
+#smart .tools .device-note{margin:auto 0 0;padding:2.2vh 2.5vh;font-size:2.9vh;line-height:1.48;border:1px solid #395065;border-radius:2vh;background:#102335;color:#bbd4e7}
+#smart .tools .device-note b{color:#ffce94;margin-right:1vh}
+#smart .tools .device-note:not([hidden])+footer{margin-top:0}
+#smart .water{display:grid;grid-template-rows:13vh minmax(0,1fr) auto 11vh;gap:2vh}
+#smart .water .line{padding:1.75vh 3vh;gap:2vh}
+#smart .water .line svg{color:#89cfef;width:6vh;height:6vh}
+#smart .water .line b{font-size:4vh}
+#smart .water .line span{color:#ffc887;font-size:3vh}
+#smart .water .line .live{color:var(--mint)}
+#smart .water time{font-size:2.8vh;color:#afc8dc}
+#smart .water .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:1.7vh}
+#smart .water .tiles div{display:grid;align-content:center;gap:1.2vh;grid-column:span 2;padding:0 3.4vh;border-radius:2.8vh;background:linear-gradient(125deg,#1d334a,#152437);border:1px solid #314862}
+#smart .water .tiles div:nth-child(n+4){grid-column:span 3}
+#smart .tiles span{color:#bcd1e8;font-size:3.2vh}
+#smart .tiles strong{font-size:4.25vh;font-weight:650;letter-spacing:-.09vh;color:#eff8ff}
+#smart .water .tiles div:first-child strong{color:#95d7ff}
+#smart .water .tiles div:nth-child(2) strong{color:#ffb89d}
+#smart .water .tiles div:nth-child(3) strong{color:var(--mint)}
+#smart .water p{margin:0 1vh;color:#c0d1e7;font-size:2.92vh;line-height:1.5;font-weight:500;word-break:keep-all}
+#smart .water footer{display:flex;gap:1.65vh}
+#smart .water footer button{flex:1;font-size:3.14vh}
+#smart .water footer .primary{background:#75ead6;color:#0a3037}
+@media (prefers-reduced-motion:reduce){#smart button,#smart .meter i:after{transition:none}}
+</style>
+<template id="iot-template">
+<div id="smart">
+ <header>
+  <div class="portrait"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg><img alt="" hidden></div>
+  <strong>우리 집</strong>
+  <div class="stamp"><b></b><span></span></div>
+  <div class="pageTabs" role="group" aria-label="우리 집 메뉴">
+   <button data-page="tv" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8"/></svg>TV 리모컨</button>
+   <button data-page="water" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>정수기</button>
+   <button data-page="robot" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="8.5" r="2"/><path d="M3 14h18M10 18h4"/></svg>청소기</button>
+   <button data-page="devices" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>기기 관리</button>
+   <button data-page="assistant" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>Skydive</button>
+  </div>
+  <div class="viewtitle" hidden><svg viewBox="0 0 24 24"><path d="M2 3h20M4 3v18h4l-1-8q4-2 4-10m9 0v18h-4l1-8q-4-2-4-10M4 13h3m10 0h3"/></svg>좌우 커튼</div>
+  <button class="rest" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 2 6-8"/></svg><span>센서 기록</span></button>
+  <button hidden data-act="x1-phone"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><span>에코백스 앱</span></button>
+  <button hidden data-act="google-switch"><svg viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg><span>기기 상태</span></button>
+  <button hidden data-act="frame"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg><span>전체 보기</span></button>
+  <button data-act="refresh"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20.5 10A9 9 0 0 0 4 7M3.5 14A9 9 0 0 0 20 17"/></svg><span>센서 다시 연결</span></button>
+  <button data-act="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>세계 시계</button>
+ </header>
+ <div class="vacuum-tools" hidden role="group" aria-label="X1 바로 조작">
+  <button data-act="x1-start" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg>청소 시작</button>
+  <button data-act="x1-pause" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>일시정지</button>
+  <button data-act="x1-dock" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v10H3zM13 9l-3 5h4l-2 3"/></svg>충전 복귀</button>
+  <button data-act="quick-cancel" hidden>요청 취소</button>
+  <output aria-live="polite"><b></b><small></small></output>
+ </div>
+ <div class="curtain-tools" hidden>
+  <button data-act="records"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 2 6-8"/></svg><strong>최근 6시간 기록<small>왼쪽과 오른쪽 커튼의 상태 변화를 확인해요.</small></strong></button>
+  <button data-act="curtain-status"><svg viewBox="0 0 24 24"><path d="M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg><strong>Tuya 연결 상태<small>주 모니터에서 연결된 기기를 확인해요.</small></strong></button>
+ </div>
+ <section class="space">
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.7"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>
+  <b>우리 집 센서를 연결하고 있어요.</b><span>Home Assistant</span>
+ </section>
+ <section class="tv" data-pane="tv" aria-label="그뚠뎃 시청용 TV 리모컨">
+  <div class="x1" role="group" aria-label="에코백스 X1" hidden>
+   <button data-act="vacuum-pc" title="청소기 상태와 연결 정보" aria-haspopup="dialog">
+    <svg aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="11" r="3.4"/><path d="M3 20q13 3 26 0M14 25h4M7 9l2-2m14 0 2 2"/></svg>
+    <span class="x1-info"><b>에코백스 X1</b><small>상태 확인 중</small><em></em></span>
+   </button>
+   <label>배터리<output data-x1="battery">—</output></label>
+   <label>필터 수명<output data-x1="filter">—</output></label>
+  </div>
+  <div class="line">
+   <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2m4 17h8M10 8l5 3-5 3z"/></svg></div>
+   <div class="device"><b>시청용 TV</b><div class="status" role="status"></div></div>
+   <div class="meter"><div><span>음량</span><strong>—</strong><time></time></div><i></i></div>
+   <button data-act="qr" hidden><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v4m0 3h-4m-3 0h.1"/></svg>갤럭시 QR</button>
+   <button data-act="tv-check" hidden>TV 다시 연결</button>
+   <button data-act="remote" hidden>PC 리모컨 열기</button>
+   <button data-act="power" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10 M6 5a9 9 0 1 0 12 0"/></svg>TV 전원</button>
+  </div>
+  <form class="find" autocomplete="off" role="search" aria-label="영상과 음악 검색">
+   <select aria-label="검색 서비스"><option value="youtube">YouTube</option><option value="ytmusic">YouTube Music</option><option value="netflix">넷플릭스</option></select>
+   <input type="search" maxlength="100" enterkeyhint="search" aria-label="검색어" placeholder="제목, 가수, 음악 검색" spellcheck="false">
+   <button type="submit" data-find="tv"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 6 6"/></svg>TV 검색</button>
+   <button type="button" data-find="type" title="선택한 TV 앱에서 검색창을 먼저 연 뒤 누르세요.">TV 검색창 입력</button>
+   <button type="button" data-find="web">PC 검색</button>
+  </form>
+  <div class="controls"><div class="pad"></div><div class="playback"><div class="sound"></div><div class="media"></div></div></div>
+  <dialog aria-labelledby="confirm-title">
+   <b id="confirm-title"></b><p></p><img hidden alt="갤럭시 TV 리모컨 연결용 QR">
+   <footer><button data-act="cancel" autofocus>취소</button><button data-act="confirm-power">전원 전환</button></footer>
+  </dialog>
+ </section>
+  <dialog class="robot-info" aria-labelledby="x1-title">
+   <b id="x1-title">에코백스 X1</b>
+   <p class="summary"></p><p class="care"></p><p class="source"></p><p class="connection"></p>
+   <footer>
+    <button data-act="vacuum-dismiss" autofocus>닫기</button>
+    <button data-act="vacuum-setup">에코백스 연결</button>
+    <button data-act="vacuum-link">상태 연결</button>
+   </footer>
+  </dialog>
+ <section hidden class="water" data-pane="water" aria-label="정수기 상태">
+  <div class="line"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>
+   <b>SK매직 직수 얼음정수기</b><span class="rest" role="status"></span><time></time>
+  </div>
+  <div class="tiles">
+   <div><span>냉수</span><strong data-water="cold">—</strong></div>
+   <div><span>온수</span><strong data-water="hot">—</strong></div>
+   <div><span>얼음</span><strong data-water="ice">—</strong></div>
+   <div><span>코크 UV 관리까지</span><strong data-water="nozzle">—</strong></div>
+   <div><span>아이스룸 UV 관리까지</span><strong data-water="chamber">—</strong></div>
+  </div>
+  <p></p>
+  <footer><button class="primary" data-act="water-open">상태 불러오기</button><button data-act="water-controls">갤럭시 제품작동</button>
+   <button data-act="water-stats">사용통계 열기</button><button data-act="water-poll">새로고침</button>
+   <button data-page="devices" aria-label="정수기 연결 방법">연결 방법</button></footer>
+ </section>
+ <section hidden class="tools" data-pane="robot" aria-label="로봇청소기">
+  <article data-google-home hidden>
+   <div class="lead"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="8" r="2"/><path d="M3 14h18M10 18h4"/></svg>Google Home</div>
+   <h2>에코백스 X1</h2>
+   <p>‘X1 조작’에서 청소 시작, 일시정지, 충전 복귀를 바로 누르세요. 일시정지는 가족실 Nest를 통해 요청해요.</p>
+   <p class="device-note"><b>기기 상태</b>청소기 타일을 누르면 바로 작동해요. 상태만 볼 때는 글자만 확인하세요.</p>
+   <footer><button class="primary" data-act="google-routines">X1 조작</button><button data-act="google-devices">기기 상태</button></footer>
+  </article>
+  <article data-vacuum-local>
+   <div class="lead"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="8" r="2"/><path d="M3 14h18M10 18h4"/></svg>ECOVACS HOME</div>
+   <h2>디봇 X1</h2>
+   <p>연결된 청소기를 열어 배터리와 충전 상태를 확인하세요. 사용할 수 있는 기능은 기기에 따라 달라요.</p>
+   <p class="device-note">기기가 보이지 않으면 먼저 에코백스 계정을 연결해 주세요.</p>
+   <footer><button class="primary" data-act="vacuum">내 청소기 보기</button></footer>
+  </article>
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>Home Assistant<span data-google-home hidden>선택 사항</span></div>
+   <h2 data-vacuum-local>처음 연결할 때</h2>
+   <h2 data-google-home hidden>에코백스 직접 연결</h2>
+   <p data-google-home hidden>조작은 Google Home에서, 배터리와 필터는 Home Assistant에서 받아요.</p>
+   <p>주 모니터에서 ‘클라우드’를 선택하고 ECOVACS HOME 계정과 가입 국가로 연결하세요.</p>
+   <footer data-vacuum-setup><button data-act="ecovacs">에코백스 연결</button></footer>
+  </article>
+ </section>
+ <section hidden class="tools" data-pane="devices" aria-label="기기 연결">
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 3h20M4 3v18h4l-1-8q4-2 4-10m9 0v18h-4l1-8q-4-2-4-10M4 13h3m10 0h3"/></svg>Smart Life · Tuya</div>
+   <h2>커튼</h2>
+   <p class="pairing">처음 한 번은 휴대폰 앱의 ‘나 → 설정 → 계정 및 보안’에서 사용자 코드를 찾아 PC에 입력하고 QR을 스캔하세요.</p>
+   <p class="pairing">등록 후에는 ‘연결된 기기’에서 좌우 커튼을 따로 확인하세요. 블루투스 전용 커튼에는 게이트웨이가 필요해요.</p>
+   <p hidden class="paired">TV 옆에서 양쪽을 함께 또는 따로 조절하세요. 열기·정지·닫기는 누르면 바로 실행돼요.</p>
+   <p hidden class="paired device-note"><b>연결 대기</b> 회색 버튼은 연결되면 켜져요. 계속 회색이면 ‘연결된 기기’에서 상태를 확인하세요.</p>
+   <footer><button class="primary" data-act="tuya">Tuya 연결</button><button class="primary" data-act="curtains" hidden>좌우 커튼 제어</button><button data-act="covers">연결된 기기</button></footer>
+  </article>
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M12 2C9 7 4 10 4 15a8 8 0 0 0 16 0c0-5-5-8-8-13M8 15q0 3 3 4"/></svg>SK인텔릭스 서비스</div>
+   <h2>SK 정수기</h2>
+   <p data-water-setup></p>
+   <p data-water-help></p>
+   <footer><button data-act="water-client" class="primary" hidden>PC 앱 보기</button><button data-act="phone" class="primary">휴대폰과 연결</button><button data-act="purifier">갤럭시 QR</button></footer>
+  </article>
+ </section>
+ <section hidden class="tools" data-pane="assistant" aria-label="자비스와 Skydive">
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M2 4h20v14H2zM8 21h8m-4-3v3"/></svg>01　주 모니터</div>
+   <h2>TV 화면과 영상 선택</h2>
+   <p>‘영상 고르기’에서 YouTube를 검색하거나 ‘TV 화면 보기’로 TV 메뉴를 확인하세요. 화면 보기는 TV 연결이 필요해요.</p>
+   <p>집 상태와 기본 TV 리모컨도 열 수 있어요.</p>
+   <footer><button data-act="watch" class="primary" hidden>영상 고르기</button><button data-act="television">TV 리모컨</button><button data-act="house">집 상태</button></footer>
+  </article>
+  <article>
+   <div class="lead"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>02　자비스 · Skydive</div>
+   <h2>공식 Skydive</h2>
+   <p data-assist>음성 모드에서는 열자마자 듣기가 시작될 수 있어요.</p>
+   <p>“유튜브에서 바다 풍경을 찾아 첫 영상을 TV에서 재생해 줘.”<br>“음량 한 칸 줄여 줘.”</p>
+   <footer><button data-act="skydive" class="primary">Skydive 열기</button></footer>
+  </article>
+ </section>
+ <dialog class="purifier" aria-labelledby="purifier-title">
+  <b id="purifier-title">SK인텔릭스 서비스</b>
+  <p>갤럭시 카메라로 스캔한 뒤 Google Play에서<br>‘열기’를 누르고 IoT 메뉴를 선택하세요.</p>
+  <!-- This public listing QR contains only https://play.google.com/store/apps/details?id=com.magic.cs -->
+  <img alt="SK인텔릭스 서비스 Google Play" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAApAQMAAACSrpK1AAAABlBMVEUAAAD///+l2Z/dAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAA9klEQVQYlWP4DwINDFipDxIX57A3MHy/Jhz6vYHhS/CyteINDF8Cf7OCqLgVvOINDN/vCMt+b2D4IBoawt7A8P9T/PX/DQzfr3Yf7G9g+Kru0c7fwPCL7+18/waG71vOBck3MHy41F7yvIHh5yoBneMNDJ9j6yPWNzD8Kst/Fd7A8GmCwanyBoYP5Swv2xsYfp/uOTW9geFnXXqwfAPD35CZt+0bGD4/DGizb2D4ckf5/voGhm8v/dymNzB8YE1P0G9g+P+1ydy9geGDfPZRkH23Yp+zNzB8iX50AaQh5sknEC/mzC+Qj27ze4DcInTo2HscfodQANL1m8ywAyVpAAAAAElFTkSuQmCC">
+  <footer><button data-act="dismiss" autofocus>닫기</button></footer>
+ </dialog>
+</div>
+</template>
+<script>
+function mountSmartHome(container,send){
+ let clock,art,qr,root,timeout,pane='tv',board,holder,plan;
+ function selectPane(name,history=false){
+   pane=name;
+   $('.pageTabs').hidden=history;
+   for(const b of root.querySelectorAll('.pageTabs [data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===name));
+   for(const el of root.querySelectorAll('[data-pane]'))el.hidden=history||el.dataset.pane!==name;
+ }
+ const date=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long'});
+ const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ const labels={back:'뒤로',up:'위',home:'홈',left:'왼쪽',ok:'확인',right:'오른쪽',prev:'이전',down:'아래',next:'다음',
+   quieter:'작게',mute:'음소거',louder:'크게',play:'재생 · 일시정지',youtube:'YouTube',ytmusic:'YouTube Music',netflix:'넷플릭스'};
+ const paths={
+   back:'M9 4 3 10l6 6M3 10h11q6 0 6 5t-6 5h-2',home:'M3 10l9-8 9 8v10H15v-7H9v7H3z',
+   up:'M5 15l7-7 7 7',down:'m5 9 7 7 7-7',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
+   prev:'M5 5v14M19 5 8 12l11 7z',next:'M19 5v14M5 5l11 7-11 7z',
+   quieter:'M2 9h4l6-5v16l-6-5H2zM16 12h6',louder:'M2 9h4l6-5v16l-6-5H2zM16 12h6m-3-3v6',
+   mute:'M2 9h4l6-5v16l-6-5H2zM16 9l6 6m0-6-6 6',play:'M3 5l10 7-10 7zM16 5v14M21 5v14',
+   ytmusic:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 8l6 4-6 4Z',
+   netflix:'M5 2h4.4l5.3 11.3V2H19v20l-4.5-.55L9.3 10.2v11.25L5 22Z',
+   youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z'};
+ const $=s=>root.querySelector(s),act=k=>$('[data-act="'+k+'"]');
+ const x1Actions={'iot:x1-start':'청소 시작','iot:x1-pause':'일시정지','iot:x1-dock':'충전 복귀'};
+ function x1Status(data,linked){
+   $('.x1').hidden=!linked;
+   $('.tv').classList.toggle('with-robot',linked);
+   if(!linked)return;
+   const v=data.vacuum||{},now=Date.now();
+   const fresh=(stamp,seconds)=>{const age=now-Date.parse(stamp);return age>=-2000&&age<seconds*1000};
+   const value=(n)=>Number.isInteger(n)&&n>=0&&n<=100?n+'%':'—';
+   const live=v.state==='live'&&v.source==='ha'&&fresh(v.observed,22);
+   const cached=!live&&['app','ha'].includes(v.source)&&fresh(v.observed,86400);
+   const show=live||cached;
+   const message={link:'상태 연결 필요',offline:'기기 오프라인',login:'PC 인증 필요',missing:'기기 등록 필요',
+     connecting:'승인 대기 중',waiting:'연결 확인 중',multiple:'X1 여러 대 감지',network:'연결 확인 필요'};
+   const when=show?new Date(v.observed):null;
+   const dateLabel=show?(when.toDateString()!==new Date().toDateString()?'어제 ':'')+when.toTimeString().slice(0,5):'';
+   $('.x1').classList.toggle('stored',cached);
+   const info=$('.x1-info small');
+   info.textContent=show?v.activity||'상태 확인 중':message[v.state]||'상태 확인 필요';
+   info.className=live?'good':show?'':'warn';
+   const stamp=$('.x1-info em');
+   stamp.textContent=live?'수신 '+dateLabel:cached?'마지막 기록 · '+dateLabel:'연결 정보 보기';
+   stamp.className=live?'good':'warn';
+   const battery=$('[data-x1=battery]'),filter=$('[data-x1=filter]');
+   battery.textContent=show?value(v.battery):'—';
+   battery.className=live&&v.battery!=null?(v.battery<=15?'warn':'good'):'';
+   const hours=Number.isInteger(v.hours)&&v.hours>=0&&v.hours<=10000?v.hours:null;
+   filter.textContent=show?(hours!=null?hours+'시간':v.filter!=null?value(v.filter):v.replace?'교체 필요':'—'):'—';
+   filter.className=show&&(v.replace||v.filter!=null&&v.filter<=10)?'warn':'';
+   const summary=$('.robot-info .summary');
+   summary.textContent=show?info.textContent+'  ·  배터리 '+battery.textContent+'  ·  필터 '+filter.textContent:'청소기에서 받은 값이 없습니다.';
+   const care=$('.robot-info .care');
+   care.hidden=!show||(!v.replace&&hours==null);
+   const total=hours+v.used;
+   care.textContent=(hours!=null&&v.used!=null&&total>0?'필터 '+v.used+'시간 사용, '+hours+'시간 남음 (약 '+Math.round(100*hours/total)+'%). ':'')+(v.replace?'앱에서 교체를 권장합니다.':'');
+   $('.robot-info .source').textContent=live?'Home Assistant에서 '+when.toTimeString().slice(0,8)+' 수신. 약 5초 간격으로 확인합니다.':
+      cached?(v.source==='app'?'ECOVACS HOME':'Home Assistant')+' · '+dateLabel+' 마지막 기록입니다. 현재 값과 다를 수 있어요.':'Google Home으로 청소기 조작은 가능합니다.';
+   const help={link:'에코백스를 Home Assistant에 등록한 뒤 상태 연결을 누르세요. PC 브라우저에서 승인하면 이 Windows 계정에 연결이 저장돼요.',
+     missing:'Home Assistant에서 X1을 찾지 못했어요. 에코백스 연결에서 등록을 확인하세요.',
+     login:'브라우저에서 Home Assistant 연결을 승인하세요.',multiple:'X1이 여러 대라서 상태를 구분할 수 없어요.',
+     offline:'청소기와 충전대의 네트워크를 확인하세요.',connecting:'PC 브라우저에서 Home Assistant 승인을 기다리고 있어요.'};
+   $('.robot-info .connection').textContent=live?'값이 없는 항목은 해당 센서의 연결을 확인하세요.':help[v.state]||'연결을 확인하고 있어요. 최근 수신한 상태는 최대 24시간만 표시합니다.';
+   act('vacuum-link').hidden=live||!v.enabled||!['link','login','connecting'].includes(v.state);
+   act('vacuum-link').disabled=v.state==='connecting';
+   act('vacuum-setup').hidden=live||v.state==='connecting';
+   for(const btn of root.querySelectorAll('.x1 [data-act^=quick-]'))
+     btn.disabled=!!data.history||!!data.pending||data.state==='opening'||!!data.robot?.busy;
+ }
+ function waterStatus(data){
+   const w=data.water,s=w?.sample,pc=!!w?.pc;
+   $('[data-water-setup]').textContent=pc?'PC의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 여세요.':'갤럭시의 SK인텔릭스 서비스에서 네이버로 로그인하고 IoT → 정수기 → 상태표시를 열어 두세요.';
+   $('[data-water-help]').textContent=pc?'갤럭시 없이 사용합니다. 전용 창은 최소화해도 돼요. 로그인이 만료되면 PC 앱에서 다시 로그인하세요.':'연결된 갤럭시에서 확인한 값은 상단 ‘정수기’에 표시돼요. 잠기면 갱신이 멈춰요.';
+   act('water-client').hidden=!pc;act('water-client').disabled=!pc||w.reading;
+   act('phone').hidden=act('purifier').hidden=pc;
+   act('water-controls').textContent=pc?'제품작동 보기':'갤럭시 제품작동';
+   act('water-open').textContent=pc?(w.state==='closed'?'PC 앱 다시 열기':w.state==='detail'?'상태표시 복귀':'PC 앱 보기'):'상태 불러오기';
+   for(const k of ['water-controls','water-stats'])act(k).hidden=pc&&!['live','detail'].includes(w.state);
+   const stamp=s&&new Date(s.observed),age=stamp?Date.now()-stamp.getTime():Infinity;
+   const live=w?.state==='live'&&age>=-2000&&age<45000;
+   const showSample=age>=-2000&&age<86400000;
+   const hints=pc?{
+     setup:'PC의 Google Play에서 SK인텔릭스 서비스를 설치하고 네이버로 로그인하세요.',
+     boot:'PC에서 정수기 전용 Android를 시작하고 있어요.',
+     loading:'SK 앱에서 정수기 상태표시를 열고 있어요.',
+     closed:'전용 창을 다시 열면 정수기 상태를 확인할 수 있어요.',
+     binding:'PC에 등록된 정수기 연결 도구와 일치하지 않아요.',
+     locked:'PC의 Android 화면 잠금을 해제하세요.',
+     offline:'PC의 Android 인터넷 연결을 확인하세요.',
+     detail:'PC 앱에서 제품을 보고 있어요. 다시 확인하려면 ‘상태표시 복귀’를 누르세요.',
+     open:'PC의 SK 앱에서 네이버 로그인 후 IoT → 정수기 → 상태표시를 여세요.',
+     stalled:'정수기 전용 Android가 응답하지 않아요. PC에서 전용 창만 닫고 ‘PC 앱 다시 열기’를 누르세요.',
+     retry:'PC의 Android 연결을 다시 확인하고 있어요.'
+   }:{
+     locked:'갤럭시 잠금을 풀고 정수기 상태표시를 열어 주세요.',
+     usb:'설정한 갤럭시를 이 PC에 다시 연결하세요.',
+     binding:'갤럭시 연결 도구가 변경됐어요. 이 PC의 연결 설정을 확인하세요.',
+     detail:'갤럭시에서 정수기 화면을 확인하세요. 상태를 다시 보려면 ‘상태 불러오기’를 누르세요.',
+     open:'갤럭시의 SK인텔릭스 서비스에서 로그인 후 IoT → 정수기 → 상태표시를 열어 주세요.',
+     retry:'갤럭시에서 SK 앱이 열려 있는지 확인하고 다시 시도하세요.'
+   };
+   const status=$('.water .line span');
+   status.classList.toggle('live',live);
+   const pending=pc&&({boot:'시작 중',loading:'연결 중',setup:'설치 대기',stalled:'응답 지연'})[w.state];
+   status.textContent=live?(pc?'PC 연결됨':'갤럭시 연결됨'):pending|| (w?.reading?'확인 중':!w?'연결 전':showSample?'갱신 멈춤':'연결 대기');
+   $('.water time').textContent=showSample?'최근 확인 '+stamp.toLocaleTimeString('ko-KR',{hour12:false}):'';
+   for(const el of root.querySelectorAll('[data-water]'))el.textContent=showSample?s[el.dataset.water]||'—':'—';
+   $('.water p').textContent=live?(pc?'PC의 SK 앱을 약 30초마다 확인해요. 전용 창을 최소화해도 갱신됩니다.':'갤럭시의 상태표시를 약 30초마다 읽어요. 온도는 앱이 제공할 때만 표시돼요.'):
+     !w?'이 PC에서 갤럭시 연결을 설정하세요. 정수기는 SK인텔릭스 서비스 앱에서 관리할 수 있어요.':
+     (hints[w.state]||(pc?'PC에서 정수기 상태를 확인하고 있어요.':'연결된 갤럭시에서 정수기 상태를 확인하고 있어요.'))+(showSample?' 표시된 값은 마지막 확인 기준입니다.':'');
+   for(const button of root.querySelectorAll('.water [data-act]'))button.disabled=!w||w.reading;
+ }
+ function showClock(){
+   clearTimeout(timeout);board?.dispose();board=holder=null;root=null;container.replaceChildren();clock=mountExtra(container,10);
+   const back=document.createElement('button');back.className='iot-back';back.textContent='← 우리 집';
+   back.onclick=()=>send('iot:panel');container.querySelector('#more header small').replaceWith(back);
+ }
+ function showHome(){
+   clock?.dispose();clock=null;
+   root=document.querySelector('#iot-template').content.firstElementChild.cloneNode(true);
+   container.replaceChildren(root);
+   for(const cmd of ['start','pause','dock']){
+     const button=act('x1-'+cmd).cloneNode(true);
+     button.dataset.act='quick-'+cmd;
+     $('.x1').append(button);
+   }
+   for(const [group,keys] of Object.entries({pad:'back up home left ok right prev down next',sound:'quieter mute louder',media:'play youtube ytmusic netflix'})){
+     for(const k of keys.split(' ')){
+       const b=document.createElement('button');b.dataset.act=k;b.disabled=true;b.setAttribute('aria-label',labels[k]);
+       if(paths[k])b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+       if(['up','down','left','right'].includes(k))b.className='arrow';
+       else b.append(labels[k]);
+       $('.'+group).append(b);
+     }
+   }
+   const dialog=$('dialog');
+   const form=$('.find'),input=$('.find input'),service=$('.find select');
+   function find(target){
+     if(!input.value.trim()){input.focus();return}
+     if(!form.querySelector('[data-find="'+target+'"]').disabled)
+       send('iot:find:'+target+':'+service.value+':'+input.value.trim());
+   }
+   form.onsubmit=e=>{e.preventDefault();if(e.isTrusted)find('tv')};
+   form.onclick=e=>{
+     const dest=e.target.closest('[data-find]')?.dataset.find;
+     if(dest&&dest!=='tv'&&e.isTrusted)find(dest);
+   };
+   service.onchange=()=>{input.placeholder=service.value==='netflix'?'영화, 시리즈 검색':'제목, 가수, 음악 검색';input.focus()};
+   const purifier=$('dialog.purifier');
+   purifier.onclose=()=>clearTimeout(timeout);
+   function dismiss(){clearTimeout(timeout);dialog.close();if(!act('confirm-power').hidden)send('iot:cancel')}
+   dialog.oncancel=e=>{e.preventDefault();dismiss()};
+   root.onclick=e=>{
+     const tab=e.target.closest('button[data-page]');
+     if(tab&&e.isTrusted){
+       selectPane(tab.dataset.page);
+       if(pane==='robot'&&!$('[data-google-home]').hidden&&!act('google-routines').disabled)send('iot:google-routines');
+       return;
+     }
+     const b=e.target.closest('button[data-act]');
+     if(!e.isTrusted||!b||b.disabled||b.hidden)return;
+     const k=b.dataset.act;
+     if(k==='vacuum-pc'){$('.robot-info').showModal();return}
+     if(['vacuum-dismiss','vacuum-setup','vacuum-link'].includes(k)){
+       if(!$('.robot-info').open)return;
+       $('.robot-info').close();
+       if(k!=='vacuum-dismiss')send(k==='vacuum-link'?'iot:vacuum-link':'iot:ecovacs');
+       return;
+     }
+     if(k==='quick-cancel'){b.disabled=true;send('iot:quick-cancel');return}
+     if(k.startsWith('quick-')){
+       if(pane!=='tv'||$('.tv').hidden||$('.x1').hidden||!b.closest('.x1'))return;
+       for(const btn of root.querySelectorAll('.x1 [data-act^=quick-]'))btn.disabled=true;
+       send('iot:'+k);return;
+     }
+     if(k==='x1-phone'){send('iot:x1-phone');return}
+     if(k.startsWith('x1-')){
+       if($('.vacuum-tools').hidden)return;
+       for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=true;
+       send('iot:'+k);return;
+     }
+     if(k==='google-switch'){send(b.dataset.destination==='devices'?'iot:google-devices':'iot:google-routines');return}
+     if(k==='purifier'){purifier.showModal();timeout=setTimeout(()=>purifier.close(),60000);return}
+     if(k==='dismiss'){purifier.close();return}
+     if(k==='cancel'){dismiss();return}
+     if(k==='power'||k==='qr'){
+       const power=k==='power';
+       $('dialog b').textContent=power?'시청용 TV 전원을 전환할까요?':'갤럭시 리모컨';
+       $('dialog p').textContent=power?'재생 중인 영상이 중단될 수 있어요.':'같은 집 Wi-Fi에서 카메라로 QR을 스캔하세요.';
+       $('dialog img').hidden=power;if(!power)$('dialog img').src=qr;
+       act('cancel').textContent=power?'취소':'닫기';act('confirm-power').hidden=!power;
+       if(power)send('iot:power');
+       dialog.showModal();timeout=setTimeout(dismiss,power?11000:60000);return;
+     }
+     if(k==='confirm-power'){if(!dialog.open)return;clearTimeout(timeout);dialog.close()}
+     send('iot:'+k);
+   };
+ }
+ showHome();
+ return {dispose(){clearTimeout(timeout);board?.dispose();clock?.dispose();root=null},receive(data){
+   if(data.art)art=data.art;if(data.qr)qr=data.qr;
+   if(data.clock){if(!clock)showClock();return}
+   if(clock)showHome();
+   if(data.plan)plan=data.plan;
+   if(plan&&typeof createRoomDeck==='function'){
+     if(!holder){
+       holder=document.createElement('div');holder.style.flex='1';holder.style.minWidth='0';container.append(holder);
+       board=createRoomDeck(holder,send,plan,false,name=>{selectPane(name);send('iot:classic')});
+       const back=document.createElement('button');back.textContent='3D 도면';back.dataset.act='map';
+       $('.stamp').replaceWith(back);
+     }
+     holder.hidden=!data.mapped;
+     root.style.display=data.mapped?'none':'';
+     act('map').disabled=data.state==='opening'||!!data.pending;
+     if(data.mapped){board.update(data);return}
+   }
+   const now=new Date();
+   const server=data.googleView?'online':data.server;
+   const checking=server==='checking',offline=server==='offline',moved=server==='moved';
+   $('.space').setAttribute('aria-hidden',String(data.state==='attached'&&!checking&&!offline&&!moved));
+   if($('.stamp')){$('.stamp b').textContent=time.format(now);$('.stamp span').textContent=date.format(now)}
+   if(art&&$('.portrait img').hidden){$('.portrait img').src=art;$('.portrait img').hidden=false;$('.portrait svg').setAttribute('hidden','')}
+   const curtainView=!!(data.history&&data.curtainView);
+   const vacuumView=!!(data.history&&data.vacuumView);
+   const google=!!(data.configured&&data.googleHome);
+   x1Status(data,google);
+   const googleView=google&&vacuumView&&data.googleView;
+   const controls=googleView&&!data.googleDevices;
+   const alongside=!!(controls&&data.vacuumPhone);
+   root.classList.toggle('phone-side',alongside);
+   act('x1-phone').hidden=!controls;
+   $('[data-act=x1-phone] span').textContent=alongside?'앱 원위치':'에코백스 앱';
+   const robot=data.robot,blocked=!controls||data.state!=='attached'||!robot?.ready||robot.busy;
+   $('.vacuum-tools').hidden=!controls;
+   for(const button of root.querySelectorAll('.vacuum-tools button'))button.disabled=blocked||!!data.pending;
+   act('quick-cancel').hidden=act('quick-cancel').disabled=!data.pending;
+   act('x1-dock').hidden=!!data.pending;
+   const action=x1Actions[robot?.action];
+   const waiting=!robot||robot.state==='loading';
+   const phoneHelp={open:'휴대폰과 연결에서 ECOVACS HOME을 열고 다시 누르세요.',restore:'휴대폰 앱 창을 보통 크기로 열어 주세요.',
+     size:'휴대폰 앱 창 크기를 확인하세요.',multiple:'에코백스 앱 창을 하나만 열어 주세요.',unavailable:'휴대폰과 연결을 확인하세요.'};
+   const hint=data.pending?x1Actions[data.pending]+' 연결 중':data.state==='closed'?'조작 창이 닫혔어요':robot?.busy?'요청을 보내고 있어요':robot?.state==='sent'?action+' 요청을 보냈어요':
+     robot?.state==='button'?'실행 버튼을 확인하세요':
+     robot?.state==='unknown'?'실행 결과를 확인해 주세요':robot?.ready?'바로 조작할 수 있어요':
+     waiting?'버튼을 연결하고 있어요':'루틴을 확인해 주세요';
+   const details=data.pending?'연결되면 한 번 실행해요.':data.phoneCheck==='covered'?'오른쪽 앱을 가린 창을 확인하세요.':phoneHelp[data.phoneCheck]||(data.state!=='attached'?'연결을 확인하세요.':
+     alongside?'실제 상태는 오른쪽 앱에서 확인하세요.':
+     robot?.ready||robot?.busy?robot?.state==='sent'?'실제 상태는 에코백스 앱에서 확인하세요.':'일시정지는 Nest로 요청해요.':
+     waiting?'Google Home 연결 중':'아래 루틴 또는 화면 새로고침을 이용하세요.');
+   for(const [tag,text] of [['b',hint],['small',details]]){
+     const node=$('.vacuum-tools output '+tag);
+     if(node.textContent!==text)node.textContent=text;
+   }
+   for(const el of root.querySelectorAll('[data-google-home]'))el.hidden=!google;
+   for(const el of root.querySelectorAll('[data-vacuum-local]'))el.hidden=google;
+   const footer=google?$('[data-vacuum-setup]'):$('article[data-vacuum-local] footer');
+   if(act('vacuum').parentElement!==footer)footer.prepend(act('vacuum'));
+   act('vacuum').classList.toggle('primary',!google);
+   act('google-switch').hidden=!googleView;
+   act('google-switch').dataset.destination=data.googleDevices?'routines':'devices';
+   $('[data-act=google-switch] span').textContent=data.googleDevices?'X1 조작':'기기 상태';
+   act('google-switch').disabled=act('google-devices').disabled=act('google-routines').disabled=!google||data.state==='opening';
+   $('.viewtitle').hidden=!curtainView&&!vacuumView;
+   $('.viewtitle svg').style.display=vacuumView?'none':'';
+   $('.viewtitle').lastChild.textContent=googleView?(data.googleDevices?'Google Home · 기기 상태  /  타일을 누르면 작동해요':'에코백스 X1 · Google Home'):vacuumView?'로봇청소기':'좌우 커튼';
+   $('.curtain-tools').hidden=!(curtainView&&data.compact&&!data.fullFrame&&data.state==='attached');
+   act('frame').hidden=!(curtainView&&data.fullFrame);
+   act('frame').disabled=data.state!=='attached';
+   $('[data-act=frame] span').textContent='패널 맞춤';
+   $('[data-act=refresh] span').textContent=checking?'확인 중…':moved?'새 주소 연결':offline?'다시 찾기':curtainView||vacuumView?'화면 새로고침':'센서 다시 연결';
+   $('.space b').textContent=!data.configured?'Home Assistant 연결이 필요해요.':
+     checking?'센서 서버를 확인하고 있어요.':offline?'센서 서버가 응답하지 않아요.':moved?'센서 서버 주소가 바뀌었어요.':
+     data.state==='browser'?'Chrome을 열 수 없어요.':data.state==='window'?'연결 창의 위치를 확인해 주세요.':
+     data.state==='closed'?'연결 창이 닫혔어요.':googleView?'Google Home을 열고 있어요.':vacuumView?'에코백스 기기를 확인하고 있어요.':curtainView?'좌우 커튼을 확인하고 있어요.':'우리 집 센서를 연결하고 있어요.';
+   $('.space span').textContent=!data.configured?'이 PC에서 센서 연결 설정을 확인해 주세요.':
+     checking?'연결되면 센서 화면이 자동으로 열려요.':
+     offline?'자동으로 다시 시도합니다. 지금 확인하려면 ‘다시 찾기’를 누르세요.':
+     moved?'등록한 서버를 찾았어요. ‘새 주소 연결’을 누른 뒤 로그인을 확인하세요.':
+     curtainView||vacuumView?'화면이 멈추면 ‘화면 새로고침’을 누르세요.':'화면이 멈추면 ‘센서 다시 연결’을 누르세요.';
+   act('history').disabled=!data.configured||data.state==='opening';
+   act('refresh').disabled=act('history').disabled||checking;
+   $('[data-act=history] span').textContent=curtainView?'기기 목록':vacuumView&&pane==='robot'?'청소기 메뉴':data.history?'우리 집으로':'센서 기록';
+   $('.space').classList.toggle('wide',!!data.history);selectPane(pane,!!data.history);
+   act('house').disabled=act('tuya').disabled=act('covers').disabled=act('phone').disabled=!data.configured;
+   act('tuya').hidden=!!data.curtains;act('curtains').hidden=!data.curtains;
+   act('curtains').disabled=!data.configured||data.state==='opening';
+   for(const el of root.querySelectorAll('.pairing'))el.hidden=!!data.curtains;
+   for(const el of root.querySelectorAll('.paired'))el.hidden=!data.curtains;
+   act('television').disabled=!data.tvEnabled;
+   act('watch').hidden=!data.watch;
+   act('vacuum').disabled=!data.configured||data.state==='opening';
+   act('ecovacs').disabled=!data.configured;
+   act('skydive').disabled=!data.skydive;
+   $('[data-assist]').textContent=data.skydive?'음성 모드에서는 열자마자 듣기가 시작될 수 있어요. 마치면 상단의 중지 버튼을 누르세요.':'ChatGPT 설치와 Windows의 Skydive 앱 실행 별칭을 확인하세요.';
+   const t=data.tv,v=parseFloat(t?.volume),on=t?.status==='on',sound=on||t?.status==='cast';
+   waterStatus(data);
+   for(const b of root.querySelectorAll('.find [data-find]:not([data-find=web])'))b.disabled=!data.search||!on||!!data.searching;
+   const volume=sound&&Number.isFinite(v)&&v>=0&&v<=1?Math.round(v*100)+'%':null;
+   $('.status').classList.toggle('on',sound);
+   const retryTv=!!(data.tvEnabled&&data.canPower&&data.tvRoute!==false&&!sound);
+   act('tv-check').hidden=!retryTv;
+   act('tv-check').disabled=!retryTv||!!data.tvChecking||!!data.searching;
+   act('tv-check').textContent=data.tvChecking?'확인 중…':'TV 다시 연결';
+   $('.status').textContent=!data.tvEnabled?'연결 전':data.tvRoute===false?'서버 연결 대기':on?'켜짐':sound?'음량 연결됨':data.tvChecking?'연결 확인 중':t?.status==='off'?'꺼짐':'상태 확인 필요';
+   $('.meter span').textContent=sound&&t.muted?'음소거':'음량';
+   $('.meter strong').textContent=volume??'—';$('.meter i').style.setProperty('--level',volume??'0%');
+   $('.meter time').textContent=sound&&t.updated?new Date(t.updated).toTimeString().slice(0,8):
+     data.tvRoute===false&&data.tvEnabled?'TV 서버 연결을 확인하세요':t?.status==='off'?'TV를 켜면 조작할 수 있어요':retryTv?'자동 재연결 중':'';
+   act('mute').setAttribute('aria-pressed',String(!!(sound&&t.muted)));
+   for(const b of root.querySelectorAll('.controls button'))b.disabled=!data.tvEnabled||!(b.closest('.sound')?sound:on);
+   act('power').hidden=!data.canPower;act('power').disabled=!data.tvEnabled||!['on','off','unknown'].includes(t?.status);
+   act('confirm-power').disabled=act('power').disabled;
+   act('qr').hidden=!qr||!data.tvEnabled;
+   act('remote').hidden=!!data.canPower&&(!!t||data.tvRoute===false);act('remote').disabled=!data.tvEnabled;
+ }};
+}
+</script>

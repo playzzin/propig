@@ -1,0 +1,160 @@
+<style>
+#more{--accent:#77efcb;color:#eff6fe;flex:1;min-width:0;display:flex;flex-direction:column;gap:3.2vh;padding:4.4vh 5.3vh 5.2vh;overflow:hidden;font-family:"Segoe UI","Malgun Gothic",sans-serif;background:radial-gradient(ellipse at 17% 0%,#172733 0,transparent 62%),#080e16;user-select:none}
+#more *{font-variant-numeric:tabular-nums}
+#more header{display:flex;align-items:center;gap:2.1vh;height:7.8vh}
+#more header b{font-weight:670;font-size:4.85vh;letter-spacing:-.13vh}
+#more header small{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:2.45vh;padding:.7vh 1.8vh 1vh;border-radius:1vh;font-weight:600}
+#more header span{margin-left:auto;color:#b1c4d3;font-size:3.1vh}
+#more .row{display:flex;flex:1;gap:3.1vh;min-height:0}
+#more .panel{display:flex;flex:1;min-width:0;border-radius:4.5vh;background:#131e2a;border:1px solid #ffffff14;overflow:hidden}
+#more button{width:auto;height:auto;color:#e3eff7;font:600 4vh/1.2 "Segoe UI","Malgun Gothic",sans-serif;border-radius:2.7vh;display:flex;flex-direction:row;gap:1.8vh;padding:2.5vh 4vh;background:#ffffff0e;transition:background .15s,transform .15s;touch-action:manipulation}
+#more button:hover{background:#ffffff21}
+#more button:active{transform:scale(.96)}
+#more button:disabled{opacity:.38}
+#more button.chosen{color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,transparent);box-shadow:inset 0 0 0 .24vh color-mix(in srgb,var(--accent) 48%,transparent)}
+#more button.primary{color:#09211c;background:var(--accent);font-weight:700}
+#more .focusMain{flex:1.45;align-items:center;justify-content:center;gap:9vh;background:radial-gradient(circle at 15% 95%,#164643,#10232d 58%,#13202d)}
+#more .orbit{width:54vh;aspect-ratio:1;position:relative;display:grid;place-items:center}
+#more .orbit svg{position:absolute;inset:0;transform:rotate(-90deg);width:100%;height:100%}
+#more .orbit b{font-size:6.3vh;color:var(--accent)}
+#more .timeBox{width:94vh;display:flex;flex-direction:column;gap:1.8vh}
+#more .digits{font-size:32vh;letter-spacing:-1.5vh;font-weight:600;line-height:1.1}
+#more .sub{color:#b2c7d8;font-size:3.6vh}
+#more .focusPanel{padding:5vh 6vh;flex-direction:column;gap:3.4vh;justify-content:center}
+#more .group{display:flex;gap:1.6vh}
+#more .group button{flex:1;height:14vh;font-size:4.5vh}
+#more .group:last-child button{height:16vh}
+#more .group .primary{flex:1.8}
+#more .noteBar{flex:0 0 57vh;flex-direction:column;justify-content:center;gap:3vh;padding:3.5vh}
+#more .noteBar button{font-size:3.5vh;padding:2.2vh 1.2vh}
+#more .noteBar .group button{height:11.5vh}
+#more .noteBar .colors button{border-radius:50%;padding:0;flex:0 0 10.4vh;height:10.4vh;border:.62vh solid #13202b}
+#more .colors{justify-content:space-between;gap:.4vh}
+#more .colors .chosen{outline:.35vh solid white}
+#more .sheet{background:radial-gradient(circle,#334550 1.4px,transparent 1.6px) 0 0/4.2vh 4.2vh,#0d1721;position:relative}
+#more canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#more .hint{inset:0;position:absolute;display:grid;place-items:center;color:#7893a4;font-size:4.8vh;pointer-events:none}
+#more .city{flex-direction:column;justify-content:space-between;padding:5vh 5.7vh 6vh;position:relative;background:linear-gradient(150deg,#1d2c49,#111a2c)}
+#more .city.day{background:linear-gradient(155deg,#274e6a,#112b40)}
+#more .city.glow{background:linear-gradient(150deg,#674031,#271d30)}
+#more .city h2{font-size:5.4vh;margin:0;font-weight:640}
+#more .city .line{display:flex;align-items:center;justify-content:space-between;gap:1vh}
+#more .city button{font-size:3.15vh;padding:2vh 2.8vh}
+#more .city .readout{font-size:24vh;font-weight:600;line-height:1.05;letter-spacing:-1vh}
+#more .city .zone{color:#bed2e5;font-size:3.45vh}
+#more .city .status{font-size:3.75vh;color:#e3effc}
+#more .city .sky{width:9vh;height:9vh;border-radius:50%;background:#c0ccf4;box-shadow:0 0 8vh #86a2f04d;position:relative;overflow:hidden}
+#more .city .sky:after{content:'';position:absolute;left:28%;top:-16%;width:92%;height:92%;background:#1a2843;border-radius:50%}
+#more .city.day .sky,#more .city.glow .sky{background:#ffe0a2;box-shadow:0 0 6vh #ffc25aa8}
+#more .city.day .sky:after,#more .city.glow .sky:after{display:none}
+</style>
+<script>
+const extraTimer={mode:0,choice:0,remaining:1500,end:0},extraNote={ink:'#dbeefa',width:5,erase:false,lines:[],redo:[]},extraPlaces=[0,1,2];
+function mountExtra(container,page){
+ const el=document.createElement('div');el.id='more';container.append(el);
+ const $=s=>el.querySelector(s),all=s=>Array.from(el.querySelectorAll(s));
+ const layout=(title,help,body)=>el.innerHTML='<header><b>'+title+'</b><small>미리보기</small><span>'+help+'</span></header><div class="row">'+body+'</div>';
+ let cleanup=()=>{};
+ if(page===8){
+   layout('집중 타이머','페이지를 옮겨도 남은 시간은 계속 계산돼요.',
+   '<div class="panel focusMain"><div class="orbit"><svg viewBox="0 0 120 120"><g stroke-width="5" fill="none"><circle cx="60" cy="60" r="55" stroke="#ffffff14"/><circle class="arc" cx="60" cy="60" r="55" pathLength="100" stroke="var(--accent)" stroke-linecap="round"/></g></svg><b></b></div><div class="timeBox"><div class="digits"></div><div class="sub"></div></div></div>'+
+   '<div class="panel focusPanel"><div class="group modes"><button>집중</button><button>휴식</button></div><div class="group presets"><button></button><button></button><button></button></div><div class="group"><button class="primary"></button><button class="reset">처음부터</button></div></div>');
+   const s=extraTimer,presets=[[25,50,90],[5,10,15]],full=()=>presets[s.mode][s.choice]*60;
+   function tick(){
+     if(s.end){s.remaining=Math.max(0,Math.ceil((s.end-Date.now())/1000));if(!s.remaining)s.end=0}
+     $('.digits').textContent=String(Math.floor(s.remaining/60)).padStart(2,'0')+':'+String(s.remaining%60).padStart(2,'0');
+     $('.arc').setAttribute('stroke-dasharray',Math.min(100,s.remaining/full()*100)+' 100');
+     $('.orbit b').textContent=s.mode?'휴식':'집중';
+     $('.timeBox .sub').textContent=s.remaining===0?'타이머가 끝났어요':s.end?'진행 중':s.remaining===full()?'시작할 준비가 됐어요':'일시 정지';
+     $('.primary').textContent=s.end?'일시 정지':s.remaining===full()?'시작':s.remaining?'계속하기':'다시 시작';
+   }
+   function set(){
+     el.style.setProperty('--accent',s.mode?'#93c3ff':'#77efcb');
+     all('.modes button').forEach((b,i)=>{b.classList.toggle('chosen',i===s.mode);b.onclick=()=>{s.mode=i;reset()}});
+     all('.presets button').forEach((b,i)=>{b.classList.toggle('chosen',i===s.choice);b.textContent=presets[s.mode][i]+'분';b.onclick=()=>{s.choice=i;reset()}});
+     tick()
+   }
+   function reset(){s.end=0;s.remaining=full();set()}
+   $('.reset').onclick=reset;
+   $('.primary').onclick=()=>{tick();if(s.end)s.end=0;else s.end=Date.now()+(s.remaining||full())*1000;tick()};
+   set();const timer=setInterval(tick,300);cleanup=()=>clearInterval(timer);
+ }
+ if(page===9){
+   layout('손글씨 메모','페이지를 옮겨도 유지되며 대시보드를 종료하면 지워져요.',
+    '<div class="panel noteBar"><div class="group colors"></div><div class="group thickness"><button>가는 펜</button><button>굵은 펜</button></div><div class="group"><button class="rub">지우개</button><button class="wipe">전체 지우기</button></div><div class="group"><button class="undo">실행 취소</button><button class="redo">다시 실행</button></div></div>'+
+    '<div class="panel sheet"><canvas aria-label="손글씨를 그리는 곳"></canvas><div class="hint">여기에 손가락으로 적어 보세요</div></div>');
+   const s=extraNote,c=$('canvas'),ctx=c.getContext('2d');let pointer=null,stroke=null;
+   function paint(line,start=0){
+     if(line.clear){ctx.clearRect(0,0,c.width,c.height);return}
+     ctx.lineCap=ctx.lineJoin='round';
+     ctx.globalCompositeOperation=line.erase?'destination-out':'source-over';
+     ctx.lineWidth=line.width;ctx.strokeStyle=line.ink;
+     const pts=line.pts;
+     ctx.beginPath();ctx.moveTo(pts[start][0]*c.width,pts[start][1]*c.height);
+     if(pts.length===1)ctx.lineTo(pts[0][0]*c.width+.1,pts[0][1]*c.height);
+     for(let i=start+1;i<pts.length;i++)ctx.lineTo(pts[i][0]*c.width,pts[i][1]*c.height);
+     ctx.stroke()
+   }
+   function buttons(){
+     all('.colors button').forEach(b=>b.classList.toggle('chosen',!s.erase&&s.ink===b.dataset.color));
+     all('.thickness button').forEach((b,i)=>b.classList.toggle('chosen',!s.erase&&s.width===[5,12][i]));
+     $('.rub').classList.toggle('chosen',s.erase);
+     $('.undo').disabled=!s.lines.length;$('.redo').disabled=!s.redo.length;
+     const blank=!s.lines.length||s.lines[s.lines.length-1].clear;
+     $('.hint').style.display=blank?'grid':'none';$('.wipe').disabled=Boolean(blank)
+   }
+   function redraw(){
+     c.width=Math.round(c.clientWidth);c.height=Math.round(c.clientHeight);
+     for(const line of s.lines)paint(line);buttons()
+   }
+   ;['#dbeefa','#77efcb','#ffc980','#ff8ca4'].forEach((color,i)=>{
+     const b=document.createElement('button');b.style.background=color;b.dataset.color=color;b.setAttribute('aria-label',['흰색','민트색','주황색','분홍색'][i]+' 펜');
+     b.onclick=()=>{s.ink=color;s.erase=false;buttons()};$('.colors').append(b)
+   });
+   all('.thickness button').forEach((b,i)=>b.onclick=()=>{s.width=[5,12][i];s.erase=false;buttons()});
+   $('.rub').onclick=()=>{s.erase=!s.erase;buttons()};
+   $('.wipe').onclick=()=>{s.lines.push({clear:true});s.redo=[];redraw()};
+   $('.undo').onclick=()=>{if(s.lines.length)s.redo.push(s.lines.pop());redraw()};
+   $('.redo').onclick=()=>{if(s.redo.length)s.lines.push(s.redo.pop());redraw()};
+   const point=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]};
+   c.onpointerdown=e=>{
+     if(pointer!==null||e.button!==0)return;
+     c.setPointerCapture(e.pointerId);pointer=e.pointerId;
+     stroke={ink:s.ink,width:s.erase?50:s.width,erase:s.erase,pts:[point(e)]};s.lines.push(stroke);s.redo=[];paint(stroke);buttons()
+   };
+   c.onpointermove=e=>{
+     if(pointer!==e.pointerId||!stroke)return;
+     const last=stroke.pts.length-1;stroke.pts.push(point(e));paint(stroke,last)
+   };
+   c.onpointerup=c.onpointercancel=c.onlostpointercapture=e=>{if(e.pointerId===pointer){pointer=null;stroke=null}};
+   redraw();const watch=new ResizeObserver(redraw);watch.observe(c);cleanup=()=>watch.disconnect();
+ }
+ if(page===10){
+   el.style.setProperty('--accent','#acbfff');
+   layout('세계 시계','도시 변경을 누르면 다른 지역의 현지 시각을 볼 수 있어요.',
+     '<div class="panel city"><div class="line"><h2></h2><div class="sky"></div></div><div class="readout"></div><div class="zone"></div><div class="line"><div class="status"></div><button>도시 변경</button></div></div>'.repeat(3));
+   const cities=[['{{city}}','Asia/Seoul'],['런던','Europe/London'],['뉴욕','America/New_York'],['로스앤젤레스','America/Los_Angeles'],['도쿄','Asia/Tokyo'],['파리','Europe/Paris'],['두바이','Asia/Dubai'],['시드니','Australia/Sydney'],['싱가포르','Asia/Singapore'],['베를린','Europe/Berlin']];
+   const formats=cities.map(([,timeZone])=>new Intl.DateTimeFormat('en-GB',{timeZone,hourCycle:'h23',hour:'2-digit',minute:'2-digit',month:'numeric',day:'numeric',year:'numeric',timeZoneName:'longOffset'}));
+   const cards=all('.city');
+   function updateTime(){
+     const now=new Date();
+     cards.forEach((card,i)=>{
+       const index=extraPlaces[i],d=Object.fromEntries(formats[index].formatToParts(now).map(p=>[p.type,p.value]));
+       const weekday='일월화수목금토'[new Date(+d.year,+d.month-1,+d.day).getDay()];
+       const hr=+d.hour;
+       card.className='panel city '+(hr>=7&&hr<17?'day':hr>=17&&hr<20||hr===6?'glow':'night');
+       card.querySelector('h2').textContent=cities[index][0];
+       card.querySelector('.zone').textContent=Number(d.month)+'월 '+Number(d.day)+'일 '+weekday+'요일';
+       card.querySelector('.readout').textContent=d.hour+':'+d.minute;
+       card.querySelector('.status').textContent=d.timeZoneName.replace('GMT','UTC');
+       card.querySelector('button').setAttribute('aria-label',cities[index][0]+' 도시 변경')
+     })
+   }
+   cards.forEach((card,i)=>card.querySelector('button').onclick=()=>{
+      let n=extraPlaces[i];do{n=(n+1)%cities.length}while(extraPlaces.includes(n));extraPlaces[i]=n;updateTime()
+   });
+   updateTime();const ticker=setInterval(updateTime,1000);cleanup=()=>clearInterval(ticker);
+ }
+ return {dispose:()=>cleanup()};
+}
+</script>
