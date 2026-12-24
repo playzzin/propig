@@ -1,0 +1,93 @@
+/* 그뚠스토리 화면의 공통 틀. 그뚠엔터 홈(CorpHomeGddooniExperience)과 같은 남색 바탕·굵은 크림색 테두리·딱딱한 그림자를 쓰고,
+   모드를 구분하도록 대표색만 원고지 불빛 같은 주황으로 바꾼다. */
+.page {
+  --ink: #0a0f1e;
+  --panel: #111a33;
+  --panel2: #0d1529;
+  --line: #f4f1e8;
+  --black: #05070d;
+  --lamp: #ffb04f;
+  --neon: #6edfff;
+  --pink: #ff8fb8;
+  --yellow: #ffd84d;
+  --green: #7be495;
+  --red: #ff4d5e;
+  --muted: #a9b6d6;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  color: #eef3ff;
+  background-color: var(--ink);
+  font-family: var(--font-pretendard), var(--font-noto-sans-kr), system-ui, sans-serif;
+  scroll-behavior: smooth;
+}
+.page *, .page *::before, .page *::after { box-sizing: border-box; }
+.inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(36px, 6vw, 76px); width: min(100%, 1280px); margin: 0 auto; padding: clamp(14px, 2.6vw, 30px) clamp(12px, 2.6vw, 28px) 64px; }
+
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--lamp); font-size: 12px; font-weight: 900; letter-spacing: 0.14em; }
+.liveDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: var(--red); box-shadow: 0 0 10px var(--red); }
+.sectionHead { display: grid; gap: 6px; margin-bottom: 18px; }
+.sectionHead h2 { margin: 0; color: #fff; font-size: clamp(26px, 3.4vw, 40px); font-weight: 950; letter-spacing: -0.04em; line-height: 1.2; word-break: keep-all; }
+.sectionHead > span { color: var(--muted); font-size: 15px; font-weight: 700; line-height: 1.6; word-break: keep-all; }
+
+.kicker { display: inline-flex; align-items: center; gap: 8px; justify-self: start; margin: 0; padding: 5px 12px; border: 2px solid var(--lamp); border-radius: 999px; color: var(--lamp); font-size: 12px; font-weight: 900; }
+
+/* 하위 화면 첫머리 */
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); align-items: center; gap: clamp(16px, 3vw, 40px); overflow: hidden; padding: clamp(20px, 3.6vw, 48px); border: 4px solid var(--line); border-radius: 30px; background: radial-gradient(circle at 82% 24%, #ffb04f38, transparent 48%), radial-gradient(circle at 8% 96%, #ff8fb82b, transparent 44%), linear-gradient(160deg, #24203d, #121a33 60%); box-shadow: 10px 10px 0 var(--lamp); }
+.heroCopy { display: grid; gap: 14px; min-width: 0; }
+.heroCopy h1 { margin: 0; color: #fff; font-size: clamp(32px, 4.6vw, 60px); font-weight: 950; letter-spacing: -0.05em; line-height: 1.12; word-break: keep-all; }
+.heroCopy h1 em { color: var(--yellow); font-style: normal; text-shadow: 0 0 24px #ffd84d55; }
+.heroCopy > p:not(.kicker) { margin: 0; color: #d7defa; font-size: clamp(15px, 1.4vw, 18px); font-weight: 700; line-height: 1.7; word-break: keep-all; }
+.heroArt { display: grid; place-items: center; min-width: 0; }
+
+/* 버튼 */
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.primary, .ghost { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 20px; border: 3px solid var(--black); border-radius: 14px; font: inherit; font-size: 16px; font-weight: 950; line-height: 1.2; text-align: center; text-decoration: none; word-break: keep-all; cursor: pointer; transition: translate 140ms ease, box-shadow 140ms ease; }
+.primary { background-color: var(--yellow); color: var(--black); box-shadow: 0 5px 0 var(--black); }
+.ghost { border-color: var(--line); background-color: transparent; color: #fff; }
+.primary:hover, .ghost:hover { translate: 0 -3px; }
+.primary:active { translate: 0 4px; box-shadow: 0 1px 0 var(--black); }
+.primary:focus-visible, .ghost:focus-visible { outline: 3px solid var(--neon); outline-offset: 3px; }
+
+/* 준비 중 안내 */
+.soon { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: clamp(14px, 2.4vw, 28px); padding: clamp(16px, 2.6vw, 28px); border: 3px dashed var(--lamp); border-radius: 26px; background-color: var(--panel2); }
+.soon h2 { margin: 0 0 6px; color: #fff; font-size: clamp(22px, 2.6vw, 30px); font-weight: 950; letter-spacing: -0.04em; word-break: keep-all; }
+.soon p { margin: 0; color: #d7defa; font-size: 15px; font-weight: 700; line-height: 1.65; word-break: keep-all; }
+.soonArt { width: clamp(96px, 16vw, 168px); }
+
+/* 다른 이야기 */
+.more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.more a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 18px; border: 2px solid var(--accent); border-radius: 18px; background-color: var(--panel); color: var(--accent); text-decoration: none; transition: translate 160ms ease, background-color 160ms ease; }
+.more a > span { display: grid; gap: 4px; min-width: 0; }
+.more b { font-size: 19px; font-weight: 950; letter-spacing: -0.03em; }
+.more small { color: #c7d2ef; font-size: 13px; font-weight: 700; line-height: 1.5; word-break: keep-all; }
+.more svg { flex: none; }
+.more a:hover { background-color: #18234a; translate: 0 -3px; }
+.more a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+/* 이모티콘은 밝은 바탕을 전제로 그린 색 변수를 쓴다 */
+/* .page 를 붙여 GeuttunStoryMotion 의 기본 폭(96px)보다 항상 우선한다 */
+.page .emoticon { --ink: #2b2118; --pop: cubic-bezier(0.2, 1.5, 0.4, 1); width: 100%; color: #2b2118; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .liveDot { animation: blink 1s steps(2) infinite; }
+}
+@keyframes blink { 50% { opacity: 0.25; } }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .heroArt { order: -1; }
+  .more { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .hero { box-shadow: 6px 6px 0 var(--lamp); }
+  .actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .soon { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page { scroll-behavior: auto; }
+  .page *, .page *::before, .page *::after { transition-duration: 1ms !important; }
+}

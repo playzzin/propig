@@ -20,6 +20,10 @@ const otherWorkspacePaths = [
   '/admin',
   '/propig',
   '/blog',
+  '/blog/brand',
+  '/blog/characters',
+  '/blog/webtoon',
+  '/blog/video',
 ];
 
 for (const pathname of publicCorpPaths) {
