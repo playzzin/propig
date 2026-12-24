@@ -85,7 +85,7 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
   if (pathname === '/blog' || pathname.startsWith('/blog/')) {
     return {
       title: DEFAULT_SITE_HOME_MENU_ITEMS.blog.text,
-      description: '글감 수집부터 기획과 미디어 준비까지, 블로그 작업 흐름을 한곳에서 시작합니다.',
+      description: '그뚠이의 웹툰과 영상, 캐릭터 이야기를 한곳에서 봅니다.',
     };
   }
 

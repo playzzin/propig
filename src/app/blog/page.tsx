@@ -1,6 +1,9 @@
-import { SiteHomePage } from '@/components/site-home/SiteHomePage';
-import { BLOG_HOME_CONTENT } from '@/constants/siteHomeContent';
+import { StoryHome } from '@/components/blog/StoryHome';
+import { SiteAppDownload } from '@/components/site-home/SiteAppDownload';
+import { blogMetadata } from '@/lib/blogMetadata';
 
-export default function BlogHomePage() {
-  return <SiteHomePage {...BLOG_HOME_CONTENT} appSiteId="blog" />;
+export const metadata = blogMetadata('home');
+
+export default function BlogPage() {
+  return <StoryHome appDownload={<SiteAppDownload siteId="blog" />} />;
 }

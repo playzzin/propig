@@ -181,8 +181,11 @@ const EMO = {
   },
 } as const satisfies Record<string, Emoticon>;
 
-type EmoId = keyof typeof EMO;
+export type EmoId = keyof typeof EMO;
 const ALL = Object.keys(EMO) as EmoId[];
+
+/** 다른 화면에서 이모티콘을 고를 때 쓰는 목록 */
+export const GEUTTUN_EMOTICONS = ALL.map((id) => ({ id, label: EMO[id].label, word: EMO[id].word, color: EMO[id].color }));
 
 /** 누르기 판에서 터지는 대표 아이템 */
 const SIGNATURE: Record<EmoId, ItemId> = {
@@ -204,7 +207,7 @@ function FxLayer({ list, color }: { list: readonly Fx[]; color: string }) {
 }
 
 /** play 가 켜지면 4프레임 움짤, 꺼지면 작은 정지 썸네일 */
-function Emo({ id, className, style, play = true, fx = false, word = false, sticker = false }: {
+export function Emo({ id, className, style, play = true, fx = false, word = false, sticker = false }: {
   id: EmoId;
   className?: string;
   style?: Style;
