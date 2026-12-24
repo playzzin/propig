@@ -12,6 +12,8 @@ internal static class SkydiveReliabilityChecks
     {
         var spent = Stopwatch.StartNew();
         Reading();
+        Microphone();
+        Recorded();
         Causes().GetAwaiter().GetResult();
         Stops().GetAwaiter().GetResult();
         Refusals().GetAwaiter().GetResult();
@@ -43,6 +45,15 @@ internal static class SkydiveReliabilityChecks
         return world;
     }
     private static SkydiveView Early(SkydiveWorld world) => world.Next(0, 2) == 0 ? SkydiveView.None : SkydiveView.Panel;
+    // The app has listened before, and its microphone is still on. The key has seen that for a while.
+    private static SkydiveWorld Keeps(SkydiveWorld world, int how)
+    {
+        world.KeepsMic = how;
+        world.Heard = true;
+        world.MicLag = world.Next(0, 800);
+        world.Watch(1600);
+        return world;
+    }
 
     // quick: the app listened, or would have, the first time it was opened. Then nothing is ever sent twice.
     private static void Once(SkydiveWorld world, string trace, bool quick = false)
@@ -62,11 +73,10 @@ internal static class SkydiveReliabilityChecks
         {
             var world = create(seed);
             bool quick = world.Quick;
-            long began = world.Now;
             var result = await press(world);
-            longest = Math.Max(longest, world.Now - began);
+            longest = Math.Max(longest, world.Took);
             string trace = $"{name} #{seed}: {result} (launches {world.Launches}, put away {world.Aways}, opens {world.Opens}, stops {world.Stops}, " +
-                $"working {world.Working}, after {world.Now - began} ms)";
+                $"working {world.Working}, after {world.Took} ms)";
             Once(world, trace, quick);
             Check(expected(world, result), trace);
         }
@@ -75,7 +85,7 @@ internal static class SkydiveReliabilityChecks
 
     // The app begins to listen, after exactly these requests.
     private static Func<SkydiveWorld, string, bool> Starts(int launches, int aways, int opens, int within = 60_000) => (world, result) =>
-        result == GeuttunDeckSkydive.Started && world.Working && world.Now - 100_000 <= within &&
+        result == GeuttunDeckSkydive.Started && world.Working && world.Took <= within &&
         (world.Launches, world.Aways, world.Opens, world.Stops, world.Escapes) == (launches, aways, opens, 0, 0);
 
     private static Task<string> Press(SkydiveWorld world, SkydiveWindow? face = null) => world.Press(face ?? world.Peek(), world.Controller());
@@ -86,15 +96,21 @@ internal static class SkydiveReliabilityChecks
         const SkydiveView none = SkydiveView.None, panel = SkydiveView.Panel, field = SkydiveView.Field;
         long now = 50_000;
         var view = none;
+        bool? icon = true;
         var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
         var bar = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
         var task = bar.WithTaskOverlay(90, 32).WithCapture(false);
         var live = task.WithCapture(true);
         var other = task with { ProcessId = 47, Taskbar = 18 };
         Check(task.State == SkydiveState.Task && live is { State: SkydiveState.Listening, TaskDuringCapture: true }, "The same windows, idle and listening.");
-        var rest = new SkydiveRest(w => { Check(w == task || w == other, "Only the window of a task needs a closer look."); return view; }, () => now);
-        // The state after so many milliseconds, when the app shows this.
-        SkydiveWindow After(int ms, SkydiveView shows, SkydiveWindow? seen = null) { (now, view) = (now + ms, shows); return rest.Read(seen ?? task); }
+        var rest = new SkydiveRest(w => { Check(w == task || w == other, "Only the window of a task needs a closer look."); return view; },
+            _ => { Check(view == panel, "Only the panel has a microphone to look at."); return icon; }, () => now);
+        // The state after so many milliseconds, when the app shows this. mic: its microphone looks idle.
+        SkydiveWindow After(int ms, SkydiveView shows, SkydiveWindow? seen = null, bool? mic = true)
+        {
+            (now, view, icon) = (now + ms, shows, mic);
+            return rest.Read(seen == live ? task : seen ?? task, seen == live);
+        }
 
         Check(After(0, none) == task && After(300, panel) == task && After(600, field) == bar && After(3_600_000, field) == bar,
             "It opens. With its text field it is idle, for as long as that is there.");
@@ -112,7 +128,95 @@ internal static class SkydiveReliabilityChecks
         Check(After(60, field) == bar && After(60, none, other) == other && After(60, panel, other) == other && After(60, none) == task,
             "What was seen of one process says nothing about another one.");
         Check(After(60, field) == bar && After(0, field, task with { Bar = 0 }).State == SkydiveState.Task && After(60, field) == bar, "A task without a bar stays a task.");
+        // A session with the text field switched on. The panel stays, and only its microphone looks different.
+        Check(After(60, panel, mic: false) == bar && After(1900, panel, mic: false) == bar && After(200, panel, mic: false) == task && After(60_000, panel, mic: false) == task,
+            "It works, and does not listen.");
+        Check(After(60, panel, live, false) == live && After(60, panel, mic: false) == task && After(60_000, panel, mic: false) == task && After(60, panel, live, false) == live &&
+            After(60, panel) == bar && After(600, field) == bar, "It listens now and then, until its microphone looks idle again.");
+        Check(After(60, panel, live, false) == live && After(60, panel, mic: null) == task && After(9900, panel, mic: null) == task && After(200, panel, mic: null) == bar,
+            "Another window lies over the microphone.");
         Console.WriteLine("PASS an idle bar with its text field is idle. A session, or an app that is about to listen, is not.");
+    }
+
+    // The microphone alone is no work either. It stays on after a session.
+    private static void Microphone()
+    {
+        const SkydiveView none = SkydiveView.None, panel = SkydiveView.Panel, field = SkydiveView.Field;
+        long now = 50_000;
+        var (view, icon) = (none, (bool?)true);
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var bar = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
+        var task = bar.WithTaskOverlay(90, 32);
+        var (open, hears, works) = (closed.WithCapture(true), bar.WithCapture(true), task.WithCapture(true));
+        SkydiveRest New() => new(_ => view, _ => icon, () => now);
+        var rest = New();
+        // The state after so many milliseconds with the microphone on.
+        SkydiveWindow On(int ms, SkydiveWindow windows, SkydiveView shows = none, bool? mic = false, bool on = true)
+        {
+            (now, view, icon) = (now + ms, shows, mic);
+            return rest.Read(windows, on);
+        }
+
+        Check(On(0, bar, panel, true, on: false) == bar && On(60, bar, panel) == hears && On(60, task) == works && On(90_000, task) == works, "A session starts.");
+        Check(On(60, bar, panel, true) == bar && On(3_600_000, bar, panel, true) == bar && On(60, task, field, true) == bar && On(60, bar, panel, null) == bar &&
+            On(60_000, bar, panel, null) == bar, "It is over when the microphone looks idle, whatever lies over it later on.");
+        Check(On(60, bar) == bar && On(1900, bar) == bar && On(60, bar, panel, true) == bar && On(60, bar, panel) == bar && On(1900, bar, panel) == bar,
+            "The bar moves to another screen, and the pointer is on its microphone.");
+        Check(On(200, bar, panel) == hears && On(60, bar, panel) == hears, "The next session starts by hand.");
+        Check(On(60, bar, panel, true) == bar && On(60, bar, panel) == hears && On(60, bar, panel, true) == bar && On(600, bar, panel, true) == bar && On(60, bar, panel) == bar,
+            "One idle look in a session is not enough to doubt it for longer.");
+        Check(On(60, closed) == closed && On(60_000, closed) == closed && On(60, bar) == bar && On(1900, bar, panel) == bar && On(200, bar) == hears, "The bar closes and opens again.");
+        Check(On(60, closed) == open && On(900, closed) == open && On(200, closed) == closed, "A session that has gone from the screen is over after a second.");
+        Check(On(60, closed, on: false) == closed && On(60, bar) == hears, "The microphone was off. When it comes on again, the app listens.");
+        Check(On(60, bar, panel, true) == bar && On(600, bar, panel, true) == bar && On(60, bar, panel, true, on: false) == bar && On(60, bar, panel) == hears, "The same with an open bar.");
+        Check(On(60, bar with { ProcessId = 47 }) == hears with { ProcessId = 47 }, "Another process.");
+        Check(rest.Read(bar, null).State == SkydiveState.Unknown && rest.Read(default, true) == default, "Windows cannot tell.");
+        // The first look of all, as for a single question. Nobody knows what was before.
+        SkydiveWindow First(SkydiveWindow windows, SkydiveView shows, bool? mic) { rest = New(); return On(60, windows, shows, mic); }
+        Check(First(bar, panel, true) == bar && On(60, bar, panel) == bar && First(task, field, true) == bar, "It is idle.");
+        Check(First(bar, panel, false) == hears && First(bar, panel, null) == hears && First(task, none, false) == works &&
+            First(closed, none, false) == open && On(900, closed) == open && On(200, closed) == closed, "It works, or that cannot be ruled out.");
+        // A question from the command line has one look only. It waits for that second, and only then.
+        long asked = 0;
+        SkydiveWindow Settled(SkydiveWindow windows) { rest = New(); asked = now; (view, icon) = (none, false);
+            return GeuttunSkydiveCommand.Settled(() => rest.Read(windows, true), ms => now += ms); }
+        Check(Settled(closed) == closed && now - asked is >= 1000 and <= 1500 && Settled(bar) == hears && now == asked && Settled(task) == works && now == asked, "A single question.");
+        Console.WriteLine("PASS a microphone that stays on after a session is no session. One that comes on is, at once.");
+    }
+
+    // What the installed app 26.1218.6710.0 did on 24 December 2026: closed by two presses of the key, opened twice by hand
+    // without listening, one session that began with the text field and went on without it, and its microphone afterwards.
+    private static void Recorded()
+    {
+        const SkydiveView none = SkydiveView.None, panel = SkydiveView.Panel, field = SkydiveView.Field;
+        var closed = new SkydiveWindow(SkydiveState.Closed, 0, 32, 17);
+        var bar = new SkydiveWindow(SkydiveState.Open, 100, 32, 17, 100);
+        var task = bar.WithTaskOverlay(90, 32);
+        long now = 0;
+        var (view, icon) = (none, false);
+        var rest = new SkydiveRest(_ => view, _ => icon, () => now);
+        static long Time(string at) => (long)TimeSpan.Parse(at).TotalMilliseconds;
+        var record = new (string At, SkydiveWindow Windows, bool On, SkydiveView Shows, bool Mic, int Expected)[]
+        {
+            ("11:40:00.000", task, false, field, true, 13), ("11:41:18.797", closed, false, none, false, 10),
+            ("11:42:44.143", task, false, none, false, 12), ("11:42:44.420", task, false, panel, false, 12), ("11:42:45.076", task, false, field, true, 13),
+            ("11:43:06.973", closed, false, none, false, 10),
+            ("13:10:23.512", task, false, none, false, 12), ("13:10:23.883", task, false, panel, false, 12), ("13:10:24.348", task, false, field, true, 13),
+            ("13:10:52.921", task, false, panel, false, 13), ("13:10:54.037", bar, false, panel, false, 13), ("13:10:55.244", task, false, panel, false, 12),
+            ("13:10:56.003", task, true, panel, false, 14), ("13:11:15.948", bar, true, panel, false, 11), ("13:11:26.296", task, true, none, false, 14),
+            ("13:15:04.130", bar, true, panel, true, 13), ("13:28:00.000", bar, true, panel, true, 13)
+        };
+        for (int i = 0; i + 1 < record.Length; i++)
+        {
+            var (at, windows, on, shows, mic, expected) = record[i];
+            (view, icon) = (shows, mic);
+            for (now = Time(at); now < Time(record[i + 1].At); now += 500) // like the deck, twice a second
+            {
+                int read = GeuttunSkydiveCommand.Reading(rest.Read(windows, on));
+                Check(read == expected, $"Recorded at {at}, {now - Time(at)} ms later: {read}, not {expected}.");
+            }
+        }
+        Console.WriteLine($"PASS the recorded day, {record.Length - 1} steps: idle and working as they were on the screen.");
     }
 
     private static async Task Causes()
@@ -138,6 +242,23 @@ internal static class SkydiveReliabilityChecks
             world => Press(world), (world, result) => Starts(0, world.Aways, 1)(world, result), count: 400);
         await Each("text field, right after a session, and the app does not listen", seed => { var world = Editor(Live(seed)); world.Finished(barStays: seed % 2 == 0);
             world.Spend(world.Next(1000, 4000)); world.DeafOpens = 1; return world; }, world => Press(world), (world, result) => Starts(0, world.Aways, 2)(world, result), count: 400);
+        // On record since the same version: the session was over for minutes, the bar was idle, and its microphone was still on.
+        foreach (int how in new[] { 1, 2 }) // as long as the bar is there, or for good
+        {
+            string still = how == 1 ? "until the bar goes" : "for good";
+            // Nobody can tell a new session from the start of the app before its bar is complete.
+            int late = how == 1 ? 0 : SkydiveRest.Moved + 300;
+            await Each($"idle bar, its microphone still on {still}", seed => Keeps(seed % 4 > 1 ? Editor(Idle(seed)) : Idle(seed), how),
+                world => Press(world), Starts(0, 1, 1, within: 3000 + late), count: 400);
+            await Each($"right after a session, its microphone still on {still}", seed => { var world = Live(seed); if (seed % 4 > 1) Editor(world); else world.Fades = world.Next(0, 1000);
+                Keeps(world, how).Finished(barStays: seed % 2 == 0); world.Watch(world.Next(1600, 6000)); return world; },
+                world => Press(world), (world, result) => Starts(0, world.Aways, 1)(world, result), count: 1000);
+            await Each($"its microphone still on {still}, and the app does not listen when it is opened again", seed => { var world = Keeps(Idle(seed), how);
+                if (seed % 4 > 1) Editor(world); world.DeafOpens = 1; world.HearsIn = world.Next(50, 2400); return world; }, world => Press(world), Starts(0, 2, 2, within: 11_500 + late), count: 400);
+            await Each($"slow to listen, its microphone still on {still}", seed => { var world = Keeps(seed % 2 == 0 ? Closed(seed) : Idle(seed), how);
+                world.HearsIn = world.Next(1500, 2900); world.ShowsStart = seed % 4 > 1; return world; }, world => Press(world),
+                (world, result) => { if (world.Foreseen) world.Spend(1000); return Starts(0, world.Aways, 1)(world, result); }, count: 400);
+        }
         // The deck is on another screen than the bar, which follows the pointer there while the key is pressed.
         await Each("text field that moves to another screen", seed => { var world = Editor(Idle(seed)); world.Spend(1000); world.Peek(); world.Spend(world.Next(0, 700));
             world.MovesUntil = world.Now + world.Next(100, 1200); return world; }, world => Press(world), Starts(0, 1, 1, within: 6000), count: 400);
@@ -200,6 +321,17 @@ internal static class SkydiveReliabilityChecks
             world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1 && world.Shown);
         await Each("stop that leaves the bar with its text field", seed => { var world = Editor(Live(seed)); world.BarStays = true; return world; },
             world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1 && world.Escapes == 0 && world.Shown);
+        await Each("stop of a session with the text field", seed => { var world = Editor(Live(seed)); world.PanelStays = true; world.BarStays = seed % 2 == 0; return world; },
+            world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1 && world.Escapes == 0);
+        // Esc would only reach the program the user works with.
+        await Each("stop, and the microphone stays on", seed => { var world = Keeps(seed % 4 > 1 ? Editor(Live(seed)) : Live(seed), 1 + seed % 2);
+            world.PanelStays = seed % 8 > 3; world.BarStays = seed % 3 == 0; return world; },
+            world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1 && world.Escapes == 0 && world.Took < 3000, count: 400);
+        await Each("slow stop, and the microphone stays on for good", seed => { var world = Keeps(Live(seed), 2); world.StopsIn = world.Next(1100, 1900); return world; },
+            world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1 && world.Escapes == 0);
+        // The key has only just come up. The app is closed, and all it can see is a microphone that is still on.
+        await Each("stop, and only the microphone is left", seed => { var world = Closed(seed); (world.KeepsMic, world.Heard) = (2, true); return world; },
+            world => Press(world), (world, result) => result == GeuttunDeckSkydive.AlreadyStopped && Stopped(world, result) && world.Sent == 0 && world.Took < 2500);
         await Each("stop of work that was asked for in writing", seed => { var world = Editor(Live(seed)); world.Typed = true; world.BarStays = seed % 2 == 0; return world; },
             world => Press(world), (world, result) => Stopped(world, result) && world.Stops == 1);
         await Each("stop with overlays on six monitors", seed => { var world = Live(seed); world.TaskOverlay = true; return world; },
@@ -223,12 +355,12 @@ internal static class SkydiveReliabilityChecks
 
         await Each("text in the bar, or a window over it", seed => { var world = seed % 4 > 1 ? Editor(Idle(seed)) : Idle(seed);
             world.Typing = seed % 2 == 0; world.Covered = seed % 2 != 0; return world; },
-            world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicHidden && Untouched(world) && world.Shown && world.Now - 100_000 < 6000);
+            world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicHidden && Untouched(world) && world.Shown && world.Took < 6000);
         await Each("text typed after the first start", seed => { var world = Off(seed); world.Typing = true; return world; },
             world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicHidden && world.Aways + world.Opens == 0 && world.Shown);
         await Each("app that never listens", seed => { var world = seed % 2 == 0 ? Closed(seed) : Idle(seed); world.Mute = true; return world; },
             world => Press(world), (world, result) => result == GeuttunDeckSkydive.NeverListens && world.Opens == 2 && !world.Working &&
-                world.Shown && world.Now - 100_000 < 22_000);
+                world.Shown && world.Took < 22_000);
         // The time is up right after the second opening. Nobody knows yet whether it would have listened.
         await Each("app too slow to know whether it listens", seed => { var world = Off(seed); world.Mute = true; world.LaunchesIn = 8500;
             world.OpensIn = world.Next(13_900, 14_300); return world; }, world => Press(world),
@@ -238,7 +370,7 @@ internal static class SkydiveReliabilityChecks
             (world, result) => result == GeuttunDeckSkydive.CheckStart && world.Opens == 1 && world.Aways == 0 && world.Shown);
         await Each("bar that does not listen, closed by hand", seed => { var world = Closed(seed); world.DeafOpens = 1; return world; }, world =>
             world.Press(world.Peek(), world.Controller(), () => { if (world.Shown && world.BarUntil == long.MaxValue) world.CloseByHand(world.BarAt + 1500); return true; }),
-            (world, result) => result == GeuttunDeckSkydive.CheckStart && world.Opens == 1 && world.Aways == 0 && !world.Working && world.Now - 100_000 < 5000);
+            (world, result) => result == GeuttunDeckSkydive.CheckStart && world.Opens == 1 && world.Aways == 0 && !world.Working && world.Took < 5000);
         // The user sees that nothing listens and clicks the microphone. The bar has to stay until then.
         await Each("microphone clicked by hand while the bar does not listen", seed => { var world = Closed(seed); world.DeafOpens = 1; return world; }, world =>
         {
@@ -252,7 +384,7 @@ internal static class SkydiveReliabilityChecks
             return world.Press(world.Peek(), world.Controller(), () => { if (world.Opens == 1 && world.Shown) (world.HandFrom, world.HandUntil) = (world.BarAt + from, world.BarAt + away); return true; });
         }, (world, result) => result == GeuttunDeckSkydive.Started && world.Working && world.Opens == 2, count: 400);
         await Each("bar that does not go away", seed => { var world = Idle(seed); world.AwayIgnored = seed % 2 == 0; world.AwayRefused = seed % 2 != 0; return world; },
-            world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicIgnored && world.Opens == 0 && world.Now - 100_000 < 9000);
+            world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicIgnored && world.Opens == 0 && world.Took < 9000);
         await Each("app that ends with its bar", seed => { var world = Idle(seed); world.EndsWithBar = true; return world; },
             world => Press(world), (world, result) => result == GeuttunDeckSkydive.NotOpened && world.Opens + world.Launches == 0);
         await Each("app that never opens", seed => { var world = seed % 2 == 0 ? Closed(seed) : Off(seed); world.OpensIn = world.LaunchesIn = 100_000; return world; },
@@ -260,17 +392,23 @@ internal static class SkydiveReliabilityChecks
         await Each("Windows refuses to open the app", seed => { var world = seed % 2 == 0 ? Closed(seed) : Off(seed); world.OpenRefused = true; return world; },
             world => Press(world), (world, result) => result == GeuttunDeckSkydive.NotOpened && Untouched(world) && world.Refused == 3);
         await Each("deck that never answers", Idle, world => world.Press(world.Peek(), world.Controller(), () => world.Answer(late: 1)),
-            (world, result) => result == GeuttunDeckSkydive.DeckLate && Untouched(world) && world.Now - 100_000 < 9000);
+            (world, result) => result == GeuttunDeckSkydive.DeckLate && Untouched(world) && world.Took < 9000);
         await Each("no reading at all", seed => { var world = Idle(seed); world.Unreadable = 1; return world; },
             world => Press(world, Idle(0).Peek()), (world, result) => result == GeuttunDeckSkydive.Unavailable && Untouched(world));
         await Each("face lost right after a session", Idle, world => world.Press(Unread, world.Controller(), mayStart: false),
             (world, result) => result == GeuttunDeckSkydive.Changed && Untouched(world));
         await Each("already at work that was asked for in writing", seed => { var world = Editor(Live(seed)); world.Typed = true; return world; }, world => Press(world, Idle(0).Peek()),
             (world, result) => result == GeuttunDeckSkydive.AlreadyWorking && world.Working && world.Sent == 0);
+        await Each("already at such work with the panel on the screen", seed => { var world = Editor(Idle(seed)); world.Watch(1000); world.WorkFrom = world.Now;
+            world.Typed = world.PanelStays = true; return world; }, world => Press(world),
+            (world, result) => result == GeuttunDeckSkydive.AlreadyWorking && world.Working && world.Sent == 0);
         // Only the icon tells this work from an idle bar. The press must still not touch it.
         await Each("the same while the bar looks idle", seed => { var world = Editor(Idle(seed)); world.Spend(1000); world.Peek(); world.WorkFrom = world.Now;
-            world.Typed = world.PanelStays = true; return world; }, world => Press(world),
+            world.Typed = world.FieldStays = true; return world; }, world => Press(world),
             (world, result) => result == GeuttunDeckSkydive.MicHidden && world.Working && world.Sent == 0);
+        await Each("text in the bar, or a window over it, and the microphone still on", seed => { var world = Keeps(Editor(Idle(seed)), 1 + seed / 2 % 2); world.Watch(1000);
+            world.Typing = seed % 2 == 0; world.Covered = seed % 2 != 0; return world; },
+            world => Press(world), (world, result) => result == GeuttunDeckSkydive.MicHidden && Untouched(world) && world.Shown);
         await Each("already running", Live, world => Press(world, Idle(0).Peek()),
             (world, result) => result == GeuttunDeckSkydive.AlreadyListening && world.Working && world.Sent == 0);
         // Whoever closes the bar during the press has changed their mind.
@@ -281,7 +419,7 @@ internal static class SkydiveReliabilityChecks
             var key = world.Controller();
             var pressed = world.Press(world.Peek(), key, () => { if (world.Launches == 1) world.CloseByHand(world.BarAt + 700); return true; });
             return pressed;
-        }, (world, result) => result == GeuttunDeckSkydive.Changed && world.Aways + world.Opens == 0 && !world.Working && world.Now - 100_000 < 8000);
+        }, (world, result) => result == GeuttunDeckSkydive.Changed && world.Aways + world.Opens == 0 && !world.Working && world.Took < 8000);
         // Hiding the deck or changing the key ends the press at any moment, also between putting the bar away and opening.
         await Each("deck hidden during the press", seed => { var world = (seed % 3) switch { 0 => Closed(seed), 1 => Idle(seed), _ => Off(seed) };
             world.HearsIn = 4000; world.HiddenAt = world.Now + world.Next(0, 3000); return world; },
@@ -399,6 +537,7 @@ internal static class SkydiveReliabilityChecks
         for (int seed = 0; seed < 200; seed++)
         {
             var world = Off(seed);
+            (world.KeepsMic, world.MicLag) = (seed % 3, world.Next(0, 800));
             var key = world.Controller();
             for (int round = 0; round < 8; round++)
             {
@@ -409,6 +548,7 @@ internal static class SkydiveReliabilityChecks
                 // Switching the text field on and off moves nothing else.
                 if (round == 0 || world.Next(0, 4) == 0) (world.Editor, world.Fades, world.FrameLasts) = (world.Next(0, 2) == 0, world.Next(0, 1000), world.Next(0, 20_000));
                 world.Early = world.Next(0, 3) == 0 ? Early(world) : null;
+                if (!world.Working) world.PanelStays = world.Editor && world.Next(0, 2) == 0;
                 bool working = world.Working;
                 world.DeafOpens = world.Next(0, 4) == 0 ? 1 : 0;
                 world.DropOpens = world.DeafOpens == 0 && world.Next(0, 6) == 0 ? 1 : 0;
@@ -417,9 +557,9 @@ internal static class SkydiveReliabilityChecks
                 var result = await world.Press(world.Peek(), key);
                 string trace = $"day #{seed}, press {round + 1}: {result}";
                 Once(world, trace, quick);
-                Check(result.StartsWith('✓') && world.Working != working, $"{trace}: every press turns it over.");
+                Check(result.StartsWith('✓') && (world.Working || world.Foreseen) != working, $"{trace}: every press turns it over.");
                 presses++;
-                world.Spend(world.Next(520, 4000));
+                world.Watch(world.Foreseen ? 10_000 : world.Next(520, 4000));
                 if (!world.Working && world.Next(0, 3) == 0) world.LeftUntil = world.Now + world.Next(0, 20_000);
             }
         }
@@ -434,6 +574,7 @@ internal static class SkydiveReliabilityChecks
         for (int seed = 0; seed < 100; seed++)
         {
             var world = seed % 2 == 0 ? Closed(seed) : Editor(Idle(seed));
+            if (seed / 4 % 3 is > 0 and var how) Keeps(world, how);
             world.Mute = true;
             var key = world.Controller();
             async Task Press(string expected, int rounds, int within, string why)
@@ -452,9 +593,9 @@ internal static class SkydiveReliabilityChecks
             if (seed % 4 < 2)
             {
                 world.Mute = false;
-                await Press(GeuttunDeckSkydive.Started, 1, 4000, "it listens again");
+                await Press(GeuttunDeckSkydive.Started, 1, 6500, "it listens again");
                 world.CloseByHand(world.WorkUntil = world.Now);
-                world.Spend(1000);
+                world.Watch(1600);
                 world.DeafOpens = 1;
                 await Press(GeuttunDeckSkydive.Started, 2, 10_000, "one failure later on");
             }
@@ -488,6 +629,7 @@ internal static class SkydiveReliabilityChecks
             if (!ordinary) world.Unreadable = world.Chance() * .6;
             // After a launch there may be no time left for another round.
             if (world.Resident && world.Next(0, 3) == 0) world.DeafOpens = 1;
+            if (world.Resident && world.Next(0, 2) == 0) Keeps(world, world.Next(1, 3));
             bool quick = world.Quick;
             long began = world.Now;
             var result = await world.Press(world.Peek(), world.Controller(limits: GeuttunDeckSkydive.DeviceKey));
@@ -533,7 +675,8 @@ internal static class SkydiveReliabilityChecks
                 world.TaskOverlay = world.Next(0, 2) == 0;
                 if (world.Next(0, 2) == 0) Editor(world);
                 if (world.Next(0, 3) == 0) world.Early = Early(world);
-                if (live) world.Typed = world.Next(0, 3) == 0;
+                if (world.Resident && world.Next(0, 3) == 0) Keeps(world, world.Next(1, 3));
+                if (live) (world.Typed, world.PanelStays) = (world.Next(0, 3) == 0, world.Editor && world.Next(0, 2) == 0);
                 else if (world.DeafOpens == 0 && world.Next(0, 6) == 0) world.DropOpens = 1; // a press opens the app twice at most
                 if (!live && world.Now < world.LeftUntil)
                 {
@@ -543,14 +686,15 @@ internal static class SkydiveReliabilityChecks
                     world.FrameLasts = 20_000;
                     world.LeftUntil = world.Now + 20_000;
                     if (world.Resident) world.Finished(barStays: shown);
-                    world.Spend(Math.Max(world.Fades, ago));
+                    world.Watch(Math.Max(world.KeepsMic > 0 ? 1600 : world.Fades, ago));
                 }
                 bool rough = world.Next(0, 4) == 0;
                 if (rough)
                 {
                     world.Unreadable = world.Chance() * .6;
                     world.Mute = world.Next(0, 6) == 0;
-                    world.Typing = world.Next(0, 6) == 0;
+                    // Text needs a field, and next to a microphone that is on only the field tells it from a session.
+                    world.Typing = world.Next(0, 6) == 0 && (world.KeepsMic == 0 || world.Editor);
                     world.Covered = world.Next(0, 6) == 0;
                     world.AwayIgnored = world.Next(0, 6) == 0;
                     world.EndsWithBar = world.Next(0, 6) == 0;
@@ -576,7 +720,7 @@ internal static class SkydiveReliabilityChecks
                 Once(world, trace, quick);
                 Check(took < 47_000, $"{trace}: the key was blocked for {took} ms.");
                 if (live) Check(world.Launches + world.Aways + world.Opens == 0 && (!ok || !world.Working), $"{trace}: a stop started something or claimed too much.");
-                else Check(world.Stops + world.Escapes == 0 && (!ok || world.Working), $"{trace}: a start stopped something or claimed too much.");
+                else Check(world.Stops + world.Escapes == 0 && (!ok || world.Working || world.Foreseen), $"{trace}: a start stopped something or claimed too much.");
                 Check(line != null && ok == (line.Contains(" ok ") || line.Contains(" already ")), $"{trace}: the record does not match.");
                 // Everything a normal day brings: any state of the app, stale faces, an app that needs up to 12 seconds
                 // to come up. One press has to be enough every time.

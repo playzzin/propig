@@ -10,8 +10,11 @@ internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 
     nint Bar = 0, bool TaskDuringCapture = false)
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
+    // Its bar or the window of a task is on the screen. Without them, all that is left of a session is its microphone.
+    internal bool Visible => Bar != 0 || State == SkydiveState.Task || TaskDuringCapture;
     // Overlay identity is used for the stop guard and the voice bridge protocol.
-    // The deck renders State directly so active capture is never hidden.
+    // The deck renders State directly, so a session that listens never looks like mere work. SkydiveRest has left out
+    // a microphone that is on without a session.
     internal SkydiveState DisplayState => TaskDuringCapture && State == SkydiveState.Listening
         ? SkydiveState.Task : State;
 
@@ -230,7 +233,7 @@ internal partial class WindowsLaunchMonitor
     internal static SkydiveWindow ReadSkydive()
     {
         var host = SkydiveHost();
-        return Rest.Read(host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId)));
+        return Rest.Read(host, host.ProcessId == 0 ? null : GeuttunDeckAudio.Capturing(host.ProcessId));
     }
 
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]

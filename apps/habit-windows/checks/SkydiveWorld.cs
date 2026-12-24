@@ -11,7 +11,7 @@ internal sealed class SkydiveWorld(int seed)
     internal uint Pid = 32;
     private readonly Random random = new(seed);
     private readonly object gate = new();
-    private long now = 100_000;
+    private long now = 100_000, began = 100_000;
 
     // The app. Times are moments on the virtual clock.
     internal bool Resident = true;
@@ -26,7 +26,11 @@ internal sealed class SkydiveWorld(int seed)
     internal bool Editor;                      // the bar shows its text field, and the window of a task with it
     internal SkydiveView? Early;               // the window of a task is there before the app listens, and this with it
     internal bool Typed;                       // the work was asked for in writing, the microphone stays off
-    internal bool PanelStays;                  // nothing but the icon in the bar shows that work
+    internal bool FieldStays;                  // nothing but the icon in the bar shows that work
+    internal bool PanelStays;                  // a session with the text field on: the panel stays without the field
+    internal int KeepsMic;                     // its microphone stays on after a session: 1 while the bar is there, 2 for good
+    internal bool Heard;                       // that session was before
+    internal int MicLag;                       // until the microphone is off, once the bar has gone
     internal int Fades, FrameLasts;            // until the bar is drawn completely, the panel first, and until the frame has gone
     internal long MovesUntil;                  // the bar follows the pointer to another screen and is not complete there
     internal bool ShowsStart;                  // the microphone does not look idle while the app is about to listen
@@ -59,21 +63,39 @@ internal sealed class SkydiveWorld(int seed)
     internal int Sent => Launches + Aways + Opens + Stops + Escapes;
     internal bool Quick => !Mute && DeafOpens + DropOpens == 0 && (ShowsStart || Early != null || HearsIn < 2900); // one opening has to be enough
     private bool Comes => WorkFrom != long.MaxValue && Now < WorkFrom;
-    private bool MicIdle => Shown && Now >= Math.Max(MovesUntil, DrawnFrom + Fades) && !Working && !Typing && !Covered && !(ShowsStart && Comes) &&
-        !(Now >= HandFrom && Now < HandUntil + WindowsLaunchMonitor.ReachingHand.Pause);
+    // The app is about to listen, and with a microphone that is always on that looks exactly like listening. If it lets
+    // go of it at once, nobody can tell either: behind a busy deck an answer is up to half a second older than its reading.
+    internal bool Foreseen => WorkFrom != long.MaxValue && Now < (Session ? WorkFrom : WorkUntil + 500) &&
+        Shown && KeepsMic == 2 && Heard && (ShowsStart || Early != null);
+    // null: something lies over the microphone.
+    private bool? Icon => Covered ? null : Shown && Now >= Math.Max(MovesUntil, DrawnFrom + Fades) && !Working && !Typing && !(ShowsStart && Comes);
+    private bool MicIdle => Icon == true && !(Now >= HandFrom && Now < HandUntil + WindowsLaunchMonitor.ReachingHand.Pause);
 
-    // What the app draws. A session has no input panel. It is back soon after the end.
-    private long DrawnFrom => WorkUntil <= Now ? WorkUntil : BarAt;
-    private SkydiveView View => Working && !PanelStays ? SkydiveView.None
+    // What the app draws. A session has no input panel, or no text field on it. Both are back soon after the end.
+    private long DrawnFrom => WorkUntil <= Now && Session ? WorkUntil : BarAt;
+    private bool Session => WorkUntil - WorkFrom > 200; // and not only a microphone that went off again at once
+    private SkydiveView View => Working && !PanelStays && !FieldStays ? SkydiveView.None
         : Comes && Early is { } early ? early
         : Now < Math.Max(MovesUntil, DrawnFrom + Fades * 3 / 10) ? SkydiveView.None
-        : Editor && Now >= DrawnFrom + Fades ? SkydiveView.Field : SkydiveView.Panel;
+        : Editor && !(Working && PanelStays) && Now >= DrawnFrom + Fades ? SkydiveView.Field : SkydiveView.Panel;
 
     // One reader for the key and its face, like in the deck.
     private SkydiveRest? rest;
-    internal SkydiveWindow Peek() => (rest ??= new(_ => View, () => Now)).Read(Windows());
+    internal SkydiveWindow Peek()
+    {
+        var (windows, capture) = Windows();
+        return (rest ??= new(_ => View, _ => Icon, () => Now)).Read(windows, capture);
+    }
 
-    private SkydiveWindow Windows()
+    // The deck and the hardware keys read the state all the time, not only during a press.
+    internal void Watch(int milliseconds)
+    {
+        for (long until = Now + milliseconds; Now < until; Peek()) Spend((int)Math.Min(500, until - Now));
+        began = Now;
+    }
+    internal long Took => Now - began;         // since the scene was set
+
+    private (SkydiveWindow, bool) Windows()
     {
         bool entry = Resident && Now >= entryAt;
         var idle = new SkydiveWindow(SkydiveState.Closed, 0, entry ? Pid : 0, entry ? Entry : 0);
@@ -83,7 +105,9 @@ internal sealed class SkydiveWorld(int seed)
         if (works) state = state with { ProcessId = Pid, Taskbar = Entry };
         if (works && TaskOverlay) state = state.WithTaskOverlay(140 + Next(0, 6), Pid);
         else if (works && Typed || Shown && (Editor || Comes && Early != null)) state = state.WithTaskOverlay(90, Pid);
-        return state.ProcessId == 0 ? state : state.WithCapture(works && !Typed && (!TaskOverlay || Next(0, 2) == 0));
+        bool on = works && !Typed && (!TaskOverlay || Next(0, 2) == 0);
+        Heard = Resident && (on && Session || Heard && (works || KeepsMic == 2 || KeepsMic == 1 && (Shown || Now < goneAt + MicLag)));
+        return (state, on || KeepsMic > 0 && Heard);
     }
 
     internal SkydiveWindow Read()
@@ -97,7 +121,8 @@ internal sealed class SkydiveWorld(int seed)
     internal bool? Activate(SkydiveWindow expected)
     {
         Spend(Next(4, 20));
-        if (!expected.SameStopTarget(Peek()) || expected.State == SkydiveState.Open && View == SkydiveView.None) return false;
+        if (!expected.SameStopTarget(Peek()) || expected.State == SkydiveState.Open && View == SkydiveView.None ||
+            expected.State != SkydiveState.Closed && expected.Bar == 0) return false;
         if (Now - 60 > HiddenAt && !expected.Working) Harm.Add("a command after the deck was hidden");
         if (Working)
         {

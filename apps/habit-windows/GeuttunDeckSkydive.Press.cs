@@ -37,10 +37,11 @@ internal sealed partial class GeuttunDeckSkydive
     // from the request to put the bar away to the one that opens the app. Open: from an opening request to the
     // bar. Confirm: from the bar to real capture. The app was seen to show its windows for 8 seconds before it
     // listened. Heard: it has to keep the microphone for so long, because it once let go of it after 77 ms. Brief:
-    // nobody can have stopped it sooner. Total: a start never waits longer, whatever stage it is in.
+    // nobody can have stopped it sooner. Obeys: from the request to stop to the gesture that is tried after it. The
+    // bar needs up to a second to look idle again. Total: a start never waits longer, whatever stage it is in.
     internal sealed record PressLimits(int Unreadable = 2500, int Ended = 1000, int Rested = 1200, int Covered = 4000,
         int Settled = 1500, int Deaf = 3000, int Away = 6000, int Open = 15000, int Confirm = 10000, int Heard = 250,
-        int Brief = 1000, int Stop = 8000, int Total = 45000);
+        int Brief = 1000, int Obeys = 2000, int Stop = 8000, int Total = 45000);
     // The hardware keys drop their helper, and with it the press, after 18 seconds without an answer.
     internal static readonly PressLimits DeviceKey = new(Open: 12500, Total: 16500);
 
@@ -367,6 +368,8 @@ internal sealed partial class GeuttunDeckSkydive
                         : "✓ Skydive 작업을 종료했어요.";
                 }
             }
+            // Nothing of a session is on the screen, only the microphone is on. It is over, or back in a moment.
+            else if (!seen.Visible) { }
             else if (before.Working && askedAt == null)
             {
                 // Stopping is safe and was asked for on a verified face: a busy deck does not hold it back.
@@ -376,11 +379,11 @@ internal sealed partial class GeuttunDeckSkydive
                 {
                     // The taskbar command is a toggle, so it is never repeated. If it was refused there is
                     // nothing to wait for either.
-                    askedAt = delivered == false ? Now() - 650 : Now();
+                    askedAt = delivered == false ? Now() - Limits.Obeys : Now();
                 }
                 seen = default;
             }
-            else if (before.Working && press.Escapes < 2 && now - askedAt >= (press.Escapes == 0 ? 650 : 1500) &&
+            else if (before.Working && press.Escapes < 2 && now - askedAt >= Limits.Obeys &&
                 press.Ask() == true && Escape())
             {
                 // The documented stop-only gesture, Esc twice within a second outside the input bar.
