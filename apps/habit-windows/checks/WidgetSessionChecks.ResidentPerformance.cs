@@ -97,7 +97,7 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         var hasSeparateCalendarAndDock = WidgetEntry.All.Any(entry => entry.Id == "dock");
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
-            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "geuttun-xl" }
+            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "geuttun-xl" }
                 .Where(id => hasSeparateCalendarAndDock || id is not ("dock" or "calendar"))
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
@@ -188,7 +188,7 @@ internal static partial class WidgetSessionChecks
                                     {
                                         "memo" or "memo-workspace" => "!!document.querySelector('[data-memo-heading]') && !!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='새 메모'&&!b.disabled)",
                                         "todo" or "todo-planner" => "!!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')",
-                                        "calendar" or "market" => "!!document.querySelector('[data-resident-fixture]')",
+                                        "calendar" => "!!document.querySelector('[data-resident-fixture]')",
                                         "habit-daily" => "window.residentWorkspaceReady === true",
                                         _ when id != null && noteIds.Contains(id) => "!!document.querySelector('textarea[data-memo-editor]')",
                                         _ => null
@@ -196,7 +196,7 @@ internal static partial class WidgetSessionChecks
                                     if (condition == null || await core.ExecuteScriptAsync(condition).WaitAsync(TimeSpan.FromSeconds(3)) != "true")
                                         continue;
                                 }
-                                else if ((id is "memo" or "memo-workspace" or "market" || id != null && noteIds.Contains(id)) &&
+                                else if ((id is "memo" or "memo-workspace" || id != null && noteIds.Contains(id)) &&
                                     nativeContent?.GetType().GetProperty("IsReady",
                                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(nativeContent) is not true)
                                     continue;
@@ -297,13 +297,11 @@ internal static partial class WidgetSessionChecks
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
-            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "증시·코인" or "습관 트래커" } window) return;
+            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "습관 트래커" } window) return;
             var uri = window.SurfaceName switch
             {
                 "달력" => FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=calendar",
-                "습관 트래커" => FirebaseHabits.WebOrigin + "/propig/desktop/menu?widget=habit-daily",
-                "증시·코인" => "https://m.stock.naver.com/domestic/home/capitalization/total?domesticStockExchange=KRX",
-                _ => FirebaseHabits.WebOrigin + "/propig/desktop/market",
+                _ => FirebaseHabits.WebOrigin + "/propig/desktop/menu?widget=habit-daily",
             };
             view.CoreWebView2InitializationCompleted += (_, initialization) =>
             {

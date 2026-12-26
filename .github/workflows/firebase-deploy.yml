@@ -108,14 +108,14 @@ jobs:
           printf "%s" "$FIREBASE_SERVICE_ACCOUNT" > "$credentials"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$credentials" >> "$GITHUB_ENV"
 
-      - name: Deploy desktop login and account market functions
+      - name: Deploy desktop login functions
         run: |
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --only functions:createHabitDesktopLogin,functions:redeemHabitDesktopLogin,functions:createHabitDesktopWorkspaceSession,functions:accountMarket \
+            --only functions:createHabitDesktopLogin,functions:redeemHabitDesktopLogin,functions:createHabitDesktopWorkspaceSession \
             --non-interactive
 
-      - name: Verify desktop login and account market functions
+      - name: Verify desktop login functions
         run: |
           origin="https://asia-northeast3-${FIREBASE_PROJECT_ID}.cloudfunctions.net"
           response="$RUNNER_TEMP/habit-login-response.json"
@@ -135,7 +135,6 @@ jobs:
           check_callable createHabitDesktopLogin 401 UNAUTHENTICATED
           check_callable redeemHabitDesktopLogin 403 PERMISSION_DENIED
           check_callable createHabitDesktopWorkspaceSession 401 UNAUTHENTICATED
-          check_callable accountMarket 401 UNAUTHENTICATED
 
       # 그뚠앱 widget refresh push (docs/geuttun-widget-push.md). Firestore triggers on the pppp database (data and
       # control-tower change requests) and a one-minute schedule in asia-northeast3. Needs the Firestore rules for pushTargets deployed first and the
@@ -144,7 +143,7 @@ jobs:
         run: |
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush \
+            --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush \
             --non-interactive
 
       # Account deletion (docs/account-deletion.md, release checklist A7). The callable deletes or anonymizes the

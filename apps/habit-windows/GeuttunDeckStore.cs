@@ -71,7 +71,7 @@ internal sealed partial class GeuttunDeckStore
         .Where(entry => entry == WidgetEntry.QuickLauncher).ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
     internal static IReadOnlyDictionary<string, string> KnownWidgetTargets { get; } = WidgetEntry.All
         .Where(entry => entry.Id is "system" or "clock" or "usage" or "calculator" or "memo-workspace" or
-            "todo-planner" or "market" or "habit-daily" or "bookmarks" or "sticky-notes" or "quick-launcher")
+            "todo-planner" or "habit-daily" or "bookmarks" or "sticky-notes" or "quick-launcher")
         .ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
 
     private const string Changed = "페이지나 키가 변경되었습니다. 현재 배치에서 다시 선택해 주세요.";
@@ -221,7 +221,10 @@ internal sealed partial class GeuttunDeckStore
 
     private bool ValidActionForStorage(string action, string target, bool stored) =>
         (stored || action != "widget" || catalog.Includes(WidgetEntry.ById(target))) &&
-        (ValidAction(action, target) || stored && action == "hotkey" && GeuttunDeckHotkey.WasLockShortcut(target));
+        // Do not discard the entire saved deck when one key points to a discontinued widget.
+        (ValidAction(action, target) || stored && (
+            action == "widget" && target == WidgetEntry.RetiredMarketId ||
+            action == "hotkey" && GeuttunDeckHotkey.WasLockShortcut(target)));
 
     private bool ValidStep(GeuttunDeckStep? step, bool delay, bool stored) => step is { Action: not null, Target: not null } &&
         GeuttunDeckKeyLogic.StepAction(step.Action) && ValidActionForStorage(step.Action, step.Target, stored) &&

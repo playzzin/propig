@@ -144,7 +144,7 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl', 'market']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl']);
   assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'geuttun-xl']);
   for (const deck of contract.geuttunDecks) {
     assert.equal(contract.findGeuttunDeck(deck.legacyId)?.id, deck.id);
@@ -487,8 +487,8 @@ async function checkDashboardBrands() {
     ['Windows browser app', { standalone: true }, '그뚠웹'],
     ['Windows dashboard', { bridge: true, search: '?windows=dashboard' }, '그뚠뎃'],
     ['dashboard URL in a browser', { search: '?windows=dashboard' }, '그뚠웹'],
-    ['Windows market widget', { bridge: true, path: '/propig/desktop/market' }, '그뚠뎃'],
-    ['market widget URL in a browser', { path: '/propig/desktop/market' }, '그뚠웹'],
+    ['Windows PC widget', { bridge: true, path: '/propig/desktop/pc-widgets' }, '그뚠뎃'],
+    ['PC widget URL in a browser', { path: '/propig/desktop/pc-widgets' }, '그뚠웹'],
     ['Windows menu widget', { bridge: true, path: '/propig/desktop/menu', search: '?widget=calculator' }, '그뚠뎃'],
     ['menu widget URL in a browser', { path: '/propig/desktop/menu', search: '?widget=calculator' }, '그뚠웹'],
   ];
@@ -504,7 +504,7 @@ async function checkDashboardBrands() {
       const brand = load('../_lib/dashboardBrand.ts', { '@/lib/desktopWorkspaceRoute': desktop, './mobileDashboardWidget': mobile });
       assert.equal(brand.getDashboardBrand(), expected, name);
       if (env.standalone || env.appleStandalone) assert.equal(mobile.getDashboardPlatform(), 'web', 'PWA naming preserves web capabilities');
-      if (name === 'Windows market widget') {
+      if (name === 'Windows PC widget') {
         const Header = () => element('h1', null, brand.useDashboardBrand());
         assert.match(renderToString(element(Header)), /그뚠웹/);
         let header;
@@ -691,356 +691,11 @@ async function checkPanels(sample) {
   assert.equal(timers.size, 0, 'widget timers stop on unmount');
 }
 
-function marketFixture(auth, host) {
-  const saved = new Map();
-  const linked = new Set();
-  const changes = new EventTarget();
-  const requests = [];
-  const storageCalls = [];
-  const data = load('../../../../functions/src/shared/koreanMarket.ts');
-  const bars = [{ date: '2024-02-29', close: 1234.5, open: 1200, high: 1300, low: 1190, change: 1.2 }];
-  const provider = { async prices() { return bars; } };
-  const connection = {
-    ...load('../market/marketConnection.ts', { './marketData': data }),
-    async readMarketConnection(scope) { storageCalls.push('read'); return saved.get(scope) ?? null; },
-    async saveMarketConnection(scope, key) {
-      storageCalls.push('save'); saved.set(scope, key); changes.dispatchEvent(new Event(scope)); return true;
-    },
-    async forgetMarketConnection(scope) {
-      storageCalls.push('forget'); saved.delete(scope); changes.dispatchEvent(new Event(scope));
-    },
-    subscribeMarketConnection(scope, read) {
-      storageCalls.push('subscribe'); changes.addEventListener(scope, read);
-      return () => changes.removeEventListener(scope, read);
-    },
-  };
-  // The 관심 종목 widget hook with the Android bridge recorded: what it would hand the home widget.
-  const published = [];
-  const mobileSnapshot = load('../_lib/mobileMarketSnapshot.ts');
-  const preferences = { instrument: data.indices[0], months: 3, mode: 'line', revision: 4, ready: true };
-  const mobileMarket = load('../_lib/mobileMarketWidget.ts', {
-    '../market/marketData': data,
-    './mobileMarketSnapshot': mobileSnapshot,
-    './mobileDashboardWidget': {
-      getDashboardPlatform: () => window.__geuttunNativeMarket ? 'windows' : 'android',
-      async publishMobileMarket(uid, payload) { published.push({ uid, payload: JSON.parse(JSON.stringify(payload)) }); },
-    },
-  });
-  const Market = load('../market/MarketDashboard.tsx', {
-    '@/app/propig/_lib/mobileMarketWidget': mobileMarket,
-    '@/lib/desktopWorkspaceRoute': host,
-    '@/contexts/AuthContext': { useAuth: () => auth },
-    '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => preferences },
-    './accountMarketClient': {
-      watchAccountMarket(uid, handler) {
-        const notify = () => handler(linked.has(uid));
-        changes.addEventListener('account:' + uid, notify);
-        notify();
-        return () => changes.removeEventListener('account:' + uid, notify);
-      },
-      async connectAccountMarket(uid) { linked.add(uid); changes.dispatchEvent(new Event('account:' + uid)); },
-      async disconnectAccountMarket(uid) { linked.delete(uid); changes.dispatchEvent(new Event('account:' + uid)); },
-      async loadAccountPrices(uid, instrument) {
-        assert(linked.has(uid));
-        requests.push({ uid, code: instrument.code });
-        return provider.prices(instrument);
-      },
-    },
-    './MarketChart': load('../market/MarketChart.tsx'),
-    './marketData': data, './marketConnection': connection,
-    './windowsMarketSnapshot': load('../market/windowsMarketSnapshot.ts', {
-      '@/app/propig/_lib/mobileMarketSnapshot': mobileSnapshot,
-      './marketData': data,
-    }),
-    './marketClient': {
-      async loadPrices(key, instrument) {
-        requests.push({ key, code: instrument.code });
-        return provider.prices(instrument);
-      },
-    },
-  }).default;
-  return { Market, connection, requests, storageCalls, linked, published, preferences, provider };
-}
-
-async function checkMarketReconnect() {
-  const auth = { currentUser: null, loading: true };
-  const host = { isWindowsDashboard: false, isWindowsMenuWidget: false };
-  const { Market, connection, requests, storageCalls, linked, published, preferences, provider } = marketFixture(auth, host);
-  const accountKey = 'fixture-first-account', secondKey = 'fixture-second-account', guestKey = 'fixture-guest-market';
-  let view, compact = false;
-  const render = () => element(Market, { compact });
-  const inputs = type => view.root.findAllByProps({ type }).filter(node => node.type === 'input');
-  async function reopen() {
-    if (view) await act(async () => view.unmount());
-    await act(async () => { view = create(render()); });
-  }
-  async function selectUser(uid) {
-    auth.currentUser = uid === null ? null : { uid };
-    auth.loading = false;
-    await act(async () => view.update(render()));
-  }
-  function expectPrompt() {
-    assert.equal(inputs('password').length, 1, 'a disconnected profile asks for its own key');
-    assert.equal(inputs('password')[0].props.value, '');
-    assert.equal(view.root.findAllByType('polyline').length, 0, 'previous prices are hidden');
-  }
-  async function connect(key, remember) {
-    if (remember !== undefined) {
-      const choice = inputs('checkbox')[0];
-      assert(choice, 'the profile offers the remember option');
-      if (choice.props.checked !== remember) await act(async () => choice.props.onChange({ target: { checked: remember } }));
-    }
-    await act(async () => inputs('password')[0].props.onChange({ target: { value: key } }));
-    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
-  }
-  function expectQuotes(key, since) {
-    const batch = requests.slice(since);
-    assert.deepEqual(batch.map(item => item.code).sort(), ['KOSDAQ', 'KOSPI']);
-    assert(batch.every(item => item.key === key), 'both requests use only the active profile key');
-    assert(view.root.findAllByType('polyline').length > 0, 'the quote history is charted');
-    assert(!renderedText(view.root).includes(key), 'the key is absent from visible text');
-  }
-  async function expectReconnection(key) {
-    const start = requests.length;
-    await reopen();
-    expectQuotes(key, start);
-  }
-  await reopen();
-  try {
-    assert.equal(inputs('password').length, 0, 'auth resolution cannot expose guest or account credentials');
-    assert.equal(storageCalls.length, 0);
-    await selectUser('first');
-    expectPrompt();
-    assert.equal(inputs('checkbox')[0]?.props.checked, true);
-    await connect(accountKey, true);
-    assert.equal(linked.size, 0, 'remembering on a device cannot share its credential');
-    expectQuotes(accountKey, 0);
-    await expectReconnection(accountKey);
-
-    let start = requests.length;
-    await selectUser('second');
-    expectPrompt();
-    assert.equal(requests.length, start, 'switching to a new UID cannot query with the previous UID key');
-    await connect(secondKey, true);
-    expectQuotes(secondKey, start);
-    start = requests.length;
-    await selectUser(null);
-    expectPrompt();
-    assert.equal(requests.length, start, 'a guest cannot inherit the signed-in connection');
-    await connect(guestKey, true);
-    expectQuotes(guestKey, start);
-    await expectReconnection(guestKey);
-
-    start = requests.length;
-    await selectUser('first');
-    expectQuotes(accountKey, start);
-    const edit = view.root.findAllByType('button').find(button => renderedText(button) === '인증키 변경');
-    await act(async () => edit.props.onClick());
-    expectPrompt();
-    start = requests.length;
-    await connect('fixture-replaced-key', true);
-    expectQuotes('fixture-replaced-key', start);
-    await expectReconnection('fixture-replaced-key');
-    const forget = view.root.findAllByType('button').find(button => renderedText(button) === '인증키 지우기');
-    await act(async () => forget.props.onClick());
-    expectPrompt();
-    start = requests.length;
-    await reopen();
-    expectPrompt();
-    assert.equal(requests.length, start, 'forgetting the key survives a fresh mount');
-    await selectUser('second');
-    expectQuotes(secondKey, start);
-    start = requests.length;
-    await selectUser(null);
-    expectQuotes(guestKey, start);
-
-    const read = connection.readMarketConnection;
-    let finishRead;
-    connection.readMarketConnection = scope => scope === connection.marketConnectionScope('delayed')
-      ? new Promise(resolve => { finishRead = resolve; }) : read(scope);
-    await selectUser('delayed');
-    assert.equal(view.root.findAllByType('polyline').length, 0, 'a pending account lookup hides the previous chart');
-    start = requests.length;
-    await selectUser('second');
-    expectQuotes(secondKey, start);
-    start = requests.length;
-    await act(async () => finishRead('fixture-obsolete-key'));
-    assert.equal(requests.length, start, 'a late storage reply from a previous account cannot issue a price request');
-    connection.readMarketConnection = read;
-
-    await selectUser('temporary');
-    start = requests.length;
-    await connect('fixture-session-only', false);
-    expectQuotes('fixture-session-only', start);
-    await reopen();
-    expectPrompt();
-
-    const save = connection.saveMarketConnection;
-    const denied = async () => { throw new Error('Storage access denied'); };
-    connection.readMarketConnection = denied;
-    connection.saveMarketConnection = denied;
-    await selectUser('blocked');
-    expectPrompt();
-    assert.match(renderedText(view.root), /저장된 연결을 확인할 수 없습니다/);
-    start = requests.length;
-    await connect('fixture-blocked-storage', true);
-    expectQuotes('fixture-blocked-storage', start);
-    assert.match(renderedText(view.root), /(?:현재|이번|이) (?:창|화면|세션)|저장할 수 없/);
-    await reopen();
-    expectPrompt();
-    connection.readMarketConnection = read;
-    connection.saveMarketConnection = save;
-
-    compact = true;
-    window.chrome = { webview: { postMessage() { throw new Error('the public market widget has no native message bridge'); } } };
-    window.location.pathname = '/propig/desktop/market';
-    const beforeLegacy = storageCalls.length;
-    await reopen();
-    expectPrompt();
-    assert.equal(inputs('checkbox').length, 1, 'signed-in legacy profile only offers explicit account sharing');
-    assert.equal(inputs('checkbox')[0].props.checked, false);
-    assert.match(renderedText(view.root), /그뚠뎃을 업데이트/);
-    start = requests.length;
-    await connect('fixture-legacy-window');
-    expectQuotes('fixture-legacy-window', start);
-    await reopen();
-    expectPrompt();
-    assert.equal(storageCalls.length, beforeLegacy, 'an older InPrivate widget never tries to remember its session');
-
-    window.__geuttunMarketProfile = 'persistent';
-    await reopen();
-    assert.match(renderedText(view.root), /이 기기에서 자동 연결/, 'the native account profile preserves its former local slot');
-    await act(async () => view.root.findAllByType('button').find(b => renderedText(b) === '인증키 변경').props.onClick());
-    start = requests.length;
-    await connect('fixture-windows-profile', true);
-    expectQuotes('fixture-windows-profile', start);
-    await expectReconnection('fixture-windows-profile');
-
-    const button = label => view.root.findAllByType('button').find(b => renderedText(b) === label);
-    await act(async () => button('계정에 연결').props.onClick());
-    assert.equal(inputs('checkbox')[0].props.checked, false);
-    assert.equal(button('계정에 연결').props.disabled, true);
-    assert.equal(linked.size, 0);
-    await act(async () => inputs('checkbox')[0].props.onChange({target:{checked:true}}));
-    start = requests.length;
-    await act(async () => view.root.findByType('form').props.onSubmit({preventDefault(){}}));
-    assert(linked.has('blocked'));
-    assert(requests.slice(start).every(req => req.uid === 'blocked' && !('key' in req)));
-    assert.match(renderedText(view.root), /이 계정으로 자동 연결/);
-    await reopen();
-    assert.match(renderedText(view.root), /이 계정으로 자동 연결/);
-    await act(async () => button('계정 연결 해제').props.onClick());
-    assert.equal(linked.size, 0);
-    assert.match(renderedText(view.root), /이 기기에서 자동 연결/);
-
-    const snapshots = [];
-    const requestId = '92e9c1fa-750b-42ab-bf3c-5461fe727b20';
-    const bridge = new EventTarget();
-    bridge.postMessage = message => snapshots.push(structuredClone(message));
-    window.chrome = { webview: bridge };
-    window.top = window;
-    window.__geuttunNativeMarket = { id: requestId, snapshotOnly: true };
-    await reopen();
-    assert.equal(view.toJSON(), null, 'the one-shot quote reader mounts no chart or key editor');
-    assert.equal(snapshots.length, 1, 'the one-shot reader publishes after its quote requests settle');
-    const [{ type, version, id, snapshot }] = snapshots;
-    assert.deepEqual([type, version, id], ['market-snapshot', 1, requestId]);
-    assert.deepEqual(Object.keys(snapshot).sort(), ['listRevision', 'quotes', 'status', 'watchlist']);
-    assert.equal(snapshot.listRevision, 4);
-    assert.equal(snapshot.status, 'ready');
-    assert.deepEqual(snapshot.quotes.map(quote => quote.code), ['KOSPI', 'KOSDAQ']);
-    assert(snapshot.quotes.every(quote => Number.isSafeInteger(quote.quotedAt) && quote.close === 1234.5));
-    assert.deepEqual(Object.keys(snapshot.quotes[0]).sort(), ['change', 'close', 'code', 'date', 'quotedAt']);
-    assert(!JSON.stringify(snapshots).includes('fixture-windows-profile'), 'the Windows bridge carries no saved key');
-    window.__geuttunNativeMarket = { id: requestId, snapshotOnly: false };
-    await reopen();
-    assert(button('새로고침'), 'the full native detail document keeps the usual market controls');
-    start = requests.length;
-    const command = id => bridge.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'market-command', version: 1, id, action: 'refresh' },
-    }));
-    await act(async () => command('11111111-1111-4111-a111-111111111111'));
-    assert.equal(requests.length, start, 'an old market round cannot trigger a lookup');
-    await act(async () => command(requestId));
-    expectQuotes('fixture-windows-profile', start);
-    preferences.ready = false;
-    snapshots.length = 0;
-    const existingTimers = new Set(timers.keys());
-    await act(async () => view.update(render()));
-    assert.equal(snapshots.length, 0, 'the cached account list gets a grace period for server confirmation');
-    await act(async () => {
-      for (const [timer, callback] of timers) if (!existingTimers.has(timer)) callback();
-    });
-    assert.equal(snapshots.at(-1)?.snapshot.listRevision, -1, 'a cached account list is unconfirmed');
-    preferences.ready = true;
-    await act(async () => view.update(render()));
-    assert.equal(snapshots.at(-1)?.snapshot.listRevision, 4, 'the server-confirmed list carries its stored revision');
-    assert.deepEqual(snapshots.at(-1).snapshot.quotes, snapshots.at(-2).snapshot.quotes,
-      'confirming the list does not make already received prices newer');
-    const pendingQuotes = new Map();
-    const regularPrices = provider.prices;
-    provider.prices = instrument => instrument.kind === 'stock'
-      ? new Promise(resolve => pendingQuotes.set(instrument.code, resolve))
-      : regularPrices(instrument);
-    async function serverSelect(code) {
-      preferences.instrument = { kind: 'stock', code, name: code, market: 'KOSPI', isin: null };
-      await act(async () => view.update(render()));
-      assert(pendingQuotes.has(code));
-    }
-    preferences.revision = 65;
-    await serverSelect('035420');
-    await serverSelect('000660');
-    const bar = close => ({ date: '2024-02-29', close, change: 1.2 });
-    await act(async () => pendingQuotes.get('000660')([bar(12345)]));
-    const last = snapshots.at(-1).snapshot;
-    assert.equal(last.listRevision, 65);
-    assert.equal(last.watchlist[0].code, '000660');
-    assert(last.quotes.some(quote => quote.code === '000660' && quote.close === 12345));
-    start = snapshots.length;
-    await act(async () => pendingQuotes.get('035420')([bar(98765)]));
-    assert.equal(snapshots.length, start, 'a late quote for a previously confirmed selection cannot republish its list');
-    provider.prices = regularPrices;
-    preferences.instrument = { kind: 'index', code: 'KOSPI', name: '코스피' };
-    preferences.revision = 4;
-    delete window.__geuttunNativeMarket;
-    delete window.top;
-
-    host.isWindowsMenuWidget = true;
-    window.location.pathname = '/propig/desktop/menu';
-    const beforeDashboardWidget = storageCalls.length;
-    await reopen();
-    expectPrompt();
-    assert.equal(inputs('checkbox').length, 1);
-    assert.equal(inputs('checkbox')[0].props.checked, false, 'account sharing in a detached dashboard requires consent');
-    assert.equal(storageCalls.length, beforeDashboardWidget, 'a detached InPrivate dashboard never reads a permanent device key');
-
-    // 관심 종목 widget: signed-in sessions hand over received quotes only, never a key, and guests nothing.
-    assert(published.length > 0, 'a signed-in Android dashboard publishes the widget snapshot');
-    assert(published.every(entry => entry.uid !== null), 'a guest session publishes nothing');
-    const handed = JSON.stringify(published.map(entry => entry.payload));
-    for (const key of [accountKey, secondKey, guestKey]) assert(!handed.includes(key), 'no service key reaches the widget');
-    for (const entry of published) {
-      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'listRevision', 'quotedAt', 'quotes', 'watchlist']);
-      assert.deepEqual(entry.payload.watchlist.map(item => item.code), ['KOSPI', 'KOSDAQ']);
-      assert.equal(entry.payload.listRevision, 4, 'the server-confirmed list revision orders the widget list');
-    }
-    assert(published.some(entry => entry.payload.quotes.some(quote => quote.code === 'KOSPI' && quote.close === 1234.5)));
-  } finally {
-    await act(async () => view.unmount());
-    delete window.chrome;
-    delete window.__geuttunMarketProfile;
-    delete window.__geuttunNativeMarket;
-    delete window.top;
-    window.location.pathname = '/propig';
-  }
-}
-
 async function checkAccountAndBridge() {
   const accounts = [];
   const messages = [];
   const host = { isWindowsDashboard: false };
   const auth = { currentUser: { uid: 'account-a' }, loading: false };
-  const { Market: market } = marketFixture(auth, host);
   const firestore = {
     collection: (_db, ...segments) => segments.join('/'),
     limit: size => size,
@@ -1053,7 +708,6 @@ async function checkAccountAndBridge() {
     },
   };
   const Board = load('PcWidgetBoard.tsx', {
-    'next/dynamic': () => market,
     '@/lib/desktopWorkspaceRoute': host,
     'firebase/firestore': firestore, '@/firebase/config': { db: {} },
     '@/contexts/AuthContext': { useAuth: () => auth },
@@ -1197,7 +851,7 @@ async function checkAccountAndBridge() {
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
         assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
-        if (id !== 'market') assert.equal(renderedText(launchLink(id)), `바탕화면에 ${label} 열기`);
+        assert.equal(renderedText(launchLink(id)), `바탕화면에 ${label} 열기`);
         assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
         assert.equal(window.location.searchParams.get('keep'), '1');
         assert.equal(window.location.hash, '#pc');
@@ -1205,22 +859,13 @@ async function checkAccountAndBridge() {
       }
       await act(async () => choosePanel('시계·날씨·달력').props.onClick());
       assert.match(renderedText(view.root), /독립 예보/);
-      await act(async () => choosePanel('국내 증시').props.onClick());
-      assert.match(renderedText(view.root), /시세 데이터 연결/);
-      assert.doesNotMatch(renderedText(view.root), /로그인하면|PC 목록을/);
-      await act(async () => view.root.findByProps({type: 'password'}).props.onChange({target: {value: 'public-data-test-fixture'}}));
-      await act(async () => view.root.findByType('form').props.onSubmit({preventDefault() {}}));
-      assert.match(renderedText(view.root), /코스피/);
-      assert.match(renderedText(view.root), /1,234.5/);
-      assert(view.root.findAllByType('polyline').length > 0);
-      assert(view.root.findAllByType('a').some(link => link.props.href === 'propig-widgets:market' && renderedText(link) === '바탕화면에 띄우기'));
       host.isWindowsDashboard = false;
       await act(async () => view.update(element(Board)));
       const current = () => renderedText(view.root.findByType('nav').findByProps({ 'aria-current': 'page' }));
-      assert.equal(current(), '시스템 정보', 'a Windows-only panel falls back to the system panel on 그뚠웹');
+      assert.equal(current(), '시계·날씨·달력', 'a shared panel stays selected on 그뚠웹');
       assert.doesNotMatch(renderedText(view.root), /시세 데이터 연결|코스피/);
       const beforeWebSelection = window.location.href;
-      await act(async () => choosePanel('시계·날씨·달력').props.onClick());
+      await act(async () => choosePanel('시스템 정보').props.onClick());
       assert.equal(window.location.href, beforeWebSelection, 'ordinary web panel selection keeps its existing URL');
     } finally {
       window.location = previousLocation;
@@ -1506,14 +1151,35 @@ async function checkMenuWidgets(store) {
   }
 }
 
+// Legacy copies may remain in a device's settings. Neither the copy nor its request should
+// reintroduce a discontinued panel, including when the copy has a device-specific ID.
+function checkRetiredWidgetCopies() {
+  const control = load('../../../lib/geuttunControl.ts', {
+    'firebase/firestore': {}, './geuttunChangeRequests': {}, './geuttunDevices': {},
+    './geuttunPresets': {}, './geuttunTheme': {},
+  });
+  const retired = load('../manage/retiredWidgets.ts', {
+    '@/lib/geuttunControl': control,
+    './devices/detail/windowsPlacement': load('../manage/devices/detail/windowsPlacement.ts'),
+  });
+  for (const platform of ['windows', 'android']) {
+    const copies = [{ id: 'clock', kind: 'clock' }, { id: 'market', kind: 'market' }, { id: 'previous-copy', kind: 'market' }];
+    const requests = copies.map(copy => ({ target: 'widget', widgetId: copy.id }));
+    assert.deepEqual(retired.shownCopies(platform, copies), [copies[0]]);
+    assert.deepEqual(retired.shownRequests(platform, requests, copies), [requests[0]]);
+    assert.equal(copies.length, 3, 'legacy stored copies are not deleted');
+  }
+}
+
 async function main() {
+  checkRetiredWidgetCopies();
   const sample = checkDecoder();
   const store = load('../../../constants/propigStore.ts');
-  assert(store.isAvailablePropigStoreAppId('market'));
-  assert(store.PROPIG_WIDGET_IDS.includes('market'));
-  assert.equal(store.getPropigStoreAppForWidget('market').path, '/propig/market');
-  assert(store.PROPIG_STORE_MENU_ITEMS.some(item => item.id === 'shop-market' && item.propigAppId === 'market'));
-  // 그뚠웹 retired 국내 증시; the registration, widget id and route stay for 그뚠뎃 and 그뚠앱.
+  assert.equal(store.isPropigStoreAppId('market'), false);
+  assert.equal(store.isAvailablePropigStoreAppId('market'), false);
+  assert.equal(store.getPropigStoreAppForWidget('market'), undefined);
+  assert(!store.PROPIG_WIDGET_IDS.includes('market'));
+  assert(!store.PROPIG_STORE_MENU_ITEMS.some(item => item.id === 'shop-market' || item.path === '/propig/market'));
   assert.equal(store.isPropigStoreAppOnWeb('market'), false);
   assert(['memos', 'habit', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
   assert.equal(store.isPropigStoreAppOnWeb('bucket'), false);
@@ -1526,8 +1192,7 @@ async function main() {
     await checkInternetSpeedTest();
     await checkForecast();
     await checkDashboardBrands();
-    await checkMarketReconnect();
-    console.log('PASS dashboard host names, saved market connections and profile isolation.');
+    console.log('PASS dashboard host names and desktop panel isolation.');
     await checkMenuWidgets(store);
     console.log('PASS desktop menu widgets: 13 screen selections, account handshake, calculator interaction and app navigation.');
     await checkAccountAndBridge();
@@ -1539,7 +1204,7 @@ async function main() {
     Date.now = originalNow;
     globalThis.clearInterval = originalClearInterval;
   }
-  console.log('PASS PC widgets: temperature sources, market registration and launch, KST rollover, account changes, independent deck launch and native session isolation.');
+  console.log('PASS PC widgets: temperature sources, retired panel removal, KST rollover, account changes, independent deck launch and native session isolation.');
 }
 
 function forecastPayload(station, start) {
@@ -1597,8 +1262,6 @@ async function checkResponsiveWidgets() {
         if (window.todoAuthFailure) throw Object.assign(new Error('fixture auth'), {code: window.todoAuthFailure});
         return {user: auth.currentUser = {uid: window.sessionUid}};
       }`,
-    'next/dynamic': 'export default function dynamic() { return function UnusedMarket() { return null; } }',
-    '../market/MarketDashboard': 'export default function UnusedMarket() { return null; }',
     // The web PC list for the board's connection status. Tests set window.pcDevices before rendering.
     'pc-devices': `
       export const collection = (_, ...segments) => segments.join('/');
@@ -1651,7 +1314,7 @@ async function checkResponsiveWidgets() {
       build.onResolve({ filter: /^firebase\/firestore$/ }, ({ importer }) =>
         importer.endsWith('WeatherPanel.tsx') ? { path: 'weather-preferences', namespace: 'fixture' }
           : importer.endsWith('PcWidgetBoard.tsx') ? { path: 'pc-devices', namespace: 'fixture' } : undefined);
-      build.onResolve({ filter: /^(?:@\/|firebase\/auth$|next\/dynamic$|\.\.\/market\/MarketDashboard$)/ }, ({ path }) =>
+      build.onResolve({ filter: /^(?:@\/|firebase\/auth$)/ }, ({ path }) =>
         Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
     } }],

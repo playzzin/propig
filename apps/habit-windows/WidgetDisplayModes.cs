@@ -12,7 +12,6 @@ internal sealed record WidgetDisplayMode(string Label, string[] Hidden)
             "clock" => ["date","adjacent-dates"],
             "usage" => ["history","credits"],
             "geuttun-xl" => ["page-name","key-labels"],
-            "market" => ["indices","chart"],
             "todo-planner" => ["summary","progress"],
             "sticky-notes" => ["counts","shortcut"],
             "memo-note" => ["memo-editor-color"],

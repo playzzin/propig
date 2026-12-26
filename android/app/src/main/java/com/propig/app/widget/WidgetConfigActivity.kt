@@ -9,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -22,7 +21,7 @@ import com.propig.app.R
 import kotlinx.coroutines.launch
 
 /**
- * Shown when a widget is added (and from 위젯 설정 on Android 12+). Saves the theme, opacity and the memo or 관심 종목
+ * Shown when a widget is added (and from 위젯 설정 on Android 12+). Saves the theme, opacity and the memo
  * choices for this one widget. Memo choices come from the device cache; the memo text never leaves the device.
  */
 class WidgetConfigActivity : AppCompatActivity() {
@@ -33,8 +32,6 @@ class WidgetConfigActivity : AppCompatActivity() {
     private var theme = WidgetTheme.TOKEN
     private var opacity = 100
     private var memoId: String? = null
-    private var marketHidden: MutableList<String>? = null
-    private var marketLimit = 0
     private var loading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,8 +50,6 @@ class WidgetConfigActivity : AppCompatActivity() {
         theme = saved.theme
         opacity = saved.opacity
         memoId = saved.memoId
-        marketHidden = saved.marketHidden?.toMutableList()
-        marketLimit = saved.marketLimit
         title = "${kind.title} 위젯 설정"
 
         body = LinearLayout(this).apply {
@@ -67,11 +62,8 @@ class WidgetConfigActivity : AppCompatActivity() {
     }
 
     private fun loadChoicesIfNeeded() {
-        val scope = when (kind) {
-            WidgetKind.MEMO -> "memo"
-            WidgetKind.MARKET -> "market"
-            else -> return
-        }
+        if (kind != WidgetKind.MEMO) return
+        val scope = kind.scope
         val uid = WidgetGraph.uid(this) ?: return
         if (store.entry(scope, uid)?.payload != null) return
         loading = true
@@ -86,11 +78,7 @@ class WidgetConfigActivity : AppCompatActivity() {
     private fun render() {
         body.removeAllViews()
         heading("${kind.title} 위젯 설정", 20f)
-        when (kind) {
-            WidgetKind.MEMO -> memoSection()
-            WidgetKind.MARKET -> marketSection()
-            else -> Unit
-        }
+        if (kind == WidgetKind.MEMO) memoSection()
         themeSection()
         opacitySection()
         body.addView(Button(this).apply {
@@ -127,45 +115,6 @@ class WidgetConfigActivity : AppCompatActivity() {
                 body.addView(group)
             }
         }
-    }
-
-    /** Which watch-list items this widget shows (unchecked ones are stored as hidden) and how many at most. */
-    private fun marketSection() {
-        heading("표시할 종목", 16f)
-        val uid = WidgetGraph.uid(this)
-        val list = store.marketSnapshot(uid)?.watchlist.orEmpty()
-        when {
-            uid == null -> note("그뚠앱에서 로그인하면 종목을 고를 수 있어요.")
-            loading -> note("관심 종목을 불러오는 중…")
-            list.isEmpty() -> note("관심 종목이 아직 없어요. 앱의 국내 증시에서 종목을 고른 뒤 다시 설정하세요.")
-            else -> for (item in list) {
-                body.addView(CheckBox(this).apply {
-                    text = if (item.kind == "stock") "${item.name} (${item.code})" else item.name
-                    minHeight = dp(48)
-                    isChecked = item.code !in marketHidden.orEmpty()
-                    tag = "market:" + item.code
-                    setOnCheckedChangeListener { _, checked ->
-                        val hidden = marketHidden ?: mutableListOf()
-                        if (checked) hidden -= item.code else if (item.code !in hidden) hidden += item.code
-                        marketHidden = hidden
-                    }
-                })
-            }
-        }
-        heading("최대 표시 개수", 16f)
-        val group = RadioGroup(this)
-        for (limit in WidgetConfig.MARKET_LIMITS) {
-            group.addView(RadioButton(this).apply {
-                id = View.generateViewId()
-                tag = "market-limit:$limit"
-                text = if (limit == 0) "위젯 크기에 맞게" else "${limit}개"
-                minHeight = dp(48)
-                isChecked = limit == marketLimit
-                setOnClickListener { marketLimit = limit }
-            })
-        }
-        body.addView(group)
-        note("시세는 그뚠앱 대시보드가 받아 온 값만 보여 줘요. 위젯은 인증키를 쓰지 않고 시세를 직접 조회하지 않아요.")
     }
 
     private fun themeSection() {
@@ -214,8 +163,6 @@ class WidgetConfigActivity : AppCompatActivity() {
             theme = theme,
             opacity = opacity,
             memoId = if (kind == WidgetKind.MEMO) memoId else null,
-            marketHidden = if (kind == WidgetKind.MARKET) marketHidden?.toList() else null,
-            marketLimit = if (kind == WidgetKind.MARKET) marketLimit else 0,
             themeOverride = override,
         )
         store.putConfig(appWidgetId, saved)

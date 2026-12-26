@@ -125,6 +125,64 @@ async function inspectJobs(browser, viewport) {
   return evidence;
 }
 
+async function inspectProposal(browser, viewport) {
+  const context = await browser.newContext({ viewport, reducedMotion: 'no-preference' });
+  const page = await context.newPage();
+  const observed = observe(page);
+  await page.addInitScript(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.protocol !== 'mailto:') return click.call(this);
+      const mail = new URL(this.href);
+      const body = mail.searchParams.get('body') || '';
+      window.validProposal = mail.searchParams.get('subject')?.startsWith('[새 역할 제안]')
+        && body.includes('[제안하는 역할과 첫 작업]') && !/여자친구|운명 뽑기|지원 공고/.test(body);
+    };
+  });
+  const main = page.locator('main#content-area:visible');
+  const form = main.locator('form:visible');
+  const name = form.locator('#career-name');
+  const applicant = '새 역할 검증용';
+  await page.goto(`${baseUrl}/corp/careers/jobs`, { waitUntil: 'domcontentloaded' });
+  await main.getByRole('button', { name: '새 역할', exact: true }).click();
+  const link = main.getByRole('link', { name: /새 역할 제안하기/ });
+  assert.equal(await link.getAttribute('href'), '/corp/careers/apply?track=open');
+  await link.click();
+  await main.getByRole('heading', { name: '새 역할 제안서', exact: true }).waitFor();
+  assert.equal(await main.locator('[data-step="interview"], [data-covenant], [data-fate]').count(), 0);
+  assert.doesNotMatch(await main.innerText(), /여자친구|그뚠이 연애법/);
+  await name.fill(applicant);
+  await form.locator('#career-email').fill('qa@example.com');
+  await form.locator('#career-introduction').fill('전문가 인터뷰에서 반복되는 요청을 기록하고 서비스 개선 후보를 정리했습니다.');
+  await form.locator('#career-motivation').fill('첫 방문자가 궁금해하는 내용을 모아 한눈에 읽을 수 있는 사용 안내서를 만들겠습니다.');
+  await form.locator('#career-consent').check();
+  await form.getByRole('button', { name: '도장 쾅! 이메일 앱 열기' }).click();
+  assert.equal(await page.evaluate(() => window.validProposal), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+
+  await page.goto(`${baseUrl}/corp/careers/apply?job=girlfriend`, { waitUntil: 'domcontentloaded' });
+  await main.locator('[data-step="interview"]').waitFor();
+  await page.waitForFunction(() => !!document.querySelector('main [data-page-trail][data-talking]'), null, { timeout: 15000 });
+  const clearance = await main.evaluate((element) => {
+    const title = element.querySelector('nav[aria-label="지원 단계"] p').getBoundingClientRect();
+    const bubble = element.querySelector('[data-trail-line]').getBoundingClientRect();
+    const actor = element.querySelector('[data-trail-body]').getBoundingClientRect();
+    return title.top - Math.max(bubble.bottom, actor.bottom);
+  });
+  assert.ok(clearance >= 0, `${viewport.width}px mascot covered the application step by ${-clearance}px`);
+  await main.getByRole('button', { name: /바로 지원서 쓰기/ }).click();
+  assert.equal(await name.inputValue(), '', 'parody form must not adopt the open proposal');
+  await name.fill('패러디 검증용');
+  await page.goto(`${baseUrl}/corp/careers/apply`, { waitUntil: 'domcontentloaded' });
+  await main.getByRole('button', { name: /새 역할 제안서 이어 쓰기/ }).click();
+  await main.getByRole('heading', { name: '새 역할 제안서', exact: true }).waitFor();
+  assert.equal(await name.inputValue(), applicant);
+  assert.equal(await form.locator('#career-consent').isChecked(), false);
+  assert.deepEqual(observed.pageErrors, [], 'new role proposal emitted page errors');
+  await context.close();
+  return { independentDraft: true, stepClearance: clearance };
+}
+
 async function inspectInterview(main) {
   const steps = main.getByRole('navigation', { name: '지원 단계', exact: true });
   assert.equal(await steps.locator('li').count(), 7);
@@ -346,6 +404,7 @@ try {
   ]) {
     results[`${viewport.width}px`] = {
       jobs: await inspectJobs(browser, viewport),
+      proposal: await inspectProposal(browser, viewport),
       apply: await inspectApply(browser, viewport),
     };
   }

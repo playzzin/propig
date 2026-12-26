@@ -80,7 +80,7 @@ internal static class WidgetCatalogComfortChecks
         }
         finally { f.Delete(true); }
         int applies=0, undoes=0;
-        WidgetAppearanceTransfer service = new(() => [new("system","시스템 정보",true), new("market","증시",false)], ids =>
+        WidgetAppearanceTransfer service = new(() => [new("system","시스템 정보",true), new("clock","시계",false)], ids =>
         {
             Check(ids.SequenceEqual(["system"]), "Open widgets shortcut must select only eligible open ones.");
             applies++; return new("적용했습니다.", () => { undoes++;return new("되돌렸습니다."); });

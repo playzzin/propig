@@ -3,7 +3,6 @@ const desktopPaths = new Set([
   '/propig/desktop/memo',
   '/propig/desktop/todo',
   '/propig/desktop/pc-widgets',
-  '/propig/desktop/market',
   '/propig/desktop/menu',
 ]);
 

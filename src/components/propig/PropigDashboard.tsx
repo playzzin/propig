@@ -7,7 +7,6 @@ import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
 import { useDashboardLayout } from '@/app/propig/_lib/dashboardPreferences';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   DndContext,
@@ -175,12 +174,10 @@ const MEMO_ALL_CATEGORY = 'all';
 const MEMO_UNTAGGED_CATEGORY = '__untagged__';
 const MEMO_ALL_COLORS = 'all';
 const HABIT_ALL_CATEGORY = 'all';
-const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboard'));
 const WIDGET_LABELS: Record<WidgetId, string> = {
   memo: '메모장',
   habit: '습관 트래커',
   todo: '할일 일정표',
-  market: '국내 증시',
 };
 
 const EMPTY_HABIT_WORKSPACE: HabitWorkspace = {
@@ -910,7 +907,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const brand = useDashboardBrand();
   const [loginOpen, setLoginOpen] = useState(false);
   const appRegistry = usePropigAppRegistry();
-  const router = useRouter();
   const [memoDraft, setMemoDraft] = useState('');
   const [memoCategoryDraft, setMemoCategoryDraft] = useState('');
   const [memoCategoryFilter, setMemoCategoryFilter] = useState<string>(MEMO_ALL_CATEGORY);
@@ -954,8 +950,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     order: widgetOrder, hidden: hiddenWidgetIds, move, setHidden, reset: resetWidgetLayout,
     error: layoutError, retry: retryLayout,
   } = useDashboardLayout(uid ?? null);
-  // 그뚠웹(일반 브라우저)에서 내린 프로그램(국내 증시)의 위젯은 숨긴다. 등록 정보와 위젯 배치는 그대로 두어
-  // 그뚠뎃 대시보드와 그뚠앱이 계속 쓴다.
   const plainWeb = usePlainWebHost();
   // Widgets this host does not show keep their place and hidden state when the layout is reset here.
   const webRetiredWidgetIds = useMemo(
@@ -1139,14 +1133,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
 
   const hideWidget = useCallback((id: WidgetId) => setHidden(id, true), [setHidden]);
   const showWidget = useCallback((id: WidgetId) => setHidden(id, false), [setHidden]);
-
-  const openRoute = useCallback(
-    (href: string) => {
-      if (onOpenRoute) onOpenRoute(href);
-      else router.push(href);
-    },
-    [onOpenRoute, router],
-  );
 
   const handleSignIn = async () => {
     if (!isConfigured || isSigningIn) return;
@@ -1516,20 +1502,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   };
 
   const renderWidget = (id: WidgetId, chrome: WidgetChrome) => {
-    if (id === 'market') {
-      return (
-        <WidgetPanel $accent="#53c5bb">
-          <WidgetHeader>
-            {chrome.renderTitle(<BarChart3 size={20} />)}
-            <WidgetHeaderActions>
-              <WidgetLink href="/propig/market" aria-label="국내 증시 전체 보기"><ArrowUpRight size={17} /></WidgetLink>
-              {chrome.actions}
-            </WidgetHeaderActions>
-          </WidgetHeader>
-          <MarketDashboard compact />
-        </WidgetPanel>
-      );
-    }
     if (id === 'memo') {
       return (
         <WidgetPanel $accent="#2dd4bf">
@@ -2033,7 +2005,11 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
         <LayoutActions>
           {!windowsDashboard && (
             <>
-              <ShowWidgetButton as={Link} href="/propig/about" prefetch={false}>기기별 위젯 안내</ShowWidgetButton>
+              {onOpenRoute ? (
+                <ShowWidgetButton type="button" onClick={() => onOpenRoute('/propig/about')}>기기별 위젯 안내</ShowWidgetButton>
+              ) : (
+                <ShowWidgetButton as={Link} href="/propig/about" prefetch={false}>기기별 위젯 안내</ShowWidgetButton>
+              )}
               {currentUser && (
                 <ShowWidgetButton as={Link} href="/propig/manage/devices" prefetch={false}>
                   <MonitorSmartphone size={15} aria-hidden="true" />
@@ -2046,12 +2022,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                 }}>홈 화면에 오늘 요약 추가</ShowWidgetButton>
               )}
             </>
-          )}
-          {!plainWeb && (
-            <ShowWidgetButton as={Link} href="/propig/market" prefetch={false}>
-              <BarChart3 size={15} aria-hidden="true" />
-              국내 증시
-            </ShowWidgetButton>
           )}
           {layoutError && <LayoutStatus role="status">{layoutError} <ShowWidgetButton type="button" onClick={retryLayout}>다시 시도</ShowWidgetButton></LayoutStatus>}
           {hiddenWidgets.length > 0 ? (

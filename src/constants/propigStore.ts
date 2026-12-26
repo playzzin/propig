@@ -1,8 +1,8 @@
 import type { MenuItem } from '@/types/menu';
 
-export type PropigStoreAppId = 'memos' | 'habit' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
+export type PropigStoreAppId = 'memos' | 'habit' | 'todo' | 'calculator' | 'pc-widgets' | 'finance';
 export type PropigStoreAppStatus = 'available' | 'planned';
-export type PropigWidgetId = 'memo' | 'habit' | 'todo' | 'market';
+export type PropigWidgetId = 'memo' | 'habit' | 'todo';
 /** 프로그램을 제공하는 곳: 그뚠웹(일반 브라우저), 그뚠앱(Android·iOS), 그뚠뎃(Windows). */
 export type PropigSurface = 'web' | 'app' | 'desktop';
 /** 그뚠뎃 메인 창에서 고르면 여는 곳: 자기 앱 창(window) 또는 메인 창 안 화면(main). */
@@ -116,23 +116,6 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     desktopOpen: 'main',
   },
   {
-    id: 'market',
-    title: '국내 증시',
-    shortTitle: '주식',
-    summary: '코스피·코스닥 지수와 국내 주식 시세를 확인합니다.',
-    description: '종목명이나 코드로 검색하고, 대시보드와 Windows 바탕화면에서 거래일별 차트를 확인합니다.',
-    path: '/propig/market',
-    menuItemId: 'shop-market',
-    icon: 'chart-line',
-    color: '#53c5bb',
-    badge: 'KRX',
-    status: 'available',
-    widgetId: 'market',
-    // 그뚠웹에서는 내렸다. 그뚠뎃 메인 창에서는 종목 검색이 있는 전체 화면으로 연다.
-    surfaces: ['app', 'desktop'],
-    desktopOpen: 'main',
-  },
-  {
     id: 'finance',
     title: '머니 플래너',
     shortTitle: '머니',
@@ -150,7 +133,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
 export const PROPIG_AVAILABLE_STORE_APPS = PROPIG_STORE_APPS.filter((app) => app.status === 'available');
 export const PROPIG_AVAILABLE_STORE_APP_IDS = PROPIG_AVAILABLE_STORE_APPS.map((app) => app.id);
 export const DEFAULT_PROPIG_INSTALLED_APP_IDS: PropigStoreAppId[] = ['memos'];
-export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'todo', 'market'];
+export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'todo'];
 
 export const PROPIG_STORE_PAGE_MENU_ITEM: MenuItem = {
   id: 'shop-store',

@@ -41,7 +41,7 @@ export const WINDOWS_DECK_IDS: readonly string[] = ['geuttun-xl'];
 /** WidgetEntry.All with PcWidgetWindows.Panels: the widget IDs a Windows device applies requests to. */
 export const WINDOWS_WIDGET_IDS: readonly string[] = [
   'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily',
-  'system', 'clock', 'usage', 'geuttun-xl', 'market',
+  'system', 'clock', 'usage', 'geuttun-xl',
   'calculator', 'bookmarks', 'dashboard', 'store', 'guide',
 ];
 
