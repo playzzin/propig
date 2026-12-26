@@ -836,7 +836,7 @@ try {
     const rpcId = hexId();
     const rpcRef = doc(reviewer, 'users', reviewUid, 'devices', rpcId);
     const seed = writeBatch(reviewer);
-    seed.set(rpcRef, device('windows', { reportedName: 'QA-REVIEW-PC', widgetCount: 7, displayCount: 1 }));
+    seed.set(rpcRef, device('windows', { reportedName: 'QA-REVIEW-PC', widgetCount: 8, displayCount: 1 }));
     seed.set(doc(rpcRef, 'displays', 'scr-hidpi-000001'), {
       schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 3840, height: 2160 },
       workArea: { x: 0, y: 0, width: 3840, height: 2100 }, scale: 1.5, updatedAt: serverTimestamp(),
@@ -848,6 +848,7 @@ try {
     seed.set(doc(rpcRef, 'widgets', 'bucket-copy'), widget({ kind: 'bucket', x: 1200, y: 900, items: [] }));
     seed.set(doc(rpcRef, 'widgets', 'dock'), widget({ kind: 'dock', x: 0, y: 600, items: [] }));
     seed.set(doc(rpcRef, 'widgets', 'calendar'), widget({ kind: 'calendar', x: 400, y: 600, items: [] }));
+    seed.set(doc(rpcRef, 'widgets', 'market'), widget({ kind: 'market', x: 800, y: 600, items: [] }));
     const edgeId = hexId();
     const edgeRef = doc(reviewer, 'users', reviewUid, 'devices', edgeId);
     seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 8, displayCount: 2 }));
@@ -915,6 +916,7 @@ try {
       const text = await page.locator('#content-area').innerText();
       assert.match(text, /위젯 배치 2개 · 읽기 전용 1개/);
       assert.ok(!text.includes('버킷리스트'), 'detail shows no 버킷리스트');
+      assert.doesNotMatch(text, /국내 증시|market/i, 'no entry for the retired widget, even with a saved copy');
       assert.equal(await page.getByRole('button', { name: '달력', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: '바로가기 독', exact: true }).count(), 0);
       assert.equal(await shapes.count(), 2, 'clock and bookmarks are editable; the older habit window is not');
@@ -1036,7 +1038,7 @@ try {
       await page.mouse.down();
       await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 8 });
       await page.mouse.up();
-      await page.getByText(/시계·날씨·스마트 북마크 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      await page.getByText(/시계·날씨·달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
       assert.deepEqual((await edgePending('clock')).changes, { width: 1000 }, 'width stops at the 150% work area (not 1010 or more)');
 
       // The habit tracker window cannot be smaller than 260 × 250.
@@ -1055,9 +1057,9 @@ try {
       const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨·달력"]');
       await clock.focus();
       await page.keyboard.press('ArrowDown');
-      await page.getByText(/시계·날씨·스마트 북마크 초안: DISPLAY2 · 0, 10/).first().waitFor({ timeout: 5_000 });
+      await page.getByText(/시계·날씨·달력 초안: DISPLAY2 · 0, 10/).first().waitFor({ timeout: 5_000 });
       await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '할 일 일정표' }).first().click();
-      await page.getByText(/다른 위젯을 골라 시계·날씨·스마트 북마크 초안을 지웠습니다/).waitFor({ timeout: 5_000 });
+      await page.getByText(/다른 위젯을 골라 시계·날씨·달력 초안을 지웠습니다/).waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole('button', { name: '요청 보내기', exact: true }).count(), 0, 'no send button for the clock draft');
       const before = (await edgeRequests('clock')).length;
       await clock.focus();
@@ -1075,7 +1077,7 @@ try {
       await clock.focus();
       await page.keyboard.press('ArrowDown');
       await page.getByText(/잠금 요청이 기기에서 대기 중이라 옮길 수 없습니다/).first().waitFor({ timeout: 5_000 });
-      assert.equal(await page.getByText(/시계·날씨·스마트 북마크 초안/).count(), 0, 'no draft under a pending lock');
+      assert.equal(await page.getByText(/시계·날씨·달력 초안/).count(), 0, 'no draft under a pending lock');
       await page.keyboard.press('Enter');
       await new Promise(resolve => setTimeout(resolve, 1000));
       assert.deepEqual((await edgePending('clock')).changes, { width: 1000, locked: true }, 'the pending lock is not replaced by a lock and a move');
@@ -1177,15 +1179,15 @@ try {
         return { summary: await summary.innerText(), text: await page.locator('#content-area').innerText() };
       };
       const before = await diagnosticsSummary();
-      assert.ok(!/QA-REVIEW-PC · 기기가 보고한 위젯 수/.test(before.text), 'reported 5 and uploaded 5 copies are not a mismatch');
+      assert.ok(!/QA-REVIEW-PC · 기기가 보고한 위젯 수/.test(before.text), 'reported 8 and uploaded 8 copies are not a mismatch');
       // A normal sync removes the retired copy stored under another ID (emulator admin, as a device batch would).
       const name = `projects/${projectId}/databases/pppp/documents/users/${reviewUid}/devices/${rpcId}/widgets/bucket-copy`;
       const removed = await fetch(`http://127.0.0.1:${firestorePort}/v1/${name}`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
       assert.equal(removed.status, 200, 'remove the bucket-copy copy');
-      await updateDoc(rpcRef, { widgetCount: 4 });
+      await updateDoc(rpcRef, { widgetCount: 7 });
       const after = await diagnosticsSummary();
       assert.equal(after.summary, before.summary, 'the request to the removed copy does not come back in the history');
-      assert.ok(!/QA-REVIEW-PC · 기기가 보고한 위젯 수/.test(after.text), 'reported 4 and uploaded 4 copies are not a mismatch');
+      assert.ok(!/QA-REVIEW-PC · 기기가 보고한 위젯 수/.test(after.text), 'reported 7 and uploaded 7 copies are not a mismatch');
       await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' }); await settled(page);
       const card = page.locator('a', { hasText: 'QA-REVIEW-PC' });
       await card.getByText('위젯 2개 · 읽기 전용 1개').waitFor({ timeout: 30_000 });
@@ -1463,8 +1465,8 @@ try {
         if (tag === '390') await page.getByRole('dialog', { name: '위젯 옵션' }).waitFor();
         const form = page.locator('form', { has: page.getByRole('heading', { name: '시계·날씨·달력 옵션' }) });
         await form.waitFor();
-        for (const name of ['날짜', '현재 날씨', '7일 예보']) await form.getByRole('checkbox', { name }).waitFor();
-        assert.equal(await form.getByRole('checkbox', { name: '날짜' }).isChecked(), true);
+        for (const name of ['날짜', '현재 날씨', '7일 예보']) await form.getByRole('checkbox', { name, exact: true }).waitFor();
+        assert.equal(await form.getByRole('checkbox', { name: '날짜', exact: true }).isChecked(), true);
         assert.equal(await form.getByRole('checkbox', { name: '7일 예보' }).isChecked(), false);
         assert.equal(await form.getByLabel('추가할 항목 키').count(), 0, 'no free-text keys: 그뚠뎃 rejects a request with a part it does not know');
         assert.doesNotMatch(await form.innerText(), /\bweather\b/, 'no internal keys on screen');
@@ -1848,11 +1850,11 @@ try {
           // The user picks the left screen: nothing from the earlier request may take focus or the selection.
           const picker = late.page.getByRole('group', { name: '화면 고르기' });
           await picker.getByRole('button', { name: '왼쪽 모니터' }).click();
-          await late.page.locator('svg[role="group"] g[data-widget-id="todo"]').waitFor();
+          await late.page.locator('svg[role="group"] g[data-widget-id="todo-planner"]').waitFor();
           await new Promise(resolve => setTimeout(resolve, 500));
           const active = await activeInfo(late.page);
           assert.notEqual(active.widget, 'todo-planner', 'the earlier 배치에서 보기 (todo) does not take focus after the screen is picked');
-          assert.equal(await late.page.locator('svg[role="group"] g[data-widget-id="todo"]').getAttribute('aria-pressed'), 'false', 'nor the selection');
+          assert.equal(await late.page.locator('svg[role="group"] g[data-widget-id="todo-planner"]').getAttribute('aria-pressed'), 'false', 'nor the selection');
           await late.page.keyboard.press('ArrowRight');
           await new Promise(resolve => setTimeout(resolve, 300));
           assert.equal(await late.page.getByText(/할 일 일정표 초안/).count(), 0, 'an arrow key does not start a todo draft');
