@@ -1841,6 +1841,7 @@ function ErpCommandLauncher({
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       const isCommandKey = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
       if (isCommandKey) {
         event.preventDefault();
@@ -1859,6 +1860,7 @@ function ErpCommandLauncher({
   }, [closeLauncher, isOpen, openLauncher]);
 
   const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Tab') {
       const focusableElements = getFocusableElements(event.currentTarget);
       if (focusableElements.length === 0) {
@@ -1884,6 +1886,8 @@ function ErpCommandLauncher({
       return;
     }
 
+    // Buttons and result links must keep their own keyboard activation.
+    if (event.target !== inputRef.current) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActiveIndex((current) => Math.min(current + 1, Math.max(filteredCommands.length - 1, 0)));

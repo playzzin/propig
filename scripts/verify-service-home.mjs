@@ -54,12 +54,32 @@ try {
 
     await page.keyboard.press('Control+k');
     await input.fill('제휴');
-    await dialog.locator('a[href="/corp/partnership/investment"]').click();
+    const investment = dialog.locator('a[href="/corp/partnership/investment"]');
+    if (width === 1440) {
+      await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
+      assert.ok(await dialog.isVisible(), 'IME confirmation must not navigate');
+      await input.press('Shift+Tab');
+      assert.ok(await dialog.getByRole('button', { name: '검색 닫기' }).evaluate(el => el === document.activeElement));
+      await page.keyboard.press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(new URL(page.url()).pathname, '/');
+      await page.keyboard.press('Control+k');
+      await input.fill('제휴');
+      const filter = dialog.getByRole('button', { name: '콘텐츠', exact: true });
+      await filter.press('Enter');
+      assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+      await dialog.getByRole('button', { name: '전체', exact: true }).press('Enter');
+      await investment.press('Enter');
+    } else {
+      await investment.tap();
+    }
     await page.waitForURL('**/corp/partnership/investment', { timeout: 60000 });
     await page.getByRole('heading', { name: /한 줄이면/ }).first().waitFor();
 
     await open('/blog');
-    await page.getByText('그뚠이 그림 모음', { exact: true }).waitFor();
+    const gallery = page.getByRole('link', { name: /그뚠이 그림 모음/ });
+    await gallery.waitFor();
+    assert.equal(await gallery.getAttribute('href'), '/blog/characters#emoticons');
     assert.equal(await page.locator('a[href="/admin/photos"]').count(), 0);
     await open('/admin/photos');
     await page.getByRole('heading', { name: '사진첩 관리 권한이 필요해요' }).waitFor();

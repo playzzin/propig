@@ -308,7 +308,7 @@ async function verifyDomainFilterPersistence(page, viewportName) {
     ((await activeFilter.textContent()) || '').includes('Personal Workflow'),
     `${viewportName} did not restore the saved workflow domain filter`,
   );
-  await page.getByText('개인 업무 도구와 반복 실행 루틴을 엽니다.').waitFor({ state: 'visible', timeout: 5_000 });
+  await page.getByRole('main').getByText('개인 업무 도구와 반복 실행 루틴을 엽니다.', { exact: true }).waitFor({ state: 'visible', timeout: 5_000 });
 
   await domainFilter.locator('button', { hasText: 'AI Operations' }).click();
   await page.waitForFunction(
