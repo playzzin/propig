@@ -55,7 +55,6 @@ internal static class WidgetPresentation
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
         "quick-launcher" => ProPigWindow.LauncherBaseSize(),
-        "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
     };
@@ -95,7 +94,6 @@ internal static class WidgetPresentation
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
         "quick-launcher" => ProPigWindow.LauncherBaseSize(1.3),
-        "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
     };
@@ -116,7 +114,6 @@ internal static class WidgetPresentation
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
         "geuttun-xl" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
         "quick-launcher" => [new("drop-hint", "드롭 안내 문구")],
-        "market" => [new("indices", "관심 종목의 코스피·코스닥 지수"), new("search", "관심 종목의 종목 검색"), new("chart", "관심 종목의 전체 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
         "memo-workspace" => [new("metadata", "목록의 날짜·태그·상태")],

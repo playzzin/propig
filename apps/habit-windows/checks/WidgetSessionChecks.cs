@@ -311,6 +311,19 @@ internal static partial class WidgetSessionChecks
             !WidgetWebHost.IsEntry(entryUri, FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?panel=usage") &&
             !WidgetWebHost.IsEntry(entryUri, FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?panel=system&extra=1"),
             "Allow a canonical desktop entry reload without granting another query the renderer bridge.");
+        Check(PcWidgetWindows.PanelId(DesktopSurface.Market) is null && WidgetEntry.ById("market") is null &&
+            WidgetEntry.ForMenu("/propig/market") is null && WidgetEntry.ForMenu("/propig/pc-widgets", "market") is null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:market"]) is null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:market/other"]) is null &&
+            PcWidgetWindows.ParseTarget(["propig-widgets:settings/market"]) is null &&
+            !GeuttunDeckStore.ValidAction("widget", "market"),
+            "The retired market widget has no launch or settings route.");
+        var previousLayout = new WidgetLayoutPreset("기존 배치", new()
+        {
+            ["clock"] = new(1, 2, 410, 320, null),
+            ["market"] = new(3, 4, 560, 560, null),
+        });
+        Check(previousLayout.CanApply(null), "A retired market entry must not prevent restoring the clock.");
         var all = WidgetEntry.All;
         Check(all.DistinctBy(entry => entry.Id).Count() == all.Length &&
             all.DistinctBy(entry => entry.Surface).Count() == all.Length, "Every widget needs its own window and layout key.");
@@ -336,7 +349,7 @@ internal static partial class WidgetSessionChecks
             !LegacyWidgetFixtures.Catalog.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(LegacyWidgetFixtures.Catalog.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "market", "system", "geuttun-xl", "quick-launcher", "memo-workspace", "todo-planner", "habit-daily", "calculator"]),
+            .SetEquals(["clock", "system", "geuttun-xl", "quick-launcher", "memo-workspace", "todo-planner", "habit-daily", "calculator"]),
             "Guests restore the offline calculator while private web pages including bookmarks and sticky notes stay out.");
         Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
             PcWidgetWindows.ParseTarget(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
@@ -376,9 +389,8 @@ internal static partial class WidgetSessionChecks
         var memoStorage = DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, FixtureUid);
         Check(memoStorage.Profile != null && memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, "other") &&
             memoStorage == DesktopWorkspace.StorageFor(DesktopSurface.TodoPlanner, FixtureUid) &&
-            memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Market, FixtureUid) &&
             DesktopWorkspace.StorageFor(DesktopSurface.Dashboard, FixtureUid).Profile == null,
-            "Local drawings and preferences must survive reopen without sharing another account or market profile.");
+            "Local drawings and preferences must survive reopen without sharing another account profile.");
         var quickMemoStorage = DesktopWorkspace.StorageFor(DesktopSurface.Memo, FixtureUid);
         var quickTodoStorage = DesktopWorkspace.StorageFor(DesktopSurface.Todo, FixtureUid);
         Check(quickTodoStorage.Profile != null && quickTodoStorage != quickMemoStorage && quickTodoStorage != memoStorage &&
@@ -503,8 +515,6 @@ internal static partial class WidgetSessionChecks
             Check(!account && DesktopLayerChecks.OnFixtureDesktop() && !File.Exists(Path.Combine(directory, "session.bin")) &&
                 new DirectoryInfo(directory).Name.StartsWith("propig-widget-productivity-", StringComparison.Ordinal),
                 "The habit undo check requires the disposable guest desktop.");
-        var marketFixture = phase is "market-open" or "market-restore";
-        if (marketFixture) PrepareMarketFixture(phase, directory, account);
         var usageFixture = phase is "usage-guest" or "usage-open" or "usage-restore" or "usage-signout" or "usage-return";
         if (usageFixture) PrepareUsageFixture(phase, directory);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
@@ -520,7 +530,7 @@ internal static partial class WidgetSessionChecks
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
         if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or
-            "calendar-open" or "calendar-revoked" or "market-open" or "usage-open" or "usage-return")
+            "calendar-open" or "calendar-revoked" or "usage-open" or "usage-return")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -531,7 +541,7 @@ internal static partial class WidgetSessionChecks
             new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
             {
                 // The third widget (not the clock or the second widget) starts off-screen.
-                var offscreen = layout.Placement(account ? "market" : "system");
+                var offscreen = layout.Placement(account ? "usage" : "system");
                 offscreen.Left = SystemParameters.VirtualScreenLeft - 500;
                 offscreen.Top = SystemParameters.VirtualScreenTop - 500;
                 offscreen.Width = 300;
@@ -601,8 +611,7 @@ internal static partial class WidgetSessionChecks
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty" or "layout-memos");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account, layoutMemoList: phase == "layout-memos");
                 string? copiedMemoText = null;
-                var marketPages = marketFixture ? new MarketFixturePages(directory, account) : null;
-                var controller = new HabitApp(directory, memoFixture || marketFixture ? (_, _) => Task.FromResult("fixture-session") : null,
+                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null,
                     copyMemoText: recoveryListFixture ? text => copiedMemoText = text : null, widgetCatalog: LegacyWidgetFixtures.Catalog);
                 var usageData = usageFixture ? new UsageFixture(controller) : null;
                 var calendarRevocation = phase == "calendar-revoked" ? HoldCalendarRefresh(controller) : null;
@@ -630,11 +639,6 @@ internal static partial class WidgetSessionChecks
                         else if (usageData != null)
                         {
                             await CheckUsagePhase(app, controller, phase, directory, usageData);
-                            app.Shutdown();
-                        }
-                        else if (marketPages != null)
-                        {
-                            await CheckMarketPhase(app, controller, phase, directory, account, marketPages);
                             app.Shutdown();
                         }
                         else if (calendarFixture)
@@ -1608,7 +1612,7 @@ internal static partial class WidgetSessionChecks
                 };
             };
         }));
-        using var renderer = new PublicWidgetView(DesktopSurface.Calendar, "달력", directory, () => { }, null);
+        using var renderer = new PublicWidgetView(DesktopSurface.Calendar, "달력", directory, () => { });
         var window = new ProPigWindow(title, 350, 390) { Content = renderer, ShowActivated = false, ShowInTaskbar = false };
         try
         {
@@ -1834,11 +1838,11 @@ internal static partial class WidgetSessionChecks
         Window? Find(string title) => app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == title);
         Window? Clock() => Find("그뚠뎃 시계·날씨·달력 위젯");
         Window? Calculator() => Find("그뚠뎃 계산기 위젯");
-        var secondLabel = account ? "시스템 정보" : MarketWidget.Title;
-        var secondId = account ? "system" : "market";
+        var secondLabel = account ? "시스템 정보" : "계산기";
+        var secondId = account ? "system" : "calculator";
         Window? SecondWindow() => Find($"그뚠뎃 {secondLabel} 위젯");
-        var thirdLabel = account ? MarketWidget.Title : "시스템 정보";
-        var thirdId = account ? "market" : "system";
+        var thirdLabel = account ? "AI 사용량" : "시스템 정보";
+        var thirdId = account ? "usage" : "system";
         Window? ThirdWindow() => Find($"그뚠뎃 {thirdLabel} 위젯");
         var rectanglesFile = Path.Combine(directory, "test-rectangles.json");
         static int[] PixelBounds(Window window)
@@ -1886,9 +1890,9 @@ internal static partial class WidgetSessionChecks
                 controller.ActivatePanel("settings/usage");
                 Check(Find("AI 사용량 · 위젯 설정") == null, "A signed-out launch must not open a private widget's settings.");
             }
-            controller.ActivatePanel("settings/" + secondId);
-            var pcSettings = Find(secondLabel + " · 위젯 설정");
-            Check(pcSettings is { IsVisible: true } && pcSettings.Owner == main && SecondWindow() == null,
+            controller.ActivatePanel("settings/system");
+            var pcSettings = Find("시스템 정보 · 위젯 설정");
+            Check(pcSettings is { IsVisible: true } && pcSettings.Owner == main && Find("그뚠뎃 시스템 정보 위젯") == null,
                 "The PC settings link must open the correct editor without opening the widget.");
             if (account)
             {

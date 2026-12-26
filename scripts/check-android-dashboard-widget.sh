@@ -46,7 +46,7 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
-# Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
+# Four Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
 # The retired 오늘 습관: still registered, hidden from the picker, a placed copy shows the notice and opens the tracker.
 run_test retiredHabitWidgetShowsTheNoticeAndOpensTheTracker light 'OK (1 test)'
@@ -63,10 +63,6 @@ for theme in light dark; do
   "${device[@]}" shell am force-stop "$package"
   sleep 2
   run_test capturesEveryWidgetAtEverySize "$theme" 'OK (1 test)'
-  # 관심 종목 with mock quotes: push `market` re-reads the list only, then its state screens (market-*).
-  run_test marketShowsSnapshotStatesAndPush "$theme" 'OK (1 test)'
-  # 관심 종목 on a weekday KRX closure (추석): 휴장 instead of 장 마감 at every size (market-holiday-*).
-  run_test marketShowsHolidayAtEverySize "$theme" 'OK (1 test)'
   # 그뚠 공통 규칙의 상태: 메모 저장 대기(반영 중), 할 일·요약 오프라인(확인 필요) at 2x1 and 4x2 (status-*).
   run_test capturesStatusAtSmallAndWide "$theme" 'OK (1 test)'
 done
@@ -83,7 +79,6 @@ done
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
-# 5 widgets x 4 sizes x light/dark (40), the retired 오늘 습관 notice x 4 sizes x light/dark (8),
-# the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14), 3 status states x 2 sizes x light/dark (12),
-# 관심 종목 휴장 x 4 sizes x light/dark (8).
-[[ $count -ge 90 ]]
+# 4 widgets x 4 sizes x light/dark (32), the retired 오늘 습관 notice x 4 sizes x light/dark (8),
+# the clock x 4 sizes in 12/24-hour (8), and 3 status states x 2 sizes x light/dark (12).
+[[ $count -ge 60 ]]

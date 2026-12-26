@@ -14,17 +14,6 @@ class FakeSource : WidgetDataSource {
     var habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
     var memos = mutableListOf<MemoNote>()
     var weather = Weather("47108", "서울", emptyList())
-    /** The account's 관심 종목 list (`propigStore/marketView`). There is deliberately no quote call to fake. */
-    var watchlist = MarketLogic.watchlist(null)
-    var watchlistReads = 0
-    /** Runs while the list read is in flight (another publish, a sign-out); may throw to fail the read. */
-    var duringWatchlistRead: (suspend () -> Unit)? = null
-    /** `marketView.revision` of the list read, and whether Firestore answered from its device cache. */
-    var watchlistRevision = 0L
-    var watchlistFromCache = false
-    /** Per-read answers and gates (read number from 1), to overlap reads and choose which one ends first. */
-    var listForRead: ((Int) -> MarketList)? = null
-    var readGate: (suspend (Int) -> Unit)? = null
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -100,15 +89,6 @@ class FakeSource : WidgetDataSource {
         return Fetched(answer, memosFromCache)
     }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
-    override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
-        network()
-        val index = ++watchlistReads
-        val read = listForRead?.invoke(index) ?: MarketList(watchlist, watchlistRevision)
-        val fromCache = watchlistFromCache
-        readGate?.invoke(index)
-        duringWatchlistRead?.invoke()
-        return Fetched(read, fromCache)
-    }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
@@ -180,9 +160,6 @@ object TestGraph {
         source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear(); source.receipts.clear()
         source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
-        source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
-        source.watchlistRevision = 0; source.watchlistFromCache = false
-        source.listForRead = null; source.readGate = null
         source.resetAt = null
         source.reads.clear(); source.resetReadDelay = 0; source.memosForRead = null
         source.memosGate = null; source.memosFromCache = false; source.afterGuard = null
@@ -195,10 +172,8 @@ object TestGraph {
         // The native session answers "exists" unless a test says otherwise; no account starts as deleted.
         WidgetGraph.accountCheck = { _, _ -> AccountStatus.ACTIVE }
         DeletedAccounts.all(context).forEach { DeletedAccounts.clear(context, it.uid) }
-        rechecks = 0
         reregistered = 0
         WidgetGraph.reregister = { reregistered++ }
-        WidgetGraph.marketRecheck = { rechecks++ }
         settings = FakeSettingsBackend()
         placed.clear()
         WidgetGraph.settings = { settings }
@@ -228,8 +203,6 @@ object TestGraph {
      * 2026-12-02 09:00 KST = 00:00 UTC, a fixed instant (a Wednesday in both zones). It must not depend on the
      * machine's zone: the weather fixtures are KST timestamps and CI runs in UTC.
      */
-    /** Server re-reads of the 관심 종목 list that were requested (WidgetGraph.marketRecheck). */
-    var rechecks = 0
     /** Calls of [WidgetGraph.reregister] (device entry and push target written again after a 그뚠 reset). */
     var reregistered = 0
 

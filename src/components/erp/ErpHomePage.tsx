@@ -1,5 +1,6 @@
 'use client';
 
+import { ServiceHome, services } from './ServiceHome';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -542,12 +543,11 @@ function getRecordSearchText(command: CommandItem): string {
 
 function getSiteCommandGroup(siteId: string): CommandGroup {
   if (siteId === 'admin') return 'admin';
-  if (siteId === 'corp') return 'content';
+  if (siteId === 'corp' || siteId === 'blog') return 'content';
   return 'workflow';
 }
 
 function getQueueCommandHref(owner: string): string {
-  if (owner === 'Access') return '/admin/users';
   if (owner === 'Admin' || owner === 'UX') return '/admin/menu';
   if (owner === 'Product' || owner === 'Workflow') return '/propig/store';
   if (owner === 'Platform') return '/admin/activity-logs';
@@ -579,7 +579,7 @@ function createMenuCommandItems(siteEntries: Array<[string, SiteData]>): Command
       commands.push({
         id: `menu-${siteId}-${item.id}`,
         title: item.text,
-        description: `${site.name} 메뉴 · ${item.path}`,
+        description: site.name,
         href: item.path,
         source: site.name,
         group: getSiteCommandGroup(siteId),
@@ -592,6 +592,28 @@ function createMenuCommandItems(siteEntries: Array<[string, SiteData]>): Command
   }
 
   return commands;
+}
+
+function createServiceCommands(siteIds: Set<string>): CommandItem[] {
+  const homes = services.filter(({ id }) => siteIds.has(id)).map<CommandItem>((service, index) => ({
+    id: 'home-' + service.id,
+    title: service.name,
+    description: service.caption,
+    href: service.path,
+    source: '홈',
+    group: getSiteCommandGroup(service.id),
+    keywords: [service.id, service.id === 'corp' ? '기업 홈페이지' : service.id === 'blog' ? '블로그' : '대시보드'],
+    icon: service.icon,
+    tone: 'teal',
+    priority: index,
+  }));
+  if (siteIds.has('shop')) homes.push({
+    id: 'device-guide', title: '그뚠앱 · 그뚠뎃 이용 안내',
+    description: '휴대폰과 PC에서 그뚠 시작하기', href: '/propig/about',
+    source: '그뚠웹', group: 'workflow', keywords: ['안드로이드', '설치', '다운로드', '윈도우'],
+    tone: 'blue', icon: Target, priority: 4,
+  });
+  return homes;
 }
 
 function createCorpCommandItems(): CommandItem[] {
@@ -744,6 +766,8 @@ function getCommandScore(command: CommandItem, query: string): number | null {
   const title = normalizeSearchValue(command.title);
   const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
 
+  const compact = normalizedQuery.replace(/\s+/g, '');
+  if (command.href === '/corp/careers/apply' && ['입사지원', '입사지원서', '지원서', '채용지원'].includes(compact)) return 3000 - command.priority;
   if (!tokens.every((token) => text.includes(token))) return null;
   if (title === normalizedQuery) return 3000 - command.priority;
   if (title.startsWith(normalizedQuery)) return 2600 - command.priority;
@@ -867,10 +891,6 @@ function createWorkQueue(params: {
 }): WorkQueueItem[] {
   const queue: WorkQueueItem[] = [];
 
-  if (!params.isSignedIn) {
-    queue.push({ label: '로그인 후 관리자 지표와 개인 앱 등록 상태를 동기화하세요.', owner: 'Access', due: '필요', tone: 'blue' });
-  }
-
   if (params.preferenceSyncState === 'error') {
     queue.push({ label: '개인 작업 바로가기 동기화 상태를 확인하세요.', owner: 'Platform', due: '확인', tone: 'rose' });
   }
@@ -889,8 +909,6 @@ function createWorkQueue(params: {
     queue.push({ label: '최근 작업 히스토리를 불러온 뒤 운영 변경 이력을 검토하세요.', owner: 'Platform', due: '진행 중', tone: 'teal' });
   } else if (params.activityStatus === 'empty') {
     queue.push({ label: '모듈 이동이나 통합 검색을 실행해 ERP 홈 사용 인사이트를 활성화하세요.', owner: 'Platform', due: '초기 설정', tone: 'violet' });
-  } else if (params.activityStatus === 'restricted' && params.isSignedIn) {
-    queue.push({ label: '관리자 권한으로 활동 로그 접근 가능 여부를 확인하세요.', owner: 'Access', due: '권한', tone: 'blue' });
   }
 
   if (params.isSignedIn && !params.hasPersonalModules) {
@@ -902,13 +920,13 @@ function createWorkQueue(params: {
   }
 
   if (queue.length === 0) {
-    queue.push({ label: '운영 홈의 메뉴, 앱, 활동 로그 흐름이 정상입니다. 오늘 변경 이력만 검토하세요.', owner: 'Platform', due: '일일 점검', tone: 'green' });
+    queue.push({ label: '내 대시보드에 필요한 도구를 확인하세요.', owner: 'Workflow', due: '오늘', tone: 'green' });
   }
 
   return queue.slice(0, 4);
 }
 
-export default function ErpHomePage() {
+export default function ErpHomePage({ workspace = false }: { workspace?: boolean }) {
   const { currentUser, loading: authLoading } = useAuth();
   const {
     siteData,
@@ -1111,7 +1129,7 @@ export default function ErpHomePage() {
     if (!currentUser) {
       return {
         title: '게스트 미리보기',
-        detail: '공개 기업 메뉴와 로컬 propig 앱 상태만 먼저 보여줍니다. 로그인하면 관리자 지표와 개인 등록 정보가 동기화됩니다.',
+        detail: '공개 기업 메뉴와 로컬 propig 앱 상태만 먼저 보여줍니다. 상단 로그인으로 내 앱 설정을 동기화하세요.',
         tone: 'blue',
       };
     }
@@ -1151,9 +1169,13 @@ export default function ErpHomePage() {
         hasPersonalModules,
         preferenceSyncState: preferenceSyncStatus.state,
         activityStatus,
+      }).filter(item => {
+        const href = getQueueCommandHref(item.owner);
+        return !href.startsWith('/admin/') || adminMenuPathSet.has(href);
       }),
     [
       activityStatus,
+      adminMenuPathSet,
       appRegistry.error,
       availableAppCount,
       hasPersonalModules,
@@ -1170,6 +1192,22 @@ export default function ErpHomePage() {
     [activeModuleDomain, focusModules],
   );
 
+  if (!workspace) {
+    return (
+      <Shell id="content-area" data-home="services">
+        <ServiceHome search={
+          <ErpCommandLauncher
+            siteEntries={siteEntries}
+            workQueue={[]}
+            isMenuLoading={isMenuLoading}
+            adminModules={accessibleCoreModules}
+            workflowModules={accessibleBusinessModules}
+          />
+        } />
+      </Shell>
+    );
+  }
+
   return (
     <Shell id="content-area">
       <HeroSection aria-labelledby="erp-home-title">
@@ -1184,6 +1222,7 @@ export default function ErpHomePage() {
             일과 핵심 진입점을 먼저 보여줍니다.
           </HeroDescription>
           <HeroActions>
+            <SecondaryLink href="/">그뚠 홈</SecondaryLink>
             {primaryAdminModule ? (
               <PrimaryLink href={primaryAdminModule.href}>
                 <MenuSquare size={17} />
@@ -1608,6 +1647,7 @@ function ErpCommandLauncher({
   const { currentUser } = useAuth();
   const { userRole, permissions } = useMenuContext();
   const commandButtonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recordAbortRef = useRef<AbortController | null>(null);
   const recordRequestSignatureRef = useRef<string | null>(null);
@@ -1700,6 +1740,7 @@ function ErpCommandLauncher({
   const commands = useMemo(
     () =>
       dedupeCommands([
+        ...createServiceCommands(siteIdSet),
         ...recordCommands,
         ...operatingCommands,
         ...createQueueCommandItems(workQueue),
@@ -1726,6 +1767,7 @@ function ErpCommandLauncher({
       .map((command) => ({ command, score: getCommandScore(command, query) }))
       .filter((entry): entry is { command: CommandItem; score: number } => entry.score !== null)
       .sort((a, b) => b.score - a.score || a.command.title.localeCompare(b.command.title, 'ko-KR'))
+      .filter(({ command }, index, ranked) => ranked.findIndex(other => other.command.href === command.href) === index)
       .slice(0, 9)
       .map((entry) => entry.command);
   }, [activeFilter, commands, query]);
@@ -1739,13 +1781,14 @@ function ErpCommandLauncher({
   }, [ensureRecordSearch, query]);
 
   const closeLauncher = useCallback((options: { restoreFocus?: boolean } = {}) => {
+    dialogRef.current?.close();
     setIsOpen(false);
     setQuery('');
     setActiveFilter('all');
     setActiveIndex(0);
 
     if (options.restoreFocus !== false) {
-      window.setTimeout(() => commandButtonRef.current?.focus(), 0);
+      commandButtonRef.current?.focus();
     }
   }, []);
 
@@ -1792,8 +1835,8 @@ function ErpCommandLauncher({
 
   useEffect(() => {
     if (!isOpen) return;
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(focusTimer);
+    dialogRef.current?.showModal();
+    inputRef.current?.focus();
   }, [isOpen]);
 
   useEffect(() => {
@@ -1806,6 +1849,7 @@ function ErpCommandLauncher({
       }
 
       if (event.key === 'Escape' && isOpen) {
+        event.preventDefault();
         closeLauncher();
       }
     };
@@ -1876,15 +1920,14 @@ function ErpCommandLauncher({
 
       {isOpen ? (
         <LauncherOverlay
-          role="presentation"
+          ref={dialogRef}
+          aria-labelledby="erp-command-launcher-title"
+          onCancel={(event) => { event.preventDefault(); closeLauncher(); }}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeLauncher();
           }}
         >
           <LauncherDialog
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="erp-command-launcher-title"
             onKeyDown={handleDialogKeyDown}
           >
             <LauncherHeading>
@@ -1892,7 +1935,7 @@ function ErpCommandLauncher({
                 <Command size={18} />
               </span>
               <div>
-                <strong id="erp-command-launcher-title">ERP Command</strong>
+                <strong id="erp-command-launcher-title">통합 검색</strong>
                 <em>
                   {commands.length}개 진입점
                   {recordSearch.status === 'ready'
@@ -1912,7 +1955,7 @@ function ErpCommandLauncher({
                 type="search"
                 name="erp-command-search"
                 value={query}
-                placeholder="메뉴, 파일, 사용자, 최근 작업 검색…"
+                placeholder="서비스, 메뉴, 업무 검색…"
                 autoComplete="off"
                 spellCheck={false}
                 aria-label="ERP 통합 검색어"
@@ -1957,7 +2000,7 @@ function ErpCommandLauncher({
             ) : null}
 
             <LauncherFilters aria-label="검색 범위">
-              {COMMAND_FILTERS.map((filter) => (
+              {COMMAND_FILTERS.filter(({ value }) => value === 'all' || commands.some(c => c.group === value)).map((filter) => (
                 <button
                   key={filter.value}
                   type="button"
@@ -1975,12 +2018,6 @@ function ErpCommandLauncher({
 
             <LauncherResults id="erp-command-results" role="listbox" aria-label="ERP 검색 결과">
               {isMenuLoading ? <LauncherState aria-live="polite">메뉴 동기화 중에도 고정 운영 명령은 바로 실행할 수 있습니다.</LauncherState> : null}
-              {shouldShowRecordSearchState && !currentUser ? (
-                <LauncherState aria-live="polite">로그인하면 사용자, 파일, 최근 작업 레코드까지 함께 검색합니다.</LauncherState>
-              ) : null}
-              {shouldShowRecordSearchState && currentUser && !canSearchAnyRecord ? (
-                <LauncherState aria-live="polite">레코드 검색에는 사용자 관리 권한 또는 관리자 권한이 필요합니다.</LauncherState>
-              ) : null}
               {shouldShowRecordSearchState && recordSearch.status === 'loading' ? (
                 <LauncherState aria-live="polite">사용자, Storage, 작업 히스토리 인덱스를 불러오는 중입니다.</LauncherState>
               ) : null}
@@ -2047,6 +2084,12 @@ const riseIn = keyframes`
 `;
 
 const Shell = styled.main`
+  &[data-home='services'] {
+    padding: 0;
+    height: 100dvh;
+    width: 100%;
+    background: #fffcf3;
+  }
   --erp-bg: #0b0f14;
   --erp-surface: #121820;
   --erp-surface-soft: #171f29;
@@ -3190,7 +3233,14 @@ const CompactList = styled.div`
   gap: 9px;
 `;
 
-const LauncherOverlay = styled.div`
+const LauncherOverlay = styled.dialog`
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  &::backdrop { background: transparent; }
   align-items: start;
   background: rgba(5, 8, 12, 0.64);
   display: flex;
@@ -3215,7 +3265,7 @@ const LauncherDialog = styled.div`
   color: var(--erp-text);
   display: grid;
   gap: 12px;
-  max-height: min(720px, calc(100vh - 40px));
+  max-height: min(720px, calc(100dvh - clamp(20px, 8vh, 76px) - 22px));
   max-width: 760px;
   overflow: hidden;
   overscroll-behavior: contain;

@@ -19,7 +19,7 @@ const requiredTexts = [
   '업무/콘텐츠 흐름',
 ];
 
-const requiredReadinessTexts = ['로그인 후 관리자 지표와 개인 앱 등록 상태를 동기화하세요.'];
+const requiredReadinessTexts = ['상단 로그인으로 내 앱 설정을 동기화하세요.'];
 
 const staleReadinessTexts = [
   '공통 한글 라벨과 메뉴 기본값 인코딩을 정규화하세요.',
@@ -78,7 +78,7 @@ async function assertServerAvailable(url) {
 }
 
 function toHomeUrl(url) {
-  return new URL('/', url).toString();
+  return new URL('/workspace', url).toString();
 }
 
 async function waitForHomeReady(page) {
@@ -108,10 +108,10 @@ async function openCommandLauncher(page) {
   await page.keyboard.press('Control+K');
 
   try {
-    await page.waitForSelector('[role="dialog"][aria-modal="true"]', { timeout: 5_000 });
+    await page.waitForSelector('dialog:modal', { timeout: 5_000 });
   } catch {
     await page.locator('main#content-area button[aria-haspopup="dialog"]').first().click();
-    await page.waitForSelector('[role="dialog"][aria-modal="true"]', { timeout: 5_000 });
+    await page.waitForSelector('dialog:modal', { timeout: 5_000 });
   }
 }
 
@@ -407,7 +407,7 @@ async function verifyKeyboardFlow(page, viewportName) {
   await page.keyboard.press('Shift+Tab');
   assert.equal(
     await page.evaluate(() => {
-      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+      const dialog = document.querySelector('dialog:modal');
       return Boolean(dialog?.contains(document.activeElement) && document.activeElement !== document.body);
     }),
     true,
@@ -419,7 +419,7 @@ async function verifyKeyboardFlow(page, viewportName) {
   }
   assert.equal(
     await page.evaluate(() => {
-      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+      const dialog = document.querySelector('dialog:modal');
       return Boolean(dialog?.contains(document.activeElement) && document.activeElement !== document.body);
     }),
     true,
@@ -427,7 +427,7 @@ async function verifyKeyboardFlow(page, viewportName) {
   );
 
   await page.keyboard.press('Escape');
-  await page.waitForSelector('[role="dialog"][aria-modal="true"]', { state: 'detached', timeout: 5_000 });
+  await page.waitForSelector('dialog:modal', { state: 'detached', timeout: 5_000 });
   if (viewportName !== 'mobile') {
     assert.equal(
       await page.locator('main#content-area button[aria-haspopup="dialog"]').first().evaluate((element) => document.activeElement === element),
@@ -531,11 +531,11 @@ async function verifyPreferenceModes(page, viewportName) {
 
   await openCommandLauncher(page);
   const dialogAnimation = await page
-    .locator('[role="dialog"][aria-modal="true"]')
+    .locator('dialog:modal > div')
     .evaluate((element) => window.getComputedStyle(element).animationName);
   assert.equal(dialogAnimation, 'none', `${viewportName} launcher dialog animates in reduced-motion mode`);
   await page.keyboard.press('Escape');
-  await page.waitForSelector('[role="dialog"][aria-modal="true"]', { state: 'detached', timeout: 5_000 });
+  await page.waitForSelector('dialog:modal', { state: 'detached', timeout: 5_000 });
 
   await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });

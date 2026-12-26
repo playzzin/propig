@@ -179,7 +179,7 @@ check('a width-only edit at the 125% right edge: x comes from the latest request
 
 check('a merge with a newer pending height is fitted once (x only from the user; height 500 from the other writer stays)', () => {
   const copy = { monitor: 'DISPLAY1', x: 600, y: 160, width: 320, height: 240 };
-  assert.deepEqual(web.fitMergedPlacement({ width: 800, height: 500, x: 609.6 }, copy, 'market', screens), { width: 800, height: 500, x: 400 });
+  assert.deepEqual(web.fitMergedPlacement({ width: 800, height: 500, x: 609.6 }, copy, 'memo-workspace', screens), { width: 800, height: 500, x: 400 });
 });
 
 check('absolute placement (no screen name): x 890 at the 125% right edge is applied at 880', () => {

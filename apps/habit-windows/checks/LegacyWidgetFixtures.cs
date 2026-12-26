@@ -18,7 +18,7 @@ internal static class LegacyWidgetFixtures
             }),
             new("tools", "도구", new()
             {
-                [0] = Old("usage", "#403A5B", "chart"), [1] = Old("market", "#23445B", "globe"), [31] = Previous
+                [0] = Old("usage", "#403A5B", "chart"), [1] = Old("calculator", "#23445B", "globe"), [31] = Previous
             })
         ]);
 

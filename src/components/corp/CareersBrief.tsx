@@ -14,10 +14,10 @@ export const fields = {
 export function CareerFacts({ job }: { job: GddooniJob }) {
   return (
     <dl className={styles.facts}>
-      <div><dt>모집 부문</dt><dd>{getCareerTrack(JOB_TO_TRACK[job.id]).label} · {job.title} {job.id === 'girlfriend' && '패러디'}</dd></div>
+      <div><dt>모집 부문</dt><dd>{getCareerTrack(JOB_TO_TRACK[job.id]).label}{job.id !== 'girlfriend' && ` · ${job.title}`}</dd></div>
       <div><dt>하는 일</dt><dd>{fields[job.id].work}</dd></div>
       <div><dt>근무 방식</dt><dd>아직 미정이에요. 실제 채용 시 역할·급여와 함께 서면으로 정해요.</dd></div>
-      <div><dt>지원 방법</dt><dd>지원서에 경험과 동기를 적고 이메일 앱에서 직접 보내세요.</dd></div>
+      <div><dt>지원 방법</dt><dd>{job.id === 'girlfriend' ? '제안서에 경험과 맡고 싶은 역할을 적어 이메일로 보내세요.' : '지원서에 경험과 동기를 적고 이메일 앱에서 직접 보내세요.'}</dd></div>
     </dl>
   );
 }
@@ -32,6 +32,7 @@ interface CareersBriefProps {
 
 export function CareersBrief({ active, ready, onSelect, onDetails, onApply }: CareersBriefProps) {
   const field = fields[active.id];
+  const open = active.id === 'girlfriend';
   return (
     <article className={styles.paper} aria-label="인재풀 지원 안내">
       <div className={styles.tabs} role="group" aria-label="모집 부문">
@@ -45,8 +46,10 @@ export function CareersBrief({ active, ready, onSelect, onDetails, onApply }: Ca
       </div>
       <div className={styles.links}>
         <GddooniReaction key={active.id} pose={field.pose} item={field.item} size={54} />
-        <button type="button" disabled={!ready} onClick={onDetails}>공고 보기</button>
-        <Link href={`/corp/careers/apply?job=${active.id}`} data-apply-brief onNavigate={onApply}>{field.label} 지원하기 →</Link>
+        <button type="button" disabled={!ready} onClick={onDetails}>{open ? '패러디 보기' : '공고 보기'}</button>
+        <Link href={open ? '/corp/careers/apply?track=open' : `/corp/careers/apply?job=${active.id}`} data-apply-brief onNavigate={onApply}>
+          {open ? '새 역할 제안하기' : `${field.label} 지원하기`} →
+        </Link>
       </div>
     </article>
   );

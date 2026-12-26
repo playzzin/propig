@@ -13,14 +13,13 @@ import {
   ListTodo,
   NotebookPen,
   StickyNote,
-  TrendingUp,
   type LucideIcon,
 } from 'lucide-react';
 import type { WidgetPlacement } from '@/lib/geuttunControl';
 
 const WIDGET_ICONS: Record<string, LucideIcon> = {
   clock: Clock3, calendar: CalendarDays, memo: StickyNote, 'sticky-notes': StickyNote, 'memo-workspace': NotebookPen,
-  todo: ListTodo, 'todo-planner': CalendarRange, system: Cpu, usage: Gauge, market: TrendingUp, calculator: Calculator,
+  todo: ListTodo, 'todo-planner': CalendarRange, system: Cpu, usage: Gauge, calculator: Calculator,
   bookmarks: Bookmark, summary: LayoutDashboard, dashboard: LayoutDashboard, 'habit-daily': CalendarCheck,
   'geuttun-xl': Keyboard,
   mirabox: Keyboard,

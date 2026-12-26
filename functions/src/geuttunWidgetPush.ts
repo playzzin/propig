@@ -13,20 +13,19 @@ export const WIDGET_PUSH_MAX_TARGETS = 20;
 export const WIDGET_PUSH_MAX_RETRIES = 3;
 // `settings` (stage 4) asks one device to apply its open change requests. Unlike the data scopes it
 // goes only to the devices named in the queue's `settingsDevices`, not to every device of the user.
-export const WIDGET_SCOPES = ['todo', 'habit', 'memo', 'summary', 'weather', 'market', 'settings'] as const;
+export const WIDGET_SCOPES = ['todo', 'habit', 'memo', 'summary', 'weather', 'settings'] as const;
 export const SETTINGS_SCOPE = 'settings';
 /** Devices one queue entry can name for `settings` (the user's push targets are capped the same way). */
 export const WIDGET_PUSH_MAX_SETTINGS_DEVICES = WIDGET_PUSH_MAX_TARGETS;
 const DEVICE_ID = /^[a-f0-9]{32}$/;
 export type WidgetScope = typeof WIDGET_SCOPES[number];
-export type WidgetSource = 'habit' | 'todo' | 'memo' | 'market' | 'weather';
+export type WidgetSource = 'habit' | 'todo' | 'memo' | 'weather';
 
 // Firestore documents whose writes change what a home widget shows.
 export const WIDGET_SOURCE_DOCUMENTS: Record<WidgetSource, string> = {
   habit: 'users/{uid}/habitTracker/workspace',
   todo: 'users/{uid}/todoListTasks/{taskId}',
   memo: 'users/{uid}/stickyNotes/{noteId}',
-  market: 'users/{uid}/propigStore/marketView',
   weather: 'users/{uid}/pcWidgetSettings/weather',
 };
 
@@ -67,7 +66,6 @@ export function scopesForChange(source: WidgetSource, before?: DocumentData, aft
     case 'habit': return ['habit', 'summary'];
     case 'todo': return ['todo', 'summary'];
     case 'memo': return before?.isPinned === true || after?.isPinned === true ? ['memo'] : [];
-    case 'market': return ['market'];
     case 'weather': return ['weather'];
   }
 }

@@ -28,7 +28,6 @@ const WIDGET_LABELS: Record<PropigWidgetId, string> = {
   memo: '메모 위젯',
   habit: '습관 위젯',
   todo: '할일 위젯',
-  market: '주식 위젯',
 };
 
 function getStoreSurfaceLabel(app: Pick<PropigStoreApp, 'widgetId'>): string {

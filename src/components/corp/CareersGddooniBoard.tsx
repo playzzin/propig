@@ -46,7 +46,9 @@ export default function CareersGddooniBoard() {
   useEffect(() => {
     let frame = window.requestAnimationFrame(() => {
       const saved = takeBoardReturn();
-      const id = new URLSearchParams(window.location.search).get('job') ?? saved?.job;
+      const params = new URLSearchParams(window.location.search);
+      const openBrief = params.get('track') === 'open';
+      const id = openBrief ? 'girlfriend' : params.get('job') ?? saved?.job;
       const job = GDDOONI_JOBS.find((item) => item.id === id);
       setReady(true);
       if (!job) return;
@@ -57,7 +59,7 @@ export default function CareersGddooniBoard() {
         if (main && saved?.job === job.id && Number.isFinite(saved.top)) {
           main.scrollTop = saved.top;
           main.querySelector<HTMLElement>(saved.brief ? '[data-apply-brief]' : saved.road ? '[data-apply-road]' : '[data-apply-sheet]')?.focus({ preventScroll: true });
-        } else {
+        } else if (!openBrief) {
           sheetRef.current?.scrollIntoView({ block: 'start' });
           sheetRef.current?.querySelector('h2')?.focus({ preventScroll: true });
         }
@@ -75,7 +77,13 @@ export default function CareersGddooniBoard() {
 
   const select = (id: GddooniJobId, reveal = true) => {
     const url = new URL(window.location.href);
-    url.searchParams.set('job', id);
+    if (id === 'girlfriend' && !reveal) {
+      url.searchParams.delete('job');
+      url.searchParams.set('track', 'open');
+    } else {
+      url.searchParams.delete('track');
+      url.searchParams.set('job', id);
+    }
     window.history.replaceState({ ...window.history.state, careerSheet: null }, '', url);
     if (id !== activeId) setPhotoIndex(0);
     setActiveId(id);
@@ -158,8 +166,8 @@ export default function CareersGddooniBoard() {
 
       <Link href={`/corp/careers/apply?job=${active.id}`} className={styles.applyRoad} data-motion-scene data-apply-road onNavigate={() => rememberSheet('road')}>
         <span className={styles.applyRoadKicker}>보고 있는 공고 · {active.title}</span>
-        <strong>이 공고로 지원하러 가기 →</strong>
-        <small className={styles.applyRoadNote}>지원서 작성 후 이메일 앱에서 직접 보내 주세요.</small>
+        <strong>{active.id === 'girlfriend' ? '여자친구 패러디 체험하기' : '이 공고로 지원하러 가기'} →</strong>
+        <small className={styles.applyRoadNote}>{active.id === 'girlfriend' ? '면접부터 운명 뽑기까지, 재미로 즐기는 체험이에요.' : '지원서 작성 후 이메일 앱에서 직접 보내 주세요.'}</small>
       </Link>
 
       <p className={styles.disclaimer}>
@@ -213,7 +221,7 @@ function Poster({
             {job.frames.map((item, k) => <i key={item.src} data-on={k === frame || undefined} />)}
           </span>
         </span>
-        <span className={styles.posterKicker}>{getCareerTrack(JOB_TO_TRACK[job.id]).label}</span>
+        <span className={styles.posterKicker}>{job.id === 'girlfriend' ? '패러디 체험' : getCareerTrack(JOB_TO_TRACK[job.id]).label}</span>
         <span className={styles.posterName}>
           <strong className={styles.posterTitle}>{job.title}</strong>
           <span className={styles.stamp}>{job.tag}</span>
@@ -282,7 +290,7 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
     <article className={styles.sheet} style={style} aria-labelledby="job-sheet-title">
       <div className={styles.sheetHeader}>
         <div>
-          <p className={styles.sheetKicker}>인재풀 · {track.label}</p>
+          <p className={styles.sheetKicker}>{job.id === 'girlfriend' ? '패러디 체험' : `인재풀 · ${track.label}`}</p>
           <h2 id="job-sheet-title" className={styles.sheetTitle} tabIndex={-1}>{job.title} 모집</h2>
         </div>
         <button type="button" disabled={!ready} onClick={() => {
@@ -293,13 +301,22 @@ function JobSheet({ job, ready, reduced, slide, onPhoto, onApply }: {
       </div>
       <div className={styles.sheetBody} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}
         onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
-        <CareerFacts job={job} />
-        <p className={styles.requirements}>{track.summary} {track.mission}</p>
+        {job.id === 'girlfriend' ? (
+          <p className={styles.requirements}>
+            재미로 즐기는 모의 면접이에요. 함께할 업무를 제안하려면
+            {' '}<Link href="/corp/careers/apply?track=open">새 역할 제안서</Link>를 작성해 주세요.
+          </p>
+        ) : (
+          <>
+            <CareerFacts job={job} />
+            <p className={styles.requirements}>{track.summary} {track.mission}</p>
+          </>
+        )}
         <Link href={`/corp/careers/apply?job=${job.id}`} className={styles.sheetApply} data-apply-sheet onNavigate={onApply}>
-          <span className={styles.sheetApplyStamp} aria-hidden="true">지원</span>
+          <span className={styles.sheetApplyStamp} aria-hidden="true">{job.id === 'girlfriend' ? '체험' : '지원'}</span>
           <span>
-            <strong>{job.title} 공고로 지원하기 →</strong>
-            <small>{track.label} · 인재풀 및 협업 제안</small>
+            <strong>{job.id === 'girlfriend' ? '여자친구 패러디 체험하기' : `${job.title} 공고로 지원하기`} →</strong>
+            <small>{job.id === 'girlfriend' ? '모의 면접 · 서류 20종 · 그뚠이 연애법' : `${track.label} · 인재풀 및 협업 제안`}</small>
           </span>
         </Link>
       </div>

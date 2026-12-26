@@ -63,13 +63,6 @@ object WidgetActions {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
     )
 
-    /** 관심 종목: opens the app's market screen, which fetches new quotes and hands them back to the widget. */
-    fun openMarket(context: Context): Action = actionStartActivity(marketIntent(context))
-
-    fun marketIntent(context: Context): Intent =
-        Intent(context, MainActivity::class.java).setAction(MainActivity.OPEN_MARKET)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-
     /** Retired 오늘 습관: opens the app's habit tracker (`/habit-tracker`). */
     fun openHabits(context: Context): Action = actionStartActivity(habitsIntent(context))
 

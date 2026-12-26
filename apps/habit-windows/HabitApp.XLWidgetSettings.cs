@@ -52,7 +52,7 @@ internal sealed partial class HabitApp
                     }, remember);
                 };
                 panel.SetGlobalAppearanceAction(global);
-                AddXLWidgetDetails(owner, panel, entry, weather, uid, Ready, remember);
+                AddXLWidgetDetails(panel, entry, weather, uid, Ready, remember);
                 return panel;
             },
             (chip, remember, back) => BuildXLGlobalAppearance(chip, Ready, remember, back),

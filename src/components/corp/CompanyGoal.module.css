@@ -26,7 +26,13 @@
 .section .stub h3 { font-size: clamp(32px, 3.5vw, 54px); letter-spacing: -.06em; font-weight: 950; line-height: 1.2; }
 .stub h3 span { color: #99531b; font-size: .53em; vertical-align: .19em; letter-spacing: -.025em; }
 .section .stub p { font-size: clamp(15px, 1.4vw, 18px); margin: 12px 0 0; color: #394358; line-height: 1.6; font-weight: 600; }
-.odds { margin: clamp(18px, 2.4vw, 32px) 0; padding-top: 18px; border-top: 1px solid #dbceb1; }
+.odds { margin: 16px 0; padding-top: 12px; border-top: 1px solid #dbceb1; }
+.keep { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #e4d2a6; background: #fffef6; border-radius: 12px; }
+.keep strong { font-size: 15px; color: var(--sea); }
+.keep ul { list-style: disc; padding: 0 0 0 1.15em; margin: 6px 0 0; }
+.keep li { color: #34425b; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.keep li + li { margin-top: 4px; }
+.keep li::marker { color: var(--sea); }
 .odds strong { font-size: 15px; }
 .odds small { margin-left: 9px; font-size: 12px; color: #77512f; }
 .odds div { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 700; margin-top: 6px; }
@@ -113,13 +119,19 @@
 /* All effects share the art's 16:9 coordinate system. */
 .flip, .cart, .smoke, .steam, .notice, .holiday, .offers, .trip, .stamp, .payout { position: absolute; }
 .flip { top: 13%; left: 22%; width: 8%; height: auto; animation: toss 1.7s ease-in-out 2 both; }
-.offers { inset: 8% auto 6% 4%; width: 40%; display: flex; flex-direction: column; gap: 3%; }
+.batch { position: absolute; bottom: 6%; left: 4%; display: flex; gap: 1cqw; }
+.batch span {
+  background: #fff9eb; color: var(--ink); border-radius: .5em; padding: .2em .65em;
+  font-size: max(12px, 2.4cqw); font-weight: 850; box-shadow: 0 3px 0 #cd8d43;
+  animation: arrive .32s calc(.55s + var(--order) * .72s) ease-out backwards;
+}
+.offers { inset: 6% auto 4% 3%; width: max(45%, 166px); display: flex; flex-direction: column; gap: 2%; }
 .offers div {
   --hit: calc(550ms + var(--order) * 700ms);
-  height: 15%; padding: 0 5%; border-radius: 1.2cqw;
+  position: relative; height: 15%; padding: 0 3%; border-radius: 1.2cqw;
   background: #fff9eb; box-shadow: 0 .6cqw 1.4cqw #050c1840;
   display: flex; align-items: center; justify-content: space-between;
-  font-size: max(12px, 2.3cqw); font-weight: 800; color: var(--ink);
+  font-size: max(12px, 2.25cqw); font-weight: 800; color: var(--ink); white-space: nowrap; letter-spacing: -.04em;
   animation: tap .24s var(--hit) ease-out;
 }
 .offers strong {
@@ -129,7 +141,7 @@
   animation: smack .27s var(--hit) ease-out backwards;
 }
 .frame[data-art=unsold] .offers strong { font-size: max(12px, 2.05cqw); color: #555360; }
-.offers b { align-self: center; font-size: max(12px, 2.5cqw); color: var(--gold); animation: arrive .32s 3.85s backwards; }
+.offers b { align-self: center; font-size: max(12px, 2.5cqw); color: var(--gold); line-height: 1.25; padding: .08em .6em; background: var(--ink); border-radius: 1em; animation: arrive .32s 3.85s backwards; }
 .stamp, .payout { width: 25%; right: 4%; height: auto; opacity: 0; }
 .stamp { animation: strike .48s calc(var(--hit) - .24s) ease-in; }
 .payout { animation: payout .95s var(--hit) ease-out; }

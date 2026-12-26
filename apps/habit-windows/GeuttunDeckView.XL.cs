@@ -593,7 +593,7 @@ internal sealed partial class GeuttunDeckView
         return key.Target switch
         {
             "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", "habit-daily" => "습관", "quick-launcher" => "런처", _ => key.Title
+            "bookmarks" => "북마크", "habit-daily" => "습관", "quick-launcher" => "런처", _ => key.Title
         };
     }
 

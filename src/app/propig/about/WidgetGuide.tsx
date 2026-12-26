@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ArrowRight, BarChart3, CloudSun, Cpu, Grid3X3, NotebookPen } from 'lucide-react';
+import { ArrowRight, CloudSun, Cpu, Grid3X3, NotebookPen } from 'lucide-react';
 import { REQUEST_REASON_TEXT, REQUEST_STATUS_LABELS } from '@/lib/geuttunControl';
 import '@/styles/geuttun/base.css';
 import '@/styles/geuttun/theme-calm.css';
@@ -14,7 +14,6 @@ const features = [
   { icon: NotebookPen, title: '메모와 할 일', detail: '메모, 할 일, 습관 중 자주 쓰는 위젯을 고르고 순서를 바꿔 보세요.' },
   { icon: Cpu, title: '시스템 정보', detail: 'Windows PC의 CPU, 메모리, 디스크 사용량을 확인하고 같은 계정의 웹에서도 보세요.' },
   { icon: CloudSun, title: '시계와 날씨', detail: '한국 시간과 선택한 도시의 날씨를 웹과 바탕화면 위젯에서 확인하세요.' },
-  { icon: BarChart3, title: '국내 증시', detail: '그뚠뎃 바탕화면 위젯과 그뚠앱 관심 종목 위젯에서 공공데이터포털 키를 연결해 코스피·코스닥 지수와 원하는 종목의 일별 시세를 보세요.' },
   { icon: Grid3X3, title: '그뚠뎃 키', detail: '파일·폴더·웹 링크를 키에 놓거나 단축키를 등록하세요. 별도 기기 없이 사용하고, 앱을 열 모니터도 고를 수 있어요.' },
 ];
 
@@ -138,8 +137,8 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
                   <h4>Android · 그뚠앱</h4>
                   <ul className={styles.bullets}>
                     <li>홈 화면의 빈 곳을 길게 누르고 <strong>위젯</strong>에서 그뚠앱을 고르세요.</li>
-                    <li>오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨·달력, 관심 종목 5종이 있고, 2×1부터 4×4까지 크기를 바꿀 수 있습니다. 시계·날씨·달력은 4×2에서 이번 주, 4×4에서 이번 달을 보여줍니다. 습관은 ‘오늘 요약’에서 봅니다.</li>
-                    <li>놓으면 설정 화면에서 테마, 배경 불투명도, 표시할 메모·종목을 고릅니다. 나중에 바꾸려면 위젯을 길게 누르세요.</li>
+                    <li>오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨·달력 4종이 있고, 2×1부터 4×4까지 크기를 바꿀 수 있습니다. 시계·날씨·달력은 4×2에서 이번 주, 4×4에서 이번 달을 보여줍니다. 습관은 ‘오늘 요약’에서 봅니다.</li>
+                    <li>놓으면 설정 화면에서 테마, 배경 불투명도, 표시할 메모을 고릅니다. 나중에 바꾸려면 위젯을 길게 누르세요.</li>
                     <li>‘오늘 습관’ 위젯은 더 이상 제공되지 않습니다. 이미 놓아 둔 위젯은 안내를 보여 주고, 누르면 습관 트래커가 열립니다. 위젯 목록에서는 빠지지만 휴대폰과 런처에 따라 ‘오늘 습관 (제공 종료)’로 남아 보일 수 있으며, 놓아도 안내만 나옵니다.</li>
                   </ul>
                 </div>
@@ -243,7 +242,7 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
             <div className={styles.panel}>
               <h3>계정에 동기화되는 것</h3>
               <ul className={styles.bullets}>
-                <li>메모, 할 일, 습관 기록, 관심 종목 목록, 날씨 지역(모든 기기에서 같이 보려고)</li>
+                <li>메모, 할 일, 습관 기록, 날씨 지역(모든 기기에서 같이 보려고)</li>
                 <li>기기 등록 정보: 기기 이름, 앱·OS 버전, 지원 기능, 위젯 개수, 마지막 연결 시각</li>
                 <li>위젯 배치 사본: 위젯 종류, 위치·크기, 불투명도, 표시 항목, 테마 (Windows는 모니터 크기·배율도)</li>
                 <li>계정 기본 테마, 저장한 조합, 관제탑 요청 기록</li>
@@ -257,8 +256,7 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
                 <li>로그인 세션: 그뚠뎃은 Windows 사용자 보호 저장소(DPAPI)에 암호화해 두고, 그뚠앱은 앱 저장소에 둡니다. 로그인을 유지하거나 계정 데이터를 주고받을 때만 인증 서버와 데이터 서버에 HTTPS로 보냅니다</li>
                 <li>그뚠뎃: 게스트 기록, 계정별 습관·메모·할 일 저널(보내지 못한 편집, 충돌·복구 사본), 위젯 배치와 조합, 이전 버전 웹 저장소(이관 원본과 읽지 못한 행의 원문)</li>
                 <li data-widget-part="mobile">그뚠앱: 위젯 표시용 캐시와 보내지 못한 체크·추가</li>
-                <li>위젯 글꼴 선택, 숨긴 종목 같은 기기별 표시 설정</li>
-                <li>국내 증시 인증키는 브라우저의 암호화 저장소에 둡니다(계정 시세 연결을 고르면 서버에 암호화해 보관). 위젯은 키를 받지 않습니다</li>
+                <li>위젯 글꼴 선택 같은 기기별 표시 설정</li>
               </ul>
             </div>
             <div className={styles.panel}>

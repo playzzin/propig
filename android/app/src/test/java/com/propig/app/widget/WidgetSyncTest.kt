@@ -141,7 +141,7 @@ class WidgetSyncTest {
         WidgetRepository.refresh(context, setOf("todo"), onlyInstalled = false)
         WidgetRepository.toggleTodo(context, "t1", today, true)
         val store = WidgetStore(context)
-        store.putConfig(5, WidgetConfig(WidgetTheme.DEVICE, 70, memoId = "m1", marketHidden = listOf("005930")))
+        store.putConfig(5, WidgetConfig(WidgetTheme.DEVICE, 70, memoId = "m1"))
 
         assertTrue(store.setOwner("uid-b"))
         TestGraph.uid = "uid-b"
@@ -191,8 +191,7 @@ class WidgetSyncTest {
         val infos = manager.getWorkInfosForUniqueWork("geuttun-widgets-refresh-habit-todo").get()
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.SUCCEEDED, infos.single().state)
-        // market: only the watch list is re-read (MarketWidgetTest); quotes are never requested.
-        assertEquals(setOf("market"), GeuttunMessagingService.handle(context, mapOf("kind" to "geuttun-widget-refresh", "scopes" to "market")))
+        assertEquals(emptySet<String>(), GeuttunMessagingService.handle(context, mapOf("kind" to "geuttun-widget-refresh", "scopes" to "market")))
     }
 
     @Test fun anEchoedPushWithUnchangedDataDoesNotRedraw() = runTest {

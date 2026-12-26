@@ -3,6 +3,13 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (args is ["--widget-catalog-check"])
+{
+    WidgetSessionChecks.CheckMenuWidgets();
+    Console.WriteLine("PASS Windows widget catalog, retired routes and saved placements.");
+    return;
+}
+
 if (DeckProductChecks.TryRun(args)) return;
 if (GeuttunProfileRecoveryChecks.TryRun(args)) return;
 if (DeckProductUsageChecks.TryRun(args)) return;
@@ -16,7 +23,6 @@ if (QuickLauncherChecks.TryRun(args)) return;
 if (QuickLauncherFrameChecks.TryRun(args)) return;
 if (WidgetChromePolishChecks.TryRun(args)) return;
 if (WidgetCatalogComfortChecks.TryRun(args)) return;
-if (NativeMarketFlowChecks.TryRun(args)) return;
 if (WorkspaceQuickToolsChecks.TryRun(args)) return;
 if (WidgetManagerNavigationChecks.TryRun(args)) return;
 if (NativeInformationChecks.TryRun(args)) return;
@@ -664,11 +670,6 @@ if (args is ["--widget-native-calendar"])
     WidgetSessionChecks.CheckNativeCalendarWindows();
     return;
 }
-if (args is ["--widget-native-market"])
-{
-    WidgetSessionChecks.CheckNativeMarketWindows();
-    return;
-}
 if (args is ["--widget-native-usage"])
 {
     WidgetSessionChecks.CheckNativeUsageWindows();
@@ -761,7 +762,6 @@ if (args.Length == 0)
     WidgetSessionChecks.CheckAccountMemoWindows();
     WidgetSessionChecks.CheckNativeTodoWindows();
     WidgetSessionChecks.CheckNativeCalendarWindows();
-    WidgetSessionChecks.CheckNativeMarketWindows();
     WidgetSessionChecks.CheckNativeUsageWindows();
 }
 WidgetSessionChecks.CheckPreferences();
@@ -782,16 +782,12 @@ Check(PcSystemResources.Rate(null, next) == null &&
     PcSystemResources.Rate(counters, next with { AtMilliseconds = 1000 }) == null &&
     PcSystemResources.Rate(counters, next with { AtMilliseconds = 300000 }) == null,
     "Do not compare counters across adapters, counter resets or sleep.");
-Check(PcWidgetWindows.PanelId(DesktopSurface.Market) == "market" &&
-    PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == null &&
-    PcWidgetWindows.FromCommandLine(["propig-widgets:market/other"]) == null,
-    "The historical stock identifier is readable but can no longer activate a window.");
-var marketProfile = PublicWidgetView.AccountProfileName("member");
-Check(marketProfile == PublicWidgetView.AccountProfileName("member") && marketProfile.Length == 32
-    && marketProfile.All(char.IsAsciiHexDigitLower)
-    && marketProfile != PublicWidgetView.AccountProfileName("Member")
-    && marketProfile != PublicWidgetView.AccountProfileName(null),
-    "The stock widget must reopen the same persistent profile and isolate accounts and guests.");
+var profileName = PublicWidgetView.AccountProfileName("member");
+Check(profileName == PublicWidgetView.AccountProfileName("member") && profileName.Length == 32
+    && profileName.All(char.IsAsciiHexDigitLower)
+    && profileName != PublicWidgetView.AccountProfileName("Member")
+    && profileName != PublicWidgetView.AccountProfileName(null),
+    "Each widget must reopen the same persistent profile and isolate accounts and guests.");
 if (args.Contains("--temperature-live"))
 {
     await TemperatureChecks.CheckLive();
@@ -821,7 +817,6 @@ try
         QuickLauncherFrameChecks.Run();
         WidgetChromePolishChecks.Run();
         WidgetCatalogComfortChecks.Run();
-        NativeMarketFlowChecks.Run();
         WorkspaceQuickToolsChecks.Run();
         WidgetManagerNavigationChecks.Run();
         NativeInformationChecks.Run();
@@ -870,4 +865,4 @@ if (liveProviders)
     Console.WriteLine($"MiraBox connected={live.Mirabox?.Online}, visible keys={live.Mirabox?.Slots.Length}, supported keys={live.Mirabox?.Slots.Count(s => s.Runnable)}");
     Console.WriteLine("System resources: " + JsonSerializer.Serialize(new { live.System.Drives, live.System.Network }, PcWidgetSampler.Json));
 }
-Console.WriteLine("PASS CPU temperature providers, stock widget activation, native sampling, MiraBox layout and browsing, optional quota connections and expiry.");
+Console.WriteLine("PASS CPU temperature providers, retired widget exclusion, native sampling, MiraBox layout and browsing, optional quota connections and expiry.");

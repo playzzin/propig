@@ -16,13 +16,21 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
   const [photo, setPhoto] = useState<string | null>(null);
   const [phase, setPhase] = useState<JudgePhase>('empty');
   const [scanLine, setScanLine] = useState(0);
-  const timers = useRef<number[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+  useEffect(() => {
+    if (phase !== 'scanning') return;
+    const step = reduced ? 60 : 650;
+    const timers = SCAN_LINES.map((_, index) => window.setTimeout(() => setScanLine(index), step * index));
+    timers.push(window.setTimeout(() => setPhase('ask'), step * SCAN_LINES.length));
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, [phase, photo, reduced]);
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
 
   const choose = (next: GirlfriendAnswer) => {
+    if (next === answer) return;
+    setPhoto(null);
+    setPhase('empty');
     setAnswer(next);
     onOutcome(next === 'plain' ? 'plain' : null);
   };
@@ -35,24 +43,11 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
     setPhase('scanning');
     setScanLine(0);
     onOutcome(null);
-    timers.current.forEach((id) => window.clearTimeout(id));
-    const step = reduced ? 60 : 650;
-    timers.current = [
-      ...SCAN_LINES.map((_, index) => window.setTimeout(() => setScanLine(index), step * index)),
-      window.setTimeout(() => setPhase('ask'), step * SCAN_LINES.length),
-    ];
   };
 
   const confirm = (sure: boolean) => {
     setPhase(sure ? 'pass' : 'ambiguous');
     onOutcome(sure ? 'pass' : null);
-  };
-
-  const switchToPlain = () => {
-    setAnswer('plain');
-    setPhoto(null);
-    setPhase('empty');
-    onOutcome('plain');
   };
 
   return (
@@ -70,7 +65,7 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
       {answer === 'pretty' ? (
         <div className={styles.judge} data-phase={phase}>
           <p className={styles.judgeLead}>
-            그럼 증명해 주세요. <b>사진 한 장이면 서류·각서·게임 전 과정이 면제</b>됩니다.
+            꽃이나 컵라면 사진도 좋아요. <b>사진 한 장이면 서류·각서·게임 전 과정이 면제</b>됩니다.
           </p>
           <div className={styles.judgeBody}>
             <button type="button" className={styles.photoFrame} onClick={() => fileRef.current?.click()} aria-label={photo ? '사진 다시 첨부하기' : '사진 첨부하기'}>
@@ -82,7 +77,7 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
 
             <div className={styles.judgeResult} aria-live="polite">
               {phase === 'empty' ? (
-                <p>왼쪽 액자를 눌러 사진을 골라 주세요.<small>사진은 이 화면에만 잠깐 보이고, 어디에도 저장·전송되지 않아요.</small></p>
+                <p>액자를 눌러 사진을 골라 주세요.<small>사진은 이 화면에서만 보여요. 실제 분석·저장·전송은 하지 않아요.</small></p>
               ) : null}
               {phase === 'scanning' ? <p key={scanLine} className={styles.scanText}>{SCAN_LINES[scanLine]}</p> : null}
               {phase === 'ask' ? (
@@ -96,9 +91,9 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
               ) : null}
               {phase === 'ambiguous' ? (
                 <>
-                  <p><b>애매하면 안 이쁨입니다.</b> (그뚠이 기준이 쓸데없이 엄격합니다) ‘안 이쁩니다’로 다시 지원해 주세요.</p>
+                  <p><b>그뚠이 안경에 김이 서렸습니다.</b> 닦는 동안 서류 전형으로 가 볼까요?</p>
                   <div className={styles.judgeButtons}>
-                    <button type="button" onClick={switchToPlain}>안 이쁩니다로 지원하기 →</button>
+                    <button type="button" onClick={() => choose('plain')}>서류 전형으로 지원하기 →</button>
                   </div>
                 </>
               ) : null}
@@ -121,7 +116,7 @@ export function GirlfriendInterview({ reduced, onOutcome }: { reduced: boolean; 
       {answer === 'plain' ? (
         <div className={styles.docsIntro} role="status">
           <strong>솔직하셔서 좋습니다. 그럼 서류 전형으로 진행합니다.</strong>
-          <p>다음 단계에서 서류 20종을 제출해 주세요. 그 뒤엔 연애법 심리, 연봉 슬롯, 복지 뽑기, 커리어 룰렛, 각오 체크까지 전부 거칩니다.</p>
+          <p>다음은 모의 서류 20종! 그 뒤엔 연애법 심리, 입사 운명 뽑기, 각오 체크가 기다려요.</p>
         </div>
       ) : null}
     </div>
@@ -142,6 +137,7 @@ export function GirlfriendDocuments({ onDoneChange }: { onDoneChange: (done: boo
   return (
     <div className={styles.docs} data-wide="">
       <strong>서류 전형 · 총 {total}종 (하나라도 빠지면 탈락입니다…라고 그뚠이가 말했습니다)</strong>
+      <p className={styles.docsNote}>모의 제출 전용입니다. 실제 증명서나 개인정보는 보내지 마세요.</p>
       <ul>
         {GIRLFRIEND_DOCUMENTS.map((doc, index) => {
           const isIn = submitted.includes(doc.id);
@@ -159,7 +155,7 @@ export function GirlfriendDocuments({ onDoneChange }: { onDoneChange: (done: boo
         })}
       </ul>
       <div className={styles.docsFoot}>
-        <p className={styles.docsMeter}>제출 {count} / {total}</p>
+        <p className={styles.docsMeter} role="status">제출 {count} / {total}</p>
         <button type="button" className={styles.docsAll} onClick={() => setSubmitted(GIRLFRIEND_DOCUMENTS.map((doc) => doc.id))} disabled={done}>
           {done ? '20종 제출 완료' : '한 번에 다 제출(했다 치기)'}
         </button>
