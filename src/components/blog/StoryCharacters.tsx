@@ -5,7 +5,8 @@ import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 import { CEO_ROLES } from '@/components/corp/ceoShowScript';
-import { Emo, GEUTTUN_EMOTICONS } from '@/components/corp/GeuttunStoryMotion';
+import { Emo } from '@/components/corp/GeuttunStoryMotion';
+import { Emoticons } from '@/app/blog/_emoticons/Emoticons';
 import { useNearbyArt, useScene } from '@/components/corp/motion/Motion';
 import { MoreStories, SectionHead, StoryHero, StoryPage, type StoryStyle } from './StoryShell';
 import { GEUTTUN_PROFILE, STORY_CAST } from './storyData';
@@ -30,31 +31,6 @@ function Wardrobe() {
             <button key={item.title} type="button" aria-pressed={index === picked} style={{ '--tone': item.tone } as StoryStyle} onClick={() => setPicked(index)}>
               {near ? <img src={item.image} width={1024} height={1024} alt="" loading="lazy" decoding="async" /> : <i aria-hidden="true" />}
               <span>{item.title}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function Emoticons() {
-  const { ref, visible } = useScene<HTMLElement>();
-  const [picked, setPicked] = useState(0);
-  const emoticon = GEUTTUN_EMOTICONS[picked];
-  return (
-    <section ref={ref} id="emoticons" className={styles.anchor} aria-labelledby="emoticons-title">
-      <SectionHead id="emoticons-title" eyebrow="EMOTICONS" title={`움직이는 이모티콘 ${GEUTTUN_EMOTICONS.length}종`}>눌러 보면 움직입니다. 메신저 이모티콘으로는 아직 출시 준비 중입니다.</SectionHead>
-      <div className={styles.emoticons}>
-        <div className={styles.emoticonStage} style={{ '--c': emoticon.color } as StoryStyle}>
-          <div key={emoticon.id}><Emo id={emoticon.id} play={visible} fx word className={base.emoticon} /></div>
-          <p aria-live="polite">{emoticon.label}</p>
-        </div>
-        <div className={styles.emoticonGrid} role="group" aria-label="이모티콘 고르기">
-          {GEUTTUN_EMOTICONS.map((item, index) => (
-            <button key={item.id} type="button" aria-pressed={index === picked} style={{ '--c': item.color } as StoryStyle} onClick={() => setPicked(index)}>
-              <Emo id={item.id} play={false} className={base.emoticon} />
-              <span>{item.label}</span>
             </button>
           ))}
         </div>

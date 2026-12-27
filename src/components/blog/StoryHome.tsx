@@ -5,7 +5,8 @@ import { ArrowUpRight, BookOpen, Play, Shuffle } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import { BLOG_PATHS } from '@/constants/blogMenu';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
-import { Emo, GEUTTUN_EMOTICONS } from '@/components/corp/GeuttunStoryMotion';
+import { Emo } from '@/components/corp/GeuttunStoryMotion';
+import { STORY_EMOTICONS, StoryEmoticon } from '@/app/blog/_emoticons/StoryEmoticon';
 import { useNearbyArt, useQuietMotion, useScene } from '@/components/corp/motion/Motion';
 import { SectionHead, StoryPage, type StoryStyle } from './StoryShell';
 import { FOUNDER_PAGES, STORY_COUNTS, STORY_GUIDES, STORY_TOOLS, STORY_TOTAL, STORY_VIDEOS, TOON_CUTS, TOON_EPISODES } from './storyData';
@@ -28,7 +29,7 @@ const TAGLINES = [
 const BADGES = [
   { label: '웹툰', value: `${STORY_COUNTS.founderPages + STORY_COUNTS.toon}편`, x: -4, y: 6 },
   { label: '영상', value: `${STORY_COUNTS.video}편`, x: 82, y: -5 },
-  { label: '이모티콘', value: `${GEUTTUN_EMOTICONS.length}종`, x: 82, y: 60 },
+  { label: '이모티콘', value: `${STORY_EMOTICONS.length}종`, x: 82, y: 60 },
   { label: '구독료', value: '0원', x: -4, y: 60 },
 ];
 
@@ -217,18 +218,20 @@ function WorksWidget({ run }: { run: boolean }) {
   );
 }
 
-function EmoticonWidget({ active }: { active: boolean }) {
-  const [pick, setPick] = useState(2);
-  const emoticon = GEUTTUN_EMOTICONS[pick];
+function EmoticonWidget() {
+  const { ref, visible } = useScene<HTMLElement>();
+  const reduced = useQuietMotion();
+  const [pick, setPick] = useState(() => STORY_EMOTICONS.findIndex(item => item.id === 'ok'));
+  const emoticon = STORY_EMOTICONS[pick];
   return (
-    <article className={`${styles.widget} ${styles.wEmo}`} style={{ '--w': 2, '--c': emoticon.color } as StoryStyle}>
-      <header className={styles.wHead}><h3>이모티콘 자판기</h3><span className={styles.pill} data-tone="warm">{GEUTTUN_EMOTICONS.length}종</span></header>
+    <article ref={ref} className={`${styles.widget} ${styles.wEmo}`} style={{ '--w': 2, '--c': emoticon.color } as StoryStyle}>
+      <header className={styles.wHead}><h3>이모티콘 자판기</h3><span className={styles.pill} data-tone="warm">{STORY_EMOTICONS.length}종</span></header>
       <div className={styles.emoStage}>
-        <div key={emoticon.id} className={styles.emoDrop}><Emo id={emoticon.id} play={active} fx word className={base.emoticon} /></div>
+        <div key={emoticon.id} className={styles.emoDrop}><StoryEmoticon item={emoticon} play={visible && !reduced} /></div>
       </div>
-      <p className={styles.emoLabel} aria-live="polite">{emoticon.label}</p>
+      <p className={styles.emoLabel} aria-live="polite">{emoticon.label} · {emoticon.word}</p>
       <div className={styles.wActions}>
-        <button type="button" className={styles.smallBtn} onClick={() => setPick((value) => (value + 7) % GEUTTUN_EMOTICONS.length)}>0원 넣고 뽑기</button>
+        <button type="button" className={styles.smallBtn} onClick={() => setPick((value) => (value + 21) % STORY_EMOTICONS.length)}>0원 넣고 뽑기</button>
         <Link href={`${BLOG_PATHS.characters}#emoticons`} prefetch={false} className={styles.smallGhost}>전부 보기</Link>
       </div>
     </article>
@@ -309,7 +312,7 @@ function Dashboard() {
       <div className={styles.grid}>
         <CutWidget />
         <WorksWidget run={seen} />
-        <EmoticonWidget active={visible} />
+        <EmoticonWidget />
         <PagesWidget run={seen} />
         <VideoWidget />
         <ToolsWidget />
