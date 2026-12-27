@@ -34,7 +34,7 @@ export function Emoticons() {
   return (
     <section id="emoticons" aria-labelledby="emoticons-title" className={styles.gallery}>
       <SectionHead id="emoticons-title" eyebrow="EMOTICONS" title={`움직이는 이모티콘 ${total}종`}>
-        오늘 기분과 닮은 그뚠이를 골라 보세요. 메신저 출시는 준비 중입니다.
+        그뚠이로 어떤 말을 건넬까요? 한마디를 고르면 크게 움직여요.
       </SectionHead>
       <div className={styles.layout}>
         <div className={styles.player}>
@@ -67,10 +67,10 @@ export function Emoticons() {
         </div>
         <div ref={grid} className={styles.grid} role="group" aria-label="이모티콘 고르기">
           {STORY_EMOTICONS.slice(start, start + PACK_SIZE).map((item, index) => (
-            <button key={item.id} type="button" aria-pressed={picked === start + index}
+            <button key={item.id} type="button" aria-label={`${item.word} · ${item.label}`} aria-pressed={picked === start + index}
               style={{ '--c': item.color } as StoryStyle} onClick={() => pick(start + index)}>
               <Thumbnail item={item} />
-              <span>{item.label}</span>
+              <span>{item.word}</span>
             </button>
           ))}
         </div>
