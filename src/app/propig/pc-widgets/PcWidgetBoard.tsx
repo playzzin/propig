@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, Settings2 } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
@@ -11,7 +10,7 @@ import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
 import { SystemPanel } from './SystemPanel';
 import { UsagePanel } from './UsagePanel';
-import { findGeuttunDeck, isRetiredDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { findGeuttunDeck, isRetiredDeck, isPcPanel, pcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -31,8 +30,7 @@ type Bridge = {
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
   removeEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
 };
-const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
-const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2, market: ChartCandlestick };
+const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2 };
 const everydayWidgets = [
   { label: '할 일', icon: ListTodo, entries: [{ id: 'todo-planner', label: '전체 일정표' }] },
   { label: '메모', icon: NotebookPen, entries: [{ id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
@@ -259,11 +257,7 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
   const { currentUser, loading } = useAuth();
   const desktop = Boolean(requestId);
   const [selected, setPanel] = useState<PcPanel | null>(null);
-  // 국내 증시는 Windows 위젯과 그뚠뎃 대시보드에서 연다.
-  const windowsHost = desktop || isWindowsDashboard;
-  const tabs = windowsHost ? pcPanels : webPcPanels;
-  const requested = selected ?? entry ?? 'system';
-  const panel: PcPanel = windowsHost || !windowsOnlyPcPanels.includes(requested) ? requested : 'system';
+  const panel: PcPanel = selected ?? entry ?? 'system';
   const panelLabel = pcPanels.find(p => p.id === panel)?.label;
   function selectPanel(next: PcPanel) {
     setPanel(next);
@@ -274,14 +268,14 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
     }
   }
   const deck = findGeuttunDeck(panel);
-  const localPanel = !!deck || panel === 'clock' || panel === 'market';
+  const localPanel = !!deck || panel === 'clock';
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
   const connectionHeading = useRef<HTMLHeadingElement>(null);
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
-  const {native, waiting, action} = useNativeWidget(!entry || deck || panel === 'market' ? undefined : requestId);
+  const {native, waiting, action} = useNativeWidget(!entry || deck ? undefined : requestId);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
   const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
@@ -366,7 +360,7 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
     data-geuttun-theme={desktop ? undefined : 'neon-glass'}>
     {(!desktop || !nativeSettings) && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
-      {desktop && !deck && panel !== 'market' && <div className={styles.actions}>
+      {desktop && !deck && <div className={styles.actions}>
         <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
           <Settings2 size={16} aria-hidden="true"/>{compactSystem ? 'PC 연결 설정' : '연결 설정'}
         </button>
@@ -387,7 +381,7 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
       </div>
     </section>}
     {!desktop && <nav className={styles.tabs} aria-label="PC 위젯 선택">
-      {tabs.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
+      {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {deck && <DeckLauncher deck={deck}/>}
@@ -401,9 +395,9 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
         </select>}
       </div>}
       <div className={styles.launchActions}>
-        {panel !== 'market' && <a className={styles.primary} href={'propig-widgets:' + panel}>
+        <a className={styles.primary} href={'propig-widgets:' + panel}>
           <MonitorUp size={16} aria-hidden="true"/>{isWindowsDashboard ? `바탕화면에 ${panelLabel} 열기` : `이 PC에서 ${panelLabel} 열기`}
-        </a>}
+        </a>
         <a className={styles.secondary} href={'propig-widgets:settings/' + panel}>
           <Settings2 size={16} aria-hidden="true"/>{panelLabel} 위젯 설정
         </a>
@@ -417,7 +411,7 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
         {cloud.devices.map(row => <option key={row.id} value={row.id}>{row.sample.alias || 'PC · ' + row.id.slice(-6).toUpperCase()}</option>)}
       </select>}
     </div>}
-    {desktop && !deck && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
+    {desktop && !deck && settings && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2 tabIndex={-1} ref={connectionHeading}>이 PC 연결</h2>
       {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 내 계정에 측정값을 보냅니다.</p>
@@ -443,7 +437,6 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
-      {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </div>}
     {native?.result && <p className={styles.help} role="status">{native.result}</p>}
   </main>;

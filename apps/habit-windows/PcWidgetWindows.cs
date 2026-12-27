@@ -14,9 +14,8 @@ internal static class PcWidgetWindows
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
         (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨·달력"),
         (DesktopSurface.Usage,"usage","AI 사용량"),
-        // The main deck carries the app's own name. Its window title stays as released (WidgetEntry.WindowName).
-        (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
-        (DesktopSurface.Market,"market",MarketWidget.Title)
+        // The display name is independent of the published protocol ID and saved keys.
+        (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL))
     ];
     internal static string? PanelId(DesktopSurface surface) =>
         surface == DesktopSurface.Calendar ? "clock" : Panels.FirstOrDefault(p => p.Surface == surface).Id;

@@ -99,7 +99,7 @@ try {
   assert.deepEqual(push.scopesForChange('memo', { isPinned: false }, { isPinned: false, content: 'x' }), []);
   assert.deepEqual(push.scopesForChange('memo', { isPinned: true }, { isPinned: false }), ['memo']);
   assert.deepEqual(push.scopesForChange('memo', undefined, { isPinned: true }), ['memo']);
-  assert.deepEqual(push.scopesForChange('market', undefined, {}), ['market']);
+  assert.deepEqual(push.normalizeScopes(['market']), []);
   assert.deepEqual(push.scopesForChange('weather', {}, {}), ['weather']);
   assert.deepEqual(push.scopesForChange('todo', undefined, undefined), []);
   assert.equal(push.encodeScopes(['weather', 'todo', 'summary', 'todo', 'bogus']), 'todo,summary,weather');
@@ -199,8 +199,8 @@ try {
 
   // A change after the window sends at once again; a user with no targets is a no-op.
   sent.length = 0;
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'market', uid, undefined, { instrument: {} }, fixed(t0 + 70_000)), 'sent');
-  assert.deepEqual(sent.map(m => m.data.scopes), ['market', 'market', 'market']);
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'weather', uid, undefined, { city: 'test' }, fixed(t0 + 70_000)), 'sent');
+  assert.deepEqual(sent.map(m => m.data.scopes), ['weather', 'weather', 'weather']);
   sent.length = 0;
   assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', 'push-none-' + randomUUID(), undefined, todo, fixed(t0)), 'sent');
   assert.equal(sent.length, 0);
@@ -248,12 +248,12 @@ try {
   state = (await queueDoc(scheduled).get()).data();
   assert.deepEqual([state.pendingScopes, state.dueAt, state.attempts], [['weather'], T + 60_000, 1], 'first retry waits 30s');
   // A change during the backoff joins the retry and keeps its due time.
-  assert.equal(await push.handleWidgetSourceWrite(db, ok, 'market', scheduled, undefined, {}, fixed(T + 40_000)), 'queued');
+  assert.equal(await push.handleWidgetSourceWrite(db, ok, 'memo', scheduled, undefined, { isPinned: true }, fixed(T + 40_000)), 'queued');
   sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 59_000), ok);
   assert.equal(sweep.claimed, 0, 'backoff is respected');
   sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 60_000), ok);
   assert.deepEqual([sweep.claimed, sweep.sent], [1, 1], 'next sweep processes the failed scheduled send');
-  assert.deepEqual(okSent.map(m => m.data.scopes), ['weather,market']);
+  assert.deepEqual(okSent.map(m => m.data.scopes), ['memo,weather']);
   assert.equal((await queueDoc(scheduled).get()).data().attempts, 0);
 
   // Retry cap: an always-failing send is tried 1 + 3 times (30s, 60s, 120s), then dropped.
@@ -382,7 +382,7 @@ try {
   assert.equal(await settingsPush(silent, undefined, pending, fixed(T3 + 300_000)), 'sent');
   assert.equal(okSent.length, 0, 'no target, nothing sent');
   assert.deepEqual(push.normalizeSettingsDevices([phone, 'bad', phone, tablet, 7]), [phone, tablet]);
-  assert.equal(push.encodeScopes(['settings', 'market', 'todo']), 'todo,market,settings');
+  assert.equal(push.encodeScopes(['settings', 'market', 'todo']), 'todo,settings');
   console.log('PASS settings: pending request pushes settings to its Android device only, other transitions and Windows ignored, merged with data scopes in the window, retry keeps the device, dead token removed, no request content');
 } finally {
   await Promise.all(clients.map(app => deleteApp(app)));

@@ -18,6 +18,8 @@ class MenuService implements MenuServiceInterface {
   private readonly REMOTE_LOAD_TIMEOUT_MS = 1200;
   private readonly CURRENT_DATA_VERSION = MENU_SETTINGS_VERSION;
   private readonly RETIRED_MENU_PATHS = new Set([
+    '/propig/market',
+    '/propig/desktop/market',
     '/mandalart',
     '/bucket-list',
     '/admin/ai-workforce',
@@ -27,6 +29,7 @@ class MenuService implements MenuServiceInterface {
     '/corp/portfolio',
   ]);
   private readonly RETIRED_MENU_ITEM_IDS = new Set([
+    'shop-market',
     'admin-5',
     'admin-6',
     'admin-20',

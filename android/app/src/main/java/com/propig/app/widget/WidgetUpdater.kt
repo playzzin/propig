@@ -10,8 +10,6 @@ import com.propig.app.TodayWidget
 import com.propig.app.widget.ui.ClockWidget
 import com.propig.app.widget.ui.ClockWidgetReceiver
 import com.propig.app.widget.ui.GeuttunWidget
-import com.propig.app.widget.ui.MarketWidget
-import com.propig.app.widget.ui.MarketWidgetReceiver
 import com.propig.app.widget.ui.MemoWidget
 import com.propig.app.widget.ui.MemoWidgetReceiver
 import com.propig.app.widget.ui.SummaryGlanceWidget
@@ -27,7 +25,6 @@ object WidgetUpdater {
         WidgetKind.MEMO to MemoWidgetReceiver::class.java,
         WidgetKind.SUMMARY to TodayWidget::class.java,
         WidgetKind.CLOCK to ClockWidgetReceiver::class.java,
-        WidgetKind.MARKET to MarketWidgetReceiver::class.java,
     )
 
     fun widget(kind: WidgetKind): GlanceAppWidget = when (kind) {
@@ -35,7 +32,6 @@ object WidgetUpdater {
         WidgetKind.MEMO -> MemoWidget()
         WidgetKind.SUMMARY -> SummaryGlanceWidget()
         WidgetKind.CLOCK -> ClockWidget()
-        WidgetKind.MARKET -> MarketWidget()
     }
 
     fun kindOf(context: Context, appWidgetId: Int): WidgetKind? {

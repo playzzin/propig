@@ -22,7 +22,7 @@ import com.propig.app.widget.WidgetStore
 import com.propig.app.widget.WidgetUpdater
 import com.propig.app.widget.WidgetWork
 
-/** Base for the five widgets: responsive sizes, a revision key that forces a redraw, and a first read when empty. */
+/** Base for the four widgets: responsive sizes, a revision key that forces a redraw, and a first read when empty. */
 abstract class GeuttunWidget(val kind: WidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(WidgetSize.SIZES)
 

@@ -34,7 +34,6 @@ function watch(source: WidgetSource) {
 export const geuttunWidgetPushHabit = watch('habit');
 export const geuttunWidgetPushTodo = watch('todo');
 export const geuttunWidgetPushMemo = watch('memo');
-export const geuttunWidgetPushMarket = watch('market');
 export const geuttunWidgetPushWeather = watch('weather');
 
 // Stage 4: a change request waiting for an Android device pushes `settings` to that device only.

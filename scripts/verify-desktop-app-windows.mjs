@@ -25,18 +25,19 @@ function load(file, modules = {}, globals = {}) {
   return exports;
 }
 
-// 1. 제공처: 국내 증시만 그뚠웹에서 빠지고, 그뚠앱·그뚠뎃은 모든 프로그램을 쓴다.
+// 1. 남아 있는 프로그램은 세 플랫폼에서 모두 제공한다.
 const store = load('src/constants/propigStore.ts');
 for (const app of store.PROPIG_STORE_APPS) {
   assert(Array.isArray(app.surfaces) && app.surfaces.length > 0, `${app.id} names where it is offered`);
   assert(['window', 'main'].includes(app.desktopOpen), `${app.id} says how 그뚠뎃 opens it`);
   assert(store.isPropigStoreAppOn(app, 'app') && store.isPropigStoreAppOn(app, 'desktop'), `${app.id} stays in 그뚠앱 and 그뚠뎃`);
-  assert.equal(store.isPropigStoreAppOnWeb(app.id), app.id !== 'market', `${app.id} on 그뚠웹`);
+  assert.equal(store.isPropigStoreAppOnWeb(app.id), true, `${app.id} on 그뚠웹`);
 }
+assert(!store.PROPIG_STORE_APPS.some(app => app.id === 'market'));
 assert.equal(store.isPropigStoreAppOnWeb('unknown'), false);
 assert.deepEqual(plain(store.PROPIG_STORE_APPS.filter(app => app.desktopOpen === 'window').map(app => app.id)),
   ['memos', 'habit', 'todo', 'calculator']);
-console.log('PASS store programs: 국내 증시 is off 그뚠웹 only; 메모장·습관·할일·계산기 open as 그뚠뎃 app windows');
+console.log('PASS store programs: no retired market widget; 메모장·습관·할일·계산기 open as 그뚠뎃 app windows');
 
 // 2. 앱 창 경로는 그뚠뎃이 이미 가진 창의 MenuPath와 같다(새 창·새 제목 없음).
 const windows = load('src/lib/desktopAppWindows.ts', { '@/constants/propigStore': store });
@@ -67,7 +68,7 @@ const cases = [
   ['/propig/memos?memo=abc', null], ['/todo-list#today', null], ['https://other.example/propig/memos', null], ['http://[', null],
 ];
 for (const [href, expected] of cases) assert.equal(windows.desktopAppWindowPath(href, base), expected, href);
-console.log('PASS link addresses: same-site app paths open windows; 증시·PC 위젯·대시보드 and deep links stay in the main window');
+console.log('PASS link addresses: same-site app paths open windows; PC 위젯·대시보드 and deep links stay in the main window');
 
 // 3. 메인 창의 링크와 메뉴 이동.
 class FakeEventTarget {

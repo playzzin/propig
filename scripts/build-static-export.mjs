@@ -116,10 +116,9 @@ try {
   for (const name of inputs) {
     if (present(join(root, name))) copyTree(join(root, name), join(workspace, name));
   }
-  // Inline shared Functions modules in their web entry points (the quote parser, the account deletion catalog).
+  // Inline the shared account deletion catalog in its web entry point.
   // The Functions tree stays outside the export workspace.
   for (const [entry, shared] of [
-    ['src/app/propig/market/marketData.ts', 'functions/src/shared/koreanMarket.ts'],
     ['src/app/propig/account-deletion/accountDeletionCatalog.ts', 'functions/src/shared/accountDeletionCatalog.ts'],
   ]) {
     const target = join(workspace, entry);

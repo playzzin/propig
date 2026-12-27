@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { usePhotoAccess } from '@/hooks/usePhotoAccess';
 import dynamic from 'next/dynamic';
 import styled from 'styled-components';
 import {
@@ -1335,7 +1337,35 @@ function SortablePhotoCard({ item, selected, previewPreparing, previewFailed, on
 
 type ActiveTab = 'album' | 'converter';
 
+const PhotoGate = styled.main`
+    display: grid;
+    place-content: center;
+    gap: 16px;
+    text-align: center;
+    padding: 24px;
+    width: 100%;
+    height: 100%;
+    background: #fffaf0;
+    color: #192138;
+    a { color: #2449ac; text-decoration: underline; padding: 10px; }
+`;
+
 export default function PhotosPage() {
+    const { pending, allowed } = usePhotoAccess();
+    if (pending) return <PhotoGate id="content-area" role="status">접근 권한을 확인하고 있어요.</PhotoGate>;
+    if (!allowed) return (
+        <PhotoGate id="content-area">
+            <h1>사진첩 관리 권한이 필요해요</h1>
+            <p>오른쪽 위에서 권한이 있는 계정으로 로그인해 주세요.</p>
+            <Link href="/blog/characters#emoticons">공개된 그뚠이 그림 보기</Link>
+            <Link href="/">그뚠 홈으로</Link>
+        </PhotoGate>
+    );
+    return <PhotoManager />;
+}
+
+// Do not mount album subscriptions or management controls before authorization.
+function PhotoManager() {
     const { currentSite } = useMenuContext();
     const { settings, updateSettings } = useSystem();
     const { data: sites = {} } = useMenuSitesQuery();

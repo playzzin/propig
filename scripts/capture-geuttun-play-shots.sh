@@ -182,7 +182,6 @@ scenes=(
   'summary 09:41 no'
   'memo-input 09:41 no'
   'clock 09:41 no'
-  'market 09:41 no'
   'widget-settings 09:41 no'
 )
 for line in "${scenes[@]}"; do

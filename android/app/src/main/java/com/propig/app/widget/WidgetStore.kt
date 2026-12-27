@@ -54,7 +54,7 @@ data class PendingAction(
 }
 
 /**
- * Cached data for one scope (`todo`, `habit`, `memo`, `weather`, `market`) and the account it belongs to. A read of
+ * Cached data for one scope (`todo`, `habit`, `memo`, `weather`) and the account it belongs to. A read of
  * [WidgetRepository.refresh] also carries its start number [ticket] and the 그뚠 reset generation [generation] this
  * install had applied when it started ([WidgetStore.putRead]); 0 and null for everything else.
  */
@@ -84,17 +84,14 @@ enum class WidgetTheme(val id: String, val label: String) {
 }
 
 /**
- * Settings for one placed widget. [memoId] and [marketHidden] belong to the signed-in account and are
+ * Settings for one placed widget. [memoId] belongs to the signed-in account and is
  * cleared when it changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working
- * after the update. [marketHidden] lists the watch-list codes this 관심 종목 widget leaves out (so an item added
- * later shows by default) and [marketLimit] caps how many it shows (0 = as many as the size allows).
+ * after the update.
  */
 data class WidgetConfig(
     val theme: WidgetTheme = WidgetTheme.TOKEN,
     val opacity: Int = 100,
     val memoId: String? = null,
-    val marketHidden: List<String>? = null,
-    val marketLimit: Int = 0,
     /** Widget theme override set from the web control tower (stage 4). Empty inherits the device and account. */
     val themeOverride: ThemeChoice = ThemeChoice(),
     /** Shown sections ([AndroidWidgetContract.items]); null shows all of them. */
@@ -116,21 +113,16 @@ data class WidgetConfig(
 
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
         .putOpt("memoId", memoId)
-        .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
         .putOpt("themeOverride", themeOverride.takeUnless { it.isEmpty }?.toJson())
         .putOpt("items", items?.let { JSONArray(it) })
         .putOpt("overrideUid", overrideUid)
 
     companion object {
         const val MIN_OPACITY = 40
-        /** Choices for 최대 표시 개수 in the settings screen (0 = 전체). */
-        val MARKET_LIMITS = listOf(0, 1, 3, 5)
         fun fromJson(json: JSONObject) = WidgetConfig(
             WidgetTheme.byId(json.optString("theme")),
             json.optInt("opacity", 100).coerceIn(MIN_OPACITY, 100),
             json.optString("memoId").ifEmpty { null },
-            json.optJSONArray("marketHidden")?.strings(),
-            json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
             ThemeChoice.fromJson(json.optJSONObject("themeOverride")),
             json.optJSONArray("items")?.strings(),
             json.optString("overrideUid").ifEmpty { null },
@@ -200,7 +192,7 @@ class WidgetStore(context: Context) {
                 // Opacity, sections, the local theme and the web override stay. The override belongs to the account that
                 // set it ([WidgetConfig.overrideUid]) and is shown only to that account (see [config]).
                 val cleaned = runCatching {
-                    WidgetConfig.fromJson(JSONObject(value)).copy(memoId = null, marketHidden = null)
+                    WidgetConfig.fromJson(JSONObject(value)).copy(memoId = null)
                 }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
             }
@@ -472,25 +464,6 @@ class WidgetStore(context: Context) {
      */
     private fun active(uid: String, session: String?): Boolean = WidgetGraph.uid(app) == uid && session() == session
 
-    /**
-     * Read-modify-write of the 관심 종목 snapshot against the value stored at this moment, so a dashboard publish and a
-     * list read that overlap never drop each other's quotes or list. Ignored unless [uid] is the confirmed account.
-     */
-    fun updateMarket(uid: String, session: String?, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
-        synchronized(LOCK) {
-            if (owner() != uid || !active(uid, session)) return@synchronized false
-            val next = change(marketSnapshot(uid)) ?: return@synchronized false
-            putEntry("market", CacheEntry(uid, now, offline, null, next.toJson()))
-            true
-        }
-
-    /** The next 관심 종목 list-read start number (see [MarketSnapshot.readTicket]); cleared with the account's cache. */
-    fun nextMarketTicket(): Long = synchronized(LOCK) {
-        val next = cache.getLong(MARKET_TICKET, 0) + 1
-        cache.edit().putLong(MARKET_TICKET, next).commit()
-        next
-    }
-
     /** A short message (for example 저장하지 못했어요) shown on the widget for ten minutes. */
     fun putNotice(scope: String, uid: String, text: String, at: Long) {
         cache.edit().putString("notice.$scope", JSONObject().put("uid", uid).put("text", text).put("at", at).toString()).commit()
@@ -512,10 +485,6 @@ class WidgetStore(context: Context) {
 
     fun memos(uid: String?): List<MemoNote>? =
         entry("memo", uid)?.payload?.optJSONArray("notes")?.objects()?.map(MemoNote::fromJson)
-
-    /** The 관심 종목 snapshot: the account's watch list and the quotes the dashboard last received. */
-    fun marketSnapshot(uid: String?): MarketSnapshot? =
-        entry("market", uid)?.payload?.let { runCatching { MarketSnapshot.fromJson(it) }.getOrNull() }
 
     fun weather(uid: String?): Weather? = entry("weather", uid)?.payload?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
 
@@ -710,7 +679,6 @@ class WidgetStore(context: Context) {
         /** The 1.1 `TodayWidget` storage. Its `uid` key is the dashboard account and stays where it was. */
         const val LEGACY_TODAY = "dashboard-today"
         private const val SESSION = "session"
-        private const val MARKET_TICKET = "market.ticket"
         private const val READ_TICKET = "read.ticket"
         private const val JOURNAL = "journal."
         private const val REMOTE = "remote"

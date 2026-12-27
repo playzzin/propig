@@ -140,7 +140,7 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
   }
 
   switch (pathname) {
-    case '/':
+    case '/workspace':
       return {
         title: 'ERP 운영 홈',
         description: '오늘 확인할 운영 지표와 핵심 모듈을 빠르게 엽니다.',

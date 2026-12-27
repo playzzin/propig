@@ -25,7 +25,6 @@ const SHOTS = [
   { scene: 'summary', title: '오늘을 한눈에', body: '할 일·습관 완료 수와 남은 일을 바로 체크' },
   { scene: 'memo-input', title: '메모에 한 줄 덧붙이기', body: '+ 버튼으로 고정 메모에 바로 추가' },
   { scene: 'clock', title: '시계와 날씨', body: '내가 고른 도시의 날씨, 큰 크기에서는 시간별 예보' },
-  { scene: 'market', title: '관심 종목', body: '앱에서 마지막으로 받은 시세 · 종목과 값은 예시' },
   { scene: 'widget-settings', title: '위젯마다 테마와 불투명도', body: '그뚠 테마 또는 휴대폰 배경색, 불투명도 40~100%' },
 ];
 // 은퇴한 기능은 문구에도 나오면 안 된다.
@@ -103,8 +102,7 @@ for (const [index, shot] of SHOTS.entries()) {
       <h1>그뚠앱</h1><p>할 일·습관·메모를<br>홈 화면 위젯으로</p></div>
     <img class="w" style="left:545px;top:48px;width:400px" src="${await part('home-light-todo-4x2.png')}" alt="">
     <img class="w" style="left:545px;top:268px;width:195px" src="${await part('home-light-summary-2x2.png')}" alt="">
-    <img class="w" style="left:750px;top:268px;width:195px" src="${await part('home-light-clock-2x1.png')}" alt="">
-    <img class="w" style="left:750px;top:375px;width:195px" src="${await part('home-light-market-2x1.png')}" alt="">
+    <img class="w" style="left:750px;top:268px;width:195px" src="${await part('home-light-clock-2x2.png')}" alt="">
   </body></html>`;
   await jpeg(await render(html, 1024, 500), 'feature-graphic.jpg');
   outputs.push({ file: 'feature-graphic.jpg', label: '그래픽 이미지 1024×500' });

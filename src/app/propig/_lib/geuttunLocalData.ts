@@ -85,7 +85,7 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
     ],
     records: [
       { database: 'geuttun-desktop-todos', store: 'owners', key: `account:${uid}` }, // desktopTodoJournal.ts
-      { database: 'geuttun-market', store: 'connections', key: `user:${uid}` }, // src/app/propig/market/marketConnection.ts
+      { database: 'geuttun-market', store: 'connections', key: `user:${uid}` }, // Cleanup only for connections saved by older releases.
     ],
   };
 }
