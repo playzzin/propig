@@ -18,7 +18,7 @@ const BLOG_PAGE_META: Record<BlogPage, { title?: string; description: string }> 
   },
   webtoon: {
     title: '그뚠웹툰',
-    description: '화장실 있는 방에서 시작한 창업배경 웹툰과 네 컷 개발 생존기를 읽어보세요.',
+    description: '창업배경, 개발 생존기, 새 연재까지. 움직이는 그뚠이 웹툰을 시리즈별로 골라 스크롤이나 책넘김으로 읽어보세요.',
   },
   video: {
     title: '그뚠영상',

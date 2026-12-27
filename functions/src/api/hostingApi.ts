@@ -37,6 +37,7 @@ import {
     handleVideoStudioTimeline,
 } from './hostingVideoStudioRoutes';
 import { handleStoryboardById } from './hostingStoryboardRoutes';
+import { handleAdminWebtoon, handleAdminWebtoonImages, handleWebtoon } from './hostingWebtoonRoutes';
 import { ApiError, sendError } from './hostingCommon';
 
 export const HOSTING_API_ROUTE_PATTERNS = [
@@ -72,6 +73,9 @@ export const HOSTING_API_ROUTE_PATTERNS = [
     '/api/video-studio/jobs/:jobId',
     '/api/video-studio/projects/:projectId/storage',
     '/api/video-studio/projects/:projectId/timeline',
+    '/api/webtoon',
+    '/api/admin/webtoon',
+    '/api/admin/webtoon/images',
 ] as const;
 
 type RouteHandler = (req: Request, res: Response) => Promise<void>;
@@ -104,6 +108,9 @@ const exactRoutes = new Map<string, RouteHandler>([
     ['/api/video-studio/jobs', handleVideoStudioJobs],
     ['/api/video-studio/jobs/process', handleVideoStudioJobProcess],
     ['/api/video-studio/jobs/run', handleVideoStudioJobRun],
+    ['/api/webtoon', handleWebtoon],
+    ['/api/admin/webtoon', handleAdminWebtoon],
+    ['/api/admin/webtoon/images', handleAdminWebtoonImages],
 ]);
 
 function requestPath(req: Request): string {
