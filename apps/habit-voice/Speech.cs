@@ -45,6 +45,12 @@ sealed class Speech:IDisposable
         string? text=doc.RootElement.GetProperty("text").GetString();
         return string.Equals(text, expected, StringComparison.Ordinal);
     }
+    // One-shot reading of a finished phrase, for grammars given by the caller.
+    internal string? Hear(byte[] buffer,int len){
+        if(vosk_recognizer_accept_waveform(rec,buffer,len)<0)return null;
+        using var doc=JsonDocument.Parse(Marshal.PtrToStringUTF8(vosk_recognizer_final_result(rec))!);
+        return doc.RootElement.GetProperty("text").GetString();
+    }
     internal string? Read(byte[] data,int len,bool final=false){
         var status=vosk_recognizer_accept_waveform(rec,data,len);
         if(status<0)throw new IOException();
