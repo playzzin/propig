@@ -21,6 +21,13 @@ const strips = {
   think: `${story}/think.webp`,
   coffee: `${story}/coffee.webp`,
   fighting: `${story}/fighting.webp`,
+  work: `${story}/work.webp`,
+  shock: `${story}/shock.webp`,
+  cry: `${story}/cry.webp`,
+  lol: `${story}/lol.webp`,
+  eat: `${story}/eat.webp`,
+  dance: `${story}/dance.webp`,
+  heart: `${story}/heart.webp`,
 } as const;
 type Strip = keyof typeof strips;
 
@@ -58,6 +65,32 @@ const casts = {
     idle: { line: '어디에 지원하지?', beats: [['think', 0, 760], ['think', 1, 760], ['think', 0, 600], ['think', 2, 1000]] },
     wait: { line: '', beats: [['coffee', 0, 1100], ['coffee', 1, 900], ['coffee', 2, 1000], ['coffee', 3, 1200]] },
     end: { line: '좋아, 지원 가자!', beats: [['fighting', 0, 480], ['fighting', 1, 260], ['fighting', 2, 300], ['fighting', 3, 260], ['fighting', 2, 300], ['fighting', 3, 1000]] },
+  },
+  // 그뚠스토리: 화면마다 짧은 이야기 하나. 첫 대사와 마지막 대사가 이어진다.
+  story: {
+    idle: { line: '불 켜 놨어, 들어와', beats: greeting.beats },
+    wait: { line: '마감이… 언제였더라', beats: [['work', 0, 900], ['work', 1, 420], ['work', 0, 600], ['work', 1, 420], ['work', 2, 1500], ['work', 0, 900]] },
+    end: { line: '헉, 마감이 오늘?!', beats: [['shock', 0, 620], ['shock', 1, 520], ['shock', 2, 620], ['shock', 3, 1200]] },
+  },
+  storyBrand: {
+    idle: { line: '처음 뵙겠습니다', beats: [['bow', 0, 240], ['bow', 1, 150], ['bow', 2, 820], ['bow', 3, 190], ['bow', 0, 700]] },
+    wait: { line: '서버비는 제가 냅니다', beats: [['wallet', 0, 1000], ['wallet', 1, 700], ['wallet', 2, 700], ['wallet', 1, 400], ['wallet', 3, 1600]] },
+    end: { line: '웃음으로 받을게요', beats: [['heart', 0, 260], ['heart', 1, 200], ['heart', 2, 760], ['heart', 3, 420], ['heart', 2, 1000]] },
+  },
+  storyCharacters: {
+    idle: { line: '화난 거 아니에요', beats: greeting.beats },
+    wait: { line: '', beats: [['coffee', 0, 1100], ['coffee', 1, 900], ['coffee', 2, 1000], ['coffee', 3, 1200]] },
+    end: { line: '저 웃을 줄도 알아요', beats: [['lol', 0, 420], ['lol', 1, 340], ['lol', 2, 300], ['lol', 1, 300], ['lol', 2, 300], ['lol', 3, 1100]] },
+  },
+  storyWebtoon: {
+    idle: { line: '한 컷만 보고 가', beats: [['think', 0, 620], ['think', 1, 620], ['think', 2, 1200]] },
+    wait: phone,
+    end: { line: '벌써 다 봤어…?', beats: [['cry', 0, 620], ['cry', 1, 820], ['cry', 2, 620], ['cry', 1, 820], ['cry', 2, 1000]] },
+  },
+  storyVideo: {
+    idle: { line: '팝콘 대신 컵라면', beats: [['eat', 0, 620], ['eat', 1, 620], ['eat', 2, 760], ['eat', 3, 900]] },
+    wait: phone,
+    end: { line: '앙코르는 춤으로!', beats: [['dance', 0, 300], ['dance', 1, 240], ['dance', 2, 300], ['dance', 3, 240], ['dance', 0, 300], ['dance', 1, 240], ['dance', 2, 1100]] },
   },
 } satisfies Record<string, Cast>;
 export type TrailCast = keyof typeof casts;
