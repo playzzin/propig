@@ -576,6 +576,7 @@ function fileToDataUrl(file: Blob): Promise<string> {
   });
 }
 
+/** 같은 그림이 이어지는 프레임은 WebP 에서 하나로 합쳐질 수 있다. 재생 시간이 그대로인지는 서버가 확인한다. */
 async function convertGifToAnimatedWebp(gif: Blob, authToken: string, signal?: AbortSignal) {
   if (gif.size <= 0 || gif.size > 20 * 1024 * 1024) throw new Error('WebP 변환용 GIF는 20MB 이하여야 합니다.');
   const body = new FormData();
@@ -2355,7 +2356,7 @@ export default function SemiAutoEmoticonStudio() {
     try {
       const token = await currentUser.getIdToken();
       const result = await convertGifToAnimatedWebp(gifPreviewBlob, token, controller.signal);
-      if (previewFrames.length > 1 && (!result.animated || result.pages !== previewFrames.length)) {
+      if (previewFrames.length > 1 && (!result.animated || result.pages > previewFrames.length)) {
         throw new Error(`WebP 프레임 검증 실패 (${result.pages}/${previewFrames.length})`);
       }
       if (controller.signal.aborted || revision !== previewRevisionRef.current) return;
@@ -2447,7 +2448,7 @@ export default function SemiAutoEmoticonStudio() {
       if (draft.platform === 'kakao' && webpToken) {
         try {
           const converted = await convertGifToAnimatedWebp(previewGif, webpToken, controller.signal);
-          if (exportFrames.length > 1 && (!converted.animated || converted.pages !== exportFrames.length)) throw new Error(`preview WebP 프레임 불일치 ${converted.pages}/${exportFrames.length}`);
+          if (exportFrames.length > 1 && (!converted.animated || converted.pages > exportFrames.length)) throw new Error(`preview WebP 프레임 불일치 ${converted.pages}/${exportFrames.length}`);
           if (converted.loop !== expectedSubmissionLoop) throw new Error(`preview WebP 반복 불일치 ${converted.loop}/${expectedSubmissionLoop}`);
           const path = `submission/kakao/${safeName}-preview.webp`;
           zip.file(path, converted.blob);
@@ -2480,7 +2481,7 @@ export default function SemiAutoEmoticonStudio() {
         if (draft.platform === 'kakao' && webpToken && groupIndex < 3) {
           try {
             const converted = await convertGifToAnimatedWebp(sceneGif, webpToken, controller.signal);
-            if (indexes.length > 1 && (!converted.animated || converted.pages !== indexes.length)) throw new Error(`장면 WebP 프레임 불일치 ${converted.pages}/${indexes.length}`);
+            if (indexes.length > 1 && (!converted.animated || converted.pages > indexes.length)) throw new Error(`장면 WebP 프레임 불일치 ${converted.pages}/${indexes.length}`);
             if (converted.loop !== expectedSubmissionLoop) throw new Error(`장면 WebP 반복 불일치 ${converted.loop}/${expectedSubmissionLoop}`);
             const webpPath = `submission/kakao/animations/${uniqueName}.webp`;
             zip.file(webpPath, converted.blob);

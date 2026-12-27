@@ -10,6 +10,16 @@ const MAX_INPUT_PIXELS = 24 * 1024 * 1024;
 const MAX_ANIMATED_PAGES = 120;
 const MAX_OUTPUT_BYTES = 24 * 1024 * 1024;
 
+/** 같은 그림이 이어지는 프레임은 인코더가 하나로 합쳐 그만큼 오래 보여 준다. 재생 시간이 그대로면 빠진 그림은 없다. */
+function keepsAnimation(input: { pages?: number; delay?: number[] }, output: { pages?: number; delay?: number[] }) {
+  const inputPages = input.pages || 1;
+  const outputPages = output.pages || 1;
+  if (outputPages === inputPages) return true;
+  const total = (delays?: number[]) => (delays || []).reduce((sum, delay) => sum + delay, 0);
+  // GIF 는 시간을 10ms 단위로만 적는다.
+  return outputPages < inputPages && Math.abs(total(output.delay) - total(input.delay)) <= inputPages * 10;
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireAdminOrPermissionAuth(request, 'photoManagement');
   if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
@@ -35,8 +45,7 @@ export async function POST(request: NextRequest) {
     if (data.length > MAX_OUTPUT_BYTES) return NextResponse.json({ error: '변환 결과가 24MB를 초과했습니다.' }, { status: 413 });
     const decoded = await sharp(data, { animated: true, pages: -1, limitInputPixels: MAX_INPUT_PIXELS }).metadata();
     const decodedPages = decoded.pages || 1;
-    const inputPages = metadata.pages || 1;
-    if (decoded.format !== 'webp' || decodedPages !== inputPages || !decoded.width || !decoded.height) {
+    if (decoded.format !== 'webp' || !keepsAnimation(metadata, decoded) || !decoded.width || !decoded.height) {
       return NextResponse.json({ error: '완성된 WebP의 디코딩 검증에 실패했습니다.' }, { status: 422 });
     }
     const pageHeight = decoded.pageHeight || Math.floor(decoded.height / decodedPages);
