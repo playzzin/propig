@@ -23,7 +23,7 @@ export function Thumbnail({ item }: { item: Sticker }) {
   );
 }
 
-function PlayingClip({ clip }: { clip: Sticker }) {
+function ClipView({ clip, play }: { clip: Sticker; play: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -33,6 +33,12 @@ function PlayingClip({ clip }: { clip: Sticker }) {
     let timer: number | undefined;
     loadClip(clip).then(draw => {
       if (stopped) return;
+      // 정지와 동작 줄이기에서도 목록 썸네일을 확대하지 않고 같은 원화의 대표 컷을 그린다.
+      if (!play) {
+        draw(ctx, clip.poster);
+        setReady(true);
+        return;
+      }
       let index = 0;
       const step = () => {
         const [pose, holdMs] = clip.beats[index];
@@ -49,7 +55,7 @@ function PlayingClip({ clip }: { clip: Sticker }) {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [clip]);
+  }, [clip, play]);
 
   return (
     <span className={styles.movie} aria-hidden="true">
@@ -59,6 +65,7 @@ function PlayingClip({ clip }: { clip: Sticker }) {
   );
 }
 
-export function StoryEmoticon({ item, play }: { item: Sticker; play: boolean }) {
-  return play ? <PlayingClip key={item.id} clip={item} /> : <Thumbnail item={item} />;
+export function StoryEmoticon({ item, play, visible = true }: { item: Sticker; play: boolean; visible?: boolean }) {
+  if (!visible) return <Thumbnail item={item} />;
+  return <ClipView key={item.id} clip={item} play={play} />;
 }

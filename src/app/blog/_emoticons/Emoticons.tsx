@@ -46,7 +46,7 @@ export function Emoticons() {
               </button>
             )}
             <div key={replay} className={styles.art}>
-              <StoryEmoticon item={current} play={visible && !reduced && !still} />
+              <StoryEmoticon item={current} visible={visible} play={!reduced && !still} />
             </div>
             <div className={styles.nav}>
               <button type="button" aria-label="이전 이모티콘" onClick={() => pick(picked - 1, true)}><ChevronLeft /></button>
