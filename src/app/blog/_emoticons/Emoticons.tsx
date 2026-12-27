@@ -34,7 +34,7 @@ export function Emoticons() {
   return (
     <section id="emoticons" aria-labelledby="emoticons-title" className={styles.gallery}>
       <SectionHead id="emoticons-title" eyebrow="EMOTICONS" title={`움직이는 이모티콘 ${total}종`}>
-        그뚠이로 어떤 말을 건넬까요? 한마디를 고르면 크게 움직여요.
+        양말 하나 신는 데도 온 힘을 다하는 그뚠이. 지금 내 기분에 딱 맞는 한마디를 골라 보세요.
       </SectionHead>
       <div className={styles.layout}>
         <div className={styles.player}>
