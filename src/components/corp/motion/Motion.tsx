@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import styles from './Motion.module.css';
 import { useTourPaused } from '../tour/Tour';
 
-export { PageTrail } from './PageTrail';
+export { PageTrail, type TrailCast } from './PageTrail';
 
 const preference = '(prefers-reduced-motion: reduce)';
 const motionScenes = 'section, article, [data-motion-scene]';

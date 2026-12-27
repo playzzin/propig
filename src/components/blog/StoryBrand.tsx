@@ -19,7 +19,7 @@ const MAKES = [
 export function StoryBrand() {
   const film = STORY_VIDEOS.find((video) => video.id === 'brand-film') ?? STORY_VIDEOS[0];
   return (
-    <StoryPage>
+    <StoryPage trail="storyBrand">
       <StoryHero
         kicker={`${SITE_MODE_NAMES.blog} · 브랜드소개`}
         title={<>빈 종이에서 시작한 <em>{SITE_MODE_NAMES.blog}</em></>}

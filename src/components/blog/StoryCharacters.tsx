@@ -66,7 +66,7 @@ function Emoticons() {
 export function StoryCharacters() {
   const { ref, visible } = useScene<HTMLDivElement>();
   return (
-    <StoryPage>
+    <StoryPage trail="storyCharacters">
       <StoryHero
         kicker={`${SITE_MODE_NAMES.blog} · 캐릭터소개`}
         title={<>…뭐. 내가 <em>그뚠이</em>다.</>}

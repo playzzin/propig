@@ -385,7 +385,7 @@ function NextTime({ appDownload }: { appDownload?: ReactNode }) {
 export function StoryHome({ appDownload }: { appDownload?: ReactNode }) {
   const reduced = useQuietMotion();
   return (
-    <StoryPage>
+    <StoryPage trail="story">
       <Intro reduced={reduced} />
       <Dashboard />
       <Shelf />

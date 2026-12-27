@@ -3,14 +3,14 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
-import { useMotionPage } from '@/components/corp/motion/Motion';
+import { PageTrail, useMotionPage, type TrailCast } from '@/components/corp/motion/Motion';
 import { STORY_GUIDES, type StoryGuide } from './storyData';
 import styles from './Story.module.css';
 
 export type StoryStyle = CSSProperties & Record<`--${string}`, string | number>;
 
-/** 그뚠스토리 화면의 공통 틀. 앱 셸에서 스크롤되는 main 하나를 그대로 맡는다. */
-export function StoryPage({ children }: { children: ReactNode }) {
+/** 그뚠스토리 화면의 공통 틀. 앱 셸에서 스크롤되는 main 하나를 그대로 맡고, 읽은 만큼 그뚠이가 위쪽 줄을 걸어간다. */
+export function StoryPage({ trail, children }: { trail: TrailCast; children: ReactNode }) {
   const root = useMotionPage();
 
   // 주소에 #위치가 있는 링크로 바로 열면 브라우저가 앱 셸보다 먼저 위치를 찾다가 놓친다. 화면이 생긴 뒤 한 번 더 맞춘다.
@@ -23,6 +23,7 @@ export function StoryPage({ children }: { children: ReactNode }) {
 
   return (
     <main ref={root} id="content-area" className={styles.page}>
+      <PageTrail cast={trail} />
       <div className={styles.inner}>{children}</div>
     </main>
   );
