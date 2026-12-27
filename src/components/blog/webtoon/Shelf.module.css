@@ -1,0 +1,84 @@
+/* 그뚠웹툰 책장. 색은 Story.module.css 의 .page 에서 온다. */
+.shelf { display: grid; gap: 18px; min-width: 0; scroll-margin-top: 16px; }
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 20px; }
+.head > div { flex: 1 1 420px; margin-bottom: 0; }
+.genres { display: flex; flex-wrap: wrap; gap: 8px; }
+.genres button { min-height: 42px; padding: 0 16px; border: 2px solid #ffffff2e; border-radius: 999px; background: var(--panel); color: #fff; font: inherit; font-size: 14px; font-weight: 850; cursor: pointer; }
+.genres button[aria-pressed='true'] { border-color: var(--black); background: var(--lamp); color: var(--black); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 10px 14px; border: 2px dashed var(--lamp); border-radius: 14px; color: #ffe0b8; font-size: 14px; font-weight: 750; line-height: 1.5; word-break: keep-all; }
+.notice button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--lamp); color: var(--black); font: inherit; font-weight: 900; cursor: pointer; }
+.genres button:focus-visible, .notice button:focus-visible, .card:focus-visible, .episode:focus-visible, .edit:focus-visible { outline: 3px solid var(--neon); outline-offset: 3px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 30px 16px; margin: 0; padding: 26px 0 0; list-style: none; }
+.cards li { min-width: 0; }
+.card { position: relative; display: grid; gap: 10px; width: 100%; height: 100%; align-content: start; padding: 0 0 4px; border: 0; background: transparent; color: #fff; font: inherit; text-align: left; cursor: pointer; }
+.cover { position: relative; z-index: 1; display: grid; place-items: center; overflow: hidden; aspect-ratio: 3 / 4; border: 4px solid var(--line); border-radius: 18px; background: radial-gradient(circle, #05070d1f 1.5px, transparent 1.7px) 0 0 / 16px 16px, var(--series); }
+.card[aria-pressed='true'] .cover { border-color: var(--series); box-shadow: 0 0 0 3px var(--ink), 0 0 0 7px var(--series); }
+.cover > img { width: 100%; max-width: none; height: 100%; object-fit: cover; object-position: center 22%; }
+.cover .coverEmo { width: 78%; }
+.badges { position: absolute; bottom: 9px; left: 9px; display: flex; flex-wrap: wrap; gap: 5px; }
+.badges i, .episodeText em { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border: 2px solid var(--black); border-radius: 999px; background: #fff; color: var(--black); font-size: 12px; font-style: normal; font-weight: 900; line-height: 1.3; }
+.badges i[data-tone='ongoing'] { background: var(--green); }
+.badges i[data-tone='rest'] { background: #d7defa; }
+.badges i[data-tone='hidden'], .episodeText em[data-tone='hidden'] { background: #38415f; color: #fff; }
+.badges i[data-tone='new'], .episodeText em { background: var(--yellow); }
+.cardText { display: grid; gap: 3px; padding: 0 2px; }
+.cardText b { font-size: 17.5px; font-weight: 950; letter-spacing: -0.035em; line-height: 1.3; word-break: keep-all; }
+.cardText small { color: var(--muted); font-size: 13px; font-weight: 750; }
+/* 고른 시리즈의 표지 뒤에서 그뚠이가 고개를 내민다 */
+.peek { position: absolute; z-index: 0; top: 4px; right: 8px; width: 74px; opacity: 0; }
+.peek > span[class] { width: 100%; }
+.card[aria-pressed='true'] .peek { top: -45px; opacity: 1; }
+
+.room { display: grid; gap: 18px; padding: clamp(14px, 2.4vw, 28px); border: 4px solid var(--series); border-radius: 26px; background: var(--panel); }
+.roomHead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.roomHead > div:first-child { display: grid; gap: 8px; min-width: 0; }
+.roomHead p { margin: 0; color: var(--series); font-size: 13.5px; font-weight: 900; }
+.roomHead h3 { margin: 0; color: #fff; font-size: clamp(23px, 3vw, 34px); font-weight: 950; letter-spacing: -0.045em; line-height: 1.25; word-break: keep-all; }
+.roomHead span { color: #d0d9f3; font-size: 15px; font-weight: 650; line-height: 1.65; word-break: keep-all; }
+.roomHead button { margin-top: 6px; }
+.host { width: clamp(96px, 15vw, 164px); }
+.host > * { background: radial-gradient(circle at 50% 56%, var(--series), transparent 68%); }
+.episodes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.episodes li { position: relative; min-width: 0; }
+.episode { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 14px; width: 100%; height: 100%; min-height: 92px; padding: 9px 14px 9px 9px; border: 2px solid #ffffff24; border-radius: 16px; background: var(--panel2); color: #fff; font: inherit; text-align: left; cursor: pointer; }
+.episode:hover { border-color: var(--series); }
+.thumb { position: relative; overflow: hidden; align-self: stretch; min-height: 72px; border-radius: 10px; background: #26325c; }
+.thumb img { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; object-fit: cover; object-position: center 20%; }
+.thumb i { position: absolute; bottom: 0; left: 0; height: 5px; background: var(--series); }
+.episode[data-done] .thumb img { opacity: 0.55; }
+.episodeText { display: grid; gap: 3px; min-width: 0; }
+.episodeText small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--series); font-size: 13px; font-weight: 900; }
+.episodeText em { padding: 1px 7px; border-width: 1.5px; font-size: 11px; }
+.episodeText b { font-size: 16px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.38; word-break: keep-all; overflow-wrap: anywhere; }
+.episodeText > span { color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.done { display: inline-flex; align-items: center; gap: 3px; color: var(--green); font-size: 12.5px; font-weight: 900; }
+.edit { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 42px; height: 42px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); color: #fff; cursor: pointer; }
+.episodes li:has(.edit) .episode { padding-right: 60px; }
+.empty { margin: 0; padding: 22px; border: 2px dashed #ffffff3d; border-radius: 16px; color: #d0d9f3; font-size: 15px; font-weight: 750; line-height: 1.6; text-align: center; word-break: keep-all; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cover { transition: translate 220ms cubic-bezier(0.2, 1.4, 0.4, 1), box-shadow 160ms ease; }
+  .card:hover .cover { translate: 0 -6px; }
+  .peek { transition: top 360ms cubic-bezier(0.2, 1.6, 0.4, 1), opacity 120ms ease; }
+  .room { animation: roomIn 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .episodes li { animation: deal 420ms calc(var(--i) * 45ms) cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .episode { transition: border-color 160ms ease, translate 160ms ease; }
+  .episode:hover { translate: 3px 0; }
+}
+@keyframes roomIn { from { opacity: 0.2; translate: 0 22px; } }
+@keyframes deal { from { opacity: 0; translate: 0 18px; } }
+
+@media (max-width: 900px) { .episodes { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 12px; }
+  .peek { width: 62px; }
+  .card[aria-pressed='true'] .peek { top: -38px; }
+  .roomHead { gap: 8px; }
+  .roomHead > div:first-child { display: contents; }
+  .roomHead p, .roomHead h3 { grid-column: 1; }
+  .roomHead span, .roomHead :global(div) { grid-column: 1 / -1; }
+  .host { grid-column: 2 !important; grid-row: 1 / 3; width: 88px; }
+  .episode { grid-template-columns: 78px minmax(0, 1fr); gap: 11px; }
+  .done { grid-column: 2; }
+}
