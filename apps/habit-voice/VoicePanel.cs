@@ -49,7 +49,8 @@ internal sealed partial class VoicePanel : Form
                 holdUntil = Environment.TickCount64 + 60000;
                 Hint(text, true);
             },
-            () => { if (ready && wanted && !closing) ReadyCue.Play(); });
+            // Without sharing, the helper cannot tell a new start from one that was there before.
+            () => { if (ready && wanted && !closing && prefs.DirectVoice) ReadyCue.Play(); });
         Text = "그뚠뎃 · PC 음성 대기";
         BackColor = Color.FromArgb(14, 21, 35);
         ForeColor = Color.White;
@@ -262,7 +263,7 @@ internal sealed partial class VoicePanel : Form
         bool Current() => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
             actions.CanContinue && session != null && capture == session &&
             InputSource.Check(prefs.Device) == InputSource.Status.Live;
-        return VoiceActions.Send(root, code, Current);
+        return VoiceActions.Send(root, prefs.Request(code), Current);
     }
 
     void Reload() => Populate(InputSource.List());

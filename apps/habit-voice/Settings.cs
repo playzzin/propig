@@ -80,6 +80,9 @@ internal sealed record Settings(string? Device = null, bool Resume = false, bool
         1 => LocalJarvis && DirectVoice ? Command.Call : 1,
         _ => 0
     };
+    // What the helper is asked for. Once sharing is allowed, it is allowed for every spoken start, and only the call
+    // asks back before the app opens and also starts from an input bar that is already there.
+    internal int Request(int route) => route == 1 && DirectVoice ? Command.Call : route;
 
     public bool Auto => Resume && Armed && !string.IsNullOrWhiteSpace(Device);
     public bool CanListen(InputSource.Status status) =>

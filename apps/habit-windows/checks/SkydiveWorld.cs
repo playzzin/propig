@@ -226,8 +226,10 @@ internal sealed class SkydiveWorld(int seed)
         return true;
     }
 
-    internal GeuttunDeckSkydive Controller(Action<string>? report = null, GeuttunDeckSkydive.PressLimits? limits = null) =>
-        new(Read, Activate, Escape)
+    // command: the helper of a single command, for example of a call. It has no deck that can press Esc, and no memory.
+    internal GeuttunDeckSkydive Controller(Action<string>? report = null, GeuttunDeckSkydive.PressLimits? limits = null,
+        Func<SkydiveWindow, bool?>? activate = null, bool command = false) =>
+        new(Read, activate ?? Activate, command ? null : Escape)
         {
             Now = () => Now, Wait = Wait, Report = report, Limits = limits ?? new(),
             SessionLeft = _ => Shown || Working || Now < Math.Max(FrameUntil, LeftUntil), // the panel of an open bar is a window as well
@@ -236,7 +238,7 @@ internal sealed class SkydiveWorld(int seed)
                 Spend(busy ? 250 : Next(0, 4)); return !busy; },
             MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; }, // sampling the icon takes a few frames
             Pointed = _ => { Spend(Next(0, 3)); return Shown && Now >= HandFrom && Now < HandUntil; },
-            Memory = new(_ => Version, () => Remembered, value => Remembered = value)
+            Memory = command ? null : new(_ => Version, () => Remembered, value => Remembered = value)
         };
 
     internal Task<string> Press(SkydiveWindow face, GeuttunDeckSkydive key, Func<bool>? current = null, bool mayStart = true)

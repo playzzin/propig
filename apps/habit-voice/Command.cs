@@ -13,7 +13,7 @@ sealed class Command:IDisposable
      "스카이 시작","스카이 종료","컴퓨터","텔레비전","오늘 날씨","우리 집","음성 비서",
      "자비스","자비스 그만","그만","자비","자비스 처럼","자비스 말고","하지 마","취소","지금 안 돼","<UNK>"]
     """;
-    // A bare local call has its own intent. Never promote a legacy or remote start to a voice gesture.
+    // A bare local call has its own intent. Whether a start may share the screen and the voice is up to the settings.
     internal const int Call = 3;
     // "스카이다이브" alone, and with 실행. 켜 줘 and 꺼 줘 sound too alike for a
     // PC microphone, so they only compete in the grammar below. Both decoders above must

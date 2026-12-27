@@ -2,6 +2,11 @@ using NAudio.Wave;
 
 static class Check
 {
+    sealed class Silent : TextReader
+    {
+        public override Task<string?> ReadLineAsync() => new TaskCompletionSource<string?>().Task;
+    }
+
     static async Task Logic()
     {
         static void Expect(bool ok) { if (!ok) throw new InvalidDataException(); }
@@ -13,6 +18,8 @@ static class Check
             Expect(options.Route(Command.Call) == (legacy ? 0 : share ? Command.Call : 1));
             Expect(options.Route(1) == (legacy && share ? Command.Call : 1));
             Expect(options.Route(2) == 2 && options.Route(0) == 0 && options.Route(42) == 0);
+            Expect(options.Request(1) == (share ? Command.Call : 1) && options.Request(2) == 2 &&
+                options.Request(Command.Call) == Command.Call);
         }
         Expect(JarvisConversation.ForPlayback("네.") == "네.");
         Expect(!JarvisConversation.ForPlayback("스카이 다이브 시작").Contains("시작"));
@@ -89,12 +96,15 @@ static class Check
         Expect(sent.SequenceEqual([1, 2]) && desk == 1);
         int cues = 0;
         sent.Clear();
-        foreach (int result in new[] { 0, 2, 3, 4, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22 })
+        var told = new HashSet<string>();
+        foreach (int result in new[] { 0, 2, 3, 4, 11, 12, 15, 16, 17, 18, 19, 23, 24, 25 })
         {
+            string last = "";
             actions = new VoiceActions(code => { sent.Add(code); return Task.FromResult(result); },
-                () => desk++, _ => { }, () => cues++);
+                () => desk++, text => last = text, () => cues++);
             await actions.Submit(Command.Call);
             await actions.Submit(1);
+            Expect(told.Add(last)); // each result has a sentence of its own
         }
         Expect(cues == 1 && desk == 1 && sent.Count == 14 && sent.All(c => c == Command.Call));
         var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -111,30 +121,28 @@ static class Check
         pending.SetResult(0);
         await call;
         Expect(sent.SequenceEqual([Command.Call, 2]) && desk == 1 && cues == 1);
-        using var output = new StringWriter();
-        var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var answer = VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 + 4000);
-        await Task.Delay(550);
-        Expect(!answer.IsCompleted && output.ToString().Length == 0);
-        late.SetResult("mic?");
-        await answer;
-        Expect(output.ToString().Trim() == "yes");
-        output.GetStringBuilder().Clear();
-        await VoiceActions.AnswerGesture(new TaskCompletionSource<string?>().Task, output,
-            () => false, Environment.TickCount64 + 4000);
-        Expect(output.ToString().Trim() == "no");
-        output.GetStringBuilder().Clear();
-        await VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 - 1);
-        Expect(output.ToString().Trim() == "no");
-        output.GetStringBuilder().Clear();
-        await VoiceActions.AnswerGesture(late.Task, output, () => true, Environment.TickCount64 + 4000, true);
-        Expect(output.ToString().Length == 0);
-        await VoiceActions.AnswerGesture(Task.FromResult<string?>("probe?"), output, () => true,
-            Environment.TickCount64 + 4000);
-        Expect(output.ToString().Length == 0);
-        await VoiceActions.AnswerGesture(Task.FromResult<string?>("probe?"), output, () => true,
-            Environment.TickCount64 + 4000, true);
-        Expect(output.ToString().Trim() == "present");
+        // The long command also brings up the plan of the home once the app listens. The cue is for a new start only.
+        foreach (int result in new[] { 0, 11, 16 })
+        {
+            actions = new VoiceActions(_ => Task.FromResult(result), () => desk++, _ => { }, () => cues++);
+            await actions.Submit(1);
+        }
+        Expect(desk == 3 && cues == 2);
+        // A helper that asks these questions and then ends, or one that does not say anything.
+        static async Task<string> Answers(string? questions, Func<bool> current, bool probe = false, int patience = 4000)
+        {
+            using var said = new StringWriter();
+            using TextReader helper = questions == null ? new Silent() : new StringReader(questions);
+            await ProPig.Habits.GeuttunVoiceCall.Answer(helper, said, current, probe, patience).WaitAsync(TimeSpan.FromSeconds(3));
+            return said.ToString().ReplaceLineEndings(" ").Trim();
+        }
+        Expect(await Answers("mic?\nmic?\n", () => true) == "yes yes" && await Answers("", () => true) == "");
+        int asked = 0;
+        Expect(await Answers("mic?\nmic?\nmic?\n", () => ++asked == 1) == "yes no");
+        Expect(await Answers(null, () => false) == "no" && await Answers(null, () => true, patience: 300) == "no");
+        Expect(await Answers("mic?\n", () => true, patience: -1) == "no" && await Answers("mic\n", () => true) == "no");
+        Expect(await Answers("probe?\n", () => true) == "no" && await Answers("mic?\n", () => true, probe: true) == "no");
+        Expect(await Answers("probe?\n", () => true, probe: true) == "present");
         using var cue = new WaveFileReader(ReadyCue.Build());
         Expect(cue.TotalTime.TotalMilliseconds == 170);
     }

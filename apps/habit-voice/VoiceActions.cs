@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ProPig.Habits;
 
 // Accessed from the UI context only. A stop supersedes a start, never the reverse.
 internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, Action<string> feedback,
@@ -46,20 +47,20 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
                     0 => "Skydive 음성 작업이 멈췄어요.",
                     3 => "다른 명령을 처리 중이에요. 잠시 후 다시 말씀하세요.",
                     12 => "이미 진행 중인 Skydive 작업이 있어요.",
-                    15 => "입력창을 열지 못했어요. Skydive 상태를 확인하세요.",
+                    15 => "공식 앱이 제때 열리지 않았어요. 잠시 뒤 다시 말씀하세요.",
                     16 => "시작이 취소됐어요. 마이크와 대기 상태를 확인하세요.",
-                    17 => "마이크 버튼을 찾지 못했어요. 입력창을 확인하세요.",
-                    18 => "버튼을 눌렀지만 듣기를 확인하지 못했어요.",
+                    17 => "입력창에 쓰던 글이 있거나 창에 가려져 그대로 두었어요.",
+                    18 => "듣기 시작을 확인하지 못했어요. Skydive 상태를 확인하세요.",
                     19 => "입력창이나 대기 상태가 바뀌어 중단했어요.",
-                    20 => "마우스를 사용 중이거나 이동할 수 없어 화면 작업을 멈췄어요.",
-                    21 => "Windows가 클릭을 전달하지 못했어요. Skydive 마이크를 확인하세요.",
-                    22 => "클릭 종료를 확인하지 못했어요. Skydive 상태를 확인하세요.",
+                    23 => "입력창만 열렸어요. Skydive의 마이크를 눌러 주세요.",
+                    24 => "공식 앱이 반응하지 않아요. 앱을 정상 종료한 뒤 다시 여세요.",
+                    25 => "대화는 끝났지만 마이크가 켜져 있어요. 공식 앱을 종료한 뒤 다시 여세요.",
                     2 when code == 2 => "중지 미확인 · Skydive 상단의 정지를 확인하세요.",
                     2 => "시작 미확인 · Skydive의 마이크를 확인하세요.",
                     _ => "연결 실패 · Windows 잠금과 그뚠뎃 연결을 확인하세요."
                 });
-                if (direct && code == 1 && result == 0) readyCue?.Invoke();
-                if (!direct && code == 1 && result == 0)
+                if (code == 1 && result == 0) readyCue?.Invoke();
+                if (!direct && code == 1 && result is 0 or 11)
                 {
                     try { showDesk(); }
                     catch (Exception) { feedback("Skydive 듣는 중 · 제논엣지 창을 열 수 없어요."); }
@@ -80,7 +81,6 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
         var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
         bool direct = probe || code == Command.Call;
         if (direct && !current()) return 4;
-        long deadline = Environment.TickCount64 + 14800;
         string verb = probe ? "--skydive-probe" : code switch
         {
             Command.Call => "--skydive-voice",
@@ -95,27 +95,12 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             // no audio, no user text. Closing the panel revokes an outstanding call.
             using var writer = p.StandardInput;
             writer.AutoFlush = true;
-            await writer.WriteLineAsync(probe ? "probe" : "call");
-            await AnswerGesture(p.StandardOutput.ReadLineAsync(), writer, current, deadline, probe);
+            await writer.WriteLineAsync(probe ? GeuttunVoiceCall.Probe : GeuttunVoiceCall.Call);
+            await GeuttunVoiceCall.Answer(p.StandardOutput, writer, current, probe);
         }
-        await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(code == 2 ? 17 : 10));
+        // An app that is already opening cannot be called back. A stop that came meanwhile waits until it listens.
+        await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(direct || code == 2 ? 17 : 10));
         return p.ExitCode;
-    }
-
-    internal static async Task AnswerGesture(Task<string?> question, TextWriter writer,
-        Func<bool> current, long deadline, bool probe = false)
-    {
-        while (!question.IsCompleted)
-        {
-            await Task.WhenAny(question, Task.Delay(180));
-            if (question.IsCompleted) break;
-            if (Environment.TickCount64 < deadline && current()) continue;
-            await writer.WriteLineAsync("no");
-            return;
-        }
-        if (await question == (probe ? "probe?" : "mic?"))
-            await writer.WriteLineAsync(Environment.TickCount64 < deadline && current() ?
-                (probe ? "present" : "yes") : "no");
     }
 
     public static void ShowDesk()

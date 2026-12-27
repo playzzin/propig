@@ -3,6 +3,7 @@
  <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><UseWindowsForms>true</UseWindowsForms><OutputType>WinExe</OutputType><NuGetAudit>false</NuGetAudit><DefaultItemExcludes>$(DefaultItemExcludes);Run/**;vosk-model-small-ko-0.22/**</DefaultItemExcludes></PropertyGroup>
  <ItemGroup>
    <Compile Include="../habit-windows/GeuttunVoiceLink.cs" Link="GeuttunVoiceLink.cs" Condition="Exists('../habit-windows/GeuttunVoiceLink.cs')" />
+   <Compile Include="../habit-windows/GeuttunVoiceCall.cs" Link="GeuttunVoiceCall.cs" Condition="Exists('../habit-windows/GeuttunVoiceCall.cs')" />
    <PackageReference Include="Vosk" Version="0.3.38" />
    <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
  </ItemGroup>

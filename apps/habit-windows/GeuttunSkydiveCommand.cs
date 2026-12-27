@@ -58,30 +58,21 @@ internal static class GeuttunSkydiveCommand
                     _ => 4
                 };
 
-            if (verb == "--skydive-probe")
+            if (verb is "--skydive-voice" or "--skydive-probe")
             {
-                // Separate wire words and no Execute() call. No activation, tap,
-                // opening the mic, or changing desktop focus in a diagnostic.
-                if (!Console.IsInputRedirected || !Console.IsOutputRedirected || !ReadGesture("probe")) return 40;
-                var reply = Task.Run(() => Console.ReadLine());
-                var idle = WindowsLaunchMonitor.ReadSkydive();
-                if (!WindowsLaunchMonitor.SkydiveMic(idle)) return 41;
-                Console.Out.WriteLine("probe?");
-                Console.Out.Flush();
-                if (reply.WaitAsync(TimeSpan.FromMilliseconds(650)).GetAwaiter().GetResult() != "present") return 42;
-                return WindowsLaunchMonitor.SkydiveMic(idle) ? 0 : 43;
-            }
-            if (verb == "--skydive-voice")
-            {
-                // Only the local voice companion speaks this request/response.
-                // No desktop shortcuts, paired phone or watch command opt in.
+                // Only the local voice companion speaks this request/response. No desktop shortcuts, paired phone or watch
+                // command opt in.
+                bool probe = verb == "--skydive-probe";
                 if (!Console.IsInputRedirected || !Console.IsOutputRedirected ||
-                    !ReadGesture("call") || GeuttunVoiceLink.Ready() != true) return 4;
-                return Serialize(true, () => Execute(true, direct: true));
+                    !ReadGesture(probe ? GeuttunVoiceCall.Probe : GeuttunVoiceCall.Call)) return probe ? 40 : 4;
+                return probe ? Reach() : Voice();
             }
-            if (verb is not ("--skydive-start" or "--skydive-stop")) return 4;
-            bool start = verb == "--skydive-start";
-            return Serialize(start, () => Execute(start));
+            return verb switch
+            {
+                "--skydive-start" => Serialize(true, Open),
+                "--skydive-stop" => Serialize(false, Stop),
+                _ => 4
+            };
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or
             UnauthorizedAccessException or System.ComponentModel.Win32Exception or COMException or TimeoutException)
@@ -152,46 +143,91 @@ internal static class GeuttunSkydiveCommand
         }
     });
 
-    private static int Execute(bool start, bool direct = false)
+    private static bool? Activate(SkydiveWindow w) =>
+        WindowsLaunchMonitor.ActivateSkydive(w, w.State == SkydiveState.Closed, ended: true);
+
+    // A single command presses the same key as the deck. It has no memory of versions that do not listen by themselves:
+    // it runs for one press only, and trying once more costs less than refusing every call because of an old note.
+    private static GeuttunDeckSkydive Key(Func<SkydiveWindow, bool?> activate, GeuttunDeckSkydive.PressLimits limits,
+        Action<string> report) => new(WindowsLaunchMonitor.ReadSkydive, activate)
+    {
+        Limits = limits,
+        MicIdle = WindowsLaunchMonitor.SkydiveIdle,
+        SessionLeft = WindowsLaunchMonitor.SessionWindows,
+        MicLeft = WindowsLaunchMonitor.SkydiveMicLeft,
+        Answers = WindowsLaunchMonitor.SkydiveAnswers,
+        Pointed = WindowsLaunchMonitor.SkydivePointed,
+        Report = report
+    };
+
+    private static void Say(string word)
+    {
+        Console.Out.WriteLine(word);
+        Console.Out.Flush();
+    }
+
+    // No request to the app and no desktop focus in a diagnostic, only a reading and an answer.
+    private static int Reach()
+    {
+        var call = new GeuttunVoiceCall(Console.ReadLine, Say, Interactive, () => Environment.TickCount64);
+        return WindowsLaunchMonitor.ReadSkydive().State == SkydiveState.Unknown ? 41 : call.Reachable() ? 0 : 42;
+    }
+
+    private static int Voice()
+    {
+        var call = new GeuttunVoiceCall(Console.ReadLine, Say, () => Interactive() && GeuttunVoiceLink.Ready() == true,
+            () => Environment.TickCount64);
+        void Report(string line) => GeuttunSkydiveLog.Append("voice", $"{line} asked={call.Asked} over={call.Over}");
+        if (!call.Stands())
+        {
+            Report("refused");
+            return 4;
+        }
+        int result = Serialize(true, () =>
+        {
+            var seen = Settled(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep);
+            var voice = new GeuttunSkydiveVoice(call.Stands, call.Confirm);
+            return voice.Start(seen, Key(voice.Guard(Activate), GeuttunDeckSkydive.DeviceKey, Report), LaunchOfficial)
+                .GetAwaiter().GetResult();
+        });
+        if (result == 3) Report("refused busy");
+        return result;
+    }
+
+    private static int Stop() => Stop(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep, WindowsLaunchMonitor.SkydiveMicLeft,
+        // The paired phone waits for ten seconds.
+        Key(Activate, new(Stop: 6500), line => GeuttunSkydiveLog.Append("command", line)), Interactive).GetAwaiter().GetResult();
+
+    // 0: nothing works any more. 2: that could not be confirmed. 25: it is over, but the app keeps its microphone on.
+    internal static async Task<int> Stop(Func<SkydiveWindow> read, Action<int> wait, Func<SkydiveWindow, bool> micLeft,
+        GeuttunDeckSkydive key, Func<bool> current)
+    {
+        var seen = Settled(read, wait);
+        for (int i = 0; i < 5 && seen.State == SkydiveState.Unknown; i++)
+        {
+            wait(200);
+            seen = Settled(read, wait);
+        }
+        if (seen.State == SkydiveState.Unknown) return 2;
+        if (!seen.Working)
+        {
+            // The command that stops a session opens an app that is closed. So nothing is sent, and an idle bar stays.
+            if (seen.ProcessId == 0 || !micLeft(seen)) return 0;
+            // It goes off in a moment, or the app is stuck. The press waits and tells, and sends nothing either.
+            seen = seen with { State = SkydiveState.Listening };
+        }
+        var result = await key.Press(seen, current, () => GeuttunDeckSkydive.CheckStart, _ => { });
+        return result == GeuttunDeckSkydive.MicStays ? 25 : result.StartsWith('✓') ? 0 : 2;
+    }
+
+    // For the paired phone and the speaker, and for a call that may only open the app.
+    private static int Open()
     {
         if (!Interactive()) return 4;
         Settled(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep);
-        long deadline = Environment.TickCount64 + 14400;
-        int progress = 15;
-        // EOF or cancellation from the listening app revokes the pending
-        // gesture while the official UI is still opening. Never reopen it.
-        var response = direct ? Task.Run(() => Console.ReadLine()) : null;
-        bool Current() => Interactive() && (!direct || progress == 18 ||
-            (response?.IsCompleted == false && Environment.TickCount64 < deadline));
-        bool Confirm()
-        {
-            progress = 16;
-            if (response == null || !Current()) return false;
-            Console.Out.WriteLine("mic?");
-            Console.Out.Flush();
-            return response.WaitAsync(TimeSpan.FromMilliseconds(650)).GetAwaiter().GetResult() == "yes" &&
-                Environment.TickCount64 <= deadline &&
-                Interactive() && GeuttunVoiceLink.Ready() == true;
-        }
         var controller = new GeuttunDeckSkydive(WindowsLaunchMonitor.ReadSkydive,
-            w => Current() ? WindowsLaunchMonitor.ActivateSkydive(w, direct) : false,
-            closeInput: w => Interactive() && WindowsLaunchMonitor.CloseSkydiveInput(w));
-        bool Speak(SkydiveWindow w)
-        {
-            progress = 17;
-            bool sent = Interactive() && WindowsLaunchMonitor.SkydiveMic(w, Confirm,
-                () => Interactive() && GeuttunVoiceLink.Ready() == true && Environment.TickCount64 < deadline,
-                stage => progress = stage);
-            if (sent) progress = 18;
-            return sent;
-        }
-        var result = controller.Toggle(Current, () =>
-        {
-            return start ? LaunchOfficial() : GeuttunDeckSkydive.CheckStart;
-        }, attempts: direct ? 170 : 40, requested: start,
-            startVoice: direct ? Speak : null).GetAwaiter().GetResult();
-        if (result == GeuttunDeckSkydive.AlreadyListening) return 11;
-        if (result == GeuttunDeckSkydive.BusyTask) return 12;
-        return result.StartsWith('✓') ? 0 : direct ? progress : 2;
+            w => Interactive() ? WindowsLaunchMonitor.ActivateSkydive(w) : false);
+        var result = controller.Open(Interactive, LaunchOfficial).GetAwaiter().GetResult();
+        return result == GeuttunDeckSkydive.BusyTask ? 12 : result.StartsWith('✓') ? 0 : 2;
     }
 }
