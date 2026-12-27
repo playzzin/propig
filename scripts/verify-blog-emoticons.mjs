@@ -33,15 +33,25 @@ try {
   await page.addScriptTag({ content: outputFiles[0].text });
   const { motionPacks, PACK_SIZE, PACK_NAMES, STORY_EMOTICON_COUNT } = await page.evaluate(() => window.library);
   const clips = motionPacks.flat();
-  const ids = [...clips, ...original.items].map(item => item.id);
+  const ids = [...original.items, ...clips].map(item => item.id);
   assert.equal(STORY_EMOTICON_COUNT, 100);
+  assert.deepEqual(PACK_NAMES, ['기본', '인사', '답장', '반응', '마음']);
   assert.equal(PACK_NAMES.length, motionPacks.length + 1);
-  for (const pack of [...motionPacks, original.items]) assert.equal(pack.length, PACK_SIZE);
+  for (const pack of [original.items, ...motionPacks]) assert.equal(pack.length, PACK_SIZE);
   assert.equal(clips.length, 80);
   assert.equal(new Set(ids).size, 100);
   for (const key of ['label', 'word', 'layers']) assert.equal(new Set(clips.map(clip => JSON.stringify(clip[key]))).size, 80, key);
+  // 문구나 효과만 바꾼 중복을 걸러 내도록 대표 자세와 동작을 따로 비교한다.
+  const poses = new Set();
+  const gestures = new Set();
   for (const clip of clips) {
     assert.ok(clip.poster >= 0 && clip.poster <= 100 && clip.ms > 0, clip.id);
+    const body = clip.layers[0];
+    assert.equal(body[0][0], 0);
+    assert.equal(body.at(-1)[0], 100);
+    poses.add(body.findLast(([time]) => time <= clip.poster)[1]);
+    gestures.add(JSON.stringify(body));
+    assert.ok(clip.word.trim().length > 0 && clip.word.length <= 8, clip.id);
     for (const track of clip.layers) {
       assert.ok(track.length > 1);
       let last = -1;
@@ -51,6 +61,9 @@ try {
       }
     }
   }
+
+  assert.equal(poses.size, clips.length, '중복 대표 자세');
+  assert.equal(gestures.size, clips.length, '중복 몸짓');
 
   const result = await page.evaluate(async write => {
     const { motionPacks, POSTER_COLUMNS, loadClip } = window.library;
@@ -105,7 +118,7 @@ try {
     assert.ok(result.startsWith('data:image/webp;base64,'));
     await writeFile(posters, Buffer.from(result.split(',')[1], 'base64'));
   }
-  console.log('PASS blog emoticons • 20 originals + 80 motion clips • 5 packs • 80 distinct posters');
+  console.log('PASS blog emoticons • 20 originals + 80 chat stickers • 80 distinct poses and gestures');
 } finally {
   await browser.close();
 }

@@ -1,99 +1,113 @@
 import type { EmoId } from '@/components/corp/GeuttunStoryMotion';
 
-// 한 줄짜리 원화는 4컷, 단독 원화는 원래 가로세로 비율로 그린다.
-const staff = ['commute', 'leave', 'nod', 'overtime', 'sit', 'stamp', 'yes', 'face-clone', 'face-human'] as const;
-const cast = [
-  'dragon-down', 'dragon-fire', 'dragon-idle', 'dragon-roar', 'fly',
-  'fx-impact', 'fx-fire', 'fx-slash',
-  'geuttun-sword-dash', 'geuttun-sword-flail', 'geuttun-sword-jump', 'geuttun-sword-ready',
-  'geuttun-sword-scared', 'geuttun-sword-slash', 'geuttun-sword-victory',
-] as const;
-const items = ['heart', 'star', 'coin', 'flame', 'anger', 'drop', 'puff', 'dust', 'note', 'bang', 'question', 'bulb', 'moth', 'cross', 'paper'] as const;
-type Icon = 'box' | 'cash' | 'drink' | 'mail' | 'palm' | 'pin' | 'plane' | 'smoke' | 'steam' | 'wheel';
-const stills = {
-  sigh: 'ceo-show/ceo-sigh', empty: 'ceo-show/ceo-broke', slip: 'ceo-show/side-payslip',
-  rider: 'ceo-show/side-rider', multitask: 'ceo-show/ceo-juggle', director: 'ceo-show/ceo-director',
-  point: 'products/packages/layers/pkg-iot-starter-char', bored: 'products/packages/layers/pkg-web-ai-char',
-  boss: 'products/automation/geudduni-pc', call: 'products/automation/geudduni-phone', dictate: 'products/automation/geudduni-voice',
-  cold: 'products/iot/gddooni-cold', hot: 'products/iot/gddooni-hot', stretch: 'products/iot/gddooni-yawn',
-  snack: 'products/iot/gddooni-snack', flop: 'products/iot/gddooni-sleep', sneak: 'products/iot/gddooni-sneak',
-  remote: 'products/iot/gddooni-remote', vacuum: 'products/iot/robot-vacuum', type: 'products/iot/gddooni-type',
-  sofa: 'products/iot/recliner-gddooni', bed: 'products/iot/recliner-sleep',
-  brag: 'products/dev/dev-brag', tired: 'products/dev/dev-tired', panic: 'products/dev/dev-panic',
-  pray: 'products/dev/dev-pray', hermit: 'products/dev/dev-hermit', wild: 'products/dev/dev-hermit-shock',
-  bragging: 'products/global/ddunddun-success', show: 'products/global/ddunddun-point',
-  riches: 'global-intro/cash', launch: 'global-intro/launch', globe: 'global-intro/orbit',
-  headphones: 'products/commerce/geudduni-headphones', clock: 'products/commerce/geudduni-clock',
-  camera: 'products/commerce/geudduni-camera', study: 'products/commerce/geudduni-lamp',
-};
-
-type Strip = EmoId | typeof staff[number] | typeof cast[number];
-type Art = `${Strip}${1 | 2 | 3 | 4}` | keyof typeof stills | typeof items[number] | Icon | 'cup' | 'chairGhost' | 'ring' | `:${string}`;
-// 첫 값은 재생 길이의 백분율. 위치는 그림 중심, 크기는 무대 폭 대비 %, 각도는 시계 방향.
-type Position = [x?: number, y?: number, width?: number, degrees?: number, opacity?: number];
-type Beat = [time: number, art: Art, ...position: Position];
+// 기본 네 컷과 같은 복장의 단독 포즈만 쓴다.
+const poses = {
+  wave: 'products/iot/gddooni-wave', walk: 'products/iot/gddooni-walk',
+  stretch: 'products/iot/gddooni-yawn', shy: 'products/iot/gddooni-sneak',
+  jump: 'products/iot/gddooni-dance', startled: 'products/iot/gddooni-shock',
+  cold: 'products/iot/gddooni-cold', hot: 'products/iot/gddooni-hot',
+  call: 'products/dev/dev-phone', please: 'products/dev/dev-pray',
+  panic: 'products/dev/dev-panic', tired: 'products/dev/dev-tired',
+  waiting: 'products/packages/layers/pkg-web-ai-char',
+} as const;
+const marks = ['heart', 'star', 'drop', 'puff', 'dust', 'note', 'bang', 'question', 'bulb', 'cross', 'flame', 'anger'] as const;
+type Pose = `${EmoId}${1 | 2 | 3 | 4}` | keyof typeof poses;
+type Mark = typeof marks[number] | 'sun' | 'moon' | 'rays' | 'tick' | 'dots' | 'z';
+type Position = [x?: number, y?: number, size?: number, degrees?: number, opacity?: number];
+type Key<T> = [time: number, art: T, ...position: Position];
 export type Clip = {
-  id: string; label: string; word: string; color: string; ms: number; poster: number; layers: Beat[][];
+  id: string; label: string; word: string; color: string; ms: number; poster: number;
+  layers: [Key<Pose>[], ...Key<Mark>[][]];
 };
 
-export function clip(id: string, label: string, word: string, color: string, ms: number, poster: number, ...layers: Beat[][]): Clip {
+// 맨 앞은 그뚠이의 몸짓, 그 뒤는 작은 감정 기호다. 시간과 좌표는 모두 0~100 기준이다.
+export function clip(id: string, label: string, word: string, color: string, ms: number, poster: number, ...layers: Clip['layers']): Clip {
   return { id, label, word, color, ms, poster, layers };
 }
 
-export function act(...beats: Beat[]) {
-  const [time, art, ...position] = beats[beats.length - 1];
-  if (time < 100) beats.push([100, art, ...position]);
+export function act(...beats: Key<Pose>[]) {
+  const [time, ...last] = beats[beats.length - 1];
+  if (time < 100) beats.push([100, ...last]);
   return beats;
 }
 
-export function prop(art: Art, ...keys: [time: number, ...position: Position][]): Beat[] {
+function mark(art: Mark, ...keys: [time: number, ...position: Position][]): Key<Mark>[] {
   return keys.map(([time, ...position]) => [time, art, ...position]);
 }
 
-export function pop(art: Art, at: number, x: number, y: number, size = 18, end = 96, angle = 0) {
-  return prop(art, [at, x, y, 0, angle - 12], [at + 5, x, y, size * 1.2, angle + 5],
-    [at + 9, x, y, size, angle], [end - 4, x, y, size, angle], [end, x, y, 0, angle]);
+export function pop(art: Mark, at: number, x: number, y: number, size: number, end = 91, tilt = 0) {
+  return mark(art, [at, x, y, 0, tilt - 12], [at + 7, x, y, size * 1.18, tilt + 6],
+    [at + 12, x, y, size, tilt], [end - 6, x, y, size, tilt], [end, x, y, 0, tilt]);
 }
 
-export function float(art: Art, at: number, x: number, y: number, size: number, dx: number, dy: number, duration = 30) {
-  return prop(art, [at, x, y, 0], [at + 6, x + dx * .2, y + dy * .2, size, -8],
-    [at + duration * .72, x + dx * .68, y + dy * .68, size * 1.15, 8],
-    [at + duration, x + dx, y + dy, size * 1.26, 15, 0]);
+export function float(art: Mark, at: number, x: number, y: number, size: number, dx: number, dy: number, duration = 40) {
+  return mark(art, [at, x, y, 0], [at + 6, x + dx * .12, y + dy * .12, size, -8],
+    [at + duration * .7, x + dx * .7, y + dy * .7, size * 1.12, 8],
+    [at + duration, x + dx, y + dy, size, 13, 0]);
 }
 
-export function burst(art: Art, at: number, x: number, y: number, radius = 30, size = 13) {
-  return [-150, -106, -64, -22, 20].map((degrees, i) => {
-    const r = degrees * Math.PI / 180;
-    const dx = Math.cos(r) * radius;
-    const dy = Math.sin(r) * radius;
-    return prop(art, [at, x, y, 0], [at + 8, x + dx * .8, y + dy * .8, size, i * 30],
-      [at + 21, x + dx * 1.25, y + dy + 12, size * .65, i * 65, 0]);
-  });
-}
-
-export function impact(at: number, x: number, y: number, size: number): Beat[] {
-  return [[at, 'fx-impact1', x, y, size], [at + 3, 'fx-impact2', x, y, size],
-    [at + 7, 'fx-impact3', x, y, size * 1.1], [at + 12, 'fx-impact4', x, y, size * 1.3],
-    [at + 18, 'fx-impact4', x, y, size * 1.4, 0, 0]];
-}
-
-function sprite(art: Art) {
-  if (art === 'cup' || art === 'chairGhost' || art === 'ring' || art.startsWith(':')) return null;
-  const strip = art.slice(0, -1);
+function sprite(art: Pose | Mark) {
+  if (art in poses) return { path: poses[art as keyof typeof poses] };
+  if (marks.some(name => name === art)) return { path: 'story/items/' + art };
   const frame = Number(art.slice(-1)) - 1;
-  if (frame >= 0) {
-    const folder = staff.some(name => name === strip) ? 'staff/gddooni/motion'
-      : cast.some(name => name === strip) ? 'ceo-show/cast' : 'story/emoticons';
-    return { path: folder + '/' + strip, frame };
-  }
-  if (art in stills) return { path: stills[art as keyof typeof stills] };
-  return { path: (items.some(name => name === art) ? 'story/items/' : 'company-goal/icons/') + art };
+  if (frame >= 0) return { path: 'story/emoticons/' + art.slice(0, -1), frame };
+  return null;
 }
 
-// 이미지와 프레임의 대응은 한 번만 만든다. 재생 중에는 그 장면의 그림만 참조한다.
+// 가는 기호는 작은 채팅창과 어두운 배경에서도 보이도록 흰 테두리를 둔다.
+function symbol(ctx: CanvasRenderingContext2D, art: Pose | Mark) {
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath();
+  switch (art) {
+    case 'rays':
+      for (const angle of [-.65, 0, .65]) {
+        ctx.moveTo(Math.cos(angle) * .38 - .58, Math.sin(angle) * .38);
+        ctx.lineTo(Math.cos(angle) * .87 - .58, Math.sin(angle) * .87);
+      }
+      break;
+    case 'tick':
+      ctx.moveTo(-.4, -.02); ctx.lineTo(-.12, .31); ctx.lineTo(.41, -.33);
+      break;
+    case 'z':
+      ctx.moveTo(-.32, -.35); ctx.lineTo(.32, -.35);
+      ctx.lineTo(-.32, .35); ctx.lineTo(.32, .35);
+      break;
+    case 'dots':
+      for (const x of [-.36, 0, .36]) {
+        ctx.moveTo(x + .09, 0); ctx.arc(x, 0, .09, 0, Math.PI * 2);
+      }
+      break;
+    case 'sun':
+      ctx.arc(0, 0, .27, 0, Math.PI * 2);
+      for (let i = 0; i < 8; i++) {
+        ctx.moveTo(0, -.4); ctx.lineTo(0, -.5); ctx.rotate(Math.PI / 4);
+      }
+      break;
+    case 'moon':
+      ctx.arc(0, 0, .44, 0, Math.PI * 1.5);
+      ctx.bezierCurveTo(-.1, -.13, .11, .1, .44, 0);
+      break;
+    default: return;
+  }
+  const color = art === 'sun' || art === 'moon' ? '#ffad13'
+    : art === 'tick' ? '#159d72' : art === 'z' ? '#6574da' : '#382737';
+  const fill = art === 'sun' || art === 'moon' || art === 'dots';
+  const weight = fill ? .065 : .155;
+  ctx.lineWidth = weight + .14;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  ctx.lineWidth = weight;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  if (fill) {
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+}
+
 export async function loadClip(clip: Clip) {
   const images = new Map<string, HTMLImageElement>();
-  const layers = clip.layers.map(track => track.map(([time, art, x = 50, y = 52, width = 92, angle = 0, alpha = 1]) => {
+  const layers = clip.layers.map(track => track.map(([time, art, x = 50, y = 51, size = 94, angle = 0, alpha = 1]) => {
     const source = sprite(art);
     let image = source && images.get(source.path);
     if (source && !image) {
@@ -101,11 +115,10 @@ export async function loadClip(clip: Clip) {
       image.src = '/images/corp/' + source.path + '.webp';
       images.set(source.path, image);
     }
-    return { time, art, x, y, width, angle, alpha, image, frame: source?.frame };
+    return { time, art, x, y, size, angle, alpha, image, frame: source?.frame };
   }));
   await Promise.all(Array.from(images.values(), image => image.decode()));
 
-  // 컷은 즉시 교체하고 중심·회전·크기만 보간해 프레임 사이에 잔상이 남지 않는다.
   return (ctx: CanvasRenderingContext2D, time: number) => {
     ctx.clearRect(0, 0, 100, 100);
     for (const track of layers) {
@@ -114,9 +127,10 @@ export async function loadClip(clip: Clip) {
       while (i + 1 < track.length && track[i + 1].time <= time) i++;
       const a = track[i];
       const b = track[i + 1] ?? a;
-      const ratio = a === b ? 0 : (time - a.time) / (b.time - a.time);
-      const mix = (from: number, to: number) => from + (to - from) * ratio;
-      const w = mix(a.width, b.width);
+      const t = a === b ? 0 : (time - a.time) / (b.time - a.time);
+      const ease = t * t * (3 - 2 * t);
+      const mix = (from: number, to: number) => from + (to - from) * ease;
+      const w = mix(a.size, b.size);
       if (!w) continue;
       ctx.save();
       ctx.globalAlpha = mix(a.alpha, b.alpha);
@@ -127,92 +141,11 @@ export async function loadClip(clip: Clip) {
         const sh = a.image.naturalHeight;
         const h = w * sh / sw;
         ctx.drawImage(a.image, (a.frame ?? 0) * sw, 0, sw, sh, -w / 2, -h / 2, w, h);
-      } else if (a.art === 'cup') {
-        drawCup(ctx, w);
-      } else if (a.art === 'chairGhost') {
-        drawChairGhost(ctx, w);
-      } else if (a.art === 'ring') {
-        ctx.lineWidth = w / 8;
-        ctx.strokeStyle = '#fffefa';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, w * .29, w * .47, 0, 0, Math.PI * 2);
-        ctx.stroke();
       } else {
-        ctx.font = '1000 40px "Malgun Gothic", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = '#fffdf4';
-        ctx.fillStyle = '#2b2118';
-        ctx.scale(w / 40, w / 40);
-        ctx.strokeText(a.art.slice(1), 0, 0);
-        ctx.fillText(a.art.slice(1), 0, 0);
+        ctx.scale(w, w);
+        symbol(ctx, a.art);
       }
       ctx.restore();
     }
   };
-}
-
-// 의자가 부서진 뒤, 등받이에 작은 날개가 달려 올라간다.
-function drawChairGhost(ctx: CanvasRenderingContext2D, width: number) {
-  ctx.scale(width / 100, width / 100);
-  ctx.lineCap = 'round';
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.scale(side, 1);
-    ctx.beginPath();
-    ctx.moveTo(12, 13);
-    ctx.quadraticCurveTo(11, -5, 49, -21);
-    ctx.quadraticCurveTo(50, -10, 42, -6);
-    ctx.quadraticCurveTo(48, 4, 33, 6);
-    ctx.quadraticCurveTo(37, 15, 12, 13);
-    ctx.fillStyle = '#fff';
-    ctx.fill();
-    ctx.strokeStyle = '#937988';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.strokeStyle = '#efa600';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.ellipse(0, -33, 16, 5, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillStyle = '#454456';
-  ctx.beginPath();
-  ctx.roundRect(-15, -20, 30, 27, 6);
-  ctx.roundRect(-20, 8, 40, 9, 4);
-  ctx.fill();
-  ctx.fillRect(-3, 16, 6, 12);
-  ctx.fillRect(-14, 26, 28, 4);
-  ctx.fillRect(-14, 30, 5, 5);
-  ctx.fillRect(9, 30, 5, 5);
-}
-
-function drawCup(ctx: CanvasRenderingContext2D, width: number) {
-  ctx.scale(width / 100, width / 100);
-  const red = ctx.createLinearGradient(-48, 0, 48, 0);
-  red.addColorStop(0, '#951921');
-  red.addColorStop(.32, '#ff6848');
-  red.addColorStop(.72, '#df2619');
-  red.addColorStop(1, '#8b170c');
-  ctx.fillStyle = red;
-  ctx.beginPath();
-  ctx.moveTo(-45, -33);
-  ctx.lineTo(-33, 38);
-  ctx.quadraticCurveTo(0, 47, 33, 38);
-  ctx.lineTo(45, -33);
-  ctx.fill();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = '#ffecd7';
-  ctx.fillStyle = '#c46a40';
-  ctx.beginPath();
-  ctx.ellipse(0, -32, 45, 10, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#fff8df';
-  ctx.font = '1000 27px "Malgun Gothic", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('뚠면', 0, 19);
 }
