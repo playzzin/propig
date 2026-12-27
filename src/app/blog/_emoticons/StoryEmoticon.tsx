@@ -11,7 +11,7 @@ import styles from './Emoticons.module.css';
 
 // 웹툰 편집기와 기업 소개가 쓰는 원본 ID와 순서는 바꾸지 않는다.
 const scenes = motionPacks.flat();
-export const STORY_EMOTICONS = [...scenes.map((clip, index) => ({ ...clip, index })), ...GEUTTUN_EMOTICONS];
+export const STORY_EMOTICONS = [...GEUTTUN_EMOTICONS, ...scenes.map((clip, index) => ({ ...clip, index }))];
 type Sticker = (typeof STORY_EMOTICONS)[number];
 
 export function Thumbnail({ item }: { item: Sticker }) {
