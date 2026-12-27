@@ -12,9 +12,9 @@ internal sealed class GeuttunVoiceCall(Func<string?> receive, Action<string> sen
 {
     internal const string Call = "call", Probe = "probe";
     private const string Question = "mic?", Yes = "yes", No = "no", Check = "probe?", Present = "present";
-    // Milliseconds. Patience: longer than the longest press, so the press itself says why nothing started. Prompt: the
-    // answer and the request after it have to fit into the two seconds that a press gives to one request.
-    internal const int Patience = 18_500, Prompt = 1200;
+    // Milliseconds. Patience: longer than the longest press and the looks before it, so the press itself says why nothing
+    // started. Prompt: the answer and the request after it have to fit into the two seconds that a press gives to one request.
+    internal const int Patience = 20_500, Prompt = 1200;
 
     private readonly long deadline = clock() + patience;
     // Always one line ahead. Whatever arrives without a question, also the end of the stream, takes the call back.

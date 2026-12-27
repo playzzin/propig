@@ -8,13 +8,15 @@ internal sealed class GeuttunSkydiveVoice(Func<bool> stands, Func<bool> confirm)
 {
     private volatile bool opening; // the app was asked to open, and only the app can tell what comes of it
 
-    // The requests of the key, as far as the call allows them.
+    // The requests of the key, as far as the call allows them. A request counts from the moment it begins. Otherwise a
+    // call that is taken back right then would be told as cancelled, while the app opens.
     internal Func<SkydiveWindow, bool?> Guard(Func<SkydiveWindow, bool?> activate) => seen =>
     {
-        bool opens = seen.State == SkydiveState.Closed;
+        bool opens = seen.State == SkydiveState.Closed, before = opening;
         if (!(opens ? confirm() : stands())) return false;
+        opening = opens;
         var sent = activate(seen);
-        if (sent != false) opening = opens;
+        if (sent == false) opening = before;
         return sent;
     };
 
@@ -27,6 +29,7 @@ internal sealed class GeuttunSkydiveVoice(Func<bool> stands, Func<bool> confirm)
         var result = await key.Press(face, () => opening || stands(), () =>
         {
             if (!confirm()) return GeuttunDeckSkydive.CheckStart;
+            opening = true;
             var sent = launch();
             opening = sent.StartsWith('✓');
             return sent;

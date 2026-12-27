@@ -88,8 +88,8 @@ internal sealed partial class GeuttunDeckSkydive(Func<SkydiveWindow> read, Func<
         }
     }
 
-    // The request comes from another place, and nobody watches a face here. So it opens the app once, and any surprise
-    // ends it.
+    // The request comes from another place, and nobody watches a face here. So it sends a single command, and any
+    // surprise ends it. An input bar that is already open goes away with that command. Only the next request opens the app.
     internal async Task<string> Open(Func<bool> current, Func<string> coldStart, int attempts = 40)
     {
         if (Interlocked.Exchange(ref pending, 1) != 0) return Busy;
@@ -187,7 +187,8 @@ internal partial class WindowsLaunchMonitor
 
     // false: refused, nothing was sent. null: sent, but the app has not answered in time.
     // ended: the caller saw the app closed long enough to know that no session hides behind the windows left over.
-    internal static bool? ActivateSkydive(SkydiveWindow expected, bool direct, bool ended = false)
+    // stands: asked last, because the reading before it can take a while on a busy PC.
+    internal static bool? ActivateSkydive(SkydiveWindow expected, bool direct, bool ended = false, Func<bool>? stands = null)
     {
         if (expected is not { Taskbar: not 0, ProcessId: not 0 } || !IsIconic(expected.Taskbar)) return false;
         if (expected.Bar == 0 && expected.State != SkydiveState.Closed) return false;
@@ -200,7 +201,7 @@ internal partial class WindowsLaunchMonitor
         if (host.Bar == 0 && host.State != SkydiveState.Closed) return false;
         if ((host.Bar != 0 && !IsWindowVisible(host.Bar)) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
-        if (current != expected.ProcessId) return false;
+        if (current != expected.ProcessId || stands?.Invoke() == false) return false;
         const uint wmSysCommand = 0x0112, scRestore = 0xf120, abortIfHung = 2;
         // Opening the resident app can occupy its UI thread for seconds. Queue
         // only the open request and let the caller verify the resulting window.

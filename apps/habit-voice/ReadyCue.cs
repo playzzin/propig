@@ -2,13 +2,14 @@ using System.Media;
 
 // A quiet two-note earcon. Don't synthesize words into the room microphone.
 // Play asynchronously without changing any system audio or mute setting.
+// It rises once the app listens. Lower and falling, it says that a command did not work.
 internal static class ReadyCue
 {
-    public static void Play() => _ = Task.Run(() =>
+    public static void Play(bool good) => _ = Task.Run(() =>
     {
         try
         {
-            using var stream = Build();
+            using var stream = Build(good);
             using var player = new SoundPlayer(stream);
             player.PlaySync();
         }
@@ -16,8 +17,9 @@ internal static class ReadyCue
             System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
     });
 
-    internal static MemoryStream Build()
+    internal static MemoryStream Build(bool good)
     {
+        var (first, second) = good ? (659.25, 987.77) : (440.0, 293.66);
         const int rate = 24000, samples = rate * 17 / 100;
         var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: true);
@@ -38,7 +40,7 @@ internal static class ReadyCue
             double t = (double)i / rate;
             double Note(double seconds, double hz) => seconds is > 0 and < .11 ?
                 Math.Sin(2 * Math.PI * seconds * hz) * Math.Pow(Math.Sin(Math.PI * seconds / .11), 2) : 0;
-            writer.Write((short)(3550 * (Note(t, 659.25) + Note(t - .06, 987.77))));
+            writer.Write((short)(3550 * (Note(t, first) + Note(t - .06, second))));
         }
         stream.Position = 0;
         return stream;

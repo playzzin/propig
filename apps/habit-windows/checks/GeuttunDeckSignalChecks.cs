@@ -555,6 +555,13 @@ internal static class GeuttunDeckSignalChecks
         observed = bar;
         Check(await textOnly.Open(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart && sent == 1,
             "A visible bar is not confirmation of a voice task. Do not retry.");
+        // What the installed app makes of that single command: an open bar goes away, and nothing starts. The next request opens the app.
+        var world = new SkydiveWorld(1) { BarAt = 0, OpensIn = 0, HearsIn = 0 };
+        var remote = world.Controller(command: true);
+        Check(await remote.Open(() => true, world.Launch, 2) == GeuttunDeckSkydive.CheckStart && (world.Aways, world.Opens, world.Working) == (1, 0, false), "A bar that is open only goes away.");
+        world.Spend(2000);
+        Check((await remote.Open(() => true, world.Launch)).StartsWith('✓') && (world.Aways, world.Opens, world.Working) == (1, 1, true) && world.Harm.Count == 0,
+            "The second request starts it.");
         var mutedTask = new GeuttunDeckSkydive(() => observed, _ => { observed = host; return true; });
         Check(await mutedTask.Open(() => true, Open, 2) == GeuttunDeckSkydive.CheckStart,
             "A task window without capture cannot confirm voice.");

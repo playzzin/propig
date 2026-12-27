@@ -113,7 +113,7 @@ internal partial class WindowsLaunchMonitor
         return panels.Length == 1 ? panels[0] : null;
     }
 
-    private readonly record struct MicSite(nint Child, Point Location, int Radius);
+    private readonly record struct MicSite(Point Location, int Radius);
 
     private static MicSite? IdleSite(SkydiveWindow w)
     {
@@ -135,7 +135,7 @@ internal partial class WindowsLaunchMonitor
         foreach (int dx in new[] { -radius, radius })
             foreach (int dy in new[] { -radius, radius })
                 if (WindowFromPoint(new(pt.X + dx, pt.Y + dy)) != hit) return null;
-        return new(hit, pt, radius);
+        return new(pt, radius);
     }
 
     private static int[,] SampleMic(MicSite site)

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 
 internal sealed partial class VoicePanel : Form
 {
@@ -6,6 +7,9 @@ internal sealed partial class VoicePanel : Form
     readonly bool preview;
     readonly EventWaitHandle signal;
     readonly VoiceActions actions;
+    // The checks put their own in place of these two, the way to the helper and the state of the microphone.
+    Func<int, Func<bool>, Task<int>> send;
+    Func<string?, InputSource.Status> microphone = InputSource.Check;
     readonly Label state = new(), hint = new(), micState = new();
     readonly SkydiveStatus status;
     readonly Label commands = new(), privacy = new(), summary = new(), deviceName = new();
@@ -41,16 +45,16 @@ internal sealed partial class VoicePanel : Form
         prefs = initial;
         status = new(root);
         this.listening = listening;
+        send = (code, current) => VoiceActions.Send(root, code, current);
         actions = new(SendCommand,
-            () => { if (wanted && !closing) VoiceActions.ShowDesk(); },
+            () => { if (wanted && !closing && !preview) VoiceActions.ShowDesk(); },
             text =>
             {
                 if (!wanted || closing) return;
                 holdUntil = Environment.TickCount64 + 60000;
                 Hint(text, true);
             },
-            // Without sharing, the helper cannot tell a new start from one that was there before.
-            () => { if (ready && wanted && !closing && prefs.DirectVoice) ReadyCue.Play(); });
+            good => { if (ready && wanted && !closing && !preview) ReadyCue.Play(good); });
         Text = "그뚠뎃 · PC 음성 대기";
         BackColor = Color.FromArgb(14, 21, 35);
         ForeColor = Color.White;
@@ -181,18 +185,7 @@ internal sealed partial class VoicePanel : Form
         };
         run.Click += (_, _) =>
         {
-            if (wanted)
-            {
-                wanted = false;
-                listening.Reset();
-                suspended = false;
-                capture?.Stop();
-                Save(prefs with { Armed = false });
-                if (!prefs.Armed) Hint(prefs.FollowMic ? "대기를 껐어요. 그뚠뎃에서 마이크를 다시 켜면 명령을 들어요." :
-                    "대기와 자동 실행이 꺼졌어요. 다시 켜려면 아래 버튼을 누르세요.");
-                if (capture == null) Idle();
-                UpdateControls();
-            }
+            if (wanted) SwitchOff();
             else if (selected is InputSource mic)
             {
                 prefs = prefs with { Device = mic.Id };
@@ -226,15 +219,34 @@ internal sealed partial class VoicePanel : Form
             }));
         };
         watch.Tick += (_, _) => Tick();
-        FormClosing += (_, _) =>
-        {
-            closing = true;
-            wanted = false;
-            listening.Reset();
-            watch.Stop();
-            capture?.Stop();
-        };
+        FormClosing += (_, _) => Quit();
         FormClosed += (_, _) => { watch.Dispose(); status.Dispose(); };
+    }
+
+    // An app that a call has already asked to open cannot be called back. It is stopped once it listens.
+    void SwitchOff()
+    {
+        if (actions.CanContinue) _ = actions.Submit(2);
+        wanted = false;
+        listening.Reset();
+        suspended = false;
+        capture?.Stop();
+        Save(prefs with { Armed = false });
+        if (!prefs.Armed) Hint(prefs.FollowMic ? "대기를 껐어요. 그뚠뎃에서 마이크를 다시 켜면 명령을 들어요." :
+            "대기와 자동 실행이 꺼졌어요. 다시 켜려면 아래 버튼을 누르세요.");
+        if (capture == null) Idle();
+        UpdateControls();
+    }
+
+    // Nobody is left here to send that stop later. So it is sent now, and it waits for its turn behind the call.
+    void Quit()
+    {
+        closing = true;
+        wanted = false;
+        listening.Reset();
+        watch.Stop();
+        capture?.Stop();
+        if (actions.Starting) _ = send(2, () => false);
     }
 
     void ToggleOptions()
@@ -260,10 +272,10 @@ internal sealed partial class VoicePanel : Form
     Task<int> SendCommand(int code)
     {
         var session = capture;
-        bool Current() => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
+        // Whatever takes the consent or the microphone away ends the call.
+        return send(code, () => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
             actions.CanContinue && session != null && capture == session &&
-            InputSource.Check(prefs.Device) == InputSource.Status.Live;
-        return VoiceActions.Send(root, prefs.Request(code), Current);
+            microphone(prefs.Device) == InputSource.Status.Live);
     }
 
     void Reload() => Populate(InputSource.List());
@@ -336,7 +348,7 @@ internal sealed partial class VoicePanel : Form
         direct.Enabled = direct.Checked || (!wanted && !busy);
         privacy.Text = direct.Enabled
             ? "공유하면 화면과 음성이 OpenAI에 전달되고 사용량이 차감돼요."
-            : "지금은 입력창만 열려요. 공유를 켜려면 음성 대기를 먼저 꺼 주세요.";
+            : "지금은 말로 시작할 수 없어요. 허용하려면 음성 대기를 먼저 꺼 주세요.";
         run.Enabled = wanted || (!busy && selected != null);
         run.Text = wanted ? "대기 끄기" : "음성 대기 켜기";
         run.BackColor = wanted ? Color.FromArgb(247, 198, 128) : mint;
@@ -460,7 +472,8 @@ internal sealed partial class VoicePanel : Form
                         Hint($"‘{prefs.StartPhrase}’ 또는 ‘{prefs.StopPhrase}’이라고 말해 주세요.", true);
                 })));
         }
-        catch (OperationCanceledException) when (!wanted || suspended) { }
+        // Only our own Stop() cancels. The microphone may be back by now, and then standby goes on.
+        catch (OperationCanceledException) { }
         catch (Exception e)
         {
             if (wanted && !closing && !suspended)
@@ -468,14 +481,16 @@ internal sealed partial class VoicePanel : Form
                 Idle();
                 Reload();
                 bool missing = selected == null;
-                bool recoverable = e is COMException or IOException or TimeoutException or
-                    System.Threading.Channels.ChannelClosedException;
-                wanted = missing || (recoverable && ++failures <= 2);
+                if (!missing) failures++;
+                var again = RetryIn(e, missing, failures);
+                wanted = again != null;
                 state.Text = wanted ? "마이크 재연결 대기" : "음성 대기를 시작할 수 없어요";
                 Hint(missing ? "같은 마이크를 연결하면 다시 시작해요." :
-                    wanted ? "입력이 끊겼어요. 같은 장치만 다시 확인해요." :
-                    "Windows 마이크 권한과 한국어 모델을 확인하세요.", true);
-                nextCheck = Environment.TickCount64 + 5000;
+                    !wanted ? "Windows 마이크 권한과 한국어 모델을 확인하세요." :
+                    again == Often ? "입력이 끊겼어요. 같은 장치만 다시 확인해요." :
+                    "입력이 계속 끊겨요. 같은 장치를 1분마다 다시 확인해요.", true);
+                nextCheck = Environment.TickCount64 + (again ?? 0);
+                if (!wanted) ReadyCue.Play(false);
             }
         }
         finally
@@ -491,12 +506,22 @@ internal sealed partial class VoicePanel : Form
         }
     }
 
+    const int Often = 5000, Seldom = 60_000;
+
+    // Standby that was switched on never ends because of an input that was cut off. Nobody would notice, and after a while
+    // the input is back. Every attempt loads the whole speech model, so it soon becomes a rare one. null: only the user
+    // can help, with the permission for the microphone or a model that is not there.
+    internal static int? RetryIn(Exception lost, bool missing, int failures) =>
+        missing ? Often :
+        lost is not (COMException or IOException or TimeoutException or ChannelClosedException) ? null :
+        failures <= 2 ? Often : Seldom;
+
     string ReadyHint() => observed switch
     {
         11 => "Skydive가 듣고 있어요. 원하는 작업을 말하세요.",
         12 or 14 => $"진행 중인 작업을 멈추려면 “{prefs.StopPhrase}”라고 말하세요.",
         _ when prefs.DirectVoice => "준비음이 들리면 원하는 작업을 말하세요.",
-        _ => "입력창이 열리면 Skydive 마이크를 직접 눌러 주세요."
+        _ => $"공유를 허용하지 않아 “{prefs.StopPhrase}”만 들어요."
     };
 
     void Tick()
