@@ -23,9 +23,11 @@
   background-color: var(--ink);
   font-family: var(--font-pretendard), var(--font-noto-sans-kr), system-ui, sans-serif;
   scroll-behavior: smooth;
+  /* 위쪽 줄을 걷는 그뚠이(PageTrail, 48px)가 #위치로 옮긴 제목을 가리지 않게 한다 */
+  scroll-padding-top: 40px;
 }
 .page *, .page *::before, .page *::after { box-sizing: border-box; }
-.inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(36px, 6vw, 76px); width: min(100%, 1280px); margin: 0 auto; padding: clamp(14px, 2.6vw, 30px) clamp(12px, 2.6vw, 28px) 64px; }
+.inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(36px, 6vw, 76px); width: min(100%, 1280px); margin: 0 auto; padding: 56px clamp(12px, 2.6vw, 28px) 64px; }
 
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--lamp); font-size: 12px; font-weight: 900; letter-spacing: 0.14em; }
 .liveDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: var(--red); box-shadow: 0 0 10px var(--red); }

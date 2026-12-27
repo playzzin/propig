@@ -66,7 +66,7 @@ function ToonReader() {
 export function StoryWebtoon() {
   const { ref, visible } = useScene<HTMLElement>();
   return (
-    <StoryPage>
+    <StoryPage trail="storyWebtoon">
       <StoryHero
         kicker={`${SITE_MODE_NAMES.blog} · 그뚠웹툰`}
         title={<>웃기지? <em>난 안 웃겼어.</em></>}
