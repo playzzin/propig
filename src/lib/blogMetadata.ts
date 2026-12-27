@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { BLOG_PATHS } from '@/constants/blogMenu';
+import { STORY_EMOTICON_COUNT } from '@/app/blog/_emoticons/collection';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
 
 type BlogPage = keyof typeof BLOG_PATHS;
@@ -14,7 +15,7 @@ const BLOG_PAGE_META: Record<BlogPage, { title?: string; description: string }> 
   },
   characters: {
     title: '캐릭터소개',
-    description: '흰 런닝에 파란 추리닝, 시큰둥한 얼굴. 그뚠이와 주변 인물, 움직이는 이모티콘 20종을 소개합니다.',
+    description: `흰 런닝에 파란 추리닝, 시큰둥한 얼굴. 그뚠이와 주변 인물, 움직이는 이모티콘 ${STORY_EMOTICON_COUNT}종을 소개합니다.`,
   },
   webtoon: {
     title: '그뚠웹툰',

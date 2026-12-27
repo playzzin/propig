@@ -1,4 +1,5 @@
 import { BLOG_PATHS } from '@/constants/blogMenu';
+import { STORY_EMOTICON_COUNT } from '@/app/blog/_emoticons/collection';
 import { founderBehindCount, founderSheets, episodes } from '@/components/corp/founderStoryData';
 import { DEV_SCENES, type ToonPanel } from '@/components/corp/productDevStory';
 import { DUCK_DIRECTOR_SHORT, SIMPLYPIG_INTRO_SHORT, YOUTUBE_SHORT } from '@/components/corp/productShowreelMedia';
@@ -122,7 +123,7 @@ export const STORY_GUIDES: readonly StoryGuide[] = [
   {
     id: 'characters', name: '캐릭터소개', href: BLOG_PATHS.characters, accent: '#ff8fb8',
     image: '/images/corp/home/gddooni/home-mood.webp',
-    line: '흰 런닝에 파란 추리닝. 그뚠이와 주변 인물, 움직이는 이모티콘 20종.',
+    line: `흰 런닝에 파란 추리닝. 그뚠이와 주변 인물, 움직이는 이모티콘 ${STORY_EMOTICON_COUNT}종.`,
     joke: '기본 표정이 시큰둥할 뿐, 화난 거 아닙니다.',
   },
   {
