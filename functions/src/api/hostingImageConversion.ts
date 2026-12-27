@@ -1,8 +1,11 @@
 import type { Request } from 'firebase-functions/v2/https';
 import type { Response } from 'express';
-import sharp from 'sharp';
+import * as sharpModule from 'sharp';
 import { ApiError, requireAccess, requireMethod } from './hostingCommon';
 import { enforceUserRateLimit } from './security';
+
+// 함수 빌드(CommonJS)에서 sharp 는 default 가 아니라 모듈 자체다. 타입만 보면 default 가 있어 빌드가 막아 주지 못한다.
+const sharp = sharpModule.default ?? (sharpModule as unknown as typeof sharpModule.default);
 
 const SUPPORTED_FORMATS = ['avif', 'gif', 'jpeg', 'png', 'webp'] as const;
 type OutputFormat = (typeof SUPPORTED_FORMATS)[number];
@@ -49,6 +52,16 @@ function cropPosition(focalX: number, focalY: number) {
 
 function mimeType(format: OutputFormat) {
     return format === 'jpeg' ? 'image/jpeg' : `image/${format}`;
+}
+
+/** 같은 그림이 이어지는 프레임은 인코더가 하나로 합쳐 그만큼 오래 보여 준다. 재생 시간이 그대로면 빠진 그림은 없다. */
+function keepsAnimation(input: { pages?: number; delay?: number[] }, output: { pages?: number; delay?: number[] }) {
+    const inputPages = input.pages || 1;
+    const outputPages = output.pages || 1;
+    if (outputPages === inputPages) return true;
+    const total = (delays?: number[]) => (delays || []).reduce((sum, delay) => sum + delay, 0);
+    // GIF 는 시간을 10ms 단위로만 적는다.
+    return outputPages < inputPages && Math.abs(total(output.delay) - total(input.delay)) <= inputPages * 10;
 }
 
 async function readFormData(req: Request): Promise<FormData> {
@@ -160,8 +173,9 @@ export async function handleConvertImage(req: Request, res: Response): Promise<v
     if (data.length > MAX_OUTPUT_BYTES) throw new ApiError(413, 'The converted image exceeds the allowed output size.');
     const decoded = await sharp(data, { animated: animated, pages: animated ? -1 : 1, limitInputPixels: MAX_INPUT_PIXELS }).metadata();
     const decodedPages = decoded.pages || 1;
-    const inputPages = metadata.pages || 1;
-    if (decoded.format !== outputFormat || (animated && decodedPages !== inputPages) || !decoded.width || !decoded.height) {
+    // sharp 는 AVIF 를 heif(av1) 로 읽는다.
+    const decodedFormat = decoded.format === 'heif' && decoded.compression === 'av1' ? 'avif' : decoded.format;
+    if (decodedFormat !== outputFormat || (animated && !keepsAnimation(metadata, decoded)) || !decoded.width || !decoded.height) {
         throw new ApiError(422, '완성된 이미지의 디코딩 검증에 실패했습니다.');
     }
     const pageHeight = decoded.pageHeight || Math.floor(decoded.height / decodedPages);
