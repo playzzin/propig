@@ -87,6 +87,12 @@ const casts = {
     wait: phone,
     end: { line: '벌써 다 봤어…?', beats: [['cry', 0, 620], ['cry', 1, 820], ['cry', 2, 620], ['cry', 1, 820], ['cry', 2, 1000]] },
   },
+  // 웹툰 보기 화면. 읽은 만큼 걷고, 끝까지 읽으면 다음 화를 조른다.
+  webtoonReader: {
+    idle: { line: '자, 시작한다', beats: [['hello', 0, 190], ['hello', 1, 170], ['hello', 2, 620]] },
+    wait: { line: '', beats: [['eat', 0, 760], ['eat', 1, 620], ['eat', 2, 760], ['eat', 3, 1200]] },
+    end: { line: '다음 화 내놔!', beats: [['shock', 0, 420], ['shock', 1, 420], ['shock', 2, 520], ['shock', 3, 1200]] },
+  },
   storyVideo: {
     idle: { line: '팝콘 대신 컵라면', beats: [['eat', 0, 620], ['eat', 1, 620], ['eat', 2, 760], ['eat', 3, 900]] },
     wait: phone,
@@ -113,7 +119,7 @@ export function PageTrail({ cast = 'company', quiet = false }: { cast?: TrailCas
 
   useLayoutEffect(() => {
     const rail = ref.current;
-    const main = rail?.closest('main');
+    const main = rail?.closest<HTMLElement>('main, [data-trail-root]');
     const body = rail?.querySelector<HTMLElement>('[data-trail-body]');
     const bubble = rail?.querySelector<HTMLElement>('[data-trail-line]');
     if (!rail || !main || !body || !bubble) return;

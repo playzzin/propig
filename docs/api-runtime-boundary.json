@@ -18,6 +18,21 @@
       "function": "hostingApi",
       "notes": "Admin-only OpenRouter diagnostics routed through the Hosting API gateway."
     },
+    "/api/webtoon": {
+      "classification": "firebase-hosting-rewrite",
+      "function": "hostingApi",
+      "notes": "Public read of published webtoon series and episodes; cached at the edge for one minute."
+    },
+    "/api/admin/webtoon": {
+      "classification": "firebase-hosting-rewrite",
+      "function": "hostingApi",
+      "notes": "Full-admin webtoon series and episode management, drafts included; replaced images are deleted after the record changes."
+    },
+    "/api/admin/webtoon/images": {
+      "classification": "firebase-hosting-rewrite",
+      "function": "hostingApi",
+      "notes": "Full-admin webtoon image upload; re-encodes, strips metadata and slices long strips at empty rows."
+    },
     "/api/activity-logs": {
       "classification": "firebase-hosting-rewrite",
       "function": "hostingApi",
