@@ -194,13 +194,12 @@ internal static class GeuttunSkydiveCommand
         return result;
     }
 
-    private static int Stop() => Stop(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep, WindowsLaunchMonitor.SkydiveMicLeft,
+    private static int Stop() => Stop(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep,
         // The paired phone waits for ten seconds.
         Key(Activate, new(Stop: 6500), line => GeuttunSkydiveLog.Append("command", line)), Interactive).GetAwaiter().GetResult();
 
     // 0: nothing works any more. 2: that could not be confirmed. 25: it is over, but the app keeps its microphone on.
-    internal static async Task<int> Stop(Func<SkydiveWindow> read, Action<int> wait, Func<SkydiveWindow, bool> micLeft,
-        GeuttunDeckSkydive key, Func<bool> current)
+    internal static async Task<int> Stop(Func<SkydiveWindow> read, Action<int> wait, GeuttunDeckSkydive key, Func<bool> current)
     {
         var seen = Settled(read, wait);
         for (int i = 0; i < 5 && seen.State == SkydiveState.Unknown; i++)
@@ -209,13 +208,9 @@ internal static class GeuttunSkydiveCommand
             seen = Settled(read, wait);
         }
         if (seen.State == SkydiveState.Unknown) return 2;
-        if (!seen.Working)
-        {
-            // The command that stops a session opens an app that is closed. So nothing is sent, and an idle bar stays.
-            if (seen.ProcessId == 0 || !micLeft(seen)) return 0;
-            // It goes off in a moment, or the app is stuck. The press waits and tells, and sends nothing either.
-            seen = seen with { State = SkydiveState.Listening };
-        }
+        // The request that stops a session would open an app that is closed. The press sends it only to one that works, so
+        // an idle bar stays. It also sees whether the microphone of the last session is still on.
+        if (!seen.Working) seen = seen with { State = SkydiveState.Listening };
         var result = await key.Press(seen, current, () => GeuttunDeckSkydive.CheckStart, _ => { });
         return result == GeuttunDeckSkydive.MicStays ? 25 : result.StartsWith('✓') ? 0 : 2;
     }

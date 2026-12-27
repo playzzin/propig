@@ -45,7 +45,7 @@ internal static partial class SkydiveReliabilityChecks
     }
 
     private static async Task<int> StopCall(SkydiveWorld world) => await GeuttunSkydiveCommand.Stop(world.Read, world.Spend,
-        _ => world.Hears, world.Controller(limits: new(Stop: 6500), command: true), () => true);
+        world.Controller(limits: new(Stop: 6500), command: true), () => true);
 
     private static async Task EachCall(string name, Func<int, SkydiveWorld> create, Func<SkydiveWorld, Caller, int, bool> expected,
         Action<SkydiveWorld, Caller>? prepare = null, int count = 400)
@@ -124,6 +124,9 @@ internal static partial class SkydiveReliabilityChecks
             (world, caller, code) => code == 16 && world.Launches + world.Opens == 0 && !world.Working, (_, caller) => caller.RefusesAt = 1);
         await EachCall("a no to the second question", seed => { var world = seed % 2 == 0 ? Off(seed) : Closed(seed); world.DeafOpens = 1; return world; },
             (world, caller, code) => code == 16 && world.Launches + world.Opens == 1 && !world.Working, (_, caller) => caller.RefusesAt = 2);
+        // A stop waits for the end of the start.
+        await EachCall("taken back while a window covers the bar", seed => { var world = Idle(seed); world.Covered = true; return world; },
+            (world, caller, code) => code == 16 && world.Sent == 0 && world.Now - world.HiddenAt < 200, (world, caller) => caller.TakeBack(world.Next(100, 3500)));
         int calls = 4000, opened = 0;
         var codes = new SortedDictionary<int, int>();
         for (int seed = 0; seed < calls; seed++)
