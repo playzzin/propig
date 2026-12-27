@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { BLOG_PATHS } from '@/constants/blogMenu';
 import { SITE_MODE_NAMES } from '@/constants/siteHome';
-import GeuttunStoryMotion, { GEUTTUN_EMOTICONS } from '@/components/corp/GeuttunStoryMotion';
+import GeuttunStoryMotion from '@/components/corp/GeuttunStoryMotion';
+import { STORY_EMOTICON_COUNT } from '@/app/blog/_emoticons/collection';
 import { MoreStories, SectionHead, StoryHero, StoryPage, type StoryStyle } from './StoryShell';
 import { STORY_COUNTS, STORY_VIDEOS } from './storyData';
 import { StoryVideoCard } from './StoryVideoCard';
@@ -13,7 +14,7 @@ import styles from './StoryPages.module.css';
 const MAKES = [
   { name: '웹툰', count: `${STORY_COUNTS.founderPages + STORY_COUNTS.toon}편`, text: '창업하며 겪은 일을 책 한 권과 네 컷 만화로 옮겼습니다.', href: BLOG_PATHS.webtoon, image: '/images/corp/founder-story/book/episode-1.webp', accent: '#6edfff' },
   { name: '영상', count: `${STORY_COUNTS.video}편`, text: '길어야 30초. 그뚠이가 움직이고, 넘어지고, 퇴근합니다.', href: BLOG_PATHS.video, image: '/videos/corp/youtube-five-second-shift.webp', accent: '#7be495' },
-  { name: '이모티콘', count: `${GEUTTUN_EMOTICONS.length}종`, text: '말하기 귀찮을 때 대신 움직이는 그뚠이입니다.', href: `${BLOG_PATHS.characters}#emoticons`, image: '/images/corp/story/emoticons/thumb/lol.webp', accent: '#ff8fb8', cutout: true },
+  { name: '이모티콘', count: `${STORY_EMOTICON_COUNT}종`, text: '말하기 귀찮을 때 대신 움직이는 그뚠이입니다.', href: `${BLOG_PATHS.characters}#emoticons`, image: '/images/corp/story/emoticons/thumb/lol.webp', accent: '#ff8fb8', cutout: true },
 ] as const;
 
 export function StoryBrand() {
