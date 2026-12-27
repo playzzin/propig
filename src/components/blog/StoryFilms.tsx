@@ -15,7 +15,7 @@ const TALL = STORY_VIDEOS.filter((video) => video.shape === 'tall');
 export function StoryFilms() {
   const { ref, visible } = useScene<HTMLElement>();
   return (
-    <StoryPage>
+    <StoryPage trail="storyVideo">
       <StoryHero
         kicker={`${SITE_MODE_NAMES.blog} · 그뚠영상`}
         title={<>길어야 <em>30초.</em><br />짧아서 다행입니다.</>}

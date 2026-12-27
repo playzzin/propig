@@ -72,7 +72,7 @@
 .hangers span { font-size: 13.5px; font-weight: 900; line-height: 1.3; word-break: keep-all; }
 
 .emoticons { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 18px; }
-.emoticonStage { position: sticky; top: 16px; display: grid; justify-items: center; gap: 26px; overflow: hidden; padding: 34px 30px 18px; border: 4px solid var(--line); border-radius: 26px; background: radial-gradient(circle, #2b211817 1.5px, transparent 1.7px) 0 0 / 18px 18px, color-mix(in srgb, var(--c) 46%, #fffaf0); color: #2b2118; font-size: 24px; }
+.emoticonStage { position: sticky; top: 56px; display: grid; justify-items: center; gap: 26px; overflow: hidden; padding: 34px 30px 18px; border: 4px solid var(--line); border-radius: 26px; background: radial-gradient(circle, #2b211817 1.5px, transparent 1.7px) 0 0 / 18px 18px, color-mix(in srgb, var(--c) 46%, #fffaf0); color: #2b2118; font-size: 24px; }
 .emoticonStage > div { width: min(100%, 290px); }
 .emoticonStage p { margin: 0; font-size: 18px; font-weight: 950; }
 .emoticonGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
