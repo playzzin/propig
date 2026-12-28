@@ -60,12 +60,6 @@
   .gallery button:hover { border-color: var(--lamp); }
   .stage button:hover { background-color: var(--yellow); border-color: var(--black); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .art { animation: arrive 260ms cubic-bezier(.18, 1.4, .4, 1); }
-  .grid button { transition: translate 160ms ease; }
-  .grid button:hover { translate: 0 -3px; }
-}
-@keyframes arrive { from { transform: scale(.93); } }
 
 /* 모바일에서도 목록 아래쪽을 고를 때 무대가 보이도록 한다. */
 @container emoticons (max-width: 800px) {
