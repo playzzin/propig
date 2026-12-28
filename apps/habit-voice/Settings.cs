@@ -72,12 +72,15 @@ internal sealed record Settings(string? Device = null, bool Resume = false, bool
     // must never turn the same utterance into consent to share the screen.
     internal string StartPhrase => LocalJarvis ? "스카이다이브 시작" : "자비스";
     internal string StopPhrase => LocalJarvis ? "스카이다이브 종료" : "자비스 그만";
+    // A start without the consent to share. The official app listens by itself once it is open, so nothing may open it.
+    internal const int NotAllowed = -1;
     internal int Route(int recognized) => recognized switch
     {
         2 => 2,
         Command.Call when LocalJarvis => 0,
-        Command.Call => DirectVoice ? Command.Call : 1,
-        1 => LocalJarvis && DirectVoice ? Command.Call : 1,
+        1 or Command.Call when !DirectVoice => NotAllowed,
+        1 => LocalJarvis ? Command.Call : 1,
+        Command.Call => Command.Call,
         _ => 0
     };
 

@@ -11,6 +11,11 @@ static class Program
             return 0;
         }
         if (args is ["--verify"]) return Check.Verify(root);
+        if (args is ["--verify-logic"])
+        {
+            Check.Logic().GetAwaiter().GetResult();
+            return 0;
+        }
         if (args is ["--check-jarvis"]) return Check.VerifyLocal(root);
         if (args is ["--check-link"]) return VoiceActions.Probe(root).GetAwaiter().GetResult();
         var settings = Settings.Load(root);

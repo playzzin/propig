@@ -46,8 +46,10 @@ internal sealed class AudioInput
 
 internal sealed class Capture
 {
+    // Blocks of 10 ms. A busy PC can need a moment to be sure of a word. Listen() gives up on audio that is too old long
+    // before this is full.
     readonly Channel<(byte[] Data, long Time)> audio = Channel.CreateBounded<(byte[], long)>(
-        new BoundedChannelOptions(16) { SingleReader = true, SingleWriter = true });
+        new BoundedChannelOptions(200) { SingleReader = true, SingleWriter = true });
     readonly CancellationTokenSource cancel = new();
     public int Level;
 

@@ -48,6 +48,7 @@ internal sealed class SkydiveWorld(int seed)
     internal long BlinkUntil;                  // a running session reads as idle, only its windows give it away
     internal long FrameUntil;                  // the frame of a finished session is still around the screen
     internal double Unreadable;                // share of readings Windows cannot answer
+    internal int SlowReads;                    // on a busy PC the reading before a request takes up to so long
     internal Func<long, bool>? BlindAt;
     internal long HiddenAt = long.MaxValue;    // the user hides the deck
     private long entryAt, goneAt, micUntil, commandAt = long.MinValue / 2;
@@ -128,12 +129,15 @@ internal sealed class SkydiveWorld(int seed)
 
     // The command of the taskbar entry. The same command opens, puts away and stops, so what it does depends on the
     // app alone. Like the real call it is not sent if the app has changed since the reading.
-    internal bool? Activate(SkydiveWindow expected)
+    internal bool? Activate(SkydiveWindow expected) => Activate(expected, null);
+
+    // stands: asked last. After that nothing may take any time.
+    internal bool? Activate(SkydiveWindow expected, Func<bool>? stands)
     {
-        Spend(Next(4, 20));
+        Spend(Next(4, 20) + (SlowReads > 0 ? Next(0, SlowReads) : 0));
         if (!expected.SameStopTarget(Peek()) || expected.State == SkydiveState.Open && View == SkydiveView.None ||
-            expected.State != SkydiveState.Closed && expected.Bar == 0) return false;
-        if (Now - 60 > HiddenAt && !expected.Working) Harm.Add("a command after the deck was hidden");
+            expected.State != SkydiveState.Closed && expected.Bar == 0 || stands?.Invoke() == false) return false;
+        if (Now - (stands == null ? 60 : 0) > HiddenAt && !expected.Working) Harm.Add("a command after the deck was hidden");
         if (Working)
         {
             if (!expected.Working) Harm.Add("a start stopped a running session");
@@ -147,7 +151,7 @@ internal sealed class SkydiveWorld(int seed)
             Aways++;
             if (Typing) Harm.Add("the user's text was thrown away");
             if (Now - 60 > HandFrom && Now < HandUntil) Harm.Add("the bar went away under the user's hand");
-            if (Opens > 0 && Now - BarAt < 2900) Harm.Add("the app got no time to listen");
+            if (Opens > 0 && Now - BarAt < 2900 && !expected.Working) Harm.Add("the app got no time to listen"); // a stop means just that
             if (AwayIgnored) return true;
             WorkFrom = long.MaxValue;
             BarUntil = goneAt = Now + ClosesIn;
@@ -172,11 +176,14 @@ internal sealed class SkydiveWorld(int seed)
         return true;
     }
 
-    internal string Launch()
+    internal string Launch() => Launch(null);
+
+    internal string Launch(Func<bool>? stands)
     {
-        Spend(Next(10, 60));
+        Spend(Next(10, 60) + (SlowReads > 0 ? Next(0, SlowReads) : 0));
         if (Peek() != new SkydiveWindow(SkydiveState.Closed)) { Harm.Add("a second copy was launched"); return GeuttunDeckSkydive.CheckStart; }
-        if (Now - 120 > HiddenAt) Harm.Add("a launch after the deck was hidden");
+        if (stands?.Invoke() == false) return GeuttunDeckSkydive.CheckStart;
+        if (Now - (stands == null ? 120 : 0) > HiddenAt) Harm.Add("a launch after the deck was hidden");
         if (OpenRefused) { Refused++; return GeuttunDeckSkydive.CheckStart; }
         Launches++;
         Resident = true;
@@ -226,8 +233,10 @@ internal sealed class SkydiveWorld(int seed)
         return true;
     }
 
-    internal GeuttunDeckSkydive Controller(Action<string>? report = null, GeuttunDeckSkydive.PressLimits? limits = null) =>
-        new(Read, Activate, Escape)
+    // command: the helper of a single command, for example of a call. It has no deck that can press Esc, and no memory.
+    internal GeuttunDeckSkydive Controller(Action<string>? report = null, GeuttunDeckSkydive.PressLimits? limits = null,
+        Func<SkydiveWindow, bool?>? activate = null, bool command = false) =>
+        new(Read, activate ?? Activate, command ? null : Escape)
         {
             Now = () => Now, Wait = Wait, Report = report, Limits = limits ?? new(),
             SessionLeft = _ => Shown || Working || Now < Math.Max(FrameUntil, LeftUntil), // the panel of an open bar is a window as well
@@ -236,7 +245,7 @@ internal sealed class SkydiveWorld(int seed)
                 Spend(busy ? 250 : Next(0, 4)); return !busy; },
             MicIdle = seen => { Spend(Next(6, 24)); return seen == Peek() && MicIdle; }, // sampling the icon takes a few frames
             Pointed = _ => { Spend(Next(0, 3)); return Shown && Now >= HandFrom && Now < HandUntil; },
-            Memory = new(_ => Version, () => Remembered, value => Remembered = value)
+            Memory = command ? null : new(_ => Version, () => Remembered, value => Remembered = value)
         };
 
     internal Task<string> Press(SkydiveWindow face, GeuttunDeckSkydive key, Func<bool>? current = null, bool mayStart = true)

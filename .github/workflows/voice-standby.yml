@@ -1,0 +1,43 @@
+name: PC voice standby
+
+# Kept apart from the store packages, so that a change here does not build every mobile and desktop package.
+on:
+  pull_request:
+    paths:
+      - 'apps/habit-voice/**'
+      - 'apps/habit-windows/GeuttunVoiceCall.cs'
+      - 'apps/habit-windows/GeuttunVoiceLink.cs'
+      - '.github/workflows/voice-standby.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'apps/habit-voice/**'
+      - 'apps/habit-windows/GeuttunVoiceCall.cs'
+      - 'apps/habit-windows/GeuttunVoiceLink.cs'
+      - '.github/workflows/voice-standby.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Rules and window of the PC voice standby
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and check without a microphone, a speech model or the official app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build apps/habit-voice/GeuttunVoice.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = (Get-ChildItem apps/habit-voice/bin/Release -Filter GeuttunVoice.exe -Recurse | Select-Object -First 1).FullName
+          foreach ($check in '--verify-logic', '--verify-panel') {
+            $run = Start-Process $exe $check -Wait -PassThru
+            "$check $($run.ExitCode)"
+            if ($run.ExitCode) { exit $run.ExitCode }
+          }

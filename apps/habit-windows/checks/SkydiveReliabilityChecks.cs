@@ -4,7 +4,7 @@ using ProPig.Habits;
 // The Skydive key worked only sometimes. Each cause that was found has its scenario here, followed by thousands
 // of random presses with a slow app, missing readings and a busy deck. The real press code runs against
 // SkydiveWorld on a virtual clock: no app, no audio, no input, no waiting.
-internal static class SkydiveReliabilityChecks
+internal static partial class SkydiveReliabilityChecks
 {
     private static readonly SkydiveWindow Unread = default;
 

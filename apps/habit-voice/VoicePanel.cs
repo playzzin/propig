@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 
 internal sealed partial class VoicePanel : Form
 {
@@ -6,6 +7,10 @@ internal sealed partial class VoicePanel : Form
     readonly bool preview;
     readonly EventWaitHandle signal;
     readonly VoiceActions actions;
+    // The checks put their own in place of these: the way to the helper, the state of the microphone and the sounds.
+    Func<int, Func<bool>?, Action?, Task<int>> send;
+    Func<string?, InputSource.Status> microphone = InputSource.Check;
+    Action<bool> play;
     readonly Label state = new(), hint = new(), micState = new();
     readonly SkydiveStatus status;
     readonly Label commands = new(), privacy = new(), summary = new(), deviceName = new();
@@ -28,7 +33,8 @@ internal sealed partial class VoicePanel : Form
     Settings prefs;
     Capture? capture;
     bool wanted, ready, closing, busy, populating;
-    long nextCheck, lastSound, lastHint, holdUntil;
+    bool allowed; // the last call was told that it may open the app
+    long nextCheck, readySince, lastSound, lastHint, holdUntil;
     int failures;
 
     public VoicePanel(string root, EventWaitHandle signal, Settings initial, bool login, EventWaitHandle micOn, EventWaitHandle listening,
@@ -41,15 +47,10 @@ internal sealed partial class VoicePanel : Form
         prefs = initial;
         status = new(root);
         this.listening = listening;
+        send = (code, current, allowed) => VoiceActions.Send(root, code, current, allowed);
+        play = preview ? _ => { } : ReadyCue.Play;
         actions = new(SendCommand,
-            () => { if (wanted && !closing) VoiceActions.ShowDesk(); },
-            text =>
-            {
-                if (!wanted || closing) return;
-                holdUntil = Environment.TickCount64 + 60000;
-                Hint(text, true);
-            },
-            () => { if (ready && wanted && !closing) ReadyCue.Play(); });
+            () => { if (wanted && !closing && !preview) VoiceActions.ShowDesk(); }, Tell, Sound);
         Text = "그뚠뎃 · PC 음성 대기";
         BackColor = Color.FromArgb(14, 21, 35);
         ForeColor = Color.White;
@@ -150,10 +151,12 @@ internal sealed partial class VoicePanel : Form
         more.Click += (_, _) => ToggleOptions();
         more.AccessibleName = "추가 설정 펼치기";
         UpdateControls();
+        state.TextChanged += (_, _) => Retitle();
         Display();
         direct.CheckedChanged += (_, _) =>
         {
             if (populating) return;
+            if (!direct.Checked) TakeBack();
             bool refreshHint = ready && hint.Text == ReadyHint();
             Save(prefs with { DirectVoice = direct.Checked });
             UpdateControls();
@@ -180,18 +183,7 @@ internal sealed partial class VoicePanel : Form
         };
         run.Click += (_, _) =>
         {
-            if (wanted)
-            {
-                wanted = false;
-                listening.Reset();
-                suspended = false;
-                capture?.Stop();
-                Save(prefs with { Armed = false });
-                if (!prefs.Armed) Hint(prefs.FollowMic ? "대기를 껐어요. 그뚠뎃에서 마이크를 다시 켜면 명령을 들어요." :
-                    "대기와 자동 실행이 꺼졌어요. 다시 켜려면 아래 버튼을 누르세요.");
-                if (capture == null) Idle();
-                UpdateControls();
-            }
+            if (wanted) SwitchOff();
             else if (selected is InputSource mic)
             {
                 prefs = prefs with { Device = mic.Id };
@@ -225,15 +217,55 @@ internal sealed partial class VoicePanel : Form
             }));
         };
         watch.Tick += (_, _) => Tick();
-        FormClosing += (_, _) =>
-        {
-            closing = true;
-            wanted = false;
-            listening.Reset();
-            watch.Stop();
-            capture?.Stop();
-        };
+        FormClosing += (_, _) => Quit();
         FormClosed += (_, _) => { watch.Dispose(); status.Dispose(); };
+    }
+
+    // Once standby is off, only a stop still has something to say.
+    bool Concerned => !closing && (wanted || actions.Stopping);
+
+    void Tell(string text)
+    {
+        if (!Concerned) return;
+        holdUntil = Environment.TickCount64 + 60000;
+        Hint(text, true);
+    }
+
+    void Sound(bool good)
+    {
+        if (Concerned && (!good || !suspended)) play(good);
+    }
+
+    // An app that a call has already asked to open cannot be called back. It is stopped once it listens. Before that the
+    // call just ends. Whatever else works in Skydive then has nothing to do with it.
+    void TakeBack()
+    {
+        if (actions.CanContinue && allowed) _ = actions.Submit(2);
+    }
+
+    void SwitchOff()
+    {
+        TakeBack();
+        wanted = false;
+        listening.Reset();
+        suspended = false;
+        capture?.Stop();
+        Save(prefs with { Armed = false });
+        if (!prefs.Armed) Hint(prefs.FollowMic ? "대기를 껐어요. 그뚠뎃에서 마이크를 다시 켜면 명령을 들어요." :
+            "대기와 자동 실행이 꺼졌어요. 다시 켜려면 아래 버튼을 누르세요.");
+        if (capture == null) Idle();
+        UpdateControls();
+    }
+
+    // Nobody is left here to send that stop later. So it is sent now, and it waits for its turn behind the call.
+    void Quit()
+    {
+        closing = true;
+        wanted = false;
+        listening.Reset();
+        watch.Stop();
+        capture?.Stop();
+        if (actions.Starting && (allowed || !actions.CanContinue)) _ = send(VoiceActions.StopAfter, null, null);
     }
 
     void ToggleOptions()
@@ -258,11 +290,13 @@ internal sealed partial class VoicePanel : Form
 
     Task<int> SendCommand(int code)
     {
+        allowed = false;
+        if (code == 2) return send(2, null, null);
         var session = capture;
-        bool Current() => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
+        // Whatever takes the consent or the microphone away ends the call.
+        return send(code, () => !closing && wanted && ready && !suspended && prefs.DirectVoice &&
             actions.CanContinue && session != null && capture == session &&
-            InputSource.Check(prefs.Device) == InputSource.Status.Live;
-        return VoiceActions.Send(root, code, Current);
+            microphone(prefs.Device) == InputSource.Status.Live, () => allowed = true);
     }
 
     void Reload() => Populate(InputSource.List());
@@ -335,7 +369,7 @@ internal sealed partial class VoicePanel : Form
         direct.Enabled = direct.Checked || (!wanted && !busy);
         privacy.Text = direct.Enabled
             ? "공유하면 화면과 음성이 OpenAI에 전달되고 사용량이 차감돼요."
-            : "지금은 입력창만 열려요. 공유를 켜려면 음성 대기를 먼저 꺼 주세요.";
+            : "지금은 말로 시작할 수 없어요. 허용하려면 음성 대기를 먼저 꺼 주세요.";
         run.Enabled = wanted || (!busy && selected != null);
         run.Text = wanted ? "대기 끄기" : "음성 대기 켜기";
         run.BackColor = wanted ? Color.FromArgb(247, 198, 128) : mint;
@@ -353,8 +387,11 @@ internal sealed partial class VoicePanel : Form
         micState.Text = observed == 14 ? "Skydive 작업 중 · 마이크 켜짐" : caption;
         micState.ForeColor = observed is 12 or 14 ? Color.FromArgb(255, 200, 107) :
             observed == 11 ? mint : observed == 13 ? Color.FromArgb(195, 166, 255) : muted;
-        Text = $"그뚠뎃 · {state.Text} · {caption}";
+        Retitle();
     }
+
+    // Nobody sees more than this of a minimized window.
+    void Retitle() => Text = $"그뚠뎃 · {state.Text} · {SkydiveStatus.Describe(observed)}";
 
     void Idle()
     {
@@ -401,7 +438,7 @@ internal sealed partial class VoicePanel : Form
         if (probe == null && now >= nextProbe)
         {
             var id = prefs.Device;
-            probe = Task.Run(() => InputSource.Check(id));
+            probe = Task.Run(() => microphone(id));
             nextProbe = now + 500;
         }
     }
@@ -436,14 +473,14 @@ internal sealed partial class VoicePanel : Form
                 {
                     ready = true;
                     listening.Set();
-                    lastSound = Environment.TickCount64;
+                    readySince = lastSound = Environment.TickCount64;
                     Display();
                     Hint(ReadyHint());
                     if (!prefs.Armed) Save(prefs with { Armed = true });
                 }),
                 code =>
                 {
-                    if (!prefs.FollowMic || InputSource.Check(id) == InputSource.Status.Live)
+                    if (!prefs.FollowMic || microphone(id) == InputSource.Status.Live)
                     {
                         long at = Environment.TickCount64;
                         Post(() =>
@@ -456,10 +493,12 @@ internal sealed partial class VoicePanel : Form
                 () => Post(() =>
                 {
                     if (Environment.TickCount64 >= holdUntil && Environment.TickCount64 - lastHint > 2200)
-                        Hint($"‘{prefs.StartPhrase}’ 또는 ‘{prefs.StopPhrase}’이라고 말해 주세요.", true);
+                        Hint(prefs.DirectVoice ? $"‘{prefs.StartPhrase}’ 또는 ‘{prefs.StopPhrase}’ 하고 말해 주세요." :
+                            $"‘{prefs.StopPhrase}’ 하고 말해 주세요.", true);
                 })));
         }
-        catch (OperationCanceledException) when (!wanted || suspended) { }
+        // Only our own Stop() cancels. The microphone may be back by now, and then standby goes on.
+        catch (OperationCanceledException) { }
         catch (Exception e)
         {
             if (wanted && !closing && !suspended)
@@ -467,14 +506,16 @@ internal sealed partial class VoicePanel : Form
                 Idle();
                 Reload();
                 bool missing = selected == null;
-                bool recoverable = e is COMException or IOException or TimeoutException or
-                    System.Threading.Channels.ChannelClosedException;
-                wanted = missing || (recoverable && ++failures <= 2);
-                state.Text = wanted ? "마이크 재연결 대기" : "음성 대기를 시작할 수 없어요";
+                if (!missing) failures++;
+                var again = RetryIn(e, missing, failures);
+                wanted = again != null;
+                if (wanted) state.Text = "마이크 재연결 대기";
                 Hint(missing ? "같은 마이크를 연결하면 다시 시작해요." :
-                    wanted ? "입력이 끊겼어요. 같은 장치만 다시 확인해요." :
-                    "Windows 마이크 권한과 한국어 모델을 확인하세요.", true);
-                nextCheck = Environment.TickCount64 + 5000;
+                    !wanted ? "Windows 마이크 권한과 한국어 모델을 확인하세요." :
+                    again == Often ? "입력이 끊겼어요. 같은 장치만 다시 확인해요." :
+                    "입력이 계속 끊겨요. 같은 장치를 1분마다 다시 확인해요.", true);
+                nextCheck = Environment.TickCount64 + (again ?? 0);
+                if (!wanted) play(false);
             }
         }
         finally
@@ -490,12 +531,22 @@ internal sealed partial class VoicePanel : Form
         }
     }
 
+    const int Often = 5000, Seldom = 60_000, Steady = 15_000;
+
+    // Standby that was switched on never ends because of an input that was cut off. Nobody would notice, and after a while
+    // the input is back. Every attempt loads the whole speech model, so it soon becomes a rare one, unless standby has held
+    // for a while. null: only the user can help, with the permission for the microphone or a model that is not there.
+    internal static int? RetryIn(Exception lost, bool missing, int failures) =>
+        missing ? Often :
+        lost is not (COMException or IOException or TimeoutException or ChannelClosedException) ? null :
+        failures <= 2 ? Often : Seldom;
+
     string ReadyHint() => observed switch
     {
         11 => "Skydive가 듣고 있어요. 원하는 작업을 말하세요.",
-        12 or 14 => $"진행 중인 작업을 멈추려면 “{prefs.StopPhrase}”라고 말하세요.",
+        12 or 14 => $"진행 중인 작업을 멈추려면 “{prefs.StopPhrase}” 하고 말하세요.",
         _ when prefs.DirectVoice => "준비음이 들리면 원하는 작업을 말하세요.",
-        _ => "입력창이 열리면 Skydive 마이크를 직접 눌러 주세요."
+        _ => $"공유를 허용하지 않아 “{prefs.StopPhrase}”만 들어요."
     };
 
     void Tick()
@@ -509,7 +560,8 @@ internal sealed partial class VoicePanel : Form
         if (!ready || capture == null) return;
         var peak = Volatile.Read(ref capture.Level);
         level.Width = (int)(meter.Width * Math.Clamp(Math.Sqrt(peak / 32767d) * 1.45, 0, 1));
-        if (peak > 120) { lastSound = now; failures = 0; }
+        if (peak > 120) lastSound = now;
+        if (now - readySince > Steady) failures = 0;
         if (now >= holdUntil && observed is not (11 or 12 or 14) && now - lastSound > 12000 && now - lastHint > 12000)
             Hint("입력이 작거나 없어요. USB 연결과 음소거를 확인하세요.");
         else if (peak > 120 && hint.Text.StartsWith("입력이 작거나", StringComparison.Ordinal))
