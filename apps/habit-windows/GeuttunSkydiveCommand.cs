@@ -43,6 +43,14 @@ internal static class GeuttunSkydiveCommand
         return 0;
     }
 
+    // Program.Main hands these over. Any other argument starts the whole program.
+    internal static bool Takes(string verb) => verb is "--skydive-start" or "--skydive-voice" or "--skydive-probe" or "--skydive-stop" or
+        "--skydive-stop-after" or "--skydive-state" or "--skydive-watch";
+
+    // The paired phone gives a stop ten seconds. The other one is left behind by a voice companion whose window closes
+    // during a start. Nobody could ask again then, so it waits for the longest start.
+    internal static int StopPatience(string verb) => verb == "--skydive-stop-after" ? GeuttunVoiceCall.Patience : 6500;
+
     internal static int Run(string verb)
     {
         try
@@ -70,7 +78,7 @@ internal static class GeuttunSkydiveCommand
             return verb switch
             {
                 "--skydive-start" => Serialize(true, Open),
-                "--skydive-stop" => Serialize(false, Stop),
+                "--skydive-stop" or "--skydive-stop-after" => Serialize(false, Stop, patience: StopPatience(verb)),
                 _ => 4
             };
         }
@@ -109,10 +117,10 @@ internal static class GeuttunSkydiveCommand
 
     // A quick stop from a second process (e.g. a paired phone) must survive
     // startup. Never queue a start that could reopen the mic after a stop.
-    internal static int Serialize(bool start, Func<int> execute, string name = @"Local\Geuttun.Skydive.Command")
+    internal static int Serialize(bool start, Func<int> execute, string name = @"Local\Geuttun.Skydive.Command", int patience = 6500)
     {
         using var guard = new Mutex(false, name);
-        try { if (!guard.WaitOne(start ? 0 : 6500)) return 3; }
+        try { if (!guard.WaitOne(start ? 0 : patience)) return 3; }
         catch (AbandonedMutexException) { /* We own it. Execute rechecks live state. */ }
         try { return execute(); }
         finally { guard.ReleaseMutex(); }
@@ -196,8 +204,9 @@ internal static class GeuttunSkydiveCommand
         void Report(string line) => GeuttunSkydiveLog.Append("voice", $"{line} asked={call.Asked} over={call.Over}");
         if (!call.Stands())
         {
+            // Taken back, or the microphone went off, before anything was asked.
             Report("refused");
-            return 4;
+            return 16;
         }
         int result = Serialize(true, () => Voice(call, WindowsLaunchMonitor.ReadSkydive, Thread.Sleep, () => Environment.TickCount64,
             Activate, LaunchOfficial, (activate, limits) => Key(activate, limits, Report)).GetAwaiter().GetResult());

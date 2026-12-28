@@ -211,9 +211,9 @@ internal sealed partial class HabitApp
             Environment.ExitCode = args.Length == 2 ? GeuttunSkydiveKey.Run(args[1]) : 4;
             return;
         }
-        if (args is ["--skydive-start" or "--skydive-voice" or "--skydive-probe" or "--skydive-stop" or "--skydive-state" or "--skydive-watch"])
+        if (args is [var verb] && GeuttunSkydiveCommand.Takes(verb))
         {
-            Environment.ExitCode = GeuttunSkydiveCommand.Run(args[0]);
+            Environment.ExitCode = GeuttunSkydiveCommand.Run(verb);
             return;
         }
         if(args is [GeuttunPackageCheck.Argument])

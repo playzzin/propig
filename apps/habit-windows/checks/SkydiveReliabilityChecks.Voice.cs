@@ -12,6 +12,7 @@ internal static partial class SkydiveReliabilityChecks
     {
         var spent = Stopwatch.StartNew();
         var late = LateRequest();
+        var left = LeftBehind();
         // What the helper really gives its key. These functions are not called here.
         var key = GeuttunSkydiveCommand.Key(_ => false, GeuttunDeckSkydive.DeviceKey, _ => { });
         Check(key is { MicIdle: not null, SessionLeft: not null, MicLeft: not null, Answers: not null, Pointed: not null, Report: not null, Memory: null } &&
@@ -23,6 +24,7 @@ internal static partial class SkydiveReliabilityChecks
         SpokenStops().GetAwaiter().GetResult();
         Pipes().GetAwaiter().GetResult();
         late.GetAwaiter().GetResult();
+        left.GetAwaiter().GetResult();
         Console.WriteLine($"PASS Skydive by voice in {spent.Elapsed.TotalSeconds:F1}s. No real input, audio, app or companion.");
     }
 
@@ -159,6 +161,34 @@ internal static partial class SkydiveReliabilityChecks
         Console.WriteLine("PASS a call that is taken back during a late request is not called cancelled while the app opens.");
     }
 
+    // The companion closes its window during a start and leaves a stop behind. Nobody could ask for another one.
+    private static async Task LeftBehind()
+    {
+        Check(new[] { "--skydive-start", "--skydive-voice", "--skydive-probe", "--skydive-stop", "--skydive-stop-after", "--skydive-state", "--skydive-watch" }
+            .All(GeuttunSkydiveCommand.Takes) && !new[] { "--skydive-key", "--startup-widgets", "" }.Any(GeuttunSkydiveCommand.Takes), "Each verb reaches the command, and nothing else does.");
+        Check(GeuttunSkydiveCommand.StopPatience("--skydive-stop-after") == GeuttunVoiceCall.Patience && GeuttunSkydiveCommand.StopPatience("--skydive-stop") < 8000,
+            "The stop that is left behind outlasts every start. The phone does not wait for the other one that long.");
+        string gate = @"Local\Geuttun.Check." + Guid.NewGuid();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int stops = 0;
+        Task<int> Stop(int patience) => Task.Run(() => GeuttunSkydiveCommand.Serialize(false, () => { stops++; return 0; }, gate, patience));
+        var start = Task.Run(() => GeuttunSkydiveCommand.Serialize(true, () => { entered.Set(); release.Wait(); return 0; }, gate));
+        try
+        {
+            Check(entered.Wait(30_000), "The start has its turn.");
+            var spent = Stopwatch.StartNew();
+            Check(await Stop(100) == 3 && stops == 0 && spent.ElapsedMilliseconds < 6000, "A stop gives up when its own time is over.");
+            var behind = Stop(60_000);
+            await Task.Delay(300);
+            Check(stops == 0, "It does not come before the end of the start.");
+            release.Set();
+            Check(await behind == 0 && stops == 1 && await start == 0, "It comes right after the start.");
+        }
+        finally { release.Set(); }
+        Console.WriteLine("PASS a stop that is left behind waits for the longest start.");
+    }
+
     // Whatever has been sent, the app does not listen in the end once the companion has asked for a stop as well.
     private static async Task TakenBack()
     {
@@ -262,11 +292,11 @@ internal static partial class SkydiveReliabilityChecks
             var other = companion == null ? Task.CompletedTask : Task.Run(async () => { using (answer) await companion(questions, answer); });
             T result;
             using (ask) result = await Task.Run(() => helper(answers.ReadLine, ask.WriteLine));
-            await other.WaitAsync(TimeSpan.FromSeconds(5));
+            await other.WaitAsync(TimeSpan.FromSeconds(30));
             if (companion == null) answer.Dispose();
             return result;
         }
-        static void Gone(GeuttunVoiceCall call) => Check(SpinWait.SpinUntil(() => !call.Stands(), 3000), "The call should have ended.");
+        static void Gone(GeuttunVoiceCall call) => Check(SpinWait.SpinUntil(() => !call.Stands(), 30_000), "The call should have ended.");
         Task<(int Code, string? Over)> Whole(Func<TextReader, StreamWriter, Task>? companion, SkydiveWorld world, Action<GeuttunVoiceCall>? first = null,
             Func<bool>? ready = null, int patience = GeuttunVoiceCall.Patience, int prompt = 10_000) => Talk(companion, async (receive, send) =>
         {

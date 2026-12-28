@@ -54,8 +54,9 @@ internal sealed class GeuttunVoiceCall(Func<string?> receive, Action<string> sen
 
     // The end of the companion. current: the call still stands. That is asked all the time and not only with a question,
     // so a call is taken back at once. The stream stays open until the helper has ended.
+    // allowed: comes right before each yes. Nothing of this call can be open before the first one.
     internal static async Task Answer(TextReader questions, TextWriter answers, Func<bool> current, bool probe = false,
-        int patience = Patience + 1500)
+        int patience = Patience + 1500, Action? allowed = null)
     {
         long deadline = Environment.TickCount64 + patience;
         bool Stands() => Environment.TickCount64 < deadline && current();
@@ -79,6 +80,7 @@ internal sealed class GeuttunVoiceCall(Func<string?> receive, Action<string> sen
                 await Say(No);
                 return;
             }
+            allowed?.Invoke();
             await Say(probe ? Present : Yes);
         }
     }

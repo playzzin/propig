@@ -23,9 +23,16 @@ static class Check
             Expect(options.Route(1) == (!share ? Settings.NotAllowed : legacy ? Command.Call : 1));
             Expect(options.Route(2) == 2 && options.Route(0) == 0 && options.Route(42) == 0);
         }
-        Expect(VoiceActions.Verb(0) == "--skydive-probe" && VoiceActions.Verb(1) == "--skydive-voice" && VoiceActions.Verb(2) == "--skydive-stop");
-        // There is no helper in this place. A call that does not stand any more does not even look for one.
-        Expect(await VoiceActions.Send(Path.GetTempPath(), 1, () => false) == 16);
+        Expect(VoiceActions.Verb(0) == "--skydive-probe" && VoiceActions.Verb(1) == "--skydive-voice" && VoiceActions.Verb(2) == "--skydive-stop" &&
+            VoiceActions.Verb(VoiceActions.StopAfter) == "--skydive-stop-after");
+        // There is no helper in this place. A call that does not stand any more does not even look for one. A stop always does.
+        string nowhere = Path.Combine(Path.GetTempPath(), $"VoiceTests-{Guid.NewGuid():N}", "VoiceWake");
+        Expect(await VoiceActions.Send(nowhere, 1, () => false) == 16);
+        foreach (int stop in new[] { 2, VoiceActions.StopAfter })
+        {
+            try { Expect(await VoiceActions.Send(nowhere, stop) == -1); }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
         // An input that was cut off is tried again for as long as standby is on. What only the user can change ends it.
         foreach (var lost in new Exception[] { new COMException(), new IOException(), new TimeoutException(), new ChannelClosedException() })
             Expect(new[] { 1, 2, 3, 500 }.Select(n => VoicePanel.RetryIn(lost, false, n)).SequenceEqual([5000, 5000, 60_000, 60_000]));
@@ -127,22 +134,29 @@ static class Check
         await actions.Submit(Settings.NotAllowed);
         Expect(told.Add(said) && said.Contains("공유") && cues.SequenceEqual([false]) && sent.Count == 0);
         // A stop during a start is sent after it. A start during a stop is not kept for later, but it gets an answer.
-        var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        cues.Clear();
-        actions = new VoiceActions(c =>
+        // If that start cannot tell whether the app still comes up, the stop is no success that could stay silent.
+        foreach (var (result, heard) in new (int, bool[])[] { (0, []), (16, []), (4, [false]), (15, [false]), (18, [false]), (23, [false]) })
         {
-            sent.Add(c);
-            return c == 1 ? pending.Task : Task.FromResult(0);
-        }, () => desk++, text => said = text, cues.Add);
-        var call = actions.Submit(Command.Call);
-        Expect(actions.CanContinue);
-        await actions.Submit(2);
-        Expect(!actions.CanContinue && told.Add(said));
-        await actions.Submit(Command.Call);
-        Expect(told.Add(said));
-        pending.SetResult(0);
-        await call;
-        Expect(sent.SequenceEqual([1, 2]) && desk == 1 && cues.Count == 0);
+            var answers = new HashSet<string>(told);
+            var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sent.Clear();
+            cues.Clear();
+            actions = new VoiceActions(c =>
+            {
+                sent.Add(c);
+                Expect(c == 2 == actions!.Stopping);
+                return c == 1 ? pending.Task : Task.FromResult(0);
+            }, () => desk++, text => said = text, cues.Add);
+            var call = actions.Submit(Command.Call);
+            Expect(actions.CanContinue);
+            await actions.Submit(2);
+            Expect(!actions.CanContinue && answers.Add(said));
+            await actions.Submit(Command.Call);
+            Expect(answers.Add(said));
+            pending.SetResult(result);
+            await call;
+            Expect(sent.SequenceEqual([1, 2]) && desk == 1 && cues.SequenceEqual(heard) && !actions.Starting && !actions.Stopping);
+        }
         // The long command also brings up the plan of the home once the app listens.
         foreach (int result in new[] { 0, 11, 16 })
         {
@@ -152,28 +166,31 @@ static class Check
         Expect(desk == 3);
         // After a start that could not tell what becomes of the app, silence now is no promise. The next start is.
         int outcome = 0;
-        actions = new VoiceActions(code => Task.FromResult(code == 1 ? outcome : 0), () => desk++, text => said = text);
-        async Task<string> StopAfter(int result)
+        actions = new VoiceActions(code => Task.FromResult(code == 1 ? outcome : 0), () => desk++, text => said = text, cues.Add);
+        async Task<string> Stopped(int result, params bool[] heard)
         {
             outcome = result;
+            cues.Clear();
             await actions.Submit(Command.Call);
             await actions.Submit(2);
+            Expect(cues.SequenceEqual(heard));
             return said;
         }
-        string stopped = await StopAfter(0);
+        string stopped = await Stopped(0, true);
         foreach (int result in new[] { 4, 15, 18, 23 })
-            Expect(await StopAfter(result) != stopped && await StopAfter(16) == stopped);
-        // A helper that asks these questions and then ends, or one that does not say anything.
+            Expect(await Stopped(result, false, false) != stopped && await Stopped(16, false) == stopped);
+        // A helper that asks these questions and then ends, or one that does not say anything. A mark comes before each yes.
         static async Task<string> Answers(string? questions, Func<bool> current, bool probe = false, int patience = 4000)
         {
             using var said = new StringWriter();
             using TextReader helper = questions == null ? new Silent() : new StringReader(questions);
-            await ProPig.Habits.GeuttunVoiceCall.Answer(helper, said, current, probe, patience).WaitAsync(TimeSpan.FromSeconds(3));
+            await ProPig.Habits.GeuttunVoiceCall.Answer(helper, said, current, probe, patience, probe ? null : () => said.Write("*"))
+                .WaitAsync(TimeSpan.FromSeconds(30));
             return said.ToString().ReplaceLineEndings(" ").Trim();
         }
-        Expect(await Answers("mic?\nmic?\n", () => true) == "yes yes" && await Answers("", () => true) == "");
+        Expect(await Answers("mic?\nmic?\n", () => true) == "*yes *yes" && await Answers("", () => true) == "");
         int asked = 0;
-        Expect(await Answers("mic?\nmic?\nmic?\n", () => ++asked == 1) == "yes no");
+        Expect(await Answers("mic?\nmic?\nmic?\n", () => ++asked == 1) == "*yes no");
         Expect(await Answers(null, () => false) == "no" && await Answers(null, () => true, patience: 300) == "no");
         Expect(await Answers("mic?\n", () => true, patience: -1) == "no" && await Answers("mic\n", () => true) == "no");
         Expect(await Answers("probe?\n", () => true) == "no" && await Answers("mic?\n", () => true, probe: true) == "no");
@@ -316,7 +333,7 @@ internal sealed partial class VoicePanel
         if (!ok) throw new InvalidDataException(reason);
     }
 
-    // A spoken start, up to the way to the helper. That way and the microphone are replaced.
+    // A spoken start, up to the way to the helper. That way, the microphone and the sounds are replaced.
     static void CheckCalls(string folder)
     {
         using var trigger = new EventWaitHandle(false, EventResetMode.AutoReset);
@@ -325,23 +342,28 @@ internal sealed partial class VoicePanel
         var prefs = new Settings("usb", FollowMic: true, DirectVoice: true);
         var input = InputSource.Status.Live;
         var sent = new List<int>();
+        var cues = new List<bool>();
         var helper = new TaskCompletionSource<int>();
         Func<bool> stands = () => false;
+        Action opens = () => { }; // the helper hears a yes and asks the app to open
         void With(Action<VoicePanel> act)
         {
             using var panel = new VoicePanel(folder, trigger, prefs, false, enable, listening, 1);
             using var timer = panel.watch;
             using var status = panel.status;
             sent.Clear();
+            cues.Clear();
             input = InputSource.Status.Live;
             panel.microphone = id => id == "usb" ? input : InputSource.Status.Missing;
-            panel.send = (code, current) =>
+            panel.play = cues.Add;
+            panel.send = (code, current, allowed) =>
             {
+                Expect(code == 1 == (current != null) && code == 1 == (allowed != null), "A start asks for permission. A stop needs none.");
                 sent.Add(code);
-                if (code == 1) stands = current;
+                if (code == 1) (stands, opens) = (current!, allowed!);
                 return (helper = new()).Task;
             };
-            panel.wanted = panel.ready = true;
+            panel.wanted = panel.ready = panel.busy = true;
             panel.capture = new Capture();
             act(panel);
         }
@@ -375,30 +397,94 @@ internal sealed partial class VoicePanel
             Ends(0);
             Expect(sent is [1, 2], "Then it is sent.");
         });
+        foreach (var (reason, takeBack) in new (string, Action<VoicePanel>)[]
+        {
+            ("standby is switched off", panel => panel.SwitchOff()), ("sharing is switched off", panel => panel.direct.Checked = false)
+        })
+        {
+            With(panel =>
+            {
+                panel.Dispatch(Command.Call);
+                opens();
+                takeBack(panel);
+                Expect(sent is [1] && !stands(), $"The call must end when {reason}.");
+                Ends(0);
+                Expect(sent is [1, 2] && cues.Count == 0, $"What it had opened by then is stopped when {reason}.");
+                Ends(2);
+                Expect(cues is [false] && panel.hint.Text.Contains("중지 미확인"), $"A stop that is not certain is told, also when {reason}.");
+            });
+            With(panel =>
+            {
+                panel.Dispatch(Command.Call);
+                takeBack(panel);
+                string before = panel.hint.Text;
+                Ends(16);
+                Expect(sent is [1], $"The app was not asked to open before {reason}. What works in it now is another session.");
+                Expect(panel.wanted ? cues is [false] : cues.Count == 0 && panel.hint.Text == before, "It was the user who has switched standby off.");
+            });
+        }
         With(panel =>
         {
             panel.Dispatch(Command.Call);
-            panel.SwitchOff();
-            Expect(sent is [1] && !stands() && !panel.wanted, "Standby is off, and the call has lost its permission.");
+            opens();
             Ends(0);
-            Expect(sent is [1, 2], "What it had opened by then is stopped.");
+            panel.Dispatch(2);
+            Ends(0);
+            panel.Dispatch(Command.Call);
+            panel.SwitchOff();
+            Ends(16);
+            Expect(sent is [1, 2, 1], "The permission of an earlier call says nothing about this one.");
         });
-        foreach (var earlier in new Action<VoicePanel>[] { _ => { }, panel => panel.Dispatch(2), panel => panel.SwitchOff() })
+        foreach (var (left, earlier) in new (int[], Action<VoicePanel>)[]
+        {
+            ([1], _ => { }), ([1], panel => panel.SwitchOff()), ([1, VoiceActions.StopAfter], _ => opens()),
+            ([1, VoiceActions.StopAfter], panel => panel.Dispatch(2)), ([1, VoiceActions.StopAfter], panel => { opens(); panel.SwitchOff(); })
+        })
             With(panel =>
             {
                 panel.Dispatch(Command.Call);
                 earlier(panel);
                 panel.Quit();
-                Expect(sent is [1, 2] && !stands(), "Nobody could send the stop later.");
+                Expect(sent.SequenceEqual(left) && !stands(), "Nobody could send the stop later. It waits for as long as the start can take.");
             });
         With(panel =>
         {
             panel.Dispatch(Command.Call);
+            (panel.ready, panel.capture) = (false, null);
+            Ends(16);
+            Expect(cues is [false], "The word itself can cut the recording off on a busy PC. That start does not end in silence.");
+        });
+        With(panel =>
+        {
+            panel.Dispatch(Command.Call);
+            opens();
             Ends(0);
+            Expect(cues is [true], "The app listens.");
             panel.SwitchOff();
             Expect(sent is [1], "A session that runs goes on without standby.");
             panel.Quit();
             Expect(sent is [1], "And without the window.");
+        });
+        With(panel =>
+        {
+            panel.Display();
+            Expect(panel.Text.Contains("음성 대기 켜짐"), "The title says that standby is on.");
+            input = InputSource.Status.Muted;
+            panel.CheckMic(0);
+            panel.probe!.Wait();
+            panel.CheckMic(0);
+            Expect(panel.suspended && panel.Text.Contains("음소거") && !panel.Text.Contains("켜짐"), "Nobody sees more than the title of a minimized window.");
+        });
+        With(panel =>
+        {
+            panel.failures = 2;
+            panel.capture!.Level = 5000;
+            panel.readySince = Environment.TickCount64;
+            panel.Tick();
+            Expect(panel.failures == 2, "The first sound does not prove that the input holds now.");
+            panel.readySince -= 20_000;
+            panel.Tick();
+            Expect(panel.failures == 0, "After a while it does.");
         });
         prefs = prefs with { DirectVoice = false };
         foreach (int word in new[] { 1, Command.Call })

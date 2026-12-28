@@ -14,6 +14,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
     long lateUntil; // the last start could not tell whether the app still comes up
 
     internal bool Starting => current == 1;
+    internal bool Stopping => current == 2;
     internal bool CanContinue => Starting && !stopPending;
 
     public async Task Submit(int code)
@@ -33,7 +34,8 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
                 stopPending = true;
                 feedback("진행 중인 호출을 취소하고 있어요.");
             }
-            // It is not kept for later. After a stop only a new word opens the microphone.
+            // It is not kept for later. After a stop only a new word opens the microphone. No sound here: a low one would
+            // say that the stop has failed.
             else if (code == 1 && !CanContinue) feedback("중지를 확인하고 있어요. 끝나면 다시 말씀하세요.");
             return;
         }
@@ -52,11 +54,12 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
                 last = Environment.TickCount64;
                 if (code == 1) lateUntil = result is 4 or 15 or 18 or 23 ? last + 60_000 : 0;
                 if (stopPending) { code = 2; continue; }
+                bool unsure = result == 0 && last < lateUntil;
                 feedback(result switch
                 {
                     0 when code == 1 => "듣고 있어요. 원하는 작업을 말하세요.",
                     11 => "이미 듣고 있어요. 바로 말하세요.",
-                    0 when last < lateUntil => "지금은 듣고 있지 않아요. 앱이 늦게 열리면 한 번 더 멈춰 주세요.",
+                    0 when unsure => "지금은 듣고 있지 않아요. 앱이 늦게 열리면 한 번 더 멈춰 주세요.",
                     0 => "Skydive 음성 작업이 멈췄어요.",
                     3 => "다른 명령을 처리 중이에요. 잠시 후 다시 말씀하세요.",
                     12 => "이미 진행 중인 Skydive 작업이 있어요.",
@@ -71,7 +74,8 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
                     2 => "중지 미확인 · Skydive 상단의 정지를 확인하세요.",
                     _ => "연결 실패 · Windows 잠금과 그뚠뎃 연결을 확인하세요."
                 });
-                if (result == 0 ? code == 1 : result != 11) cue?.Invoke(result == 0);
+                if (result == 0 && code == 1) cue?.Invoke(true);
+                else if (unsure || result is not (0 or 11)) cue?.Invoke(false);
                 if (!direct && code == 1 && result is 0 or 11)
                 {
                     try { showDesk(); }
@@ -85,30 +89,33 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
 
     internal static Task<int> Probe(string root) => Send(root, 0, () => true);
 
+    // A stop that is left behind. It waits for as long as a start can take.
+    internal const int StopAfter = 4;
+
     // The helper also has a verb that opens the app without asking back. It belongs to the paired phone.
     internal static string Verb(int code) => code switch
     {
-        0 => "--skydive-probe", 1 => "--skydive-voice", 2 => "--skydive-stop",
+        0 => "--skydive-probe", 1 => "--skydive-voice", 2 => "--skydive-stop", StopAfter => "--skydive-stop-after",
         _ => throw new ArgumentOutOfRangeException(nameof(code))
     };
 
-    // current: the call still stands. A stop needs no permission.
-    internal static async Task<int> Send(string root, int code, Func<bool> current)
+    // current: the call still stands. allowed: see GeuttunVoiceCall.Answer. A stop needs no permission and has neither.
+    internal static async Task<int> Send(string root, int code, Func<bool>? current = null, Action? allowed = null)
     {
         var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
-        bool asks = code != 2, probe = code == 0;
-        if (asks && !current()) return 16;
+        bool asks = current != null, probe = code == 0;
+        if (current?.Invoke() == false) return 16;
         using var p = Process.Start(new ProcessStartInfo(exe, Verb(code)) { UseShellExecute = false,
             RedirectStandardInput = asks, RedirectStandardOutput = asks, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(exe)! }) ?? throw new IOException();
-        if (asks)
+        if (current != null)
         {
             // One short-lived request on this child process's pipes. No network,
             // no audio, no user text. Closing the panel revokes an outstanding call.
             using var writer = p.StandardInput;
             writer.AutoFlush = true;
             await writer.WriteLineAsync(probe ? GeuttunVoiceCall.Probe : GeuttunVoiceCall.Call);
-            await GeuttunVoiceCall.Answer(p.StandardOutput, writer, current, probe);
+            await GeuttunVoiceCall.Answer(p.StandardOutput, writer, current, probe, allowed: allowed);
         }
         // An app that is already opening cannot be called back. A stop that came meanwhile waits until it listens.
         await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(17));
