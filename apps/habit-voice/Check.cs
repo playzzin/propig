@@ -27,10 +27,10 @@ static class Check
             VoiceActions.Verb(VoiceActions.StopAfter) == "--skydive-stop-after");
         // There is no helper in this place. A call that does not stand any more does not even look for one. A stop always does.
         string nowhere = Path.Combine(Path.GetTempPath(), $"VoiceTests-{Guid.NewGuid():N}", "VoiceWake");
-        Expect(await VoiceActions.Send(nowhere, 1, () => false) == 16);
+        Expect(await VoiceActions.Send(nowhere, 1, () => false, null) == 16);
         foreach (int stop in new[] { 2, VoiceActions.StopAfter })
         {
-            try { Expect(await VoiceActions.Send(nowhere, stop) == -1); }
+            try { Expect(await VoiceActions.Send(nowhere, stop, null, null) == -1); }
             catch (System.ComponentModel.Win32Exception) { }
         }
         // An input that was cut off is tried again for as long as standby is on. What only the user can change ends it.
@@ -184,7 +184,7 @@ static class Check
         {
             using var said = new StringWriter();
             using TextReader helper = questions == null ? new Silent() : new StringReader(questions);
-            await ProPig.Habits.GeuttunVoiceCall.Answer(helper, said, current, probe, patience, probe ? null : () => said.Write("*"))
+            await ProPig.Habits.GeuttunVoiceCall.Answer(helper, said, current, probe, probe ? null : () => said.Write("*"), patience)
                 .WaitAsync(TimeSpan.FromSeconds(30));
             return said.ToString().ReplaceLineEndings(" ").Trim();
         }
@@ -454,6 +454,15 @@ internal sealed partial class VoicePanel
             Ends(16);
             Expect(cues is [false], "The word itself can cut the recording off on a busy PC. That start does not end in silence.");
         });
+        foreach (bool muted in new[] { false, true })
+            With(panel =>
+            {
+                panel.Dispatch(Command.Call);
+                opens();
+                (panel.ready, panel.capture, panel.suspended) = (false, null, muted);
+                Ends(0);
+                Expect(muted ? cues.Count == 0 : cues is [true], "The app listens, also while standby waits for its own input. Nobody can talk to it who is muted.");
+            });
         With(panel =>
         {
             panel.Dispatch(Command.Call);

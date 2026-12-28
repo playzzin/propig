@@ -306,7 +306,7 @@ internal static partial class SkydiveReliabilityChecks
             Check(call.Asked >= world.Launches + world.Opens && world.Harm.Count == 0, "Every opening was allowed.");
             return (code, call.Over);
         });
-        Func<TextReader, StreamWriter, Task> Companion(Func<bool> current, bool probe = false) => (questions, answers) => GeuttunVoiceCall.Answer(questions, answers, current, probe);
+        Func<TextReader, StreamWriter, Task> Companion(Func<bool> current, bool probe = false) => (questions, answers) => GeuttunVoiceCall.Answer(questions, answers, current, probe, null);
 
         for (int seed = 0; seed < 60; seed++)
         {

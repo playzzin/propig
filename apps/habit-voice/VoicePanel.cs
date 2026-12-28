@@ -233,7 +233,7 @@ internal sealed partial class VoicePanel : Form
 
     void Sound(bool good)
     {
-        if (Concerned && (ready || !good)) play(good);
+        if (Concerned && (!good || !suspended)) play(good);
     }
 
     // An app that a call has already asked to open cannot be called back. It is stopped once it listens. Before that the

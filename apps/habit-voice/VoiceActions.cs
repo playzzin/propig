@@ -87,7 +87,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
         finally { current = 0; }
     }
 
-    internal static Task<int> Probe(string root) => Send(root, 0, () => true);
+    internal static Task<int> Probe(string root) => Send(root, 0, () => true, null);
 
     // A stop that is left behind. It waits for as long as a start can take.
     internal const int StopAfter = 4;
@@ -100,7 +100,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
     };
 
     // current: the call still stands. allowed: see GeuttunVoiceCall.Answer. A stop needs no permission and has neither.
-    internal static async Task<int> Send(string root, int code, Func<bool>? current = null, Action? allowed = null)
+    internal static async Task<int> Send(string root, int code, Func<bool>? current, Action? allowed)
     {
         var exe = Path.GetFullPath(Path.Combine(root, "..", "VoiceBridge", "ProPig.Habits.exe"));
         bool asks = current != null, probe = code == 0;
@@ -115,7 +115,7 @@ internal sealed class VoiceActions(Func<int, Task<int>> send, Action showDesk, A
             using var writer = p.StandardInput;
             writer.AutoFlush = true;
             await writer.WriteLineAsync(probe ? GeuttunVoiceCall.Probe : GeuttunVoiceCall.Call);
-            await GeuttunVoiceCall.Answer(p.StandardOutput, writer, current, probe, allowed: allowed);
+            await GeuttunVoiceCall.Answer(p.StandardOutput, writer, current, probe, allowed);
         }
         // An app that is already opening cannot be called back. A stop that came meanwhile waits until it listens.
         await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(17));
