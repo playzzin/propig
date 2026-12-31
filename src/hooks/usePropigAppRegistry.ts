@@ -238,7 +238,7 @@ export function usePropigAppRegistry() {
     await saveInstalledAppIds(() => ids, null);
   }, [saveInstalledAppIds]);
   // Swap two registrations in the latest known list, not in an array captured by an earlier render: a registration
-  // that arrived from another device (or one hidden on this host, such as market on 그뚠웹) keeps its place.
+  // that arrived from another device (or one hidden on this host) keeps its place.
   // Resolves true only when the order changed and was saved; false when either app is no longer in the list.
   const swapApps = useCallback(async (first: PropigStoreAppId, second: PropigStoreAppId): Promise<boolean> => {
     return saveInstalledAppIds(ids => {

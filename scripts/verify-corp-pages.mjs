@@ -641,9 +641,23 @@ async function verifyCompanyIntroduction(page, viewportName) {
   const goals = main.locator('#company-goals');
   await main.locator('a[href="#company-goals"]').click();
   await goals.locator('[data-frame="fork"] img[alt*="동전"]').waitFor();
+  assert.equal(await goals.getByRole('group', { name: '장면 바로가기' }).getByRole('button').count(), 13);
+  const kept = await goals.getByRole('complementary', { name: '이건 안 팝니다' }).innerText();
+  for (const word of ['청연 ERP', '고객이 의뢰', '전국시스템', '25%', '그뚠앱', '그뚠뎃', '그뚠스토리']) assert.ok(kept.includes(word));
+  const products = ['영수증 자동정리 앱', '현장 출근 QR 키트', 'AI 견적서 봇', '책상 위젯 팩', '이모티콘 2탄 판권'];
   for (const [name, id] of [[/현실 루트/, 'unsold'], [/엑시트 성공 루트/, 'sold']]) {
     await goals.getByRole('button', { name }).click();
-    await goals.locator(`[data-frame="${id}"]`).waitFor();
+    if (id === 'sold') {
+      const build = goals.locator('[data-frame="build"] [data-art="build"][data-ready=true]');
+      await build.waitFor();
+      assert.ok(await build.locator('img[alt*="시제품"]').evaluate(img => img.naturalWidth === 1600 && img.naturalHeight === 900));
+      await goals.getByRole('button', { name: '다음 장면' }).click();
+    }
+    const art = goals.locator(`[data-art="${id}"][data-ready=true]`);
+    await art.waitFor();
+    assert.deepEqual(await art.locator('[data-new-product]').allTextContents(), products);
+    assert.equal(await art.getByText(id === 'sold' ? 'SOLD' : '매각 불가', { exact: true }).count(), 5);
+    if (id === 'unsold') await art.getByText('문의 0건', { exact: true }).waitFor();
   }
   await goals.getByRole('button', { name: /어느 쪽이든/ }).click();
   assert.equal(await goals.getByRole('link', { name: /투자·제휴 문의/ }).getAttribute('href'), '/corp/partnership/investment');
@@ -1147,7 +1161,7 @@ async function verifyCompanyRouteNavigation(context, viewport) {
   });
 
   try {
-    await page.goto(new URL('/corp/company/introduction', baseUrl).toString(), {
+    await page.goto(new URL('/corp/company/introduction#company-goals', baseUrl).toString(), {
       waitUntil: 'domcontentloaded',
       timeout: 30_000,
     });
@@ -1156,6 +1170,12 @@ async function verifyCompanyRouteNavigation(context, viewport) {
       requiredTexts: ['SIMPLYPIG'],
     });
 
+    await page.waitForFunction(() => {
+      const section = document.activeElement;
+      if (section?.id !== 'company-goals') return false;
+      const bounds = section.getBoundingClientRect();
+      return bounds.width > 0 && bounds.top >= 0 && bounds.top < innerHeight / 2;
+    }, undefined, { timeout: 10_000 });
     assert.equal(await page.locator('#sidebar').count(), 1, `${viewport.name} company routes must preserve the site navigation`);
     await page.getByRole('button', { name: '로그인', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
     assert.equal(await page.locator('#sidebar').getByText('프로젝트', { exact: true }).count(), 0, 'Removed project menu must not return');

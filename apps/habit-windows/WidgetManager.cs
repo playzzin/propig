@@ -21,11 +21,12 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
     internal const string LegacyTodayHabitId = "habit";
     internal const string RetiredBucketId = "bucket";
+    internal const string RetiredMarketId = "market";
     internal const string LegacyCalendarId = "calendar";
     internal const string RetiredDockId = "dock";
     internal static readonly WidgetEntry QuickLauncher = new("quick-launcher", "그뚠 런처", DesktopSurface.QuickLauncher);
     internal static bool IsRemovedWidgetId(string? id) => id is "todo" or "memo" or RetiredDockId;
-    internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId || IsRemovedWidgetId(id);
+    internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or RetiredMarketId or LegacyCalendarId || IsRemovedWidgetId(id);
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
     internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
     internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
@@ -48,8 +49,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
         HabitTracker,
         QuickLauncher,
-        .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
-            panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
+        .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface)),
         new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
         new("bookmarks", "스마트 북마크", DesktopSurface.Bookmarks, "/bookmarks"),
         new("dashboard", "대시보드", DesktopSurface.Dashboard, "/propig"),
@@ -64,7 +64,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     /// <summary>위젯 관리·트레이·메뉴에 보이고 다시 열리는 창. 메인 창 화면은 빠진다.</summary>
     internal static IEnumerable<WidgetEntry> Listed => DesktopWidgetCatalog.Windows.Listed;
 
-    internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
+    internal bool UsesMenuPage => MenuPath != null;
     internal bool HasOfflineRecords => Surface is DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner;
     internal bool OpensCompactRecords(DesktopWidgetPlacement placement, string? account) =>
         HasOfflineRecords && (account == null || (placement.Window.CompactRecords ?? placement.Width is > 0 and <= 480));
@@ -81,7 +81,6 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "clock" => ["시계날씨", "월간달력", "날씨예보"],
             "quick-launcher" => ["빠른실행", "그룹실행", "앱런처", "launcher"],
             "geuttun-xl" => ["그뚠XL", "그뚠엑스엘", "스트림독", "스트림덱", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
-            "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
@@ -104,14 +103,14 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }));
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) || GeuttunDeckRoutes.IsDeck(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
-        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.QuickLauncher or DesktopSurface.Calculator;
+        HasOfflineRecords || Surface is DesktopSurface.Memo or DesktopSurface.QuickLauncher or DesktopSurface.Calculator;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
         path = path.TrimEnd('/');
         if (path == "/propig/pc-widgets")
         {
-            if (GeuttunDeckRoutes.IsRetired(pcPanel) || pcPanel == RetiredDockId) return null;
+            if (GeuttunDeckRoutes.IsRetired(pcPanel) || pcPanel is RetiredDockId or RetiredMarketId) return null;
             var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == CurrentId(pcPanel));
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }

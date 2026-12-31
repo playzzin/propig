@@ -27,15 +27,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.propig.app.widget.CacheEntry
 import com.propig.app.widget.Fetched
-import com.propig.app.widget.GeuttunWidgets
 import com.propig.app.widget.HabitDay
 import com.propig.app.widget.HabitDef
-import com.propig.app.widget.MarketList
-import com.propig.app.widget.MarketLogic
 import com.propig.app.widget.MemoNote
 import com.propig.app.widget.QuickInputActivity
 import com.propig.app.widget.TodoTask
-import com.propig.app.widget.WatchItem
 import com.propig.app.widget.Weather
 import com.propig.app.widget.WeatherHour
 import com.propig.app.widget.WidgetConfig
@@ -59,11 +55,11 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * Google Play phone screenshots (docs/store/geuttun-app-play-listing.md §2). One scene per run: the five Glance widgets
+ * Google Play phone screenshots (docs/store/geuttun-app-play-listing.md §2). One scene per run: the four Glance widgets
  * are bound in a real AppWidgetHost and laid out on a launcher-like 4-column grid over a plain wallpaper, then the whole
  * display (status bar and navigation bar included) is saved with UiAutomation. Fixture data only (no network, no
- * Firebase account), and every value the widgets show is synthetic: 관심 종목 is the made-up `예시전자` with example
- * quotes. scripts/capture-geuttun-play-shots.sh sets the emulator clock to the scene time first, so the TextClock and
+ * Firebase account), and every value the widgets show is synthetic.
+ * scripts/capture-geuttun-play-shots.sh sets the emulator clock to the scene time first, so the TextClock and
  * the fixture agree and a rerun on the same commit draws the same screen.
  *
  * Arguments: `scene` (see [SCENES]) and `now` (epoch millis of the fixed scene time).
@@ -197,7 +193,6 @@ class GeuttunPlayShotsTest {
         WidgetKind.MEMO -> "장보기 목록"
         WidgetKind.SUMMARY -> "습관"
         WidgetKind.CLOCK -> "°"
-        WidgetKind.MARKET -> if (spot.rows == 1) "예시전자" else "코스피"
     }
 
     /** The memo's + : the one-line dialog over the home screen, with a line typed in (the keyboard is disabled). */
@@ -253,19 +248,7 @@ class GeuttunPlayShotsTest {
         store.putEntry("habit", CacheEntry("widget-qa", now, false, null, fixture.habits.toJson()))
         store.putEntry("memo", CacheEntry("widget-qa", now, false, null, JSONObject().put("notes", JSONArray(fixture.memos.map { it.toJson() }))))
         store.putEntry("weather", CacheEntry("widget-qa", now, false, null, fixture.weather.toJson()))
-        // The dashboard sent these an hour ago (Friday's close, so a Saturday shows 장 마감). Example values only.
-        assertTrue(GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(now - 3_600_000L), now))
         WidgetGraph.source = { FixtureSource(fixture) }
-    }
-
-    private fun marketJson(at: Long): String {
-        fun item(code: String, name: String, kind: String) = JSONObject().put("code", code).put("name", name).put("kind", kind)
-        fun quote(code: String, close: Double, change: Double) =
-            JSONObject().put("code", code).put("close", close).put("change", change).put("date", QUOTE_DATE)
-        return JSONObject()
-            .put("watchlist", JSONArray(listOf(item(EXAMPLE_STOCK.code, EXAMPLE_STOCK.name, "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
-            .put("quotes", JSONArray(listOf(quote(EXAMPLE_STOCK.code, 12345.0, 1.23), quote("KOSPI", 2345.67, -0.45), quote("KOSDAQ", 789.01, 0.12))))
-            .put("quotedAt", at).put("failed", false).toString()
     }
 
     private fun save(view: View, file: File) {
@@ -347,7 +330,6 @@ class GeuttunPlayShotsTest {
         override suspend fun habits(uid: String, date: String) = Fetched(data.habits, false)
         override suspend fun memos(uid: String) = Fetched(data.memos, false)
         override suspend fun weather(uid: String, now: Long) = Fetched(data.weather, false)
-        override suspend fun marketWatchlist(uid: String) = Fetched(MarketList(MarketLogic.watchlist(EXAMPLE_STOCK), 0L), false)
         override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) = Unit
         override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) = Unit
         override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) = Unit
@@ -359,15 +341,11 @@ class GeuttunPlayShotsTest {
         private const val CELL_H = 96
         /** First grid row, below the status bar (24 dp) like a launcher page without a search bar. */
         private const val TOP_DP = 52
-        private const val QUOTE_DATE = "2026-12-04"
-        /** A made-up stock (valid code shape, no real listing) so no screen shows a real quote. */
-        private val EXAMPLE_STOCK = WatchItem("EX0001", "예시전자", "stock")
 
         private fun home(dark: Boolean) = Scene(dark, listOf(
             Spot(WidgetKind.TODO, 0, 0, 4, 2),
             Spot(WidgetKind.SUMMARY, 0, 2, 2, 2),
-            Spot(WidgetKind.CLOCK, 2, 2, 2, 1),
-            Spot(WidgetKind.MARKET, 2, 3, 2, 1),
+            Spot(WidgetKind.CLOCK, 2, 2, 2, 2),
             Spot(WidgetKind.MEMO, 0, 4, 4, 2),
         ))
 
@@ -378,7 +356,6 @@ class GeuttunPlayShotsTest {
             "summary" to Scene(false, listOf(Spot(WidgetKind.SUMMARY, 0, 0, 4, 2), Spot(WidgetKind.SUMMARY, 0, 2, 4, 4)), done = setOf("t1", "t2", "t4", "t6")),
             "memo-input" to Scene(false, listOf(Spot(WidgetKind.MEMO, 0, 0, 4, 2), Spot(WidgetKind.TODO, 0, 2, 4, 2))),
             "clock" to Scene(false, listOf(Spot(WidgetKind.CLOCK, 0, 0, 4, 4), Spot(WidgetKind.CLOCK, 0, 4, 2, 2), Spot(WidgetKind.CLOCK, 2, 4, 2, 1))),
-            "market" to Scene(false, listOf(Spot(WidgetKind.MARKET, 0, 0, 4, 4), Spot(WidgetKind.MARKET, 0, 4, 2, 2), Spot(WidgetKind.MARKET, 2, 4, 2, 1))),
             "widget-settings" to Scene(false, listOf(Spot(WidgetKind.MEMO, 0, 0, 4, 2))),
         )
     }

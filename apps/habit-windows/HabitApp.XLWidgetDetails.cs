@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -9,7 +8,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
-    private void AddXLWidgetDetails(ProPigWindow owner, WidgetSettingsPanel panel, WidgetEntry entry,
+    private void AddXLWidgetDetails(WidgetSettingsPanel panel, WidgetEntry entry,
         NativeWeatherForecast weather, string? uid, Func<bool> current, Action<WidgetOptionEdit> remember)
     {
         switch (entry.Id)
@@ -21,7 +20,6 @@ internal sealed partial class HabitApp
                 AutomationProperties.SetAutomationId(connect, "XLWidgetConnection");
                 panel.SetSpecificContent(connect);
                 break;
-            case "market": panel.SetSpecificContent(MarketSettings()); break;
         }
 
         NativeWeatherPanel? WeatherView() => WidgetWindow(entry)?.Content is ContentControl { Content: LocalPcWidgetView local }
@@ -69,50 +67,6 @@ internal sealed partial class HabitApp
             var label = Text("예보 지역", 12);
             AutomationProperties.SetLabeledBy(picker, label);
             return new StackPanel { Children = { label, picker } };
-        }
-
-        FrameworkElement MarketSettings()
-        {
-            var list = Text("", 12, Muted);
-            list.TextWrapping = TextWrapping.Wrap;
-            var cache = NativeMarketSnapshot.Cache(firebase.DataDirectory, uid);
-            void Refresh()
-            {
-                try
-                {
-                    var snapshot = cache.ReadOrUpdate(() => new(), inspect: NativeMarketSnapshot.VerifyCache);
-                    list.Text = snapshot.Watchlist.Length == 0 ? "저장된 관심 종목이 없어요." :
-                        string.Join(" · ", snapshot.Watchlist.Select(item => item.Name));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-                {
-                    list.Text = "관심 종목을 읽지 못했어요.";
-                }
-            }
-            panel.RefreshDetails = Refresh;
-            var destination = new ContentControl();
-            void Open(string section)
-            {
-                if (!current()) return;
-                destination.Content = null;
-                var host = new ContentControl { Height = 425, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    VerticalContentAlignment = VerticalAlignment.Stretch };
-                var native = new NativeMarket(owner, firebase, uid, createWidgetSession, ReconnectWorkspace);
-                var detailPane = new StackPanel { Children = { LayoutButton("‹ 설정으로", () =>
-                {
-                    destination.Content = null;
-                    Refresh();
-                }), host } };
-                destination.Content = detailPane;
-                native.OpenInlineSettings(host, section, () => current() && ReferenceEquals(destination.Content, detailPane));
-                host.BringIntoView();
-            }
-            var actions = new WrapPanel { Children =
-            {
-                LayoutButton("관심 종목 보기", () => Open("search")),
-                LayoutButton("시세 연결 설정", () => Open("settings"))
-            } };
-            return new StackPanel { Children = { Text("관심 종목", 14), list, actions, destination } };
         }
     }
 

@@ -22,7 +22,7 @@
   gap: 14px;
 }
 .kicker { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 14px; font-weight: 900; letter-spacing: .06em; }
-.header h1 { font-size: clamp(26px, 3.07vw, 46px); font-weight: 950; letter-spacing: -.065em; line-height: 1.13; margin: 0; }
+.header h2 { font-size: clamp(26px, 3.07vw, 46px); font-weight: 950; letter-spacing: -.065em; line-height: 1.13; margin: 0; }
 .header em { color: #af3a24; font-style: normal; white-space: nowrap; }
 .chapters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .hero button { cursor: pointer; }
@@ -47,6 +47,7 @@
 .chapters button:not([aria-pressed='true']):hover, .inquiry > button:hover { background: #ffd869; }
 .chapters button:focus-visible, .inquiry > button:focus-visible { outline: 3px solid #005879; outline-offset: 3px; }
 .inquiry { display: grid; gap: 16px; min-width: 0; }
+.inquiry > button:first-child { background: #c1f4df; }
 .inquiry > button { background: #ffe6a1; min-height: 52px; font-size: 16px; }
 @media (min-width: 961px) {
   .hero { grid-template-rows: auto auto 1fr; }
@@ -63,7 +64,7 @@
 @media (max-width: 540px) {
   .hero { border-radius: 16px; padding: 12px 9px 18px; }
   .header { padding: 2px 3px 0; }
-  .header h1 { font-size: clamp(18px, 5.55vw, 30px); }
+  .header h2 { font-size: clamp(18px, 5.55vw, 30px); }
   .kicker { font-size: 12px; }
   .chapters { gap: 4px; }
   .chapters button { font-size: 14px; }

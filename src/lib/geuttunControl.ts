@@ -38,7 +38,7 @@ const RETIRED_WINDOWS_WIDGET_IDS = ['bucket', 'calendar', 'dock', 'todo', 'memo'
 const HABIT_TRACKER_ID = 'habit-daily';
 
 export function isRetiredWidget(id: string, windows: boolean): boolean {
-  return windows ? RETIRED_WINDOWS_WIDGET_IDS.includes(id) : id === 'dock';
+  return id === 'market' || (windows ? RETIRED_WINDOWS_WIDGET_IDS.includes(id) : id === 'dock');
 }
 
 export function isLegacyWindowsHabitWidget(widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>): boolean {

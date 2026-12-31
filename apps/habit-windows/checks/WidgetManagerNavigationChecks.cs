@@ -31,7 +31,13 @@ internal static class WidgetManagerNavigationChecks
         });
         var themeResources = new WidgetThemeResources(app);
         var catalog = LegacyWidgetFixtures.Catalog.Listed.ToArray();
-        Need(catalog.Length == 12 && catalog.All(entry => !entry.OpensInMainWindow), "Exercise every current catalog tool.");
+        var expectedIds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "todo-planner", "memo-workspace", "sticky-notes", "habit-daily", "quick-launcher",
+            "system", "clock", "usage", "geuttun-xl", "calculator", "bookmarks"
+        };
+        Need(catalog.Length == expectedIds.Count && expectedIds.SetEquals(catalog.Select(entry => entry.Id)) &&
+            catalog.All(entry => !entry.OpensInMainWindow), "Exercise all current catalog tools without duplicates or retired entries.");
         var note = new WidgetEntry("memo/fixture", "개별 메모", DesktopSurface.Memo);
         const string noteTitle = "회의 준비";
         var entries = new List<WidgetEntry>(catalog) { note };

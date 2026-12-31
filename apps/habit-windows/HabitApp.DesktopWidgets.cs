@@ -88,7 +88,7 @@ internal sealed partial class HabitApp
                     restoring = firebase.Uid;
                     RestoreWindowsControlScope();
                     foreach (var entry in catalog.ToRestore(savedLayout, restoring)
-                        .Where(entry => entry.Surface is DesktopSurface.Market or DesktopSurface.Usage ||
+                        .Where(entry => entry.Surface is DesktopSurface.Usage ||
                             LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
                     localStartOwner = restoring;

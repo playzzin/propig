@@ -134,9 +134,9 @@ export const GDDOONI_JOBS: GddooniJob[] = [
     hours: '평생 (협의 가능)',
     perk: '컵라면 반 개 나눔',
     tabLabel: '☎ 사랑-0214',
-    duties: ['그뚠이 이야기 들어주기', '야근 끝나면 같이 컵라면', '가끔 웃어주기'],
-    requires: ['「그뚠이 연애법」 전 33조 준수 (지원 창구에서 확인)', '그뚠이를 귀엽게 볼 수 있는 시력', '코 고는 소리 내성'],
-    prefers: ['라면 물 조절 장인', '아재개그 리액션 장인'],
+    duties: ['그뚠이 이야기 들어주기', '야근 끝나면 같이 컵라면', '가끔 웃어주기', '한강에서 라면 나눠 먹기', '그뚠이가 꽃다발 뒤에 숨으면 찾아주기'],
+    requires: ['「그뚠이 연애법」 전 33조 준수 (지원 창구에서 확인)', '그뚠이를 귀엽게 볼 수 있는 시력', '코 고는 소리 내성', '그뚠이의 칼퇴 연습 응원하기', '데이트에 업무 얘기 꺼낸 그뚠이에게 벌점 주기'],
+    prefers: ['라면 물 조절 장인', '아재개그 리액션 장인', '그뚠이의 아재개그를 멈출 용기'],
     translations: [],
     closing: '없음 (상시 급구)',
   },
@@ -173,102 +173,12 @@ export const GIRLFRIEND_DOCUMENTS = [
   { id: 'mother', name: '그뚠이 어머니 면접 통과 확인서', note: '최종 관문 · 김치 맛 평가 포함' },
 ] as const;
 
-export const SALARY_REELS = [
-  ['₩0', '열정', '₩10', '박수 👏', '추후 협의', '₩3,000,000*'],
-  ['칭찬 스티커', '없음', '어깨 토닥', '사장님 셀카', '스팸 1캔', '성과급*'],
-  ['맹물 무제한', '효자손', '계단 헬스장', '책상 밑 낮잠', '퇴근 버튼', '뿅망치 1대'],
-] as const;
-
-export const WELFARE_ITEMS = [
-  { name: '무제한 맹물 정수기', note: '물맛이 좋습니다 (수돗물)', rarity: 'N', icon: '🚰' },
-  { name: '사내 헬스장 (계단 5층)', note: '엘리베이터 없음이 곧 복지', rarity: 'N', icon: '🏋️' },
-  { name: '책상 밑 낮잠 캡슐', note: '무릎을 접으면 들어갑니다', rarity: 'R', icon: '😴' },
-  { name: '효자손 1인 1개', note: '등은 스스로 긁습니다', rarity: 'N', icon: '🪮' },
-  { name: '사장님 생일 축하 노래', note: '육성 · 앙코르 불가', rarity: 'R', icon: '🎤' },
-  { name: '퇴근 버튼', note: '장식용입니다', rarity: 'SSR', icon: '🔴' },
-  { name: '법인카드 구경권', note: '만지지는 마세요', rarity: 'SR', icon: '💳' },
-  { name: '형광등 야간 조명', note: '24시간 무료 제공', rarity: 'N', icon: '💡' },
-  { name: '칭찬 스티커 10장', note: '10장 모으면 칭찬 1회', rarity: 'R', icon: '⭐' },
-  { name: '욕 면제권 1회', note: '뿅망치는 별도', rarity: 'SR', icon: '🙊' },
-  { name: '월요일 아침 단체 체조', note: '참여는 자율 (전원 자율 참여)', rarity: 'N', icon: '🤸' },
-  { name: '진짜 정시 퇴근 1회권', note: '전설 속의 복지', rarity: 'SSR', icon: '🏃' },
-] as const;
-
-export type RouletteEndId = 'labor' | 'quit' | 'executive';
-
-export interface RouletteEnd {
-  id: RouletteEndId;
-  label: string;
-  short: string;
-  emoji: string;
-  weight: number;
-  image: string;
-  title: string;
-  text: string;
-  tone: string;
-  toneAlt: string;
-}
-
-/** 커리어 룰렛 결과 — 퇴사 80% · 노동청 10% · 임원 10% */
-export const ROULETTE_ENDS: RouletteEnd[] = [
-  {
-    id: 'quit',
-    label: '퇴사 🚪',
-    short: '퇴사',
-    emoji: '🚪',
-    weight: 80,
-    image: img('ending-intern'),
-    title: '회전문 타고… 퇴사!',
-    text: '버티고 버티다 회전문 밖으로 튕겨 나갔습니다. 그래도 이력서에 경력 한 줄은 남았습니다 (고급 경험).',
-    tone: '#26a5c9',
-    toneAlt: '#1d89a8',
-  },
-  {
-    id: 'labor',
-    label: '노동청 📮',
-    short: '노동청',
-    emoji: '📮',
-    weight: 10,
-    image: img('ending-labor'),
-    title: '안되면… 노동청!',
-    text: '그뚠이도 이해합니다. 월급이 밀리면 참지 말고 고용노동부 고객상담센터 1350에 물어보세요.',
-    tone: '#e23b3b',
-    toneAlt: '#c42e2e',
-  },
-  {
-    id: 'executive',
-    label: '임원 🎉',
-    short: '임원',
-    emoji: '🎉',
-    weight: 10,
-    image: img('ending-exec'),
-    title: '잘되면… 임원!',
-    text: '10%를 뚫었습니다! 회사가 잘됐다는 가정 하에 축하드립니다. 가죽 의자는 내일 지급(예정)입니다.',
-    tone: '#f2b33d',
-    toneAlt: '#d99a22',
-  },
-];
-
-/** 룰렛 10칸 — 칸 수가 곧 확률(퇴사 8칸 · 노동청 1칸 · 임원 1칸) */
-export const ROULETTE_SLICES: RouletteEndId[] = ['quit', 'quit', 'labor', 'quit', 'quit', 'quit', 'executive', 'quit', 'quit', 'quit'];
-
 export const PLEDGES = [
   '월급이 “있을 수도, 없을 수도” 있다는 걸 이해했습니다.',
   '잡일 · 기타 · 기타 등등도 열정으로 하겠습니다.',
   '뿅망치 피드백에도 웃을 수 있습니다.',
   '경력직이라면 알아서, 눈치껏 하겠습니다.',
   '잘되면 임원, 안되면… 1350 번호를 저장했습니다.',
-] as const;
-
-export const TICKER_LINES = [
-  '🚨 그뚠상사 대규모 상시 채용',
-  '신입 · 경력 · 기술직 · 여자친구',
-  '신입: 열정 필수 · 월급은 있을 수도 없을 수도',
-  '경력: 알아서 벌어서 회사랑 반반',
-  '기술직: 쓸데없는 기술 우대',
-  '💘 여자친구: 이쁘면 즉시 합격',
-  '⚖️ 여자친구 자격: 그뚠이 연애법 전 7장 33조',
-  '잘되면 임원 · 안되면 1350',
 ] as const;
 
 export interface LoveLawArticle {

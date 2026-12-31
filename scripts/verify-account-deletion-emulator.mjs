@@ -537,13 +537,11 @@ try {
     await db.collection(LOCKS).doc(user.uid).delete();
   });
 
-  await group('desktop sign-in and market/memo server writes read the deletion lock inside their commit (source check)', async () => {
+  await group('desktop sign-in and memo server writes read the deletion lock inside their commit (source check)', async () => {
     const { readFile } = await import('node:fs/promises');
     const desktop = await readFile(path.join(root, 'functions/src/habitDesktopAuth.ts'), 'utf8');
     assert.equal((desktop.match(/await refuseDuringDeletion\(transaction,/g) ?? []).length, 3, 'grant, code exchange and workspace session transactions');
     assert.equal((desktop.match(/await refuseDeletingAccount\([^)]*\{ geuttun: true \}\)/g) ?? []).length, 3, 'entry check and both token mints');
-    const market = await readFile(path.join(root, 'functions/src/marketAccount.ts'), 'utf8');
-    assert.match(market, /runTransaction\(async tx => \{\s*if \(\(await tx\.get\(db\.collection\('accountDeletionLocks'\)/, 'market connect commit');
     const memo = await readFile(path.join(root, 'functions/src/memoReminders.ts'), 'utf8');
     assert.equal((memo.match(/tx\.get\(db\.doc\(`accountDeletionLocks\//g) ?? []).length, 2, 'reminder save and delivery commits');
   });

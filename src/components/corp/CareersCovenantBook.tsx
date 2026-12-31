@@ -2,7 +2,10 @@
 
 import { useEffect, useState, type CSSProperties } from 'react';
 import styles from './CareersGddooniBoard.module.css';
-import type { JobCovenant } from './careersGddooni';
+import Image from 'next/image';
+import { PLEDGES, type GddooniJobId, type JobCovenant } from './careersGddooni';
+import { art, editions } from './careersFate';
+import pledgeStyles from './CareersFate.module.css';
 
 type Style = CSSProperties & Record<`--${string}`, string | number>;
 
@@ -128,5 +131,65 @@ export default function CareersCovenantBook({
         )}
       </div>
     </section>
+  );
+}
+
+export function PledgeChecklist({ onReadyChange }: { onReadyChange?: (ready: boolean) => void }) {
+  const [checked, setChecked] = useState<boolean[]>(() => PLEDGES.map(() => false));
+  const count = checked.filter(Boolean).length;
+  const ready = count === PLEDGES.length;
+  const percent = Math.round((count / PLEDGES.length) * 100);
+  useEffect(() => {
+    onReadyChange?.(ready);
+  }, [ready, onReadyChange]);
+  return (
+    <div className={styles.pledge} data-ready={ready || undefined}>
+      <div className={styles.pledgeHead}>
+        <p>지원 전 마지막 관문</p>
+        <h2>각오 체크리스트</h2>
+        <div className={styles.meter} aria-label={`각오 지수 ${percent}%`}>
+          <span style={{ '--p': `${percent}%` } as Style} />
+          <b>각오 지수 {percent}%</b>
+        </div>
+      </div>
+      <ul className={styles.pledgeList}>
+        {PLEDGES.map((line, i) => (
+          <li key={line}>
+            <label>
+              <input
+                type="checkbox"
+                checked={checked[i]}
+                onChange={() => setChecked((list) => list.map((value, index) => (index === i ? !value : value)))}
+              />
+              <span>{line}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className={styles.pledgeActions}>
+        {ready ? <span className={styles.pledgeStamp}>각오 완료</span> : null}
+        <button type="button" className={styles.realLink} onClick={() => setChecked(PLEDGES.map(() => true))} disabled={ready}>
+          {ready ? '각오 지수 100%! 이제 지원서만 남았어요' : `각오 ${PLEDGES.length - count}개 남음 · 한 번에 다 체크하기`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function BossPledge({ job }: { job: GddooniJobId }) {
+  const [marks, setMarks] = useState([false, false]);
+  const signed = marks.every(Boolean);
+  return (
+    <fieldset className={pledgeStyles.pledge}>
+      <legend>그뚠이 사장 각서 · 선택</legend>
+      <p>사장에게 지킬 각오가 있는지 확인해 주세요. 도장 없이도 지원할 수 있어요.</p>
+      {editions[job].promises.map((promise, i) => (
+        <label key={promise}>
+          <input type="checkbox" checked={marks[i]} onChange={() => setMarks(values => values.map((v, j) => i === j ? !v : v))} />
+          {promise}
+        </label>
+      ))}
+      <div role="status">{signed && <span><Image src={art('seal')} unoptimized width={40} height={40} alt="" /> 도장 쾅! 그뚠 사장, 약속 접수</span>}</div>
+    </fieldset>
   );
 }

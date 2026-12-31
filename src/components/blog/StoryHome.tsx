@@ -1,5 +1,6 @@
 'use client';
 
+import { usePhotoAccess } from '@/hooks/usePhotoAccess';
 import Link from 'next/link';
 import { ArrowUpRight, BookOpen, Play, Shuffle } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
@@ -279,11 +280,15 @@ function VideoWidget() {
 }
 
 function ToolsWidget() {
+  const { allowed } = usePhotoAccess();
+  const tools = STORY_TOOLS.map(tool => tool.path === '/admin/photos' && !allowed
+    ? { label: '그뚠이 그림 모음', path: '/blog/characters#emoticons', icon: 'images', description: '표정별 이모티콘을 둘러보세요.' }
+    : tool);
   return (
     <article className={`${styles.widget} ${styles.wTools}`} style={{ '--w': 5 } as StoryStyle}>
       <header className={styles.wHead}><h3>작업실 도구</h3></header>
       <ul className={styles.tools}>
-        {STORY_TOOLS.map((tool) => (
+        {tools.map((tool) => (
           <li key={tool.path}>
             <Link href={tool.path} prefetch={false}>
               <i className={`fa-solid fa-${tool.icon}`} aria-hidden="true" />

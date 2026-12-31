@@ -40,29 +40,43 @@ export const PARTNER_SUBJECTS = {
   sponsorship: '[제휴-후원]',
 } satisfies Record<PartnershipChapterId, string>;
 
-export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: InquiryProduct, extra?: string) {
+export type PartnerTopic = PartnershipChapterId | 'unsure';
+export type Proposal = { line: string; budget: string; schedule: string };
+
+/** 게시판의 기존 다섯 줄 양식과 한 줄 티켓이 같은 수신처·제품 문맥을 공유한다. */
+export function getPartnerInquiry(partner: PartnerWanted | undefined, product?: InquiryProduct, extra?: string | Proposal) {
+  const ticket = typeof extra === 'object' ? extra : undefined;
   const prefix = partner ? PARTNER_SUBJECTS[partner.id] : '[제휴-기타]';
-  const subject = product
-    ? `${prefix} ${product.name} 문의`
-    : partner ? `${prefix} ${partner.wanted} 보고 연락드립니다`
-      : `${prefix} 유형은 몰라도 같이 해보고 싶어요`;
+  const title = product ? `${product.name} 문의`
+    : ticket ? (partner ? `${SITE_MODE_NAMES.corp} ${partner.label} 문의` : '협업 방법을 상의하고 싶어요')
+      : partner ? `${partner.wanted} 보고 연락드립니다` : '유형은 몰라도 같이 해보고 싶어요';
+  const subject = `${prefix} ${title}`;
   const body = [
     partner ? `안녕하세요. ${SITE_MODE_NAMES.corp} 제휴 게시판을 보고 연락드립니다.`
       : '안녕하세요. 아직 제휴의 이름은 못 정했지만 함께 풀고 싶은 문제가 있어 연락드립니다.',
     '',
     `관심 있는 제휴: ${partner?.label ?? '아직 못 정함'}`,
     ...(product ? [`관심 제품·서비스: ${product.name}`, `제품 ID: ${product.id}`] : []),
-    ...(extra ? [extra] : []),
-    '',
-    '1. 저희는 누구인가요?',
-    '2. 함께 해결하고 싶은 문제는 무엇인가요?',
-    '3. 기대하는 결과는 무엇인가요?',
-    '4. 희망 기간과 예산 범위는 어떻게 되나요?',
-    '5. 저희가 제공할 수 있는 자원은 무엇인가요?',
-    '',
-    '담당자 이름 / 연락처:',
+    ...(ticket ? [
+      '',
+      `한 줄 제안: ${ticket.line.trim().replace(/\s+/g, ' ') || '(함께하고 싶은 일을 적어 주세요)'}`,
+      ...(ticket.budget.trim() ? [`예산: ${ticket.budget.trim()}`] : []),
+      ...(ticket.schedule.trim() ? [`일정: ${ticket.schedule.trim()}`] : []),
+    ] : [
+      ...(typeof extra === 'string' && extra ? [extra] : []),
+      '',
+      '1. 저희는 누구인가요?',
+      '2. 함께 해결하고 싶은 문제는 무엇인가요?',
+      '3. 기대하는 결과는 무엇인가요?',
+      '4. 희망 기간과 예산 범위는 어떻게 되나요?',
+      '5. 저희가 제공할 수 있는 자원은 무엇인가요?',
+      '',
+      '담당자 이름 / 연락처:',
+    ]),
   ].join('\n');
   return {
+    subject,
+    body,
     href: `mailto:${PARTNER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
     text: `${subject}\n\n${body}`,
   };

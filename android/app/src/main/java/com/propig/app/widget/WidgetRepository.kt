@@ -47,46 +47,25 @@ object WidgetRepository {
             val today = WidgetLogic.today(now)
             // 그뚠 데이터만 지우기 on another device: the cached copies predate it and must not keep showing the deleted data.
             // The check and the reads go out together (readTogether).
-            val reads = readTogether(app, store, source, uid, wanted.filter { it in READ_TOGETHER }, today)
+            val reads = readTogether(app, store, source, uid, wanted.toList(), today)
             for (scope in wanted) {
                 try {
-                    when (scope) {
-                        in READ_TOGETHER -> {
-                            val read = reads.getValue(scope).getOrThrow()
-                            val previous = store.entry(scope, uid)
-                            // Stored only under the same account, sign-in and reset generation the read started with,
-                            // and only when no later read of the scope is stored (WidgetStore.putRead).
-                            when (store.putRead(scope, read, session)) {
-                                WidgetStore.ReadStore.STORED ->
-                                    // A push echoing this device's own tap brings the same data: no redraw, no flicker.
-                                    if (previous?.payload?.toString() != read.payload?.toString() || previous?.offline != read.offline ||
-                                        previous.error != read.error) changed += scope
-                                // A newer read or a reset since: their result stands (a reset redraws everything).
-                                WidgetStore.ReadStore.SUPERSEDED -> Unit
-                                // The device cache may still hold the deleted data: shown as 오프라인, read again later.
-                                WidgetStore.ReadStore.CACHED_AFTER_RESET -> {
-                                    retry = true
-                                    store.markFailure(scope, uid, session, offline = true, error = null)
-                                    changed += scope
-                                }
-                            }
-                        }
-                        // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
-                        "market" -> {
-                            // Numbered when it starts: of two reads that disagree at one revision, the later one wins.
-                            val ticket = store.nextMarketTicket()
-                            val read = source.marketWatchlist(uid)
-                            val before = store.entry(scope, uid)?.toJson()?.toString()
-                            var conflict = false
-                            // A device-cache answer only shows 오프라인 (and fills an empty widget); see reconcile.
-                            val stored = store.updateMarket(uid, session, now, read.fromCache) { previous ->
-                                conflict = MarketLogic.readConflicts(previous, read.value, read.fromCache)
-                                MarketLogic.reconcile(previous, read.value, read.fromCache, ticket)
-                            }
-                            if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
-                            // An older client's selection made two server answers disagree, applied or not: ask the
-                            // server once more now. A re-read that agrees with the stored list schedules nothing.
-                            if (stored && conflict) WidgetGraph.marketRecheck(app)
+                    val read = reads.getValue(scope).getOrThrow()
+                    val previous = store.entry(scope, uid)
+                    // Stored only under the same account, sign-in and reset generation the read started with,
+                    // and only when no later read of the scope is stored (WidgetStore.putRead).
+                    when (store.putRead(scope, read, session)) {
+                        WidgetStore.ReadStore.STORED ->
+                            // A push echoing this device's own tap brings the same data: no redraw, no flicker.
+                            if (previous?.payload?.toString() != read.payload?.toString() || previous?.offline != read.offline ||
+                                previous.error != read.error) changed += scope
+                        // A newer read or a reset since: their result stands (a reset redraws everything).
+                        WidgetStore.ReadStore.SUPERSEDED -> Unit
+                        // The device cache may still hold the deleted data: shown as 오프라인, read again later.
+                        WidgetStore.ReadStore.CACHED_AFTER_RESET -> {
+                            retry = true
+                            store.markFailure(scope, uid, session, offline = true, error = null)
+                            changed += scope
                         }
                     }
                 } catch (error: CancellationException) {
@@ -105,9 +84,6 @@ object WidgetRepository {
         WidgetUpdater.update(app, WidgetKind.affectedBy(redraw))
         return retry
     }
-
-    /** The scopes [refresh] reads together with the 그뚠 reset check (the market list keeps its own numbered read). */
-    private val READ_TOGETHER = setOf("todo", "habit", "memo", "weather")
 
     /**
      * Reads [scopes] while the 그뚠 reset generation is read ([checkReset]): one round trip for all of them instead of the
@@ -222,16 +198,6 @@ object WidgetRepository {
 
     fun weatherState(context: Context): WidgetState<Weather> =
         state(context, "weather") { uid, _ -> WidgetStore(context).weather(uid) ?: Weather("", "", emptyList()) }
-
-    /** 관심 종목: the stored snapshot through this widget's settings. No quote is requested here. */
-    fun marketState(context: Context, appWidgetId: Int): WidgetState<MarketView> {
-        val store = WidgetStore(context)
-        val config = store.config(appWidgetId)
-        return state(context, "market") { uid, entry ->
-            val snapshot = store.marketSnapshot(uid) ?: MarketSnapshot(emptyList(), emptyList(), false)
-            MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock(), entry.offline)
-        }
-    }
 
     // ---- writing -------------------------------------------------------------------------------------------
 

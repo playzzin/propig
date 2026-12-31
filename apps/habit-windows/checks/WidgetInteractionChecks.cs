@@ -24,7 +24,7 @@ internal static class WidgetInteractionChecks
         try
         {
             File.WriteAllText(Path.Combine(profile.FullName, "widget.json"), """
-                { "GuestWidgets": ["clock", "system", "market"], "DesktopWidgets": {
+                { "GuestWidgets": ["clock", "system", "geuttun-xl"], "DesktopWidgets": {
                   "Clock": { "Width": 410, "Height": 300, "ScalePercent": 85,
                     "Window": { "AlwaysOnTop": true, "OpacityPercent": 85 } },
                   "System": { "Width": 350, "Height": 300, "Window": { "LockPosition": true } }
@@ -358,7 +358,7 @@ internal static class WidgetInteractionChecks
 
         var manager = app.MainWindow;
         var system = Widget(app, "system");
-        var market = Widget(app, "market");
+        var deck = Widget(app, "geuttun-xl");
         await Idle(app);
         Check(saved.Window is { ClickThrough: false, DimOnHover: false, AlwaysOnTop: true, OpacityPercent: 85 } &&
             saved.ScalePercent == 85 && PassesClicks(clock) == false && Alpha(clock) == 217 && system.IsLayoutLocked,
@@ -370,7 +370,7 @@ internal static class WidgetInteractionChecks
 
         await EnableOptions("clock");
         await EnableOptions("system");
-        await EnableOptions("market");
+        await EnableOptions("geuttun-xl");
         var bounds = ProPigWindow.WidgetScreenBounds(clock);
         using var behind = new HwndSource(new("Mouse target fixture")
         {
@@ -416,8 +416,8 @@ internal static class WidgetInteractionChecks
         controller.ActivatePanel("main");
         await Idle(app);
         Click(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 편집")));
-        Check(clock.IsEditingLayout && system.IsEditingLayout && market.IsEditingLayout && !PassesClicks(clock) &&
-            !PassesClicks(system) && !PassesClicks(market) && GetAncestor(NativeHit(client), 2) == Handle(clock),
+        Check(clock.IsEditingLayout && system.IsEditingLayout && deck.IsEditingLayout && !PassesClicks(clock) &&
+            !PassesClicks(system) && !PassesClicks(deck) && GetAncestor(NativeHit(client), 2) == Handle(clock),
             "Management edit must recover native pointer input even if all widgets pass clicks through.");
         var original = clock.WidgetBounds;
         var receiver = FindWindowEx(-3, 0, null, "ProPig.WidgetVisibilityHotkey");
@@ -429,13 +429,13 @@ internal static class WidgetInteractionChecks
             Check(GetCapture() == clockHandle, "The fixture must hold a native widget capture while moving the draft.");
             clock.Left += 25;
             SendMessage(receiver, 0x0312, 1, 0);
-            Check(clock.IsVisible && system.IsVisible && market.IsVisible && clock.IsEditingLayout && GetCapture() == clockHandle,
+            Check(clock.IsVisible && system.IsVisible && deck.IsVisible && clock.IsEditingLayout && GetCapture() == clockHandle,
                 "The group shortcut must leave the edited windows and drag capture in place.");
             Check(!controller.GroupVisibilityAction().Enabled, "The corresponding tray action must be disabled during editing.");
         }
         finally { ReleaseCapture(); }
         manager.Close();
-        Check(clock.WidgetBounds == original && !clock.IsEditingLayout && PassesClicks(clock) && PassesClicks(system) && PassesClicks(market),
+        Check(clock.WidgetBounds == original && !clock.IsEditingLayout && PassesClicks(clock) && PassesClicks(system) && PassesClicks(deck),
             "Closing the manager must cancel the draft and restore every click-through preference.");
 
         controller.ActivatePanel("main");
@@ -443,7 +443,7 @@ internal static class WidgetInteractionChecks
         await Idle(app);
         var ownedSettings = Settings(app);
         Check(ReferenceEquals(ownedSettings.Owner, clock), "The group visibility fixture must include settings owned by a widget.");
-        market.Hide();
+        deck.Hide();
         clock.SetWidgetCollapsed(true);
         system.WindowState = WindowState.Minimized;
         await Idle(app);
@@ -458,20 +458,20 @@ internal static class WidgetInteractionChecks
         Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
             !controller.GroupVisibilityAction().Label.Contains("사용 중"), "The default shortcut must register and appear in the tray label.");
         SendMessage(receiver, 0x0312, 1, 0);
-        Check(!clock.IsVisible && !system.IsVisible && !market.IsVisible && manager.IsVisible && login.IsVisible && ownedSettings.IsVisible && !tracker.IsSampling,
+        Check(!clock.IsVisible && !system.IsVisible && !deck.IsVisible && manager.IsVisible && login.IsVisible && ownedSettings.IsVisible && !tracker.IsSampling,
             "The hotkey must hide only visible desktop widgets, stop cursor sampling and leave main and settings windows visible.");
         SendMessage(receiver, 0x0312, 1, 0);
         Check(clock.IsVisible && clock.IsWidgetCollapsed && clock.WidgetBounds == storedBounds && PassesClicks(clock) &&
-            system.IsVisible && system.WindowState == WindowState.Minimized && system.IsLayoutLocked && !market.IsVisible && GetFocus() == foreground,
-            $"Restoring the group must preserve masking, position, fold, minimize, lock and focus. Clock {clock.IsVisible}/{clock.IsWidgetCollapsed}/{clock.WidgetBounds == storedBounds}/{PassesClicks(clock)}, system {system.IsVisible}/{system.WindowState}/{system.IsLayoutLocked}, market {market.IsVisible}, focus {GetFocus() == foreground}.");
+            system.IsVisible && system.WindowState == WindowState.Minimized && system.IsLayoutLocked && !deck.IsVisible && GetFocus() == foreground,
+            $"Restoring the group must preserve masking, position, fold, minimize, lock and focus. Clock {clock.IsVisible}/{clock.IsWidgetCollapsed}/{clock.WidgetBounds == storedBounds}/{PassesClicks(clock)}, system {system.IsVisible}/{system.WindowState}/{system.IsLayoutLocked}, deck {deck.IsVisible}, focus {GetFocus() == foreground}.");
 
         controller.ToggleWidgetVisibility();
         system.RequestClose();
         await Idle(app);
         controller.EditWidgetsFromTray();
         await Idle(app);
-        Check(clock.IsVisible && clock.IsEditingLayout && !PassesClicks(clock) && !app.Windows.OfType<Window>().Contains(system) && !market.IsVisible,
-            $"Editing from a hidden group must recover only its remaining windows. Clock {clock.IsVisible}/{clock.IsEditingLayout}/{PassesClicks(clock)}, system in session {app.Windows.OfType<Window>().Contains(system)}, market {market.IsVisible}.");
+        Check(clock.IsVisible && clock.IsEditingLayout && !PassesClicks(clock) && !app.Windows.OfType<Window>().Contains(system) && !deck.IsVisible,
+            $"Editing from a hidden group must recover only its remaining windows. Clock {clock.IsVisible}/{clock.IsEditingLayout}/{PassesClicks(clock)}, system in session {app.Windows.OfType<Window>().Contains(system)}, deck {deck.IsVisible}.");
         Click(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 완료")));
         Check(!clock.IsEditingLayout && PassesClicks(clock), "Committing edit must restore click-through.");
         saved = store.ReadOrUpdate().Placement("clock");

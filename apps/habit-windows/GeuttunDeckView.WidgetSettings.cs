@@ -259,7 +259,7 @@ internal sealed partial class GeuttunDeckView
 
     private static string WidgetIcon(string id) => id switch
     {
-        "clock" => "clock", "system" or "usage" or "market" => "chart", "todo-planner" => "note",
+        "clock" => "clock", "system" or "usage" => "chart", "todo-planner" => "note",
         "memo-workspace" or "sticky-notes" => "note", "bookmarks" => "star", _ => "grid"
     };
 

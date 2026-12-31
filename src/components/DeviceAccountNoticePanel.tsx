@@ -49,7 +49,7 @@ export default function DeviceAccountNoticePanel({ notices }: { notices: DeviceN
               <dl className={styles.scope}>
                 <dt>지우는 것</dt>
                 <dd>
-                  지우기 전의 메모 사본과 보내지 못한 메모·할 일 편집, 충돌·복구 사본, 메모 초안, 관심 종목 연결 키
+                  지우기 전의 메모 사본과 보내지 못한 메모·할 일 편집, 충돌·복구 사본, 메모 초안, 이전 버전의 관심 종목 연결 키
                   {notices.android ? ', 보내지 못한 위젯 작업' : ''}
                 </dd>
                 <dt>남는 것</dt>
@@ -67,7 +67,7 @@ export default function DeviceAccountNoticePanel({ notices }: { notices: DeviceN
               <dl className={styles.scope}>
                 <dt>지우는 것</dt>
                 <dd>
-                  이 계정의 메모·할 일·습관 사본과 초안, 보내지 못한 편집, 화면 설정, 관심 종목 연결 정보
+                  이 계정의 메모·할 일·습관 사본과 초안, 보내지 못한 편집, 화면 설정, 이전 버전의 관심 종목 연결 정보
                   {notices.android ? ', 홈 화면 위젯 캐시, 보내지 못한 위젯 작업, 기기 ID, 푸시 등록' : ''}
                 </dd>
                 <dt>남는 것</dt>

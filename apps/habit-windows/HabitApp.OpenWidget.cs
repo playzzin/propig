@@ -89,7 +89,6 @@ internal sealed partial class HabitApp
     private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
         MemoWindowTarget? memo = null)
     {
-        var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
         if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !catalog.CanOpen(entry, uid)) return;
@@ -144,7 +143,7 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        if (!market && memo == null && catalog.HasRecords) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
+        if (memo == null && catalog.HasRecords) window.AddWidgetAction("앱 열기", ShowDashboard, "\uE80F");
         else if (surface == DesktopSurface.QuickLauncher)
             window.AddWidgetAction("그뚠뎃 열기", () => ActivatePanel("geuttun-xl"), "\uE80F");
         var body = new ContentControl
@@ -155,12 +154,11 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (market) window.AddWidgetAction("현재 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
         {
             window.AddWidgetAction("그뚠 런처 열기", () => OpenMenuWidget(WidgetEntry.QuickLauncher), "\uE8FD");
         }
-        else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
+        else if (uid != null && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
@@ -377,14 +375,6 @@ internal sealed partial class HabitApp
                 renderer = calculator;
                 body.Content = calculator;
                 window.ApplyNativePresentation = calculator.ApplyPresentation;
-            }
-            else if (market)
-            {
-                var native = new MarketWidget(firebase.DataDirectory,
-                    () => new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace));
-                renderer = native;
-                body.Content = native;
-                window.ApplyNativePresentation = native.ApplyPresentation;
             }
             else
             {

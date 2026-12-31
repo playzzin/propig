@@ -14,9 +14,9 @@ for(const [name,source] of callbacks) for(const failure of [false,true]) {
  const events=[];let closed=false;
  const operation=async()=>{if(failure)throw new Error('fixture denied');};
  const orders=[];
- // Store order race: this render shows [fixture, other] while the registry has since received [fixture, market, other]
+ // Store order race: this render shows [fixture, other] while the registry has since received [fixture, todo, other]
  // (a registration hidden on 그뚠웹, or one added on another device). Moving must name only the two shown IDs and let
- // the registry swap them in its latest list; a whole array built from this render would drop 'market'.
+ // the registry swap them in its latest list; a whole array built from this render would drop 'todo'.
  const appRegistry={isInstalled:()=>false,toggleApp:operation,installApp:operation,
   reorderApps:async ids=>{orders.push(['reorder',...ids]);await operation();},
   swapApps:async (a,b)=>{orders.push(['swap',a,b]);await operation();return true;}};

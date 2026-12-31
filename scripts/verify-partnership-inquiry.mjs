@@ -68,7 +68,8 @@ async function verifyProductContext(page, inquiryPath, productName) {
   // Wait for the interactive board before Playwright touches the server-rendered inputs.
   await page.locator('[data-partnership-hub][aria-busy="false"]').waitFor();
   const contact = page.locator('[data-partnership-hub][aria-busy="false"] #partnership-brief:visible')
-    .getByRole('link', { name: `${productName} 문의`, exact: true });
+    .getByRole('link', { name: '바로 이메일', exact: true });
+  await page.locator('[data-partnership-hub][aria-busy=false] [data-ticket-product]:visible').filter({ hasText: productName }).waitFor();
   const mail = await readSupportMail(contact);
   const category = inquiryPath.includes('/sponsorship') ? '후원' : '사업';
   assert.equal(mail.get('subject'), `[제휴-${category}] ${productName} 문의`);
@@ -116,6 +117,99 @@ async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
   return routes;
 }
 
+async function verifyTicket(page, productId) {
+  const ticket = page.locator('[data-partnership-hub][aria-busy=false] #partnership-brief:visible');
+  const button = (name) => ticket.getByRole('button', { name, exact: true });
+  const field = ticket.locator('#proposal-line');
+  const pick = async (id) => {
+    const type = ticket.locator(`[data-ticket-type="${id}"]`);
+    await type.press('Enter');
+    await ticket.and(page.locator(`[data-topic="${id}"]`)).waitFor();
+    assert.equal(await type.getAttribute('aria-pressed'), 'true');
+    assert.equal(new URL(page.url()).searchParams.get('product'), productId);
+  };
+  const crops = await ticket.locator('[data-ticket-type] img').evaluateAll(async images => {
+    await Promise.all(images.map(image => image.decode()));
+    return images.map(image => {
+      const icon = image.parentElement.getBoundingClientRect();
+      const sheet = image.getBoundingClientRect();
+      if (Math.abs(sheet.width / icon.width - 3) > .01 || Math.abs(sheet.height / icon.height - 3) > .01) return -1;
+      return Math.round((icon.left - sheet.left) / icon.width) + Math.round((icon.top - sheet.top) / icon.height) * 3;
+    });
+  });
+  assert.deepEqual(crops, [0, 1, 2, 3, 4]);
+  const examples = new Set();
+  const line = '공동 기획 A&B + 20% 할인 #1? 방식을 제안합니다.';
+  for (const [id, subject] of Object.entries({
+    business: '사업', advertising: '광고', investment: '투자', sponsorship: '후원', unsure: '기타',
+  })) {
+    await pick(id);
+    assert.equal(await ticket.locator('#ticket-offer dt').count(), 4);
+    assert.equal(await ticket.locator('#ticket-offer li').count(), 3);
+    await button('한 줄 제안 쓰기').press('Enter');
+    await field.waitFor();
+    await button('요약 확인').click();
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.ok(await field.evaluate(el => el === document.activeElement));
+    await button('예시 넣기').click();
+    examples.add(await field.inputValue());
+    if (id === 'business') {
+      await field.fill(line);
+      await button('예시 넣기').click();
+      await button('취소').click();
+      await ticket.locator('#proposal-budget').fill('약 30만 원');
+      await ticket.locator('#proposal-schedule').fill('다음 달');
+    }
+    await button('요약 확인').click();
+    const link = ticket.locator('[data-ticket-mail]');
+    await link.waitFor();
+    const mail = await readSupportMail(link);
+    const body = mail.get('body');
+    assert.ok(mail.get('subject').startsWith(`[제휴-${subject}]`));
+    assert.ok(body.includes(`제품 ID: ${productId}`));
+    assert.ok(body.includes('한 줄 제안: '));
+    assert.equal(body.includes('예산: 약 30만 원'), id === 'business');
+    assert.equal(body.includes('일정: 다음 달'), id === 'business');
+    assert.equal(body.includes(line), id === 'business');
+    assert.equal(await link.getAttribute('href'), await ticket.locator('[data-direct-mail]').getAttribute('href'));
+    await ticket.getByText('메일 앱에서 직접 보내야 전달돼요.', { exact: true }).waitFor();
+    if (id === 'business') {
+      // This ephemeral test page never opens a mail app or writes the system clipboard.
+      await page.evaluate(() => {
+        document.querySelector('[data-ticket-mail]').addEventListener('click', e => e.preventDefault());
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async value => { window.ticketCopy = value; },
+        } });
+      });
+      await link.click();
+      await ticket.getByText(/^아직 발송되지 않았어요/).waitFor();
+      await button('주소 복사').click();
+      assert.equal(await page.evaluate(() => window.ticketCopy), 'playzzin@gmail.com');
+      await button('문의 내용 복사').click();
+      assert.equal(await page.evaluate(() => window.ticketCopy), mail.get('subject') + '\n\n' + body);
+      await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('denied'); }; });
+      await button('문의 내용 복사').click();
+      const manual = ticket.getByLabel('직접 복사할 내용');
+      await manual.waitFor();
+      assert.ok((await manual.inputValue()).includes(line));
+    }
+    await button('수정').click();
+    assert.equal(await field.inputValue(), id === 'business' ? line : [...examples].at(-1));
+    await button('이전').click();
+  }
+  assert.equal(examples.size, 5);
+  await pick('business');
+  await button('한 줄 제안 쓰기').click();
+  assert.equal(await field.inputValue(), line);
+  await button('이전').click();
+  await button('텍스트 보기').click();
+  assert.equal(await ticket.locator('img:visible').count(), 0);
+  await button('그림 보기').click();
+  assert.ok(await button('움직임 줄임').isDisabled());
+  assert.equal(await ticket.evaluate(el => el.scrollWidth - el.clientWidth), 0);
+  return examples.size;
+}
+
 async function verifyViewport(browser, viewport) {
   const mobile = viewport.width === 390;
   const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce' });
@@ -130,6 +224,7 @@ async function verifyViewport(browser, viewport) {
 
   const productId = 'partner-onboarding';
   const contact = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
+  const ticketTypes = await verifyTicket(page, productId);
   assert.equal(await page.getByRole('link', { name: '제휴 구함 게시판으로 건너뛰기' }).getAttribute('href'), '#partnership-board');
   assert.equal(await page.locator('#partnership-inquiry').count(), 0);
   // While React replaces the server fallback, only the interactive board owns the controls.
@@ -251,7 +346,7 @@ async function verifyViewport(browser, viewport) {
   const productRoutes = await verifyCatalogRoutes(catalogPage, page, mobile);
   assert.deepEqual(errors, [], `Browser errors: ${errors.join('\n')}`);
   await context.close();
-  return { viewport, productRoutes, productContext: true, posterBoard: true, overflow: false };
+  return { viewport, ticketTypes, productRoutes, productContext: true, posterBoard: true, overflow: false };
 }
 
 const response = await fetch(new URL(partnershipPath, baseUrl), { signal: AbortSignal.timeout(10_000) });

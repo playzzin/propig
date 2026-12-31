@@ -36,12 +36,6 @@ data class WidgetPalette(
     val warning: ColorProvider,
     /** 반영 중 (statusPending, 파랑): 휴대폰에서 바꾼 값이 아직 서버에 저장되지 않음(저장 대기). */
     val pending: ColorProvider,
-    /**
-     * 관심 종목 rise and fall: the Korean convention, red (danger) up and blue (info) down. Both are AA text pairs
-     * on the surface in `npm run verify:tokens`, and the widget always adds ▲/▼ so colour is never the only cue.
-     */
-    val up: ColorProvider,
-    val down: ColorProvider,
     /** Raw day/night pairs for RemoteViews that Glance does not draw (the clock). */
     val textPair: Pair<Int, Int>,
 )
@@ -84,8 +78,6 @@ object WidgetPalettes {
             danger = pair({ it.statusError }),
             warning = pair({ it.statusAttention }),
             pending = pair({ it.statusPending }),
-            up = pair({ it.danger }),
-            down = pair({ it.info }),
             textPair = day.text to night.text,
         )
     }
@@ -105,8 +97,6 @@ object WidgetPalettes {
             danger = pair(R.color.geuttun_paper_status_error, R.color.geuttun_neon_glass_status_error),
             warning = pair(R.color.geuttun_paper_status_attention, R.color.geuttun_neon_glass_status_attention),
             pending = pair(R.color.geuttun_paper_status_pending, R.color.geuttun_neon_glass_status_pending),
-            up = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
-            down = pair(R.color.geuttun_paper_info, R.color.geuttun_neon_glass_info),
             textPair = context.getColor(android.R.color.system_neutral1_900) to context.getColor(android.R.color.system_neutral1_50),
         )
     }

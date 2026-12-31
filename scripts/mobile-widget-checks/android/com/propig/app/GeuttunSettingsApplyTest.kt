@@ -31,7 +31,6 @@ import com.propig.app.widget.DeviceSettings
 import com.propig.app.widget.Fetched
 import com.propig.app.widget.FirestoreSettingsBackend
 import com.propig.app.widget.HabitDay
-import com.propig.app.widget.MarketList
 import com.propig.app.widget.MemoNote
 import com.propig.app.widget.SettingsBackend
 import com.propig.app.widget.StartResult
@@ -393,7 +392,6 @@ class GeuttunSettingsApplyTest {
         override suspend fun habits(uid: String, date: String): Fetched<HabitDay> = offline()
         override suspend fun memos(uid: String): Fetched<List<MemoNote>> = offline()
         override suspend fun weather(uid: String, now: Long): Fetched<Weather> = offline()
-        override suspend fun marketWatchlist(uid: String): Fetched<MarketList> = offline()
         override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) = offline()
         override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) = offline()
         override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) = offline()

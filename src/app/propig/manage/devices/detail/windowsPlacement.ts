@@ -47,7 +47,7 @@ const LAUNCHER_MINIMUM = { width: LAUNCHER_BASE.width / 2, height: LAUNCHER_BASE
 /** WidgetEntry.All with PcWidgetWindows.Panels, including IDs in older request histories. */
 export const WINDOWS_WIDGET_IDS: readonly string[] = [
   'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily', LAUNCHER_ID,
-  'system', 'clock', 'usage', 'geuttun-xl', 'market',
+  'system', 'clock', 'usage', 'geuttun-xl',
   'calculator', 'bookmarks', 'dashboard', 'store', 'guide',
 ];
 
