@@ -70,7 +70,16 @@ const stubs = {
 
 const bundled = await build({
   stdin: {
-    contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {HabitTrackerApp} from './src/components/habits/HabitTrackerApp';const view=location.pathname.endsWith('/manage')?'manage':location.pathname.endsWith('/manual')?'manual':'daily';createRoot(document.getElementById('root')).render(<HabitTrackerApp initialView={view}/>);`,
+    contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { HabitTrackerApp } from './src/components/habits/HabitTrackerApp';
+      const view = location.pathname.split('/').pop();
+      const embedded = new URLSearchParams(location.search).has('embedded');
+      createRoot(document.getElementById('root')).render(
+        <HabitTrackerApp initialView={view === 'habit-tracker' ? 'daily' : view} onViewChange={embedded ? () => {} : undefined} />
+      );
+    `,
     resolveDir: root,
     loader: 'tsx',
   },
@@ -126,6 +135,9 @@ async function isolatedPage(width, seed, reducedMotion = 'reduce') {
       return route.abort();
     }
     const pathname = new URL(route.request().url()).pathname;
+    if (/^\/images\/corp\/story\/emoticons\/(thumb\/)?[a-z]+\.webp$/.test(pathname)) {
+      return route.fulfill({ contentType: 'image/webp', path: path.join(root, 'public', pathname) });
+    }
     if (pathname === '/bundle.js') return route.fulfill({ contentType: 'text/javascript', body: Buffer.from(bundled.outputFiles[0].contents) });
     if (pathname === '/favicon.ico') return route.fulfill({ status: 204 });
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: themedHtml });
@@ -141,6 +153,7 @@ async function assertNoPresets(page) {
 }
 
 async function captureAndAssertWidth(page, name) {
+  await page.locator('img').evaluateAll((images) => Promise.all(images.map((img) => img.decode())));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${name}: document horizontal overflow`);
   await page.screenshot({ path: path.join(artifacts, `${name}.png`), fullPage: true });
 }
@@ -178,6 +191,7 @@ try {
     const datePicker = page.getByLabel('기록 날짜', { exact: true });
     await datePicker.waitFor();
     const currentDate = await datePicker.inputValue();
+    await captureAndAssertWidth(page, `empty-daily-${width}`);
     await page.getByRole('button', { name: '이전 주', exact: true }).click();
     assert.equal(await datePicker.inputValue(), offsetDate(currentDate, -7));
     await page.getByRole('button', { name: '다음 주', exact: true }).click();
@@ -242,10 +256,12 @@ try {
     assert.equal(await celebration.count(), 0, 'completing a historical day does not celebrate today');
     await page.getByRole('button', { name: '오늘', exact: true }).click();
     assert.equal(await progress.getAttribute('aria-valuenow'), '0');
+    await page.locator('img[src$="/fighting.webp"]').waitFor();
     await dailyToggle.click();
     await waitForWrites(page, 5);
     await celebration.waitFor();
     assert.equal(await progress.getAttribute('aria-valuenow'), '100');
+    await page.locator('img[src$="/dance.webp"]').waitFor();
     const noticeBounds = await celebration.boundingBox();
     const composerBounds = await addSummary.boundingBox();
     assert.ok(noticeBounds.y + noticeBounds.height <= composerBounds.y, 'completion notice leaves the add button visible');
@@ -267,8 +283,13 @@ try {
     assert.equal(await page.getByRole('combobox', { name: '카테고리', exact: true, includeHidden: true }).isVisible(), false);
     await captureAndAssertWidth(page, `manage-${width}`);
     await page.getByRole('link', { name: '설명서', exact: true }).click();
+    await page.getByRole('navigation', { name: '설명서 목차' }).waitFor();
+    await captureAndAssertWidth(page, `manual-${width}`);
     await assertNoPresets(page);
-    results.push({ width, cases: ['keyboard-inline-add', 'default-check', 'automatic-category', 'check-uncheck', 'daily-weekly-layout', 'date-picker-and-navigation', 'today-completion-feedback', 'motion-preference', 'no-completion-replay', 'empty-manage-no-presets', 'manage-no-presets', 'manual-no-presets', 'no-document-overflow'] });
+    await page.getByRole('link', { name: '통계', exact: true }).first().click();
+    await page.getByRole('group', { name: '통계 보기 설정' }).waitFor();
+    await captureAndAssertWidth(page, `stats-${width}`);
+    results.push({ width, cases: ['keyboard-inline-add', 'default-check', 'automatic-category', 'check-uncheck', 'daily-weekly-layout', 'date-picker-and-navigation', 'today-completion-feedback', 'motion-preference', 'no-completion-replay', 'empty-manage-no-presets', 'manage-no-presets', 'manual-no-presets', 'stats-view', 'no-document-overflow'] });
     await context.close();
   }
 
@@ -333,6 +354,40 @@ try {
     }
     assert.deepEqual(await page.evaluate(() => window.__fixture.workspace.records), saved.records, 'habit edits preserve all records');
     results.push({ width, scenario: 'existing-workspace', cases: ['number-and-duration-loaded', 'daily-numeric-save', 'weekly-modal-save', 'history-preserved', 'habit-config-preserved', 'decimal-goal-name-edit', 'no-document-overflow'] });
+    await context.close();
+  }
+
+  for (const width of [1365, 768, 390, 320]) {
+    const { context, page } = await isolatedPage(width);
+    await page.goto(`${origin}/habit-tracker?scenario=guest`, { waitUntil: 'domcontentloaded' });
+    const sample = page.getByRole('group', { name: '습관 체크 체험' });
+    const buttons = sample.getByRole('button');
+    const tally = sample.getByRole('status');
+    await sample.waitFor();
+    await captureAndAssertWidth(page, `welcome-${width}`);
+    const firstPose = await page.getByRole('img').getAttribute('alt');
+    assert.ok(await page.locator('#content-area').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    assert.equal(await buttons.count(), 3);
+    await buttons.nth(0).focus();
+    await page.keyboard.press('Space');
+    assert.equal(await buttons.nth(0).getAttribute('aria-pressed'), 'true');
+    await buttons.nth(1).click();
+    await buttons.nth(2).click();
+    assert.equal(await tally.innerText(), '3 / 3');
+    assert.notEqual(await page.getByRole('img').getAttribute('alt'), firstPose);
+    await captureAndAssertWidth(page, `welcome-complete-${width}`);
+    await buttons.nth(0).click();
+    assert.equal(await tally.innerText(), '2 / 3');
+    await captureAndAssertWidth(page, `welcome-two-${width}`);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(await tally.innerText(), '0 / 3');
+    await page.getByRole('button', { name: 'Google 로그인' }).click();
+    assert.equal(await page.evaluate(() => window.__fixture.loginCalls), 1);
+    assert.equal(await page.evaluate(() => window.__fixture.reads.length + window.__fixture.writes.length), 0);
+    await page.goto(`${origin}/habit-tracker?scenario=guest&embedded`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Windows 앱에서 계정 연결을 확인해 주세요.').waitFor({ state: 'attached' });
+    assert.equal(await sample.count(), 0);
+    results.push({ width, scenario: 'welcome', cases: ['practice-check-and-undo', 'mascot', 'guest-isolation', 'login', 'embedded-menu'] });
     await context.close();
   }
 
