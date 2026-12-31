@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { GeuttunPace, GeuttunSticker, GeuttunWelcome } from '@/app/habit-tracker/_components/GeuttunHabit';
 import { DesktopHabitWriteContext } from '@/components/desktop/DesktopHabitWriteContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import styled, { css, keyframes } from 'styled-components';
@@ -22,6 +23,7 @@ import {
   Gauge,
   LogIn,
   ListPlus,
+  LockKeyhole,
   Download,
   Info,
   Minus,
@@ -3624,7 +3626,7 @@ const SimpleLogScroller = styled.div`
 const SimpleLogGrid = styled.div<{ $columns: number; $selectedColumn: number }>`
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(148px, 1.32fr) repeat(${(props) => props.$columns}, minmax(54px, 1fr));
+  grid-template-columns: minmax(var(--habit-name-width, 148px), 1.32fr) repeat(${(props) => props.$columns}, minmax(54px, 1fr));
   align-items: stretch;
   gap: 4px;
 
@@ -5746,6 +5748,226 @@ const ManualChecklist = styled.div`
 
   li::marker {
     color: var(--habit-green);
+  }
+`;
+
+const nightPalette = css`
+  --habit-panel: #141e38;
+  --habit-panel-strong: #1d2a49;
+  --habit-line: #344161;
+  --habit-line-strong: #7181a5;
+  --habit-text: #f5f6ff;
+  --habit-muted: #b6c3dd;
+  --habit-dim: #97a9cc;
+`;
+
+// The Windows menu embeds the same tracker with its own controls and palette.
+const WebPage = styled(Page)`
+  ${nightPalette}
+  --ink: #090e20;
+  --gold: #ffd84d;
+  --paper: #fffaf0;
+  --heading: var(--gold);
+  --surface-shadow: 3px 4px 0 var(--ink);
+  padding: clamp(16px, 2vw, 32px) clamp(14px, 2.4vw, 42px) 42px;
+  background: radial-gradient(circle, #26304b 1px, transparent 1.4px) 0 0 / 19px 19px, #0b1021;
+
+  body[data-propig-design='codeit'] && {
+    --heading: #15224a;
+    --habit-dim: #58627a;
+    --habit-line-strong: #798197;
+    background: radial-gradient(circle, #dbd8cc 1px, transparent 1.4px) 0 0 / 19px 19px, #f5f2e9;
+  }
+
+  ${Shell} { max-width: 1440px; gap: clamp(16px, 1.7vw, 24px); }
+  && ${HeaderBand} {
+    background: transparent;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    &[data-guest] { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'identity navigation status'; }
+    @container (max-width: 900px) {
+      &, &[data-guest] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'identity status' 'navigation sync'; }
+      &[data-guest] { grid-template-areas: 'identity status' 'navigation navigation'; }
+    }
+  }
+  ${Eyebrow} {
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    background: var(--gold);
+    color: var(--ink);
+    border: 2px solid var(--ink);
+    border-radius: 11px;
+    box-shadow: 2px 2px 0 var(--ink);
+    transform: rotate(-6deg);
+    svg { width: 60%; height: auto; stroke-width: 3; }
+  }
+  ${Title} {
+    font-size: clamp(19px, 2.2cqw, 28px);
+    font-weight: 950;
+    letter-spacing: -.045em;
+    border: 0;
+    padding: 0;
+  }
+  && ${ViewTabs} {
+    grid-column: navigation;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-width: 350px;
+    background: var(--habit-panel);
+    border-radius: 14px;
+    height: 50px;
+    padding: 4px;
+    @container (max-width: 900px) { min-width: 0; }
+  }
+  ${ViewTab} {
+    border-radius: 10px;
+    padding: 0 5px;
+    font-size: clamp(13px, 1.3cqw, 16px);
+    &[aria-current='page'], &[aria-current='page']:hover {
+      background: var(--gold);
+      color: var(--ink);
+      font-weight: 950;
+      box-shadow: none;
+    }
+  }
+  ${SyncPill} { padding: 0 8px; font-size: .8rem; }
+  ${HeaderBand}[data-guest] ${SyncPill} {
+    background: transparent;
+    color: var(--habit-muted);
+    border: 0;
+  }
+  ${HeaderSyncButton} { border-color: var(--habit-line-strong); border-radius: 12px; }
+  @container (max-width: 500px) {
+    ${Eyebrow} { width: 32px; height: 32px; img { width: 32px; height: 32px; } }
+    ${SyncPill} { padding: 0; font-size: .72rem; }
+    ${ViewTab} { gap: 4px; padding: 0 2px; }
+    ${ViewTab} svg { width: 14px; height: 14px; }
+  }
+  @container (max-width: 340px) { ${ViewTab} svg { display: none; } }
+
+  && ${Surface}, && ${MetricTile}, && ${GateLoadingPanel} {
+    background: var(--habit-panel);
+    border: 2px solid var(--habit-line);
+    border-radius: 16px;
+    box-shadow: var(--surface-shadow);
+  }
+  ${PanelTitle} { font-size: clamp(16px, 1.5cqw, 20px); letter-spacing: -.025em; }
+  ${MetricValue}, ${DailyCompletion} strong { color: var(--heading); }
+  body[data-propig-design='codeit'] & ${MetricIcon} { color: var(--habit-text); }
+  @media (prefers-reduced-motion: reduce) {
+    body[data-propig-design='codeit'] & ${MetricTile} { animation: none; }
+  }
+  /* Keep the chart series and guide illustrations on their intended dark surface. */
+  ${ManualShell}, ${MainPanel}[data-view='stats'] {
+    ${nightPalette}
+    --habit-green: #79f0b2;
+    color: var(--habit-text);
+    color-scheme: dark;
+  }
+  ${ManualHero}, ${ManualSection} {
+    background: var(--habit-panel);
+    border: 2px solid var(--habit-line);
+    border-radius: 16px;
+  }
+  ${ManualHeroCopy} h2 { color: var(--gold); }
+  ${ModePill}, ${OrderBadge} { color: var(--habit-text); }
+  ${SimpleHabitCategoryBand}, ${HabitCategoryBand} {
+    background-image: linear-gradient(#07112480, #07112480);
+    small { opacity: 1; }
+  }
+  ${EmptyState} {
+    padding: 24px 12px;
+    font-weight: 750;
+    img { margin: 0 auto 10px; }
+    p { margin: 0; }
+  }
+  ${WorkspaceGrid} {
+    grid-template-columns: clamp(246px, 25%, 326px) minmax(0, 1fr);
+    @container (max-width: 940px) { grid-template-columns: minmax(0, 1fr); }
+  }
+  ${SidePanel} {
+    min-width: 0;
+    @container (max-width: 940px) { position: static; }
+  }
+  ${CategoryList} {
+    @container (max-width: 940px) {
+      display: flex;
+      overflow-x: auto;
+      padding: 4px;
+      > * { flex: none; width: auto; }
+    }
+  }
+  ${CategoryButton} {
+    border-radius: 10px;
+    min-height: 40px;
+    &[aria-pressed='true'] {
+      border-color: transparent;
+      color: var(--habit-text);
+      background: color-mix(in srgb, var(--gold) 19%, var(--habit-panel));
+      font-weight: 900;
+      box-shadow: inset 4px 0 0 var(--gold);
+    }
+  }
+  ${DailyHeader} { padding: 12px; }
+  ${DailyCompletion} { font-size: .85rem; }
+  ${ManageTabButton}[aria-pressed='true'],
+  ${RecordLayoutButton}[aria-pressed='true'],
+  ${RecordLayoutButton}[aria-pressed='true']:hover { background: var(--gold); color: var(--ink); }
+  ${RecordLayoutSwitch} { border-radius: 11px; height: 44px; }
+  ${DailyProgress} {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 14px;
+    padding: 12px 16px;
+    background: radial-gradient(circle, #849dd433 1.2px, transparent 1.5px) 0 0 / 10px 10px, #1d2a49;
+    > strong { color: var(--gold); font-size: .98rem; font-weight: 950; }
+  }
+  ${DailyProgressTrack} {
+    height: 14px;
+    background: #7384a04d;
+    border: 2px solid var(--ink);
+    > span { background: repeating-linear-gradient(-55deg, #ffdf6c 0 8px, var(--gold) 8px 16px); }
+  }
+  ${DailyComposer} > summary { font-size: .9rem; font-weight: 850; color: var(--habit-text); }
+  ${DailyComposer} > summary svg:first-child {
+    background: var(--gold); color: var(--ink); border-radius: 6px; padding: 3px; width: 23px; height: 23px;
+  }
+  ${SimpleLogGrid} { --habit-name-width: clamp(196px, 24cqw, 292px); }
+  ${SimpleHabitBody} > div { min-width: 0; }
+  ${SimpleDateHeader} {
+    grid-template-columns: minmax(0, 1fr);
+    span { background-image: linear-gradient(#07112444, #07112444); }
+  }
+  ${SimpleDateHeader}[aria-current='date'] {
+    background: #ffd84d1a;
+    color: var(--heading);
+    border-color: var(--gold);
+    span { background: var(--gold); color: var(--ink); }
+  }
+  ${SimpleRecordCell}[data-selected] { border-color: var(--gold); }
+  ${SimpleRecordCell}:not([aria-pressed]) { color: var(--habit-text); }
+  ${SimpleRecordCell}[aria-pressed='true'] {
+    background: #79f0b2;
+    color: #071e18;
+    > svg { stroke-width: 3.5; }
+  }
+  @container (max-width: 550px) {
+    ${DailyHeader} { padding: 8px; }
+    ${DailyHeading} { gap: 5px; flex-wrap: wrap; }
+    ${DailyProgress} { padding-right: 10px; gap: 3px 8px; }
+    ${DailyProgressTrack} { height: 11px; }
+    ${SimpleDateHeader} span, ${SimpleHabitCategoryBand} { font-size: .65rem; }
+    ${SimpleDateHeader} strong, ${SimpleHabitBody} strong { font-size: .76rem; }
+    ${SimpleHabitBody} small { font-size: .62rem; }
+  }
+  @media (forced-colors: active) {
+    a[aria-current], button[aria-pressed='true'], ${SimpleDateHeader}[aria-current] {
+      border-bottom: 3px solid Highlight;
+    }
+    ${DailyProgressTrack} > span { border-top: 10px solid Highlight; }
+    :focus-visible { outline: 2px solid CanvasText; }
   }
 `;
 
@@ -9057,14 +9279,17 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
     );
   };
 
+  const TrackerPage = onViewChange ? Page : WebPage;
+  const guest = !onViewChange && !currentUser;
   return (
-    <Page id="content-area" ref={pageRef}>
+    <TrackerPage id="content-area" ref={pageRef}>
       <Shell>
-        <HeaderBand>
+        <HeaderBand data-guest={guest || undefined}>
           <HeaderCopy>
             <Eyebrow>
-              <Activity size={16} />
-              DAILY HABITS
+              {onViewChange ? <><Activity size={16} /> DAILY HABITS</>
+                : initialView === 'daily' ? <SquareCheckBig aria-hidden="true" />
+                : <GeuttunSticker mood={initialView === 'stats' ? 'think' : initialView === 'manage' ? 'work' : 'hello'} size={40} />}
             </Eyebrow>
             <Title>습관 트래커</Title>
           </HeaderCopy>
@@ -9087,10 +9312,10 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
               })}
             </ViewTabs>
             <SyncPill $state={syncState} role="status" aria-live="polite">
-              {syncState === 'saving' ? <RefreshCcw size={14} /> : <Save size={14} />}
+              {guest ? <LockKeyhole size={14} /> : syncState === 'saving' ? <RefreshCcw size={14} /> : <Save size={14} />}
               {syncState === 'locked' ? '로그인 필요' : loadError ? '연결 확인 필요' : !hasLoaded ? '불러오는 중…' : syncState === 'saving' ? '저장 중…' : '자동 저장'}
             </SyncPill>
-            <HeaderSyncButton
+            {!guest && <HeaderSyncButton
               type="button"
               $tone="ghost"
               aria-label="동기화"
@@ -9100,11 +9325,13 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
             >
               <Save size={16} />
               <span>동기화</span>
-            </HeaderSyncButton>
+            </HeaderSyncButton>}
           </HeaderActions>
         </HeaderBand>
 
-        {initialView !== 'manual' && !currentUser ? (
+        {initialView !== 'manual' && guest ? (
+          <GeuttunWelcome view={initialView} onLogin={() => void handleLogin()} configured={isConfigured} loading={authLoading} />
+        ) : initialView !== 'manual' && !currentUser ? (
           <GatePanel>
             <GateContent>
               <GateMark>
@@ -9113,12 +9340,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
               <GateEyebrow>PERSONAL HABIT SPACE</GateEyebrow>
               <h2>오늘의 작은 기록을<br />내 리듬으로 쌓아보세요.</h2>
               <p>로그인하면 카테고리, 습관 항목, 날짜별 기록과 통계가 내 계정 기록장에 안전하게 이어집니다.</p>
-              {onViewChange ? <PanelHint>Windows 앱에서 계정 연결을 확인해 주세요.</PanelHint> : (
-                <IconButton type="button" $tone="primary" onClick={() => void handleLogin()} disabled={!isConfigured || authLoading}>
-                  <LogIn size={16} />
-                  Google 로그인
-                </IconButton>
-              )}
+              <PanelHint>Windows 앱에서 계정 연결을 확인해 주세요.</PanelHint>
               <GateTrustLine>
                 <Check size={14} aria-hidden="true" />
                 한 번 로그인하면 언제든 같은 기록을 이어서 볼 수 있어요.
@@ -9165,7 +9387,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
         ) : initialView !== 'manual' && !hasLoaded ? (
           <GateLoadingPanel>
             <GateContent>
-              <RefreshCcw size={42} aria-hidden="true" />
+              {onViewChange ? <RefreshCcw size={42} aria-hidden="true" /> : <GeuttunSticker mood={loadError ? 'think' : 'work'} size={112} />}
               <h2>{loadError ? '기록을 불러오지 못했어요' : '저장된 기록을 불러오는 중…'}</h2>
               <p>{loadError ? '인터넷 연결을 확인하고 다시 시도해 주세요. 기존 기록은 그대로 보관됩니다.' : '전에 만든 카테고리, 항목, 날짜별 기록을 가져오고 있습니다.'}</p>
               {loadError ? <IconButton type="button" onClick={() => window.location.reload()}><RefreshCcw size={16} />다시 불러오기</IconButton> : null}
@@ -9291,6 +9513,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
               <CategoryButton
                 type="button"
                 $active={selectedCategoryId === 'all'}
+                aria-pressed={selectedCategoryId === 'all'}
                 $color="#eef5f0"
                 onClick={() => setSelectedCategoryId('all')}
               >
@@ -9304,6 +9527,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                   <CategoryButton
                     type="button"
                     $active={selectedCategoryId === category.id}
+                    aria-pressed={selectedCategoryId === category.id}
                     $color={category.color}
                     onClick={() => setSelectedCategoryId(category.id)}
                   >
@@ -9367,7 +9591,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
             ) : null}
           </SidePanel>
 
-          <MainPanel>
+          <MainPanel data-view={initialView}>
             {initialView === 'manage' ? (
               <>
                 <StatsToolbar>
@@ -9376,11 +9600,11 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                     <PanelHint>습관을 추가하거나 이름과 목표를 바꿀 수 있어요.</PanelHint>
                   </div>
                   <ManageTabs aria-label="관리 유형">
-                    <ManageTabButton type="button" $active={manageSection === 'habits'} onClick={() => setManageSection('habits')}>
+                    <ManageTabButton type="button" $active={manageSection === 'habits'} aria-pressed={manageSection === 'habits'} onClick={() => setManageSection('habits')}>
                       <ListPlus size={15} />
                       항목 관리
                     </ManageTabButton>
-                    <ManageTabButton type="button" $active={manageSection === 'categories'} onClick={() => setManageSection('categories')}>
+                    <ManageTabButton type="button" $active={manageSection === 'categories'} aria-pressed={manageSection === 'categories'} onClick={() => setManageSection('categories')}>
                       <Tags size={15} />
                       카테고리 관리
                     </ManageTabButton>
@@ -9561,7 +9785,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                     ) : (
                       <EmptyState>
                         <div>
-                          <Trophy size={34} />
+                          {onViewChange ? <Trophy size={34} /> : <GeuttunSticker mood="work" size={112} />}
                           <p>관리할 항목이 없습니다.</p>
                           {orderedHabits.length === 0 ? (
                             <EmptyStateActions>
@@ -9624,7 +9848,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                     ) : (
                       <EmptyState>
                         <div>
-                          <Trophy size={34} />
+                          {onViewChange ? <Trophy size={34} /> : <GeuttunSticker mood="think" size={112} />}
                           <p>관리할 카테고리가 없습니다.</p>
                           <EmptyStateActions>
                             <IconButton type="button" $tone="primary" onClick={() => { setManageSection('habits'); scrollManageComposerIntoView(); }} disabled={controlsDisabled}>
@@ -9668,6 +9892,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                 </DailyHeader>
                 {selectedDayStats.total > 0 ? (
                   <DailyProgress>
+                    {!onViewChange && <GeuttunPace {...selectedDayStats} today={selectedDate === toDateKey(new Date())} />}
                     <DailyProgressTrack
                       role="progressbar"
                       aria-label="선택한 날짜 습관 진행률"
@@ -9705,7 +9930,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                         {simpleDateKeys.map((dateKey) => {
                           const date = parseDateKey(dateKey);
                           return (
-                            <SimpleDateHeader key={dateKey} $active={dateKey === selectedDate} $weekendTone={getWeekendTone(date)}>
+                            <SimpleDateHeader key={dateKey} $active={dateKey === selectedDate} $weekendTone={getWeekendTone(date)} aria-current={dateKey === selectedDate ? 'date' : undefined}>
                               <span>{DATE_LABELS[date.getDay()]}</span>
                               <strong>{date.getDate()}</strong>
                             </SimpleDateHeader>
@@ -9748,6 +9973,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                                     key={`${habit.id}-${dateKey}`}
                                     $active={display.active}
                                     $selected={dateKey === selectedDate}
+                                    data-selected={dateKey === selectedDate || undefined}
                                     $color={color}
                                     aria-pressed={isCheck ? display.active : undefined}
                                     aria-label={isCheck ? `${habit.name} ${formatMonthDay(dateKey)} 체크` : undefined}
@@ -9820,7 +10046,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                 ) : (
                   <EmptyState>
                     <div>
-                      <Trophy size={34} />
+                      {onViewChange ? <Trophy size={34} /> : <GeuttunSticker mood="hello" size={140} />}
                       <p>{orderedHabits.length === 0 ? '작은 습관 하나부터 시작해 보세요.' : '이 카테고리에는 아직 습관이 없어요.'}</p>
                       <EmptyStateActions>
                         <IconButton type="button" $tone="primary" disabled={controlsDisabled} onClick={() => { if (dailyComposerRef.current) dailyComposerRef.current.open = true; habitNameInputRef.current?.focus(); }}>
@@ -10368,7 +10594,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
           </CheckUndoBar>
         )}
       </Shell>
-    </Page>
+    </TrackerPage>
   );
 }
 
