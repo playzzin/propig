@@ -1,0 +1,21 @@
+{
+  "id": "com.playzzin.edgemusic",
+  "name": "Edge Music",
+  "author": "ProPig",
+  "description": "Touch player for YouTube Music and Windows media on XENEON EDGE",
+  "version": "1.2.1",
+  "preview_icon": "icon.svg",
+  "min_app_version": "5.54",
+  "min_framework_version": "1.10.0",
+  "os": [{ "platform": "windows" }],
+  "supported_devices": [{ "type": "dashboard_lcd", "features": ["sensor-screen"] }],
+  "interactive": true,
+  "required_plugins": ["widgetbuilder.mediadataprovider:Media:1.1"],
+  "permissions": [
+    { "type": "url", "domain": "127.0.0.1", "port": 17832 },
+    { "type": "url", "domain": "lh3.googleusercontent.com", "port": 443 },
+    { "type": "url", "domain": "i.ytimg.com", "port": 443 },
+    { "type": "url", "domain": "yt3.ggpht.com", "port": 443 },
+    { "type": "url", "domain": "yt3.googleusercontent.com", "port": 443 }
+  ]
+}
