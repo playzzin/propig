@@ -1,0 +1,134 @@
+#preparing {
+  position: absolute; z-index: 5; pointer-events: none; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 2.6rem; padding: 2rem 4rem 2rem 2rem; width: max-content; max-width: 86%;
+  border-radius: 2.8rem; background: #0b1422fa; border: .15rem solid #ffffff31;
+  box-shadow: 0 1.7rem 7rem #0009, 0 0 0 200vmax #05091365;
+}
+#preparing > div { min-width: 0; }
+#preparingCover { width: min(18rem,26vh); aspect-ratio: 1; flex: none; }
+#preparingCover img { width: 100%; height: 100%; border-radius: 1.5rem; object-fit: cover; }
+#preparingTitle { display: block; max-width: 92rem; font-size: 3.6rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#preparing small { color: var(--accent); display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; font-size: 2.5rem; }
+#preparing small::before { content: ""; height: 1.8rem; width: 1.8rem; border: .3rem solid #ffffff30; border-top-color: currentColor; border-radius: 50%; }
+@media (prefers-reduced-motion:no-preference) { #preparing small::before { animation: spin 1s linear infinite; } }
+/* In XL search, the player already shows the selected title and sleeve. */
+#player[data-size=xl]:not(.vertical):has(#library[hidden]) #preparing {
+  grid-area: meta; top: auto; bottom: .8rem; left: 50%; transform: translateX(-50%); padding: 0;
+  box-shadow: none; border: 0; background: none;
+}
+#player[data-size=xl]:not(.vertical):has(#library[hidden]) #preparing :is(#preparingCover,#preparingTitle) { display: none; }
+#player[data-size=xl]:not(.vertical):has(#library[hidden]):has(#preparing:not([hidden])) #artist { visibility: hidden; }
+[data-size=s] #preparing { padding: 1.2rem 2.8rem 1.2rem 1.2rem; gap: 1.6rem; }
+[data-size=s] #preparingTitle { font-size: 2.7rem; }
+[data-size=s] #preparing small { font-size: 2rem; }
+#openSearch, #saveRecord, #homeMix button, #timerBadge {
+  gap: .85rem; padding: 0 2rem; border: .12rem solid #ffffff24; background: #ffffff0d; font-size: 2.5rem;
+  color: var(--accent); width: auto; font-weight: 650; white-space: nowrap;
+}
+#openSearch svg { width: 3.3rem; }
+#homeMix { display:flex; gap:1.1rem; margin-right:auto; margin-left:2rem; }
+#homeMix button { min-height:5.7rem; }
+#moreNow { font-weight:750; letter-spacing:.24rem; }
+#timerBadge { position:absolute; left:3.4rem; bottom:3.3rem; min-height:5.5rem; z-index:1;
+  background:#09161efa; font-size:2.25rem; font-variant-numeric:tabular-nums; }
+#player.checking #source::after {content:'· 확인 중';color:var(--accent);font-size:1.9rem;}
+#library #saveRecord[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 13%,transparent); }
+#library .trackOptions { font-size:2.5rem; }
+#explore {
+  position:absolute; inset:0; z-index:3; padding:2.6rem 4rem; display:grid; grid-template-rows:7.2rem minmax(0,1fr);
+  gap:2rem; background:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--accent) 12%,transparent),transparent 60%),#0c121d;
+}
+#player[data-size=xl]:not(.vertical) #explore {
+  inset:1.5rem 2.8rem 19rem 29%; border-radius:3rem; border:.12rem solid #ffffff20; padding:1.7rem 2.6rem 2.2rem;
+  box-shadow:0 1.5rem 6rem #0005;
+}
+#player.idle[data-size=xl]:not(.vertical) #explore { bottom:2rem; }
+#player[data-size=xl]:not(.vertical):has(#explore:not([hidden])) :is(.lyrics,.queue,#home) { visibility:hidden; }
+#player[data-size=xl]:not(.vertical):has(#explore:not([hidden])) .meta {max-width:59rem;}
+.searchBar,#queryBox,#filters,.found,.foundMain,#keyboard>div {display:flex;align-items:center;gap:1.3rem;min-width:0;}
+#queryBox {flex:1;background:#ffffff10;border:.14rem solid #ffffff28;border-radius:4rem;padding:0 1.3rem 0 2.3rem;height:100%;}
+#queryBox:focus-within {border-color:var(--accent);}
+#query {min-width:0;width:100%;font:inherit;font-size:2.8rem;outline:none;background:none;border:none;color:white;user-select:text;touch-action:manipulation;}
+#query::placeholder {color:#c0cfdbb3;}
+#historyView {display:none;}
+[data-size=s] #historyView {display:inline-flex; font-size:2.3rem; color:var(--accent); background:#ffffff10; min-width:8rem;}
+#clearQuery,#goBack { font-size:4rem; min-width:5rem;min-height:5rem; }
+#submitQuery, #keyboard .go {background:var(--accent);color:#08141c;font-weight:750;}
+#submitQuery {padding:0 3.4rem;}
+#closeSearch,#goBack {background:#ffffff10;}
+#searchTitle { margin:0 auto 0 0; font-size:3.7rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#exploreBody {display:grid; min-width:0; min-height:0; grid-template-columns:minmax(0,1fr);gap:3.6rem;}
+.finding #exploreBody {grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);}
+#keyboard {display:grid;grid-template-rows:repeat(4,minmax(0,1fr));gap:.85rem;align-self:center;height:min(100%,37rem);min-width:0;min-height:0;}
+#keyboard>div { justify-content:center;gap:.75rem; }
+#keyboard button { flex:1;min-width:0;min-height:0;height:100%;max-width:10.6%;font-size:3.2rem;font-weight:600;
+  background:#ffffff12;border:.12rem solid #ffffff12;border-radius:1.5rem;box-shadow:0 .3rem .4rem #02091255; }
+#keyboard .wide,#keyboard .shifted { flex:1.5;max-width:none;font-size:2.55rem; }
+#keyboard .space {flex:4;max-width:none;font-size:2.35rem;}
+#keyboard .go {flex:2.5;max-width:none;font-size:2.55rem;}
+#keyboard .shifted,#keyboard button:active {color:#08141c;background:var(--accent);}
+#catalog {min-width:0;min-height:0;display:flex;flex-direction:column;gap:1.2rem;}
+#filters { gap:.85rem; }
+#filters:empty {display:none;}
+#filters button, #filters strong {min-height:5.7rem;min-width:0;padding:0 2.1rem;font-size:2.45rem;white-space:nowrap;
+ color:var(--pale);background:#ffffff0e;font-weight:650;}
+#filters strong {display:flex;align-items:center;background:none;padding:0;}
+#filters button[aria-pressed=true] {background:var(--accent);color:#08141c;}
+#filters .forget { margin-left:auto; }
+#matches {overflow:auto;scrollbar-width:thin;scrollbar-color:#ffffff3e transparent;min-height:0;
+  display:flex;flex-direction:column;gap:.8rem;flex:1;overscroll-behavior:contain;touch-action:pan-y;}
+#explore:not(.finding) #matches {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:1rem 2rem;}
+.found { flex:none; border-radius:1.8rem; padding:.9rem 1.4rem .9rem 1rem; gap:1.3rem; background:#ffffff08; }
+.foundMain { justify-content:flex-start; gap:1.8rem; flex:1; border-radius:1.4rem; text-align:left; }
+.found img {height:7.7rem;width:7.7rem;object-fit:cover;flex:none;border-radius:1.2rem;}
+.foundText {min-width:0;}
+.foundText > * {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.foundText strong {font-size:2.65rem;font-weight:650;}
+.foundText small {color:var(--pale);font-size:2.15rem;margin-top:.2rem;}
+.found .instant,.found .resultMenu {background:#ffffff0e;color:var(--accent);font-size:2.5rem;}
+.historyChoice {flex:none;justify-content:flex-start;text-align:left;display:block;border-radius:1.6rem;
+  background:#ffffff0b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2rem;}
+.exploreNote {margin:auto;grid-column:1/-1;text-align:center;word-break:keep-all;font-size:2.6rem;color:var(--pale);}
+#explore button[aria-busy=true], #library #saveRecord[aria-busy=true] {color:transparent;position:relative;}
+#explore button[aria-busy=true]::after,#library #saveRecord[aria-busy=true]::after {
+  content:"";position:absolute;inset:0;margin:auto;width:3rem;height:3rem;
+  border:.4rem solid #ffffff55;border-top-color:var(--accent);border-radius:50%;animation:spin .75s linear infinite;
+}
+#explore .foundMain[aria-busy=true] {color:var(--accent);}
+#explore .foundMain[aria-busy=true]::after {display:none;}
+#library .albumCard:has(.playAll[aria-busy=true]) img,.pick[aria-busy=true] img {opacity:.52;}
+#toast {z-index:8;}
+:is([data-size=m],[data-size=s],.vertical) #openSearch span {display:none;}
+:is([data-size=m],[data-size=s],.vertical) #openSearch {padding:0;}
+:is([data-size=m],[data-size=s],.vertical) #homeMix {margin-left:0;gap:.7rem;}
+:is([data-size=m],[data-size=s],.vertical) #homeMix button {font-size:2.15rem;padding:0 1.1rem;min-height:4.8rem;}
+:is([data-size=m],[data-size=s],.vertical) .pickHeading h2 {font-size:3.3rem;}
+:is([data-size=m],[data-size=s],.vertical) #explore {padding:1.6rem 2.4rem;gap:1.6rem;}
+:is([data-size=m],.vertical) .finding #exploreBody {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 29rem;gap:1.7rem;}
+:is([data-size=m],.vertical) #catalog {grid-row:1;}
+:is([data-size=m],[data-size=s],.vertical) #explore #matches {grid-template-columns:minmax(0,1fr);}
+:is([data-size=m],[data-size=s],.vertical) #filters button {font-size:2.25rem;padding:0 1.4rem;}
+:is([data-size=m],[data-size=s],.vertical) #saveRecord {padding:0 1.2rem;font-size:2rem;}
+:is([data-size=m],[data-size=s],.vertical) #timerBadge {top:9rem;bottom:auto;left:1.8rem;min-height:4.6rem;padding:0 1rem;font-size:2rem;}
+#player.modern[data-size=m]:not(.vertical) #findAlbum {width:17rem;}
+#player.modern[data-size=s] #findAlbum {width:15rem;}
+#player.modern[data-size=s] #shelfModes button {padding:0 1rem;}
+#player.modern:is([data-size=m],[data-size=s],.vertical) #source::after {display:none;}
+#player.modern.vertical #source span {display:none;}
+#player.modern.vertical.idle #source span {display:inline;}
+[data-size=s] #explore {padding:1rem 2rem;grid-template-rows:5.6rem minmax(0,1fr);gap:1rem;}
+[data-size=s] #explore button {min-height:0;}
+[data-size=s] #explore :is(.searchBar,#filters) button {height:5.3rem;}
+[data-size=s] #explore #query {font-size:2.35rem;}
+[data-size=s] #explore.finding #exploreBody {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);}
+[data-size=s] .finding.typing #catalog, [data-size=s] .finding:not(.typing) #keyboard {display:none;}
+[data-size=s] #keyboard button {font-size:2.5rem;}
+[data-size=s] #explore .found img {height:5.8rem;width:5.8rem;}
+[data-size=s] #explore .found .instant,[data-size=s] #explore .found .resultMenu {height:5.8rem;}
+[data-size=s] #explore .historyChoice {min-height:5.7rem;}
+[data-size=s] #explore .foundText strong {font-size:2.25rem;}
+[data-size=s] #explore .foundText small {font-size:1.85rem;}
+[data-size=s] #timerBadge {top:6.4rem;}
+[data-size=s] #homeMix button {min-height:4rem;}
+[data-size=s] #library #saveRecord {min-height:5rem;}
+@media (prefers-reduced-motion:reduce) { #explore button[aria-busy=true]::after {animation:none;} }

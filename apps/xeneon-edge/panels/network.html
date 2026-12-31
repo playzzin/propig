@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제논 엣지 · 네트워크</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;background:#000;color:#f6f9ff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{margin:0;height:100vh;overflow:hidden;display:grid;place-items:center}
+main{width:min(100vw,121vh);height:min(82.64vw,100vh);container-type:size;display:grid;grid-template-rows:15.5% 19.5% 19.5% 22.75% 22.75%}
+header,section{margin:0 3.2cqw;min-width:0;border-bottom:max(1px,.18cqw) solid #252b33}
+header{display:flex;align-items:center;gap:2cqw}
+h1{font-size:6cqw;letter-spacing:-.04em;margin:0}
+#link{margin-left:auto;display:flex;align-items:center;gap:1.6cqw;font-size:4.1cqw;font-weight:600;color:#b8c6d6}
+#link:before{content:"";width:2.1cqw;height:2.1cqw;border-radius:50%;background:#717e89}
+main.live #link:before{background:#67ecae}
+section{display:grid;grid-template-columns:29% minmax(0,1fr) 41%;gap:1.6cqw;align-items:center;color:var(--color)}
+section:last-child{border:0}
+.label{display:flex;align-items:center;gap:1cqw;font-size:4.95cqw;font-weight:680;letter-spacing:-.035em;white-space:nowrap}
+svg.icon{width:7.2cqw;height:7.2cqw;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+header .icon{color:#89b8ff}
+#up .icon{transform:rotate(180deg)}
+button{grid-column:3;grid-row:1;font:inherit;color:inherit;border:0;background:none;display:flex;align-items:baseline;padding:1cqw 0;gap:1.3cqw;justify-content:end;cursor:pointer;line-height:1.05;touch-action:manipulation}
+button:active{opacity:.7}
+button b{font-size:7.65cqw;font-weight:650;letter-spacing:-.04em;color:#fff}
+button span{font-size:4.1cqw;font-weight:600;min-width:11cqw;text-align:right}
+.chart{grid-column:2;grid-row:1;width:100%;height:61%;display:block;overflow:visible}
+.line{stroke:currentColor;stroke-width:max(1.5px,.42cqw);vector-effect:non-scaling-stroke;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.storage{grid-template-columns:1fr auto;grid-template-rows:54% 46%;gap:0;align-content:center;padding:1.3cqw 0 .7cqw;color:#f6f9ff}
+.brand{display:flex;align-items:center;gap:1.8cqw;font-size:5.1cqw;letter-spacing:-.02em;font-weight:650}
+.brand svg{width:7cqw;height:7cqw;flex:none}
+.amount{font-size:4.35cqw;color:#becbdc;letter-spacing:-.02em;text-align:right;white-space:nowrap}
+.amount strong{color:#fff;font-size:5.25cqw;font-weight:670}
+.track{height:2cqw;background:#1e2631;border-radius:2cqw;overflow:hidden;grid-column:1/-1;grid-row:2;margin-inline-end:16cqw}
+.track i{display:block;background:var(--color);border-radius:inherit;height:100%;width:0;transition:width .35s}
+.percent{grid-column:2;grid-row:2;text-align:right;color:var(--color);font-size:4.75cqw;font-weight:700}
+.storage.missing .percent{color:#78889c}
+.storage.full .percent{color:#ffbd72}
+.storage.full .track i{background:#ffb263}
+</style></head>
+<body><main>
+<header><svg class="icon" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v4m-7 5v-5h14v5"/><rect x="1.5" y="17" width="7" height="5" rx="1.3"/><rect x="15.5" y="17" width="7" height="5" rx="1.3"/></svg><h1>네트워크</h1><span id="link">확인 중</span></header>
+</main>
+<script>
+const main=document.querySelector('main'),statusText=document.getElementById('link'),directions=['down','up'];
+let samples=[], metric=false, last=null, disconnected=false;
+for(const [id,title,color] of [['down','다운로드','#59d7ff'],['up','업로드','#b69aff']]){
+ const s=document.createElement('section');s.id=id;s.style.setProperty('--color',color);
+ s.innerHTML='<div class="label"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v14m-6-6 6 6 6-6M4 21h16"/></svg>'+title+'</div><button aria-label="'+title+' 속도 단위 전환"><b>–</b><span>KB/s</span></button>'+
+ '<svg class="chart" viewBox="0 0 440 62" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="tint'+id+'" x1="0" y1="0" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".35"/><stop offset="1" stop-color="'+color+'" stop-opacity=".015"/></linearGradient></defs><path stroke="#202833" d="M0 4H440 M0 31H440 M0 59H440" stroke-dasharray="4 5"/><path class="area" fill="url(#tint'+id+')"/><path class="line"/><circle r="3.1" fill="currentColor" opacity="0"/></svg>';
+ s.querySelector('button').onclick=()=>{metric=!metric;render()};
+ main.appendChild(s);
+}
+const marks={
+ google:'<path fill="#00ac47" d="M1 16 8.5 3h7L8 16l-3.5 6z"/><path fill="#ffba00" d="m8.5 3 7 0L23 16h-7z"/><path fill="#4285f4" d="M8 16h15l-3.5 6h-15z"/><path fill="#0066da" d="M1 16h7l-3.5 6z"/><path fill="#ea4335" d="M16 16h7l-3.5 6z"/><path fill="#00832d" d="M8.5 3h7L12 9z"/>',
+ oneDrive:'<path fill="#155ac0" d="M5 12a7.4 7.4 0 0 1 14.7-1L12 15z"/><path fill="#328afa" d="M2 17a6 6 0 0 1 7.2-9.4l5.5 3.5z"/><path fill="#197de2" d="m13.5 11.7 3-1.3A5.3 5.3 0 0 1 24 15.2c0 1.2-.5 2.6-1.2 3.4z"/><path fill="#55b9ff" d="m1.1 16.3 12.4-4.6 9.3 6.9c-.9 1.1-2.4 1.8-4 1.8H6a6.1 6.1 0 0 1-4.9-4.1z"/>'
+};
+for(const [id,title,color] of [['google','Google Drive','#6fe2ae'],['oneDrive','OneDrive','#6dbaff']]){
+ const el=document.createElement('section');el.id=id;el.className='storage';el.style.setProperty('--color',color);
+ el.innerHTML='<div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true">'+marks[id]+'</svg>'+title+'</div><div class="amount">확인 중</div><div class="track" role="meter" aria-label="'+title+' 저장공간 사용률" aria-valuemin="0" aria-valuemax="100"><i></i></div><div class="percent">–</div>';
+ main.appendChild(el);
+}
+function showDrive(id,info){
+ const el=document.getElementById(id),amount=el.querySelector('.amount'),meter=el.querySelector('.track');
+ const ready=Number.isFinite(info?.used)&&info.used>=0&&Number.isFinite(info?.total)&&info.total>0;
+ const ratio=ready?100*info.used/info.total:0;
+ el.classList.toggle('missing',!ready);el.classList.toggle('full',ratio>=90);
+ meter.querySelector('i').style.width=Math.min(100,ratio)+'%';
+ el.querySelector('.percent').textContent=ready?(ratio<100?Math.min(99,Math.round(ratio)):Math.round(ratio))+'%':'–';
+ if(!ready){amount.textContent='연결 대기';meter.removeAttribute('aria-valuenow');return}
+ meter.setAttribute('aria-valuenow',Math.min(100,ratio).toFixed(1));
+ const scale=info.total>=2**40?2**40:2**30,unit=scale===2**40?'TB':'GB';
+ const digits=n=>+(n/scale).toFixed(n/scale<1?2:n/scale>=100?0:1);
+ const used=info.used>0&&digits(info.used)===0?'&lt;0.01':digits(info.used);
+ amount.innerHTML='<strong>'+used+'</strong> / '+digits(info.total)+' '+unit;
+}
+async function storage(){
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),4500);
+ let data=null;
+ try{
+  const r=await fetch('/network/storage',{headers:{'X-Edge-Widget':'network'},cache:'no-store',signal:c.signal});
+  if(r.ok)data=await r.json();
+ }catch{}finally{clearTimeout(t)}
+ showDrive('google',data?.google);showDrive('oneDrive',data?.oneDrive);
+ setTimeout(storage,data?.google&&data?.oneDrive?60000:15000);
+}
+storage();
+function format(v){
+ if(!Number.isFinite(v))return ['–',metric?'Mbps':'KB/s'];
+ const mb=v*(metric?8:1)/1e6;
+ const unit=mb>=1000?'G':mb>=1||metric?'M':'K';
+ const value=unit==='G'?mb/1000:unit==='M'?mb:mb*1000;
+ return [value.toFixed(value>=100?0:value>=10?1:2),unit+(metric?'bps':'B/s')];
+}
+function render(){
+ const ok=last?.connected&&Date.now()-last.now<4800;
+ main.classList.toggle('live',!!ok);
+ statusText.textContent=ok?last.name+(last.speed?' · '+(last.speed>=1e9?+(last.speed/1e9).toFixed(2)+' Gbps':Math.round(last.speed/1e6)+' Mbps'):''):disconnected?'연결 대기':'확인 중';
+ for(const id of directions){
+  const section=document.getElementById(id),[n,unit]=format(ok?last[id]:null);
+  section.querySelector('b').textContent=n;section.querySelector('button span').textContent=unit;
+  const series=ok?samples.filter(s=>Number.isFinite(s[id])):[];
+  const top=Math.max(128,...series.map(s=>s[id]))*1.07;
+  let points=series.map(s=>[+(438-(last.now-s.now)/45000*435).toFixed(2),+(59-s[id]/top*57).toFixed(2)]);
+  const path=points.length?'M'+points.map(p=>p.join(' ')).join(' L'):'';
+  section.querySelector('.line').setAttribute('d',path);
+  section.querySelector('.area').setAttribute('d',points.length?path+' L438 60 L'+points[0][0]+' 60 Z':'');
+  const end=section.querySelector('circle'),pos=points[points.length-1];
+  end.setAttribute('opacity',pos?'1':'0');if(pos){end.setAttribute('cx',pos[0]);end.setAttribute('cy',pos[1])}
+ }
+}
+async function poll(){
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),2400);
+ try{
+  const r=await fetch('/network/data',{headers:{'X-Edge-Widget':'network'},cache:'no-store',signal:ctl.signal});
+  if(!r.ok)throw Error();
+  const next=await r.json();if(Math.abs(next.now-Date.now())>5000)throw Error();
+  if(!next.connected||!last||last.name!==next.name||next.now-last.now>4800||next.received<last.received)samples=[];
+  if(next.connected&&next.now!==last?.now)samples.push(next);
+  last=next;samples=samples.filter(s=>next.now-s.now<=45000);
+  disconnected=!next.connected;
+ }catch{disconnected=true}
+ finally{clearTimeout(timer);render();setTimeout(poll,1050)}
+}
+poll();
+</script></body></html>

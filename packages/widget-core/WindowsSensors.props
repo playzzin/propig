@@ -1,0 +1,9 @@
+<Project>
+  <!-- Keep the Windows widget's implementations authoritative. No copy, separate driver or service. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../../apps/habit-windows/PcAmdTemperature.cs;
+                      $(MSBuildThisFileDirectory)../../apps/habit-windows/PcCoreTemperature.cs;
+                      $(MSBuildThisFileDirectory)../../apps/habit-windows/PcWindowsSensors.cs"
+             Link="Sensors/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

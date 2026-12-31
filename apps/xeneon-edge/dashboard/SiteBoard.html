@@ -1,0 +1,9 @@
+<script>
+function mountCy(main) {
+  const label = document.createElement('p');
+  label.textContent = '이 PC에 연결된 현황판이 없습니다.';
+  label.style.cssText = 'margin:auto;color:white;font-size:28px';
+  main.replaceChildren(label);
+  return { receive() {}, dispose() { label.remove(); } };
+}
+</script>
