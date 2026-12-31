@@ -5,7 +5,7 @@ namespace ProPig.Habits;
 
 // The latest presses of the Skydive key, so that an occasional failure can be explained afterwards. Only
 // the time, state codes, durations and counts; no speech, text, window titles or account data. The file
-// stays on this PC, is limited in size, and is written under the command mutex of the press.
+// stays on this PC and is limited in size. A press that was refused is on record as well.
 internal static class GeuttunSkydiveLog
 {
     internal const int Limit = 64 * 1024;
@@ -15,17 +15,22 @@ internal static class GeuttunSkydiveLog
     internal static void Append(string surface, string line, string? path = null)
     {
         path ??= FilePath;
-        try
+        for (int attempt = 0; attempt < 10; attempt++)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (new FileInfo(path) is { Exists: true, Length: > Limit })
+            try
             {
-                var lines = File.ReadAllLines(path);
-                File.WriteAllLines(path, lines[(lines.Length / 2)..]);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                if (new FileInfo(path) is { Exists: true, Length: > Limit })
+                {
+                    var lines = File.ReadAllLines(path);
+                    File.WriteAllLines(path, lines[(lines.Length / 2)..]);
+                }
+                File.AppendAllText(path, string.Create(CultureInfo.InvariantCulture,
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {surface} {line}{Environment.NewLine}"));
+                return;
             }
-            File.AppendAllText(path, string.Create(CultureInfo.InvariantCulture,
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {surface} {line}{Environment.NewLine}"));
+            catch (IOException) { Thread.Sleep(Random.Shared.Next(3, 18)); } // the program behind another key is writing
+            catch (UnauthorizedAccessException) { return; } // a diagnosis is never worth a failed press
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* A diagnosis is never worth a failed press. */ }
     }
 }

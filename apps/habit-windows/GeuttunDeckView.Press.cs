@@ -53,7 +53,7 @@ internal sealed partial class GeuttunDeckView
     // verified when the key was drawn, for example right after signing in to Windows.
     private SkydiveWindow? SkydiveAt(int slot, GeuttunDeckKey key) =>
         liveFaces.TryGetValue(slot, out var face) && face.Target == GeuttunDeckSkydive.Target
-            ? liveSampler?.SkydiveSnapshot ?? default(SkydiveWindow)
+            ? liveSampler?.SkydiveUnderFinger ?? default(SkydiveWindow)
             : store.OfficialSkydive(key) ? default(SkydiveWindow) : null;
 
     private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanLaunchKey && source.Trial == editing && state != null &&

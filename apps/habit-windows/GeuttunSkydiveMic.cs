@@ -64,6 +64,8 @@ internal partial class WindowsLaunchMonitor
                 if (hand.Held()) return 20;
                 if (hand.Read() is not { } now) return 19;
                 if (now == target) break;
+                // A large relocation is a different contact (pen, touch, KVM). Do not pull it back.
+                if (Math.Abs(now.X - target.X) > 400 || Math.Abs(now.Y - target.Y) > 400) return 20;
                 confined = i == 3; // a game or another app keeps the pointer inside its window
                 if (confined) return 20;
                 dx += now.X - target.X;
@@ -93,6 +95,8 @@ internal partial class WindowsLaunchMonitor
         }
     }
 
+    // Only the voice companion still clicks. The official app does not receive it while it runs with UI access;
+    // see GeuttunDeckSkydive.Press.cs for what the keys do instead.
     private static bool TapMic(SkydiveWindow w, MicSite site, Func<bool> current, Action<int>? stage, int patience)
     {
         int size = Marshal.SizeOf<MicInput>();
@@ -101,15 +105,9 @@ internal partial class WindowsLaunchMonitor
         bool swapped = GetSystemMetrics(23) != 0;
         MicInput down = new() { Mouse = new() { Flags = swapped ? 8u : 2u } };
         MicInput up = new() { Mouse = new() { Flags = swapped ? 16u : 4u } };
-        static Point? Read() => GetPhysicalCursorPos(out var point) ? point : null;
         static bool Place(Point pt) => SetPhysicalCursorPos(pt.X, pt.Y);
         static bool Held() =>
             new[] { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(key => GetAsyncKeyState(key) < 0);
-        static uint Rest()
-        {
-            var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
-            return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
-        }
         bool Same() => current() && w == ReadSkydive() && IdleSite(w) == site &&
             IdleMicShape(SampleMic(site)) && WindowFromPoint(site.Location) == site.Child &&
             GetSystemMetrics(23) == (swapped ? 1 : 0);
@@ -121,39 +119,55 @@ internal partial class WindowsLaunchMonitor
             if (count == 2) Thread.Sleep(45);
             return count;
         }
-        var result = SingleMicClick(site.Location, new(Read, Place, Held, Rest, Thread.Sleep, Pair,
+        var result = SingleMicClick(site.Location, new(PhysicalPointer, Place, Held, SinceInput, Thread.Sleep, Pair,
             () => SendInput(1, [up], size)), Same, patience);
         stage?.Invoke(result);
         return result == 18;
     }
 
-    // One attempt for a press of the deck or device key. Anything but a verified idle microphone is NotReady.
-    internal static MicTap TapSkydive(SkydiveWindow w, Func<bool> current)
+    // Someone who sees a bar that does not listen reaches for its microphone. If the bar were put away at that
+    // moment, the click would hit whatever lies behind it. A pointer that only rests there means nothing.
+    // rest: the time since the last input of any kind. The pointer has not moved since then either.
+    internal sealed class ReachingHand(Func<Point?> read, Func<uint> rest, Func<long> clock)
     {
-        int stage = 19;
+        internal const int Pause = 700;
+        private readonly object gate = new();
+        private Point? last;
+        private long moved;
+
+        internal bool Over(Rectangle bar)
+        {
+            if (read() is not { } now) return false;
+            lock (gate)
+            {
+                if (now != last) (last, moved) = (now, clock() - rest());
+                return bar.Contains(now) && clock() - moved < Pause;
+            }
+        }
+    }
+
+    private static readonly ReachingHand Hand = new(PhysicalPointer, SinceInput, () => Environment.TickCount64);
+    private static Point? PhysicalPointer() => GetPhysicalCursorPos(out var point) ? point : null;
+    private static uint SinceInput()
+    {
+        var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Tick) : 0;
+    }
+
+    // The open bar shows its idle microphone. Only such a bar may be put away for a new start: nobody is typing,
+    // talking or being asked something there, nor about to click it. Looking changes nothing in the official app.
+    internal static bool SkydiveIdle(SkydiveWindow w)
+    {
+        bool idle = SkydiveMic(w);
         var dpi = SetThreadDpiAwarenessContext(-4);
         try
         {
-            if (w != ReadSkydive()) return MicTap.NotReady;
-            if (IdleSite(w) is { } site)
-            {
-                if (IdleMicShape(SampleMic(site))) TapMic(w, site, current, value => stage = value, patience: 1200);
-            }
-            else if (MicPoint(w) is { } spot && current()) StepBehind(spot, w.Bar);
+            if (idle) return InputPanel(w) is { } panel && !Hand.Over(panel);
+            if (IdleSite(w) == null && MicPoint(w) is { } spot) StepBehind(spot, w.Bar);
+            return false;
         }
-        catch (Exception e) when (e is Win32Exception or ExternalException or ArgumentException)
-        { /* The last stage tells whether anything was sent. */ }
         finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
-        return MicResult(stage);
     }
-
-    internal static MicTap MicResult(int stage) => stage switch
-    {
-        18 => MicTap.Sent,
-        20 => MicTap.InUse,
-        21 or 22 => MicTap.Failed,
-        _ => MicTap.NotReady
-    };
 
     // The place of the microphone, whatever lies over it at the moment.
     private static Point? MicPoint(SkydiveWindow w)
@@ -182,11 +196,14 @@ internal partial class WindowsLaunchMonitor
         return GetClassName(h, type, type.Capacity) > 0 ? type.ToString() : "";
     }
 
-    private static Rectangle? InputPanel(SkydiveWindow w)
+    private static Rectangle? InputPanel(SkydiveWindow w) => GetWindowRect(w.Bar, out var bar) && Overlays(w) is { } overlays
+        ? InputPanel(overlays, bar.Area, GetDpiForWindow(w.Bar) / 96d) : null;
+
+    // null: one of them went away while Windows listed them.
+    private static List<Rectangle>? Overlays(SkydiveWindow w)
     {
-        if (!GetWindowRect(w.Bar, out var frame)) return null;
         var overlays = new List<Rectangle>();
-        bool complete = EnumWindows((h, _) =>
+        return EnumWindows((h, _) =>
         {
             if (h == w.Taskbar || h == w.Bar || !IsWindowVisible(h)) return true;
             GetWindowThreadProcessId(h, out var owner);
@@ -194,8 +211,7 @@ internal partial class WindowsLaunchMonitor
             if (!GetWindowRect(h, out var r)) return false;
             overlays.Add(r.Area);
             return true;
-        }, 0);
-        return complete ? InputPanel(overlays, frame.Area, GetDpiForWindow(w.Bar) / 96d) : null;
+        }, 0) ? overlays : null;
     }
 
     // The one overlay that has the size of the input panel and lies on the bar. Others can be left over from the
@@ -258,23 +274,26 @@ internal partial class WindowsLaunchMonitor
         int n = s.GetLength(0);
         if (n != s.GetLength(1) || n is < 20 or > 60) return false;
         int bg = (s[0, 0] + s[0, n - 1] + s[n - 1, 0] + s[n - 1, n - 1]) / 4;
-        if (bg > 127)
+        // This is a translucent panel. Over a white page even the dark panel can be
+        // brighter than mid-grey while the mic stays white. Measure the strokes against
+        // the background, and refuse ambiguous (both dark and bright) marks.
+        int low = 255, high = 0;
+        foreach (int value in s)
         {
-            // The light theme draws the same icon dark on light.
-            var dark = new int[n, n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++) dark[y, x] = 255 - s[y, x];
-            s = dark;
-            bg = 255 - bg;
+            low = Math.Min(low, value);
+            high = Math.Max(high, value);
         }
-        int high = s.Cast<int>().Max();
-        if (high - bg < 72) return false;
-        int threshold = bg + (high - bg) * 42 / 100;
+        int lighter = high - bg, darker = bg - low;
+        int contrast = Math.Max(lighter, darker);
+        if (contrast < 72 || Math.Min(lighter, darker) >= contrast * .42) return false;
+        int direction = lighter > darker ? 1 : -1;
+        int threshold = contrast * 42 / 100;
+        bool Stroke(int x, int y) => direction * (s[y, x] - bg) >= threshold;
         int left = n, right = -1, top = n, bottom = -1, ink = 0;
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++)
             {
-                if (s[y, x] < threshold) continue;
+                if (!Stroke(x, y)) continue;
                 left = Math.Min(left, x);
                 top = Math.Min(top, y);
                 right = Math.Max(right, x);
@@ -292,7 +311,7 @@ internal partial class WindowsLaunchMonitor
                 for (int x = left; x <= right; x++)
                 {
                     double u = (x - left + .5) / width, v = (y - top + .5) / height;
-                    if (u >= x1 && u <= x2 && v >= y1 && v <= y2 && s[y, x] >= threshold) return true;
+                    if (u >= x1 && u <= x2 && v >= y1 && v <= y2 && Stroke(x, y)) return true;
                 }
             return false;
         }

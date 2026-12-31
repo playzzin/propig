@@ -6,12 +6,16 @@ namespace ProPig.Habits;
 
 internal enum SkydiveState { Unknown, Closed, Open, Task, Listening }
 
+// MicLeft: its microphone has been on for seconds although no session needs it.
 internal readonly record struct SkydiveWindow(SkydiveState State, nint Handle = 0, uint ProcessId = 0, nint Taskbar = 0,
-    nint Bar = 0, bool TaskDuringCapture = false)
+    nint Bar = 0, bool TaskDuringCapture = false, bool MicLeft = false)
 {
     internal bool Working => State is SkydiveState.Task or SkydiveState.Listening;
+    // Its bar or the window of a task is on the screen. Without them, all that is left of a session is its microphone.
+    internal bool Visible => Bar != 0 || State == SkydiveState.Task || TaskDuringCapture;
     // Overlay identity is used for the stop guard and the voice bridge protocol.
-    // The deck renders State directly so active capture is never hidden.
+    // The deck renders State directly, so a session that listens never looks like mere work. SkydiveRest has left out
+    // a microphone that is on without a session.
     internal SkydiveState DisplayState => TaskDuringCapture && State == SkydiveState.Listening
         ? SkydiveState.Task : State;
 
@@ -230,7 +234,7 @@ internal partial class WindowsLaunchMonitor
     internal static SkydiveWindow ReadSkydive()
     {
         var host = SkydiveHost();
-        return host.ProcessId == 0 ? host : host.WithCapture(GeuttunDeckAudio.Capturing(host.ProcessId));
+        return Rest.Read(host, host.ProcessId == 0 ? null : GeuttunDeckAudio.Capturing(host.ProcessId));
     }
 
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
@@ -265,6 +269,8 @@ internal partial class WindowsLaunchMonitor
         // on the minimized host or launch a second process.
         var host = ReadSkydive();
         if (direct ? host != expected : !expected.SameStopTarget(host)) return false;
+        // An idle bar has its input panel at this very moment. Without it the app may just have begun to listen.
+        if (host.State == SkydiveState.Open && SkydiveLook(host) == SkydiveView.None) return false;
         if (host.Bar == 0 && host.State != SkydiveState.Closed) return false;
         if ((host.Bar != 0 && !IsWindowVisible(host.Bar)) || !IsIconic(host.Taskbar)) return false;
         GetWindowThreadProcessId(host.Taskbar, out var current);
@@ -286,6 +292,16 @@ internal partial class WindowsLaunchMonitor
         GetWindowThreadProcessId(h, out var owner);
         return owner != w.ProcessId;
     }, 0);
+
+    // An empty message to the taskbar entry. It asks for nothing, and Windows lets it through to an app with UI access.
+    internal static bool SkydiveAnswers(SkydiveWindow w)
+    {
+        const uint wmNull = 0, abortIfHung = 2;
+        return w.ProcessId != 0 && GetWindowThreadProcessId(w.Taskbar, out var owner) != 0 && owner == w.ProcessId &&
+            SkydiveSystemCommand(w.Taskbar, wmNull, 0, 0, abortIfHung, 250, out _) != 0;
+    }
+
+    internal static bool SkydiveMicLeft(SkydiveWindow w) => GeuttunDeckAudio.Capturing(w.ProcessId) == true;
 
     private static SkydiveWindow SkydiveHost()
     {

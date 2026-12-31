@@ -468,7 +468,8 @@ internal sealed partial class GeuttunDeckView
         PaintXLLiveFaces();
         if (Stands()) Say(status, warning: !worked);
         else if (Feedback.Text == progress) Say("", announce: false);
-        SkydiveFinished?.Invoke(worked);
+        // What is left for the user to do has to stay readable, like the reason of a failure.
+        SkydiveFinished?.Invoke(worked && status != GeuttunDeckSkydive.BarOnly);
     }
 
     private bool CancelSequenceFrom(PressSource source)

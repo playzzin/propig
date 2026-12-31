@@ -50,7 +50,7 @@ internal static class GeuttunSkydiveCommand
             if (verb == "--skydive-watch") return Watch();
             if (!Interactive()) return 4;
             if (verb == "--skydive-state")
-                return WindowsLaunchMonitor.ReadSkydive().State switch
+                return Settled(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep).State switch
                 {
                     SkydiveState.Closed or SkydiveState.Open => 10,
                     SkydiveState.Listening => 11,
@@ -88,6 +88,19 @@ internal static class GeuttunSkydiveCommand
         {
             return 4;
         }
+    }
+
+    // A single question knows nothing of the past. If all that is left of a session is its microphone, it takes a second
+    // to see that the session is over.
+    internal static SkydiveWindow Settled(Func<SkydiveWindow> read, Action<int> wait)
+    {
+        var seen = read();
+        for (int i = 0; i < 6 && seen is { State: SkydiveState.Listening, Visible: false }; i++)
+        {
+            wait(SkydiveRest.Ended / 4);
+            seen = read();
+        }
+        return seen;
     }
 
     // A quick stop from a second process (e.g. a paired phone) must survive
@@ -142,6 +155,7 @@ internal static class GeuttunSkydiveCommand
     private static int Execute(bool start, bool direct = false)
     {
         if (!Interactive()) return 4;
+        Settled(WindowsLaunchMonitor.ReadSkydive, Thread.Sleep);
         long deadline = Environment.TickCount64 + 14400;
         int progress = 15;
         // EOF or cancellation from the listening app revokes the pending
