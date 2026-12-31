@@ -60,6 +60,24 @@ PR의 `Web app` 검사는 PR 빌드와 Functions 검사, 해당 소스 브랜치
 2. 외장 SSD에 ProPig 폴더를 숨김 `.git`까지 복사한다. `.git`에는 아직 푸시하지 않은 커밋·브랜치와 stash가 있다. Git에서 무시하는 원본 이미지·영상, `.env.local` 등 로컬 설정도 확인해 접근을 제한한 백업에 보관한다. 연결된 worktree가 있다면 위에 표시된 **공통 Git 디렉터리와 각 작업 폴더**도 포함한다.
 3. 9950X에서 GitHub에 올린 작업의 브랜치와 최종 커밋을 확인하고, SSD에서 원본 파일을 직접 연다. 백업을 별도 폴더에 복원해 미푸시 브랜치·stash·수정 파일이 1단계 기록과 일치하는지 확인한 뒤 포맷한다. 연결된 worktree도 옮겼다면 복원한 기본 저장소에서 `git worktree repair`에 각 연결 폴더의 새 경로를 인자로 준다.
 
+## 9950X 개발 빌드 전환과 확인
+
+사용자가 개발 빌드 교체를 요청하면 이전 실행 파일을 남기고 새 빌드를 별도 Preview 폴더에 준비한다. 기존 앱의 종료 메뉴로 저장을 마친 뒤 새 빌드를 실행한다. 실행 중인 앱의 커밋과 HKCU 시작 등록, `propig-widgets` 열기 명령, 아이콘을 한 번에 맞춘다. 이전 빌드로 돌아갈 때도 같은 절차를 사용한다.
+
+```powershell
+$commit = git rev-parse HEAD
+./scripts/Sync-GeuttunDevRegistration.ps1 -ExpectedCommit $commit
+./scripts/Sync-GeuttunDevRegistration.ps1 -ExpectedCommit $commit -VerifyOnly
+```
+
+도구는 실행 중인 개발 앱 한 개와 기존 REG_SZ 값 세 개를 확인한다. 변경이 있으면 해당 값만 먼저 `%LOCALAPPDATA%\ProPig\RegistrationBackups`에 내보낸다. 앱을 재시작하지 않고 시작 인자 `--startup-widgets`, 프로토콜 인자 `"%1"`, 아이콘 인덱스 `,0`을 보존한다. 누락·비활성화한 자동 시작을 새로 만들지 않는다. 실행 파일 경로와 커밋, 세 값의 일치 여부, 등록 백업 위치, 이전 실행 경로를 함께 보고한다.
+
+### 앱이 시작 중 응답하지 않을 때
+
+1. 강제 종료 전에 현지 시각, 실행 파일 버전과 PID, 시작 경로(로그온·직접 실행·프로토콜)를 기록한다. 작업 관리자 세부 정보에서 해당 프로세스의 대기 체인을 확인하고 상대 프로세스와 스레드 ID를 기록한다. 상대가 서비스 호스트면 같은 시점에 `tasklist /svc /fi "PID eq <상대 PID>"`로 서비스를 확인한다.
+2. 가능하면 멈춘 동안 작업 관리자에서 해당 앱의 메모리 덤프를 5초 간격으로 두 번 만들어 UI 스레드의 호출 스택이 같은 지점에 머무는지 확인한다. 덤프에는 계정과 메모 내용이 들어갈 수 있으므로 로컬에만 보관한다. PR이나 로그에는 원본 덤프를 첨부하지 않는다.
+3. 응용 프로그램 이벤트 1002와 1001을 보고서 ID로 연결한다. 시작 시각과 기록 시각을 구분하고, 대기 체인·스택 자료가 없는 경우 상대 프로세스 이름만으로 원인을 단정하지 않는다. 재현에는 임시 앱 데이터와 별도 프로세스를 사용한다.
+
 ## 선택 사항: Windows에서 같은 검수 재실행하기
 
 **화면만 볼 때**는 브라우저로 해당 브랜치의 성공한 `CI` 실행을 연다. `preview-link-<커밋 SHA>` 아티팩트를 내려받아 `preview-url.txt`의 주소로 접속한다. 미리보기 주소는 마지막 배포 후 7일간 유효하다. [GitHub Actions](https://github.com/playzzin/propig/actions/workflows/ci.yml)

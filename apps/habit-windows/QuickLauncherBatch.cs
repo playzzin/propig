@@ -59,6 +59,6 @@ internal sealed partial class QuickLauncherStore
                 data.ManualProfileId = null;
             }
             return true;
-        }, forceBackup: true, verifyDeck: verifyDeck);
+        }, forceBackup: true, verifyDeck: verifyDeck, destructive: action == BatchAction.Clear);
     }
 }

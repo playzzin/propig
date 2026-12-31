@@ -101,7 +101,7 @@ internal sealed partial class QuickLauncherStore
         else groups[groups.IndexOf(original)] = group;
         SortGroups(groups);
         return true;
-    }, destructive:true);
+    }, forceBackup:true);
 }
 
 // Process identity only lives until this run ends.

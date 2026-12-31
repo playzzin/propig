@@ -64,12 +64,12 @@ internal sealed partial class QuickLauncherStore
     private readonly Lazy<GeuttunDeckStore> linkedDeck;
     internal GeuttunDeckStore LinkedDeck => linkedDeck.Value;
 
-    internal QuickLauncherStore(string root, string? uid)
+    internal QuickLauncherStore(string root, string? uid, TimeProvider? snapshotTime = null)
     {
         linkedDeck = new(() => new(root, uid, GeuttunDeckKind.XL));
         FilePath = PathFor(root, uid);
         file = new(FilePath, profileByteLimit: MaxFileBytes);
-        snapshots = new(FilePath,TimeProvider.System);
+        snapshots = new(FilePath, snapshotTime ?? TimeProvider.System);
     }
 
     internal static string PathFor(string root, string? uid) => Path.Combine(Path.GetFullPath(root), "QuickLauncher",
@@ -94,7 +94,7 @@ internal sealed partial class QuickLauncherStore
                     throw new InvalidOperationException(WorkspaceConflict);
             }
             return true;
-        }, forceBackup: destructive || forceBackup, expected: expected, verifyDeck: verifyDeck);
+        }, forceBackup: forceBackup, expected: expected, verifyDeck: verifyDeck, destructive: destructive);
 
     private static void ValidateGroups(List<LauncherGroup> groups, bool requireSlots)
     {

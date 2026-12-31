@@ -145,8 +145,8 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
         Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
-        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false,
-        List<ReservedDeckKey>? historyKeys = null, Action<FileStream>? observeSource = null)
+        bool keepProfileHistory = false, bool forceSnapshot = false, bool notifyRouting = false, bool switchingProfile = false,
+        bool destructive = false, List<ReservedDeckKey>? historyKeys = null, Action<FileStream>? observeSource = null)
     {
         using (history.Enter())
         {
@@ -198,12 +198,15 @@ internal sealed partial class GeuttunDeckStore
                 CheckLockedButtons(locked, state);
                 MarkExtensions(state);
                 ValidateProfiles(state);
-                bool layoutChanged = !keepProfileHistory && (ActiveProfile(state) != profile ||
-                    oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
+                bool sameProfile = ActiveProfile(state) == profile;
+                bool layoutChanged = sameProfile &&
+                    (oldGrid != GeuttunDeckGrid.For(state) || oldPin != GeuttunDeckGrid.Pinned(state));
                 protect = () =>
                 {
                     snapshots.ProtectUpgrade(oldVersion, state.Version, ValidatedVersion);
-                    snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || layoutChanged);
+                    // Moving between profiles changes no layout, so it needs no copy.
+                    if (!switchingProfile)
+                        snapshots.BeforeWrite(snapshotWhileEditing, forceSnapshot || !sameProfile, layoutChanged, destructive);
                     // A replay must still match the original bytes after validation and backup.
                     if (replayingHistory && !HistoryFileMatches())
                         throw StaleHistory();
@@ -299,7 +302,7 @@ internal sealed partial class GeuttunDeckStore
             if (compare && expected == null && key != null && existing == null)
                 reserved.RemoveAll(r => r.Slot == slot && r.Keys == keys && r.Visible == null);
             return KeyEditLabel(existing, keys.GetValueOrDefault(slot));
-        }, protectedSlots: reserved);
+        }, protectedSlots: reserved, destructive: key == null);
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
@@ -330,7 +333,8 @@ internal sealed partial class GeuttunDeckStore
             // A selection batch names what the user asked for, even when some keys were already equal.
             return label ?? BatchLabel(kind, changes, keys);
         }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste, editGroup: editGroup,
-            protectedSlots: reserved, forceSnapshot: !restoring && changes.Count(c => c.Expected != null && c.Value != c.Expected) > 1);
+            protectedSlots: reserved, forceSnapshot: !restoring && changes.Count(c => c.Expected != null && c.Value != c.Expected) > 1,
+            destructive: !restoring && changes.Count(c => c.Expected != null) > changes.Count(c => c.Value != null));
     }
 
     private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,
@@ -456,7 +460,7 @@ internal sealed partial class GeuttunDeckStore
                 remaining.Keys[slot] = key.WithoutPage(pageId);
         if (state.ActivePageId == pageId) state.ActivePageId = VisiblePages(state)[Math.Min(index, visible.Count - 2)].Id;
         return "페이지 삭제";
-    }, forceSnapshot: true);
+    }, destructive: true);
 
     internal GeuttunDeckState SetMonitor(string? id)
     {
