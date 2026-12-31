@@ -288,7 +288,10 @@ const Statistics = styled.section`
   .stage-comparison td.is-negative { color: #a34132; font-weight: 650; }
   .stage-comparison small { font-size: 12px; margin-left: 2px; font-weight: 500; }
   .stage-comparison > p { margin-top: 7px; font-size: 12px; color: var(--lab-muted); line-height: 1.5; }
-  .metric-strip [data-deficit] { position: relative; }
+  /* Keep the small labels legible even at the peak of the coral flash. */
+  .metric-strip [data-deficit] { position: relative; --lab-muted: #4d564f; }
+  .metric-strip [data-deficit] dt { color: #6a3d80; }
+  .metric-strip [data-deficit] dd em.negative { color: #943620; }
   .metric-strip [data-deficit]::after { content: ''; position: absolute; right: 12%; top: 0; width: 16px; height: 16px; border: 3px double #a35c06; border-radius: 50%; background: #ffca53; opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     .metric-strip [data-deficit] { animation: deficit .3s ease-out; }
