@@ -7,9 +7,6 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-// A limit window as read from a provider: used share (0-100), not the remaining share.
-internal sealed record PcLimitReading(string Id, double Used, long? ResetsAt, int? Minutes, string? Model = null);
-
 // De-duplicated local AI usage for this Windows user, after AgentMeter's ledger (MIT License).
 // * Per-file cursors so restarts and polls only read new complete lines.
 // * Recent events (8 days) by an opaque hash of the provider's message key, so re-reads, resumed
