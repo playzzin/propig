@@ -1,0 +1,131 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src https://edgemusic.localhost http://127.0.0.1:17835 http://127.0.0.1:17856">
+<title>XENEON EDGE Dashboard</title><style>
+*{box-sizing:border-box}body{margin:0;width:100vw;height:100vh;display:flex;overflow:hidden;color:#fff;background:#000;font-family:"Segoe UI","Malgun Gothic",sans-serif}
+nav{width:13vh;flex:none;background:#080e14;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.4vh;border-right:1px solid #26303c}
+button{border:0;border-radius:2.5vh;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15vh;width:10.7vh;color:#94a5b7;height:15vh;font:600 4.4vh/1 "Segoe UI";touch-action:manipulation;cursor:pointer}
+button[aria-current=true]{background:#113128;color:#68edc0;box-shadow:inset 0 0 0 .19vh #255b4b}
+button:hover{background:#1c2a39;color:#fff}button svg{width:5.6vh;height:5.6vh;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
+#close{height:10vh;margin-top:7vh;color:#8290a3}#close:hover{background:#401c25;color:#ffadad}#close svg{width:4.2vh;height:4.2vh}
+main{display:flex;flex:1;min-width:0;gap:.28vh;background:#1a242d}
+iframe{display:block;border:0;flex:1;min-width:0;height:100%;background:black}
+
+nav{width:12.6vh;gap:.7vh}
+nav button{width:10.5vh;height:8.15vh;border-radius:1.85vh;font-size:4.55vh;font-weight:650;position:relative}
+nav button[aria-current=true]:after{position:absolute;right:-.8vh;top:1.95vh;width:.6vh;height:4.25vh;background:#61e6c0;content:"";border-radius:1vh}
+#close{margin-top:1vh;height:8vh}
+main.deck{display:grid;background:#030508;grid-template-columns:repeat(3,minmax(0,1fr));gap:1vh;padding:.7vh}
+main.deck.p2{grid-template-rows:repeat(2,minmax(0,1fr))}
+main.deck.p3{grid-template-rows:minmax(0,1fr)}
+section{min-width:0;min-height:0;background:#0b0f14;border-radius:2vh;display:grid;place-items:center;position:relative;overflow:hidden;padding:.4vh}
+.pad{display:grid;grid-template-columns:repeat(var(--cols),1fr);grid-template-rows:repeat(var(--rows),1fr);height:100%;max-width:100%;aspect-ratio:var(--ratio);gap:.7vh;min-height:0;min-width:0}
+.p3 .pad{width:100%;height:auto;max-height:100%}
+.pad button{border:0;display:block;width:100%;height:100%;padding:0;margin:0;min-width:0;min-height:0;background:#161b22;border-radius:1.7vh;overflow:hidden;touch-action:none;user-select:none}
+.pad img{pointer-events:none;display:block;width:100%;height:100%;object-fit:contain}
+.pad button.pressed{transform:scale(.94);outline:3px solid #50eeae;filter:brightness(1.25)}
+.pad button:hover{background:#202938}
+section .note{position:absolute;pointer-events:none;color:#b5c6d9;max-width:96%;background:#101922eb;box-shadow:0 0 0 1px #354253;border-radius:1.6vh;padding:1vh 2.5vh;font-weight:560;font-size:3vh}
+section.ready .note{display:none}
+
+.pad button{position:relative;cursor:default}
+.pad button.use{cursor:pointer}
+.pad img:not([src]){visibility:hidden}
+.pad .text{pointer-events:none;position:absolute;inset:0;display:flex;justify-content:center;align-items:center;white-space:pre-wrap;color:white;font-weight:650;font-size:2.5vh;font-family:"Segoe UI","Malgun Gothic",sans-serif;text-shadow:0 1px 3px black;line-height:1.05}
+.pad .plugin .text{align-items:end;padding-bottom:8%;font-size:2.45vh}
+.pad .plugin img{object-fit:contain;transform:scale(.75) translateY(-11%)}
+.pad .plugin:after{content:"iCUE";font:600 1.65vh "Segoe UI";padding:.3vh .8vh;background:#182a39;color:#bad2eb;position:absolute;right:.7vh;top:.5vh;border-radius:.5vh}
+.pad button:active{filter:brightness(1.2);transform:scale(.95)}
+section.empty{background-color:#080c12}
+section.empty button{background:#0f151c}
+section.empty .note{background:#101823f2;box-shadow:none;font-size:2.5vh;opacity:.78}
+#msg{z-index:10;position:fixed;bottom:3vh;left:50%;transform:translateX(-50%);background:#182738;color:white;padding:2.5vh 4vh;border:1px solid #375876;border-radius:2vh;font-weight:650;font-size:3.4vh;pointer-events:none;box-shadow:0 0 3vh #0008}
+#msg:empty{display:none}
+</style></head><body><nav aria-label="장면">
+<button data-num="1" title="시계 · 달력 · 날씨" aria-label="1페이지 시계 · 달력 · 날씨">1</button>
+<button data-num="2" title="스트림덱" aria-label="2페이지 스트림덱">2</button>
+<button data-num="3" title="웹앱" aria-label="3페이지 웹앱">3</button>
+<button data-num="4" title="Edge Music" aria-label="4페이지 Edge Music">4</button>
+<button data-num="5" title="AI 작업 · 사용량 · 승인 대기" aria-label="5페이지 AI 작업 · 사용량 · 승인 대기">5</button>
+<button data-num="6" title="PC · 네트워크 · 오디오" aria-label="6페이지 PC · 네트워크 · 오디오">6</button>
+<button data-num="7" title="OneDrive 사진 앨범" aria-label="7페이지 OneDrive 사진 앨범">7</button>
+<button data-num="8" title="{{siteLabel}}" aria-label="8페이지 {{siteLabel}}">8</button>
+<button data-num="9" title="손글씨 메모" aria-label="9페이지 손글씨 메모">9</button>
+<button data-num="10" title="세계 시계" aria-label="10페이지 세계 시계">10</button>
+<button id="close" title="대시보드 닫기" aria-label="대시보드 닫기"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg></button>
+</nav><main></main><output id="msg"></output>
+<!-- HOME -->
+<!-- ALBUM -->
+<!-- EXTRAS -->
+<!-- CY -->
+<script>
+const a='http://127.0.0.1:17835/',b='http://127.0.0.1:17856/',pc=a+'?view=compact';
+const pages={4:[],5:[a+'activity',a+'usage',b+'approvals'],6:[pc,b+'network',b+'mixer']};
+const buttons=[...document.querySelectorAll('[data-num]')],main=document.querySelector('main');
+const host=window.chrome.webview,notify=s=>host.postMessage(String(s)),held=new Map();
+let active=1,nt,homeView,albumView,extraView,cyView;
+function info(text){const m=document.getElementById('msg');clearTimeout(nt);m.textContent=text;nt=setTimeout(()=>m.textContent='',3000)}
+function releaseAll(){for(const end of [...held.values()])end()}
+function show(num){
+ homeView?.dispose();homeView=null;
+ albumView?.dispose();albumView=null;
+ extraView?.dispose();extraView=null;
+ cyView?.dispose();cyView=null;
+ releaseAll();info('');active=num;main.replaceChildren();main.className='';
+ for(const k of buttons)k.setAttribute('aria-current',String(Number(k.dataset.num)===num));
+ if(num===1){homeView=mountBriefing(main);return}
+ if(num===7){albumView=mountAlbum(main);return}
+ if(num===8){cyView=mountCy(main);return}
+ if(num>=9&&num<=10){extraView=mountExtra(main,num);return}
+ if(pages[num]){
+   for(const src of pages[num]){const f=document.createElement('iframe');f.src=src;f.title=src.split('/').pop();main.append(f)}
+ }else{
+   main.className='deck p'+num;
+   for(let n=0;n<(num===2?6:3);n++){
+    const box=document.createElement('section');box.id='s'+n;
+    box.innerHTML='<div class="pad"></div><span class="note">Stream Deck 연결 중</span>';main.append(box);
+   }
+ }
+}
+function update(d){
+ const box=document.getElementById('s'+(active===2?(d.slot%2)*3+Math.floor(d.slot/2):d.slot/2));if(!box)return;
+ const pad=box.firstElementChild;
+ pad.replaceChildren();
+ pad.style.setProperty('--cols',d.columns);pad.style.setProperty('--rows',d.rows);pad.style.setProperty('--ratio',d.columns+'/'+d.rows);
+ box.classList.toggle('ready',d.count>0);box.classList.toggle('empty',!d.count);
+ box.lastElementChild.textContent='Widget '+d.unit+' · 등록된 버튼 없음';
+ for(let i=0;i<d.columns*d.rows;i++){
+  const key=document.createElement('button'),im=document.createElement('img'),label=document.createElement('span');
+  im.alt='';im.draggable=false;
+  if(d.icons[i])im.src=d.icons[i];
+  key.append(im);label.className='text';
+  if(d.labels[i]){label.textContent=d.labels[i];key.append(label)}
+  if(d.titles[i]!==undefined){
+   key.className='use'+(d.unit===6&&d.labels[i]?' plugin':'');
+   key.setAttribute('aria-label',d.titles[i]);key.title=d.titles[i];
+   key.onclick=e=>{if(e.isTrusted&&active===dPage(d))notify('key:'+d.unit+':'+i+':'+d.ver)};
+  }else key.disabled=true;
+  pad.append(key);
+ }
+}
+function dPage(d){return d.unit<=6?2:3}
+host.addEventListener('message',e=>{
+ let d=e.data;if(d.type==='cy'){cyView?.receive(d);return}if(d.type==='album'){albumView?.receive(d);return}if(d.type==='brief'||d.type==='spectrum'){homeView?.receive(d);return}if(d.type==='notice'){info(d.notice);return}if(d.type==='page'){show(d.page);confirmPage(d.id)}
+ if(d.type==='icons'&&d.page===active)for(const i of d.list)update(i);
+});
+window.addEventListener('blur',releaseAll);
+buttons.forEach(k=>k.onclick=()=>notify(k.dataset.num));
+document.querySelector('#close').onclick=()=>notify('close');
+document.addEventListener('keydown',e=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLSelectElement||e.isComposing||document.querySelector("#home .sheet:not([hidden])"))return;if(e.key==='Escape')notify('close');else if(/^[0-9]$/.test(e.key))notify(e.key==='0'?10:e.key)});
+let latestChange=0;
+function confirmPage(id){
+ latestChange=id;
+ requestAnimationFrame(()=>{
+   if(id!==latestChange)return;
+   const chosen=buttons.find(k=>k.getAttribute('aria-current')==='true');
+   if(chosen&&Number(chosen.dataset.num)===active&&chosen.getBoundingClientRect().height>0&&
+      main.clientWidth>0&&(active===4||main.childElementCount>0))notify('shown:'+id+':'+active);
+ });
+}
+show(1);notify('ready');confirmPage(0);
+</script></body></html>

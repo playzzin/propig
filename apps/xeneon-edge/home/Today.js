@@ -1,0 +1,689 @@
+// Mounted only on page 1. Data comes from the dashboard, never the preview.
+function mountPlanner(app, picture, condition) {
+  const get=s=>app.querySelector(s);
+  const all=s=>Array.from(app.querySelectorAll(s));
+  const body=get('#hub-content'), tools=get('#hub-tools'), heading=get('#hub-title');
+  const editor=get('#h-edit'), input=get('#h-text'), options=get('#h-options');
+  const $=id=>get('#h-'+id);
+  let screenNow=new Date(),today,keyboard,pending,sendTimer,disposed=false;
+  let data={todo:{items:[],done:[]},board:{items:[],checks:[],snoozes:{}},state:'idle'};
+  let loaded=false,checks=new Set(),appointments=[],calendar={},tasks=[],notes=[],habits=[],reported=false;
+  const modal=$('dialog');
+  const week=['월','화','수','목','금','토','일'];
+  const quiet='0000000';
+  function make(tag,cls='',text){
+    const node=document.createElement(tag);
+    if(cls)node.className=cls;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  }
+  function icon(name){
+    const node=make('i');
+    node.dataset.lucide=name;
+    node.setAttribute('aria-hidden','true');
+    return node;
+  }
+  function btn(cls,label,click,...children){
+    const button=make('button',cls);
+    button.type='button';
+    button.setAttribute('aria-label',label);
+    button.append(...children);
+    button.onclick=click;
+    return button;
+  }
+  const weekdays=['일','월','화','수','목','금','토'];
+  const pad=n=>String(n).padStart(2,'0');
+  const keyOf=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+  const dateOf=s=>new Date(s+'T12:00:00');
+  const textOf=d=>(d.getMonth()+1)+'월 '+d.getDate()+'일';
+  const names={tasks:'오늘 할 일',events:'오늘 일정',notes:'오늘 메모',habits:'오늘 습관',weather:'날씨',calendar:'달력',weekly:'이번 주 일정',alarms:'알람'};
+
+  const monthOf=d=>d.slice(0,7)+'-01';
+  const hm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
+  today=keyOf(screenNow);
+  const state={view:'calendar',day:today,month:monthOf(today),mode:'hour',hour:0,period:'today'};
+  function paintIcons(){
+    for(const el of all('[data-lucide]')){
+      const svg=homeIcons[el.dataset.lucide];
+      if(!svg){el.remove();continue;}
+      const t=document.createElement('template');t.innerHTML=svg;
+      const node=t.content.firstElementChild;
+      node.setAttribute('aria-hidden','true');
+      if(el.className)node.setAttribute('class',el.className);
+      el.replaceWith(node);
+    }
+  }
+  function dates(d){
+    const start=d+'T00:00:00',end=shift(d,1)+'T00:00:00';
+    const a=+new Date(start),b=+new Date(end);
+    return appointments.filter(e=>e.start<b&&e.end>a).map(e=>({...e,time:e.full?(e.holiday?'공휴일':'종일'):e.start<a?'계속':hm(new Date(e.start))}))
+      .sort((u,v)=>Number(u.holiday)-Number(v.holiday)||u.start-v.start);
+  }
+  function covered(d){
+    const cal=data.calendar;
+    return !!cal&&d>=cal.rangeStart&&d<cal.rangeEnd;
+  }
+  function planned(item,d){
+    return item.day<=d&&item.days[(dateOf(d).getDay()+6)%7]==='1';
+  }
+  const marked=(a,d)=>checks.has(a.id+'/'+d);
+  const noteDate=d=>textOf(dateOf(d))+' ('+weekdays[dateOf(d).getDay()]+')';
+  function ingest(){
+    const board=data.board;
+    tasks=data.todo.items.filter(t=>t.day===today||!t.day).map(t=>({...t,done:data.todo.done.includes(t.day+'/'+t.key)}))
+      .sort((a,b)=>Number(a.done)-Number(b.done)||Number(!a.day)-Number(!b.day));
+    notes=board.items.filter(i=>i.kind==='note').sort((a,b)=>Number(b.pin)-Number(a.pin));
+    habits=board.items.filter(i=>i.kind==='habit');
+    checks=new Set(board.checks);
+    const stamp=s=>+new Date(s.length===10?s+'T00:00:00':s);
+    appointments=(data.calendar?.events||[]).filter(e=>typeof e?.title==='string'&&typeof e.start==='string'&&typeof e.end==='string')
+      .map(e=>({...e,remote:true,full:e.start.length===10,start:stamp(e.start),end:stamp(e.end)})).filter(e=>e.end>e.start);
+    for(const i of board.items.filter(i=>i.kind==='event')){
+      const start=stamp(i.day+'T'+i.time);
+      appointments.push({...i,start,end:start+60000});
+    }
+    calendar=new Proxy(Object.create(null),{get(cache,d){return cache[d]??(cache[d]=dates(d));}});
+  }
+  function ready(){
+    if(!loaded||data.blocked){info(loaded?'저장된 기록을 확인해 주세요.':'데이터를 읽고 있어요.');return false;}
+    if(pending){info('저장 중입니다.');return false;}
+    return true;
+  }
+  function submit(change,after){
+    if(!ready())return;
+    const id=Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+    pending={id,after};
+    notify('plan:'+id+':'+JSON.stringify({...change,revision:data.board.revision}));
+    clearTimeout(sendTimer);
+    sendTimer=setTimeout(()=>{
+      if(!pending||disposed)return;
+      pending=null;
+      info('저장 결과를 확인하지 못했어요. 1페이지를 다시 열어 확인하세요.');
+    },5000);
+  }
+  function putItem(row,after){submit({op:'put',id:row.id||'',item:row},after);}
+  function listChange(msg,after){
+    if(!ready())return;
+    if(data.todo.bad||data.state==='busy'){info('할 일 저장 상태를 확인하세요.');return;}
+    const id=Date.now().toString(36);
+    pending={id,after};
+    notify('list:'+JSON.stringify({...msg,request:id}));
+    clearTimeout(sendTimer);
+    sendTimer=setTimeout(()=>{if(pending){pending=null;info('할 일 저장 결과를 확인해 주세요.');}},5000);
+  }
+  function candidates(){
+    const list=[];
+    for(const a of data.board.items){
+      const linked=a.kind==='reminder'?appointments.find(e=>e.remote&&e.key===a.link):null;
+      const title=linked?.title||a.title;
+      const snooze=data.board.snoozes[a.id];
+      if(snooze&&(linked||a.kind!=='reminder'))list.push({a,time:+new Date(snooze),title,snoozed:true});
+      if(!a.on||a.kind==='note')continue;
+      if(a.kind==='event'||a.kind==='reminder'){
+        if(a.lead<0)continue;
+        const start=linked?.start??+new Date(a.day+'T'+a.time);
+        if(start-a.lead*60000>screenNow)list.push({a,time:start-a.lead*60000,title});
+        continue;
+      }
+      if(!a.time)continue;
+      for(let off=0;off<=7;off++){
+        const day=shift(today,off), t=+new Date(day+'T'+a.time);
+        if(t<=screenNow||a.kind==='habit'&&marked(a,day))continue;
+        if(a.days===quiet?a.day!==day:!planned(a,day))continue;
+        list.push({a,time:t,title});break;
+      }
+    }
+    return list.sort((a,b)=>a.time-b.time);
+  }
+  function dayWord(d){return d===today?'오늘':d===shift(today,1)?'내일':(dateOf(d).getMonth()+1)+'/'+dateOf(d).getDate();}
+  function showClock(){
+    const clock=all('.hub-clock span');
+    clock[0].textContent=pad(screenNow.getHours());clock[1].textContent=pad(screenNow.getMinutes());
+    const first=candidates()[0], rings=get('#hub-rings');
+    const next=first&&new Date(first.time);
+    rings.textContent=next?dayWord(keyOf(next))+' '+hm(next):'알람 설정';
+    if(first)rings.append(make('span','al-caption',(first.snoozed?'미룸 · ':'')+first.title));
+    get('.hub-alarm').setAttribute('aria-label',hm(screenNow)+' '+rings.textContent+' 알람 보기');
+  }
+  function updateCenter(){
+    showClock();
+    const remaining=tasks.filter(t=>!t.done);
+    const dayList=calendar[today]||[];
+    const next=dayList.find(e=>!e.full&&e.end>screenNow)||dayList[0];
+    const due=habits.filter(a=>planned(a,today)),n=due.filter(a=>marked(a,today)).length;
+    const rows={
+      tasks:[remaining[0]?.title||(tasks.length?'모두 완료':'할 일 추가'),tasks.length-remaining.length+' / '+tasks.length],
+      events:[next?next.time+' '+next.title:covered(today)?'일정 없음':'캘린더 확인',dayList.length+'건'],
+      notes:[notes[0]?.title.split(String.fromCharCode(10))[0]||'빠른 메모',notes.length+'개'],
+      habits:[due.length?due.length===n?'모두 완료':due.length+'개 중 '+n+'개 완료':habits.length?'오늘은 쉬는 날':'습관 추가',due.length?Math.round(n/due.length*100)+'%':'–']
+    };
+    for(const item of all('[data-open]')){
+      const which=item.dataset.open;
+      item.setAttribute('aria-controls','hub-info');
+      const selected=state.view==='events' && state.day!==today?'weekly':state.view;
+      item.setAttribute('aria-pressed',String(which===selected));
+      if(!rows[which])continue;
+      const [caption,amount]=rows[which];
+      item.querySelector('small').textContent=caption;
+      item.querySelector('b').textContent=amount;
+    }
+  }
+  function change(patch){
+    Object.assign(state,patch);
+    draw(true);
+  }
+  all('[data-open]').forEach(node=>{
+    node.onclick=()=>{
+      const view=node.dataset.open;
+      const next={view};
+      if(view==='events'){next.day=today;next.month=monthOf(today);}
+      if(view==='weather'){next.mode='hour';next.hour=0;}
+      if(view==='habits')next.period='today';
+      if(view==='calendar')next.month=state.day.slice(0,7)+'-01';
+      change(next);
+    };
+  });
+  function switches(key,options){
+    for(const [v,label] of options){
+      const toggle=btn('',label,()=>change({[key]:v}),label);
+      toggle.setAttribute('aria-pressed',String(state[key]===v));
+      tools.append(toggle);
+    }
+  }
+  function tick(on,label,fn){
+    const button=btn('hub-tick',label,fn,icon(on?'circle-check':'circle'));
+    button.setAttribute('aria-pressed',String(on));
+    return button;
+  }
+  function shift(key,n){
+    const date=dateOf(key);
+    date.setDate(date.getDate()+n);
+    return keyOf(date);
+  }
+  function weekOf(key){
+    const first=shift(key,-((dateOf(key).getDay()+6)%7));
+    return Array.from({length:7},(_,n)=>shift(first,n));
+  }
+  function chooseDate(day,view='events'){
+    change({view,day,month:day.slice(0,7)+'-01'});
+  }
+  function moveWeek(n){
+    chooseDate(shift(state.day,n*7),'weekly');
+  }
+  get('#wk-prev').onclick=()=>moveWeek(-1);
+  get('#wk-next').onclick=()=>moveWeek(1);
+  get('#wk-current').onclick=()=>chooseDate(state.day);
+  get('#wk-today').onclick=()=>chooseDate(today);
+  function dateStrip(){
+    const strip=get('#wk-days');
+    strip.replaceChildren();
+    get('#wk-current').textContent=textOf(dateOf(state.day));
+    get('#wk-today').hidden=state.day===today;
+    weekOf(state.day).forEach((key,n)=>{
+      const d=dateOf(key);
+      const count=calendar[key]?.length||0;
+      const cell=btn(count?'hub-booked':'',textOf(d)+' '+week[n]+'요일, 일정 '+count+'건',()=>chooseDate(key),make('small','',week[n]),make('b','',d.getDate()));
+      cell.dataset.day=key;
+      cell.setAttribute('aria-controls','hub-info');
+      cell.setAttribute('aria-pressed',String(key===state.day));
+      if(key===today)cell.setAttribute('aria-current','date');
+      strip.append(cell);
+    });
+  }
+  function drawWeek(){
+    const days=weekOf(state.day);
+    const labels=days.map(key=>dateOf(key));
+    const start=labels[0],end=labels[6];
+    const stamp=d=>(d.getMonth()+1)+'.'+d.getDate();
+    heading.textContent=stamp(start)+' – '+stamp(end);
+    tools.append(btn('hub-arrow','이전 주 일정',()=>moveWeek(-1),icon('chevron-left')),
+      btn('','이번 주 일정',()=>chooseDate(today,'weekly'),'이번 주'),
+      btn('hub-arrow','다음 주 일정',()=>moveWeek(1),icon('chevron-right')));
+    days.forEach((key,n)=>{
+      const rows=calendar[key]||[];
+      const entry=btn('wk-agenda',textOf(labels[n])+' '+week[n]+'요일, 일정 '+rows.length+'건',()=>chooseDate(key));
+      entry.append(make('strong','',labels[n].getDate()+' '+week[n]));
+      if(key===today)entry.setAttribute('aria-current','date');
+      if(rows.length)entry.append(make('time','',rows[0].time),make('span','',rows[0].title));
+      else entry.append(make('span','wk-none',covered(key)?'일정 없음':'조회 범위 밖'));
+      entry.append(make('small','',rows.length>1?'+'+(rows.length-1):''),icon('chevron-right'));
+      entry.dataset.agenda=key;
+      body.append(entry);
+    });
+  }
+  function drawMonth(){
+    const first=dateOf(state.month), year=first.getFullYear(), month=first.getMonth();
+    heading.textContent=year+'년 '+(month+1)+'월';
+    const move=step=>{
+      const lastDay=new Date(year,month+step+1,0).getDate();
+      const day=Math.min(dateOf(state.day).getDate(),lastDay);
+      chooseDate(keyOf(new Date(year,month+step,day)),'calendar');
+    };
+    tools.append(btn('hub-arrow','이전 달',()=>move(-1),icon('chevron-left')),
+      btn('','오늘 날짜로',()=>change({month:monthOf(today),day:today}),'오늘'),
+      btn('hub-arrow','다음 달',()=>move(1),icon('chevron-right')));
+    const picker=make('div','hub-month');
+    week.forEach(d=>picker.append(make('span','',d)));
+    const offset=(first.getDay()+6)%7, size=Math.ceil((offset+new Date(year,month+1,0).getDate())/7)*7;
+    for(let i=0;i<size;i++){
+      const date=new Date(year,month,i-offset+1);
+      const key=keyOf(date), num=calendar[key]?.length||0;
+      const day=btn('',textOf(date)+' '+weekdays[date.getDay()]+'요일, 일정 '+num+'건',()=>change({
+        view:'events',day:key,month:keyOf(new Date(date.getFullYear(),date.getMonth(),1))
+      }),String(date.getDate()));
+      if(calendar[key]?.some(e=>e.holiday))day.classList.add('hub-holiday');
+      if(num)day.classList.add('hub-booked');
+      if(date.getMonth()!==month)day.classList.add('hub-other');
+      day.setAttribute('aria-pressed',String(key===state.day));
+      if(key===today)day.setAttribute('aria-current','date');
+      day.dataset.date=key;
+      picker.append(day);
+    }
+    body.append(picker);
+  }
+  function empty(label){
+    const box=make('div','hub-empty',label);
+    body.append(box);
+  }
+  function dialog(title,detail,actions){
+    modal.hidden=false;modal.replaceChildren();
+    modal.append(make('strong','',title),make('p','',detail));
+    const row=make('div','edit-row');
+    const close=()=>{modal.hidden=true;modal.replaceChildren();};
+    for(const [label,fn,style] of actions)row.append(btn(style||'',label,()=>{close();fn?.();},label));
+    modal.append(row);
+  }
+  function remove(row){
+    dialog('삭제할까요?',row.title,[['취소'],['삭제',()=>{
+      if(row.key)listChange({action:'remove',key:row.key,day:row.day},finishEdit);
+      else submit({op:'remove',id:row.id},finishEdit);
+    },'danger']]);
+  }
+  function finishEdit(){
+    keyboard?.destroy();keyboard=null;editor.hidden=true;input.value='';
+    options.replaceChildren();$('keypad').replaceChildren();
+  }
+  const defaultsFor={task:'할 일',note:'메모',event:'일정',habit:'습관',alarm:'알람'};
+  function chooseTime(time,initial){
+    function segment(unit,max,num){
+      const wrap=make('div'),value=make('select');
+      value.setAttribute('aria-label',unit);
+      for(let n=0;n<max;n++)value.append(new Option(pad(n),pad(n)));
+      value.value=num;
+      const step=by=>{value.value=pad((Number(value.value)+max+by)%max);};
+      wrap.append(btn('',unit+' 줄이기',()=>step(-1),icon('minus')),value,btn('',unit+' 늘리기',()=>step(1),icon('plus')));
+      time.append(wrap);
+      return value;
+    }
+    const h=segment('시',24,initial.slice(0,2));
+    time.append(make('b','',':'));
+    const m=segment('분',60,initial.slice(3));
+    return ()=>h.value+':'+m.value;
+  }
+  function repeatDays(row){
+    const presets=make('div','al-repeat'),days=make('div','al-week');
+    presets.append(make('span','','반복'));
+    const refresh=()=>{
+      presets.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(row.days===b.dataset.rule)));
+      Array.from(days.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(row.days[i]==='1')));
+    };
+    for(const [name,rule] of [['한 번',quiet],['평일','1111100'],['매일','1111111']]){
+      if(row.kind==='habit'&&rule===quiet)continue;
+      const flag=btn('',name,()=>{row.days=rule;refresh();},name);
+      flag.dataset.rule=rule;presets.append(flag);
+    }
+    week.forEach((name,i)=>days.append(btn('',name+'요일',()=>{
+      const days=row.days.slice(0,i)+(row.days[i]==='1'?'0':'1')+row.days.slice(i+1);
+      if(days===quiet&&row.kind==='habit'){info('반복 요일을 하나 이상 선택하세요.');return;}
+      row.days=days;refresh();
+    },name)));
+    refresh();
+    options.append(presets,days);
+  }
+  function remindMinutes(a){
+    const list=make('select');
+    list.setAttribute('aria-label','일정 알림');
+    for(const n of [-1,0,5,10,15,30,60])list.append(new Option(n<0?'알림 없음':n===0?'시작할 때':n+'분 전',String(n)));
+    list.value=String(a.lead??-1);
+    list.onchange=()=>{a.lead=Number(list.value);};
+    return list;
+  }
+  function reminderOf(e){return data.board.items.find(x=>x.kind==='reminder'&&x.link===e.key);}
+  function remoteDetail(e){
+    const rem=reminderOf(e);
+    const a=rem?{...rem}:{kind:'reminder',title:'일정',lead:-1,link:e.key};
+    const canRing=!e.full&&e.start>screenNow&&/^[0-9a-f]{24}$/i.test(e.key);
+    const actions=[['닫기']];
+    if(canRing||rem)actions.push(['알림 저장',()=>{
+      if(a.lead>=0)putItem(a);
+      else if(rem)submit({op:'remove',id:rem.id});
+    },'primary']);
+    const date=e.full?noteDate(state.day):noteDate(keyOf(new Date(e.start)));
+    dialog(e.holiday?'공휴일':'Google 캘린더 · 읽기 전용',date+'  '+(e.full?e.time:hm(new Date(e.start))+' – '+hm(new Date(e.end)))+'\n'+e.title,actions);
+    if(canRing||rem){
+      const box=make('label','edit-row','이 PC에서 알림');
+      box.append(remindMinutes(a));modal.insertBefore(box,modal.lastChild);
+    }
+  }
+  function edit(kind,src){
+    if(!ready())return;
+    if(kind==='task'&&data.state==='busy'){info('동기화 중입니다.');return;}
+    if(src?.remote){remoteDetail(src);return;}
+    if(kind==='task'&&src&&(src.external||src.attempt)){
+      dialog(src.external?'Google 할 일':'동기화 확인 대기',src.title,[['닫기']]);return;
+    }
+    const item={id:src?.id||'',kind,title:src?.title||'',day:src?.day||(kind==='event'?state.day:today),time:src?.time||'',
+      days:src?.days||(kind==='habit'?'1111111':quiet),on:true,lead:src?.lead??-1,pin:!!src?.pin};
+    editor.hidden=false;
+    $('caption').textContent=defaultsFor[kind]+(src?' 수정':' 추가');
+    $('origin').textContent=kind==='task'?(data.todo.link==='linked'?'동기화할 때 Google 할 일에 반영':'이 PC에 저장 · Google 할 일 연결 가능'):kind==='event'?noteDate(item.day)+' · 이 PC에 저장':'이 PC에 저장';
+    input.maxLength=({task:100,note:4000,event:180,alarm:60,habit:40})[kind];
+    input.value=item.title;input.placeholder=kind==='alarm'?'알람 이름 (선택)':defaultsFor[kind]+' 입력';
+    options.replaceChildren();
+    let getTime;
+    if(['event','alarm','habit'].includes(kind)){
+      const picker=make('div','al-time');
+      const later=new Date(Date.now()+30*60000);
+      const initial=kind==='event'&&item.day===today&&keyOf(later)!==today?'23:59':hm(later);
+      getTime=chooseTime(picker,item.time||initial);
+      if(kind==='habit'){
+        picker.hidden=!item.time;
+        const toggle=btn('','습관 알림',()=>{picker.hidden=!picker.hidden;toggle.setAttribute('aria-pressed',String(!picker.hidden));},'습관 알림');
+        toggle.setAttribute('aria-pressed',String(!picker.hidden));
+        const original=getTime;
+        getTime=()=>picker.hidden?'':original();
+        const row=make('div','edit-row');row.append(toggle,make('span','msg','완료한 날은 알리지 않아요'));options.append(row);
+      }
+      options.append(picker);
+      if(kind==='event'){
+        const row=make('label','edit-row','알림');row.append(remindMinutes(item));options.append(row);
+      }else repeatDays(item);
+    }
+    if(kind==='note'){
+      const pin=btn('','위에 고정',()=>{item.pin=!item.pin;pin.setAttribute('aria-pressed',String(item.pin));},icon('pin'),'위에 고정');
+      pin.setAttribute('aria-pressed',String(item.pin));
+      const row=make('div','edit-row');
+      row.append(pin);
+      if(src)row.append(btn('','할 일로 추가',()=>{
+        const text=input.value.trim().split('\n')[0].slice(0,100);
+        if(!text)return;
+        dialog('오늘 할 일에 추가할까요?',text,[['취소'],['추가',()=>listChange({action:'add',day:today,title:text},()=>{info('오늘 할 일에 추가했어요.');}),'primary']]);
+      },'할 일로 추가'));
+      options.append(row);
+    }
+    const old=$('edit').querySelector('.danger');
+    old?.remove();
+    if(src)$('cancel').before(btn('danger','삭제',()=>remove(src),'삭제'));
+    const save=()=>{
+      const text=(kind==='note'?input.value:input.value.replace(/[\r\n\t]+/g,' ')).trim();
+      if(!text&&kind!=='alarm'){info('내용을 입력하세요.');return;}
+      if(kind==='task'){
+        listChange({action:src?'rename':'add',day:item.day,title:text,key:src?.key},finishEdit);return;
+      }
+      item.title=text||'알람';
+      if(getTime)item.time=getTime();
+      if(item.kind==='event'&&item.lead>=0&&+new Date(item.day+'T'+item.time)-item.lead*60000<=Date.now()){
+        info('알림 시각이 지났어요. 시간을 바꾸거나 알림 없음을 선택하세요.');return;
+      }
+      putItem(item,finishEdit);
+    };
+    $('cancel').onclick=finishEdit;
+    $('save').onclick=save;
+    keyboard=window.edgeKeyboard($('keypad'),input,save,()=>{},'저장');
+    input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
+    paintIcons();
+  }
+  function newButton(kind){
+    tools.append(btn('hub-new',defaultsFor[kind]+' 추가',()=>edit(kind),icon('plus'),'추가'));
+  }
+  function entries(){
+    const view=state.view;
+    const rows=view==='tasks'?tasks:view==='events'?calendar[state.day]:notes;
+    const kind=({tasks:'task',events:'event',notes:'note'})[view];
+    if(view==='events'&&state.day!==today){
+      heading.textContent=textOf(dateOf(state.day))+' 일정';
+      tools.append(btn('hub-arrow','달력으로 돌아가기',()=>change({view:'calendar'}),icon('calendar-days')));
+    }
+    if(view==='tasks'&&rows.length)heading.append(make('small','',rows.filter(t=>t.done).length+'개 완료'));
+    newButton(kind);
+    if(!rows.length){
+      empty(view==='events'?covered(state.day)?'이날은 일정이 없어요':'캘린더 조회 기간을 확인하세요':view==='tasks'?'오늘 할 일을 추가해 보세요':'메모를 남겨 보세요');
+      return;
+    }
+    for(const item of rows){
+      const line=make('div','hub-line');
+      if(kind==='task'){
+        const on=!!item.done;
+        line.append(tick(on,item.title+' 완료',()=>listChange({action:'check',day:item.day,key:item.key,on:!on})));
+      }
+      const read=btn('hub-read',item.title,()=>edit(kind,item));
+      let subtitle='';
+      if(kind==='event'){
+        read.append(make('time','',item.time));
+        const lead=item.remote?reminderOf(item)?.lead:item.lead;
+        subtitle=(item.remote?item.holiday?'공휴일':'Google 캘린더':'이 PC')+(lead>=0?(lead?' · '+lead+'분 전 알림':' · 시작 알림'):'');
+      }
+      if(kind==='task')subtitle=(!item.day?'날짜 없음 · ':'')+(item.dirty?'동기화 대기':item.provider||'이 PC');
+      if(kind==='note')read.append(icon(item.pin?'pin':'sticky-note'));
+      const label=make('span','',item.title);
+      if(subtitle)label.append(make('small','',subtitle));
+      read.append(label,icon(item.remote||item.external?'chevron-right':'pencil'));line.append(read);body.append(line);
+    }
+  }
+  function repeatText(a){
+    if(a.days===quiet)return a.on?dayWord(a.day)+' 한 번':'한 번';
+    if(a.days==='1111111')return '매일';
+    if(a.days==='1111100')return '평일';
+    if(a.days==='0000011')return '주말';
+    return week.filter((_,i)=>a.days[i]==='1').join(' · ');
+  }
+  function alarmList(){
+    const alarms=data.board.items.filter(i=>i.kind==='alarm').sort((x,y)=>x.time.localeCompare(y.time));
+    const next=candidates();
+    newButton('alarm');
+    for(const x of next.filter(x=>x.snoozed||x.a.kind!=='alarm')){
+      const line=make('div','al-row'),desc=make('span','al-lab');
+      desc.append(make('span','',x.title),make('small','',dayWord(keyOf(new Date(x.time)))+' · '+(x.snoozed?'5분 미룸':x.a.kind==='habit'?'습관 알림':'일정 알림')));
+      line.append(btn('al-open',x.title,()=>{
+        if(x.snoozed)dialog('미룬 알람',x.title,[['닫기'],['미루기 취소',()=>submit({op:'cancelSnooze',id:x.a.id}),'danger']]);
+        else if(x.a.kind==='reminder')remoteDetail(appointments.find(e=>e.key===x.a.link));
+        else edit(x.a.kind,x.a);
+      },make('time','',hm(new Date(x.time))),desc,icon('chevron-right')));
+      body.append(line);
+    }
+    if(!alarms.length&&!body.children.length)empty('첫 알람을 추가해 보세요');
+    for(const a of alarms){
+      const row=make('div','al-row'),desc=make('span','al-lab');
+      row.dataset.active=String(next[0]?.a===a);
+      desc.append(make('span','',a.title),make('small','',repeatText(a)));
+      const name=a.time+' '+a.title;
+      const open=btn('al-open',name+' 수정',()=>edit('alarm',a),make('time','',a.time),desc,icon('pencil'));
+      const on=btn('al-switch',name+' 알람',()=>putItem({...a,on:!a.on}),make('span'));
+      on.setAttribute('role','switch');on.setAttribute('aria-checked',String(a.on));
+      row.append(open,on);body.append(row);
+    }
+  }
+  function habitView(){
+    const range=state.period;
+    heading.textContent=range==='week'?'최근 7일':range==='month'?(screenNow.getMonth()+1)+'월 습관':'오늘 습관';
+    switches('period',[['today','오늘'],['week','주간'],['month','월간']]);
+    tools.append(btn('hub-arrow hub-new','습관 추가',()=>edit('habit'),icon('plus')));
+    if(!habits.length){empty('습관을 추가하고 요일을 정해 보세요');return;}
+    const dates=Array.from({length:7},(_,i)=>shift(today,i-6));
+    if(range==='week'){
+      const labels=make('div','hub-history hub-dow');
+      labels.append(make('span','','습관'));
+      dates.forEach(d=>labels.append(make('span','',d===today?'오늘':dateOf(d).getDate()+'일')));
+      body.append(labels);
+    }
+    const mark=(a,d)=>submit({op:'mark',id:a.id,day:d,on:!marked(a,d)});
+    for(const a of habits){
+      const line=make('div','hub-line hub-habit');
+      if(range==='today'){
+        let streak=0;
+        for(let d=today;d>=a.day&&streak<999;d=shift(d,-1)){
+          if(!planned(a,d))continue;
+          if(!marked(a,d)){if(d===today)continue;break;}
+          streak++;
+        }
+        const current=planned(a,today);
+        const label=btn('hub-daily',a.title+' 수정',()=>edit('habit',a),icon('pencil'),make('span','',a.title));
+        line.append(label,make('small','',current?(streak?streak+'일 연속':a.time||repeatText(a)):'쉬는 날'));
+        const flag=tick(marked(a,today),a.title+' 완료',()=>mark(a,today));flag.disabled=!current;line.append(flag);
+      }else if(range==='week'){
+        line.className='hub-history';
+        line.append(btn('name',a.title,()=>edit('habit',a),a.title));
+        for(const d of dates){
+          const on=marked(a,d),valid=planned(a,d)||on;
+          const face=make('span');
+          face.append(on?icon('check'):valid?'·':'–');
+          const cell=btn('',noteDate(d)+' '+a.title,()=>mark(a,d),face);
+          cell.disabled=!valid;cell.setAttribute('aria-pressed',String(on));line.append(cell);
+        }
+      }else{
+        const meter=make('div','hub-days');
+        let total=0,done=0;
+        for(let d=monthOf(today);d<=today;d=shift(d,1)){
+          const on=marked(a,d),valid=planned(a,d)||on;
+          if(valid)total++;
+          if(on)done++;
+          const day=make('span');day.dataset.done=on?'1':'0';if(!valid)day.style.opacity='.24';meter.append(day);
+        }
+        line.append(btn('hub-monthname',a.title,()=>edit('habit',a),make('span','',a.title)),meter,make('small','',done+'/'+total),make('b','',total?Math.round(100*done/total)+'%':'–'));
+      }
+      body.append(line);
+    }
+  }
+  function weatherIcon(code,light,id){
+    const item=make('span','mini-sky');
+    if(Number.isFinite(code))item.innerHTML=picture(code,light,id);
+    return item;
+  }
+  const unit=(value,unit='')=>Number.isFinite(value)?Math.round(value)+unit:'–';
+  function forecast(){
+    const h=data.weather?.hourly, daily=data.weather?.daily;
+    heading.textContent='날씨 예보';
+    switches('mode',[['hour','시간별'],['week','주간']]);
+    if(state.mode==='week'){
+      let shown=0;
+      for(let n=0;n<7;n++){
+        const d=shift(today,n);
+        const i=daily?.time?.indexOf(d)??-1;
+        if(i<0)continue;
+        shown++;
+        const code=daily.weather_code?.[i];
+        const line=make('div','hub-weekday');
+        line.append(make('span','',n?dateOf(d).getDate()+' '+weekdays[dateOf(d).getDay()]:'오늘'),weatherIcon(code,true,'day'+i),
+          make('span','',condition(code)[1]||'–'),make('span','hub-rain',unit(daily.precipitation_probability_max?.[i],'%')),
+          make('b','hub-cold',unit(daily.temperature_2m_min?.[i],'°')),make('b','hub-warm',unit(daily.temperature_2m_max?.[i],'°')));
+        body.append(line);
+      }
+      if(!shown)empty('주간 예보를 기다리고 있어요');
+      return;
+    }
+    const start=new Date(screenNow);start.setMinutes(0,0,0);
+    const first=h?.time?.findIndex(t=>+new Date(t)>=start)??-1;
+    if(first<0){empty('시간별 예보를 기다리고 있어요');return;}
+    const slots=make('div','hub-temps');
+    if(first+state.hour*6>=h.time.length)state.hour=0;
+    const base=first+state.hour*6;
+    for(let i=base;i<base+6&&i<h.time.length;i++){
+      const time=new Date(h.time[i]),d=keyOf(time),di=daily?.time?.indexOf(d)??-1;
+      const light=di>=0&&daily.sunrise?.[di]&&daily.sunset?.[di]?time>=new Date(daily.sunrise[di])&&time<new Date(daily.sunset[di]):time.getHours()>=7&&time.getHours()<18;
+      const box=make('div','hub-hour');
+      const prob=make('span','hub-rain');
+      prob.append(icon('droplet'),unit(h.precipitation_probability?.[i],'%'));
+      box.append(make('span','',i===first?'지금':pad(time.getHours())+'시'),weatherIcon(h.weather_code?.[i],light,'hr'+i),
+        make('strong','',unit(h.temperature_2m?.[i],'°')),prob);
+      slots.append(box);
+    }
+    const nav=make('div','hub-timeline');
+    const prev=btn('','이전 6시간',()=>change({hour:state.hour-1}),icon('chevron-left'));
+    const next=btn('','다음 6시간',()=>change({hour:state.hour+1}),icon('chevron-right'));
+    prev.disabled=state.hour===0;next.disabled=base+6>=h.time.length||state.hour>=3;
+    const t=new Date(h.time[base]),end=new Date(h.time[Math.min(h.time.length-1,base+5)]);
+    const when=dayWord(keyOf(t))+' '+hm(t)+' – '+(keyOf(t)===keyOf(end)?'':dayWord(keyOf(end))+' ')+hm(end);
+    nav.append(prev,make('span','',when),next);
+    body.append(slots,nav);
+    const pm=data.air?.current;
+    if(pm)body.append(make('small','week-hint','먼지 농도  PM10 '+unit(pm.pm10)+' · PM2.5 '+unit(pm.pm2_5)+' ㎍/㎥  ('+String(pm.time).slice(5,16).replace('T',' ')+')'));
+  }
+  function conditions(){
+    const month=screenNow.getMonth()+1;
+    app.dataset.season=month===12||month<3?'winter':month<6?'spring':month<9?'summer':'autumn';
+    const c=data.weather?.current,h=data.weather?.hourly,d=data.weather?.daily,p=data.air?.current;
+    const age=s=>s?Math.abs(screenNow-new Date(s))/60000:Infinity;
+    const current=age(c?.time)<180,air=age(p?.time)<150;
+    const todayIndex=d?.time?.indexOf(today)??-1;
+    const t=new Date(screenNow);t.setMinutes(0,0,0);
+    const slot=h?.time?.findIndex(v=>+new Date(v)>=t)??-1;
+    const code=current?c.weather_code:null;
+    get('.hub-cloud').innerHTML=current&&Number.isFinite(code)?picture(code,c.is_day===1,'current'):'';
+    get('.wk-sky').classList.toggle('tight',current&&(c.temperature_2m<=-10||c.apparent_temperature<=-10));
+    get('.wk-sky strong').textContent=unit(current?c.temperature_2m:null,'°');
+    get('.wk-condition').textContent=condition(code)[1]||'날씨 대기';
+    get('.wk-feels b').textContent=unit(current?c.apparent_temperature:null,'°');
+    get('.wk-range .hub-warm').textContent=unit(d?.temperature_2m_max?.[todayIndex],'°');
+    get('.wk-range .hub-cold').textContent=unit(d?.temperature_2m_min?.[todayIndex],'°');
+    const cells=all('.wk-metrics b');
+    cells[0].textContent=unit(current?h?.precipitation_probability?.[slot]:null,'%');
+    cells[1].textContent=unit(current?c.relative_humidity_2m:null,'%');
+    for(const [i,raw,limits] of [[2,p?.pm10,[30,80,150]],[3,p?.pm2_5,[15,35,75]]]){
+      const cell=cells[i];
+      if(!air||!Number.isFinite(raw)){cell.textContent='–';delete cell.dataset.g;continue;}
+      const grade=limits.filter(limit=>Math.round(raw)>limit).length;
+      cell.dataset.g=String(grade);cell.textContent=['좋음','보통','나쁨','매우나쁨'][grade];
+      cell.append(make('small','',Math.round(raw)));
+    }
+    $('issue').textContent='{{city}} · '+(current?(age(c.time)>45?'이전 ':'')+c.time.slice(11,16)+' 기준':'갱신 대기');
+    get('.hub-forecast').setAttribute('aria-label','날씨 예보 '+get('.hub-forecast').innerText);
+  }
+  function draw(reset=false){
+    const pos=reset?0:body.scrollTop;
+    tools.replaceChildren();body.replaceChildren();
+    get('#hub-info').dataset.view=state.view;
+    heading.textContent=names[state.view];
+    updateCenter();dateStrip();conditions();
+    if(state.view==='alarms')alarmList();
+    else if(state.view==='calendar')drawMonth();
+    else if(state.view==='weekly')drawWeek();
+    else if(state.view==='weather')forecast();
+    else if(state.view==='habits')habitView();
+    else entries();
+    paintIcons();body.scrollTop=pos;
+  }
+  function receive(d){
+    if(disposed)return;
+    data=d;loaded=true;screenNow=new Date();
+    ingest();
+    if(d.receipt&&d.receipt===pending?.id){
+      clearTimeout(sendTimer);const done=pending.after;pending=null;
+      if(d.refusal)info(d.refusal);
+      else done?.();
+    }
+    draw();
+    if(!reported)requestAnimationFrame(()=>{
+      if(disposed||reported||!app.isConnected)return;
+      const panels=all('.hub-grid>.hub-panel');
+      const ok=panels.length===3&&panels.every(p=>{
+        const b=p.getBoundingClientRect();
+        return b.left>=0&&b.width>300&&b.height>200&&b.right<=innerWidth+1&&b.bottom<=innerHeight+1;
+      })&&all('#wk-days button').length===7&&all('.wk-metrics b').length===4;
+      if(ok){reported=true;notify('home-layout-ok');}
+    });
+  }
+  function minute(){
+    screenNow=new Date();
+    if(today!==keyOf(screenNow)){
+      const wasToday=state.day===today;
+      today=keyOf(screenNow);
+      if(wasToday){state.day=today;state.month=monthOf(today);}
+      ingest();draw();
+    }else{
+      if(state.view==='weather'||state.view==='alarms'||state.view==='events')draw();
+      else{updateCenter();conditions();}
+    }
+  }
+  ingest();draw();
+  return {receive,minute,dispose(){disposed=true;clearTimeout(sendTimer);finishEdit();}};
+}
