@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>제논 엣지 · AI 사용 한도</title>
+<style>
+*{box-sizing:border-box}
+:root{background:#000;color:#f7fbff;font-family:"Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+body{margin:0;height:100dvh;overflow:hidden}
+main{width:100%;height:100%;container-type:size}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid var(--accent,#b2ccff);outline-offset:-3px}
+button:active{background:#111820}
+button:disabled{cursor:default;color:#a7b2c0}
+[hidden]{display:none!important}
+#list,#detail{--u:min(1cqw,1.135cqh);height:100%;letter-spacing:-.035em}
+#list{display:grid;grid-template-rows:repeat(3,minmax(0,1fr))}
+.card{padding:1.1cqh 3.6cqw;display:flex;flex-direction:column;justify-content:space-evenly;gap:.55cqh;white-space:nowrap;min-width:0}
+.card+.card{border-top:max(1px,.17cqw) solid #282f38}
+.row,header,footer,.label,.amount,.pass{display:flex;align-items:center}
+.row,header,footer{width:100%;justify-content:space-between;gap:1.5cqw}
+.label,.amount,.pass{gap:1.5cqw}
+.label strong{font-size:calc(6.2 * var(--u));color:var(--accent);line-height:1.28;letter-spacing:-.04em}
+.label small{font-size:calc(3.5 * var(--u));font-weight:600;color:#c3cedb;background:#17202a;padding:.5cqh 1.25cqw;border-radius:.95cqw}
+.label .hint{font-size:calc(3.25 * var(--u));font-weight:550;color:#aab9cb}
+.amount{font-size:calc(3.8 * var(--u));font-weight:600;color:#d8e1ed;line-height:1}
+.amount b{color:#fff;font-size:calc(7.1 * var(--u));line-height:1.32;letter-spacing:-.045em;font-weight:670}
+.chevron{width:2.3cqw;height:3.8cqw;stroke:#899bb1;fill:none;stroke-width:2.1}
+.track{width:100%;height:calc(1.16 * var(--u));min-height:3px;background:#222932;border-radius:20px;overflow:hidden}
+.fill{height:100%;background:var(--tone,var(--accent));border-radius:inherit;transition:width .42s ease}
+.times,.secondary,.stamp,.measure,.notice{font-size:calc(3.7 * var(--u));line-height:1.33;font-weight:550;color:#d5deea}
+.times span+span,.secondary span+span,.stamp,.muted{color:#b3c1d1}
+.secondary b{color:var(--accent);font-size:calc(4.05 * var(--u));font-weight:650}
+.low{--tone:#ffb16b}
+.low .label small{background:#302117;color:#ffd098}
+.low .amount b,.low .times span+span,.low .percent{color:var(--tone)}
+.stale .fill{opacity:.6}
+.warning,.stale .times span+span{color:#ffd28d}
+.pass{font-size:calc(3.72 * var(--u));font-weight:650;line-height:1.33;color:#ffda92}
+.pass svg{width:calc(4.7 * var(--u));stroke:currentColor;stroke-width:1.8;fill:none}
+.pass+span{color:#ead4b0;font-size:calc(3.65 * var(--u))}
+.pass.empty,.pass.empty+span{color:#aab7c7}
+.stamp{font-size:calc(3.46 * var(--u))}
+.notice{font-size:calc(4.2 * var(--u));white-space:normal;text-wrap:pretty}
+#detail{display:flex;flex-direction:column;padding:1.4cqh 3.6cqw 1.7cqh;gap:1.5cqh}
+header{padding-bottom:1.3cqh;border-bottom:1px solid #2a333e}
+#back,#refresh{font-size:calc(3.85 * var(--u));font-weight:620;border-radius:1.45cqw;padding:1.35cqh 2.5cqw;background:#18202b;min-height:min(48px,9cqh)}
+#refresh:not(:disabled){color:var(--accent)}
+#breakdown{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#496179 #0b1018;touch-action:pan-y;padding-right:.8cqw}
+.measure{padding:2cqh 0;display:grid;gap:1.45cqh}
+.measure+.measure{border-top:1px solid #202934}
+.measure strong{font-size:calc(4.25 * var(--u));color:#f1f5fa}
+.measure b{font-size:calc(4.55 * var(--u));color:var(--tone,var(--accent))}
+.measure .sub,.expirations{color:#becbdb;font-size:calc(3.55 * var(--u))}
+.nextReset{padding:2.5cqh 0;font-size:calc(3.65 * var(--u));color:#b8c8dd}
+.nextReset b{color:#fff;font-size:calc(4.1 * var(--u))}
+#tickets{background:#1f1a12;border:1px solid #473821;border-radius:1.4cqw;padding:2cqh 2cqw;margin:1cqh 0}
+.expirations{margin-top:1.4cqh;line-height:1.5;color:#e0cba9}
+#detail .notice{line-height:1.45;margin-top:2cqh;color:#ffcf87}
+footer{padding-top:1.3cqh;border-top:1px solid #2a333e;font-size:calc(3.3 * var(--u));color:#b8c6d6}
+@media (prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<div id="list" aria-label="AI 사용 한도"></div>
+<section id="detail" hidden>
+<header><div class="label"><strong></strong><span class="hint"></span></div><button id="back">‹ 전체</button></header>
+<div id="breakdown" tabindex="0" aria-label="한도 상세"></div>
+<footer><span id="checked"></span><button id="refresh">다시 확인</button></footer>
+</section>
+</main>
+<script>
+const services=[
+ {key:'codex', name:'Codex', source:'GPT', color:'#47dfbb'},
+ {key:'claude',name:'Claude',source:'Code',color:'#ff9b74'},
+ {key:'gemini',name:'Gemini',source:'Antigravity',color:'#8eb7ff'}
+];
+const periods={'7d':'주간','5h':'5시간','7d_fable':'Fable 주간','7d_sonnet':'Sonnet 주간','7d_opus':'Opus 주간'};
+const messages={
+ login:'로그인을 확인해 주세요', expired:'로그인이 만료됐어요', install:'도구를 찾지 못했어요',
+ busy:'요청이 많아 잠시 뒤 다시 확인합니다', error:'일시적으로 조회할 수 없어요', none:'제공된 한도가 없어요',
+ off:'자동 확인이 꺼져 있어요', offline:'모니터 연결을 기다리는 중', wait:'한도를 확인하는 중',
+ stale:'이전 한도의 유효 시간이 지났어요'
+};
+const instructions={
+ codex:'Codex에서 로그인한 뒤 다시 확인하세요.',
+ claude:'Claude Code를 열어 로그인 상태를 확인하세요.',
+ gemini:'Antigravity의 로그인 상태를 확인하세요.'
+};
+const $=id=>document.getElementById(id);
+const list=$('list'),detail=$('detail'),breakdown=$('breakdown'),refresh=$('refresh');
+const pad=n=>String(n).padStart(2,'0');
+const ticketIcon='<svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 3h24v5a3 3 0 0 0 0 6v5H2v-5a3 3 0 0 0 0-6Z"/><path d="M17 4v14" stroke-dasharray="3 2"/></svg>';
+const chevron='<svg viewBox="0 0 14 22" class="chevron" aria-hidden="true"><path d="m3 3 8 8-8 8"/></svg>';
+const kst=9*3600000;
+function date(t,today=false){
+ if(!Number.isFinite(t))return '시간 미제공';
+ const d=new Date(t+kst);
+ const omit=today&&Math.floor((t+kst)/86400000)===Math.floor((Date.now()+kst)/86400000);
+ return (omit?'':pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+' ')+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes());
+}
+function until(t,now){
+ const m=Math.ceil((t-now)/60000);
+ if(m<1)return '다시 확인 중';
+ const h=Math.floor(m/60),d=Math.floor(h/24);
+ return (d?d+'일'+(h%24?' '+h%24+'시간':''):h?h+'시간'+(m%60?' '+m%60+'분':''):m+'분')+' 후';
+}
+function percent(n){
+ if(n>0&&n<1)return '&lt;1%';
+ if(n<100&&n>99)return '&gt;99%';
+ return Math.round(n)+'%';
+}
+function exact(n){return Math.round(n*100)/100+'%'}
+function track(w){return '<div class="track" aria-hidden="true"><div class="fill" style="width:'+(100-w.used)+'%"></div></div>'}
+function next(w){return w.reset?date(w.reset,true)+' 초기화':'초기화 시각 미제공'}
+function age(t,now){
+ if(!Number.isFinite(t))return '확인 대기';
+ const m=Math.max(0,Math.floor((now-t)/60000));
+ return m===0?'방금 확인':m<60?m+'분 전 확인':date(t)+' 확인';
+}
+function creditLine(stock,inDetail=false){
+ if(!stock)return '<div class="row"><span class="pass empty">'+ticketIcon+'초기화권 미확인</span><span>'+(inDetail?'':'상세 보기')+'</span></div>';
+ const expires=stock.expirations[0];
+ const expiry=expires?(stock.available>1?'첫 만료 ':'')+date(expires)+(stock.available===1?' 만료':''):stock.available?'만료일 미제공':'사용 가능 내역 없음';
+ return '<div class="row"><span class="pass'+(stock.available?'':' empty')+'">'+ticketIcon+'초기화권 '+stock.available+'장</span><span>'+expiry+'</span></div>';
+}
+let reading=null,openCard=null,autoBack,timer,loading=false,failed=0;
+for(const s of services){
+ const card=document.createElement('button');
+ card.className='card';card.dataset.provider=s.key;card.style.setProperty('--accent',s.color);
+ card.onclick=()=>show(s);
+ list.append(card);s.card=card;
+}
+function restart(){clearTimeout(autoBack);if(openCard)autoBack=setTimeout(back,45000)}
+function show(s){
+ openCard=s;list.hidden=true;detail.hidden=false;detail.style.setProperty('--accent',s.color);
+ detail.querySelector('strong').textContent=s.name;detail.querySelector('.hint').textContent=s.source;
+ breakdown.scrollTop=0;restart();render();$('back').focus({preventScroll:true});
+}
+function back(){
+ if(!openCard)return;
+ const s=openCard;openCard=null;clearTimeout(autoBack);detail.hidden=true;list.hidden=false;
+ render();s.card.focus({preventScroll:true});
+}
+$('back').onclick=back;
+detail.addEventListener('pointerdown',restart);
+breakdown.addEventListener('scroll',restart);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')back();else restart()});
+refresh.onclick=()=>{if(openCard&&!loading){restart();load(openCard.key)}};
+function replace(el,html){
+ if(el._html===html)return;
+ el._html=html;const top=el.scrollTop;el.innerHTML=html;el.scrollTop=top;
+}
+function render(){
+ const now=Date.now(),connected=reading&&now-reading.now<180000;
+ for(const s of services){
+   const card=s.card,meta=reading?.sources?.[s.key]||{},p=connected?reading[s.key]:null;
+   const windows=p&&now-p.at<=21600000?(p.windows||[]).filter(w=>Object.hasOwn(periods,w.id)&&Number.isFinite(w.used)&&w.used>=0&&w.used<=100&&(!w.reset||w.reset>now)):[];
+   const ordered=windows.sort((a,b)=>Object.keys(periods).indexOf(a.id)-Object.keys(periods).indexOf(b.id));
+   // Surface an exhausted session even when plenty of the weekly allowance remains.
+   const urgent=ordered.find(w=>w.id==='5h'&&w.used>=90&&w.used>ordered[0].used);
+   const main=urgent||ordered[0],second=urgent?ordered[0]:ordered[1];
+   const credit=connected&&s.key==='codex'?reading.resets:null;
+   const stock=credit&&now-credit.at<600000&&(!credit.expirations[0]||credit.expirations[0]>now)?credit:null;
+   const status=!connected?(failed?'offline':'wait'):meta.checking&&!main?'wait':meta.status||'wait';
+   const issue=failed?'offline':meta.checking?'wait':status;
+   const old=!!main&&(now-p.at>900000||failed>0||!['cached','ok','wait'].includes(status));
+   const message=messages[issue]||messages.stale;
+   const stamp=age(p?.at||meta.lastAt,now);
+   const low=main?.used>=90;
+   card.classList.toggle('low',low);card.classList.toggle('stale',old);
+   const warning=low?(main.used===100?' 소진':' 주의'):'';
+   const label='<div class="label"><strong>'+s.name+'</strong>'+(main?'<small>'+periods[main.id]+warning+'</small>':'')+'</div>';
+   let html='<div class="row">'+label+'<div class="amount">'+
+      (main?'<b>'+percent(100-main.used)+'</b> 남음':'한도')+chevron+'</div></div>';
+   if(main){
+     const note=old?'이전 값 · '+stamp:meta.checking?'갱신 중':main.reset?until(main.reset,now):stamp;
+     html+=track(main)+'<div class="row times"><span>'+next(main)+'</span><span>'+note+'</span></div>';
+     if(second){
+       html+='<div class="row secondary"><span>'+periods[second.id]+' <b>'+percent(100-second.used)+'</b> 남음</span><span>'+next(second)+'</span></div>';
+     }
+   }else html+='<div class="notice">'+message+'</div>';
+   if(s.key==='codex'&&(main||stock))html+=creditLine(stock);
+   else if(!second)html+='<div class="row stamp"><span>'+s.source+'</span><span>'+(main?stamp:stamp+' · 상세 보기')+'</span></div>';
+   replace(card,html);
+   if(openCard!==s)continue;
+
+   let content='';
+   if(s.key==='codex'){
+     content+='<div id="tickets">'+creditLine(stock,true);
+     if(stock?.expirations.length===1)
+        content+='<div class="expirations">'+until(stock.expirations[0],now)+' 만료 · 이 화면에서는 조회만 가능합니다.</div>';
+     if(stock?.expirations.length>1)
+        content+='<div class="expirations">'+stock.expirations.map(t=>date(t)+' 만료').join('　·　')+'</div>';
+     if(!stock)content+='<div class="expirations">계정에서 사용 가능한 장수를 확인하지 못했습니다.</div>';
+     content+='</div>';
+   }
+   if(!main||old){
+     const help=issue==='off'?'그뚠뎃의 AI 사용량에서 Claude Code 자동 확인을 켜거나 상태줄을 연결하세요.':
+       issue==='login'||issue==='expired'?instructions[s.key]:issue==='install'?s.name+' 설치 상태를 확인하세요.':
+       issue==='offline'?'제논엣지 모니터가 실행 중인지 확인하세요.':'';
+     content+='<div class="notice">'+(old?'이전 값 · ':'')+message+(help?'<br>'+help:'')+'</div>';
+   }
+   for(const w of ordered){
+     content+='<div class="measure'+(w.used>=90?' low':'')+'"><div class="row"><strong>'+periods[w.id]+'</strong><b>'+exact(100-w.used)+' 남음</b></div>'+
+        track(w)+'<div class="row sub"><span>'+exact(w.used)+' 사용</span><span>'+next(w)+'</span></div></div>';
+   }
+   if(main?.reset&&ordered.length===1)
+      content+='<div class="row nextReset"><span>'+periods[main.id]+' 한도 자동 초기화</span><b>'+until(main.reset,now)+'</b></div>';
+   replace(breakdown,content);
+   $('checked').textContent='한국 시간 · '+stamp;
+   const wait=connected?Math.max(0,Math.ceil(((meta.retryAt||0)-now)/1000)):0;
+   refresh.disabled=!!(loading||meta.checking||wait);
+   refresh.textContent=meta.checking?'확인 중…':wait?Math.ceil(wait>60?wait/60:wait)+(wait>60?'분':'초')+' 후 확인':'다시 확인';
+ }
+}
+async function load(service){
+ if(loading)return;
+ loading=true;clearTimeout(timer);
+ const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),4500);
+ try{
+   const response=await fetch('/usage/data'+(service?'?refresh='+service:''),{headers:{'X-Edge-Widget':'usage'},cache:'no-store',signal:ctl.signal});
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!Number.isFinite(data.now)||Math.abs(Date.now()-data.now)>15000)throw Error();
+   reading=data;failed=0;
+ }catch{failed++}
+ finally{
+   clearTimeout(timeout);loading=false;render();
+   timer=setTimeout(load,failed?7500:reading?.checking?1500:15000);
+ }
+}
+render();load();setInterval(render,1000);
+</script>
+</body>
+</html>
